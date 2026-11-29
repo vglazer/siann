@@ -1,0 +1,165 @@
+"""NVIDIA cuVS as a plug-in: its CAGRA build and search on NVIDIA GPUs, used where it is installed (with CuPy and
+PyTorch on CUDA), and its CAGRA file format, read and written here on any machine.
+
+cuVS's CAGRA file (format version 5, as ``cuvs.neighbors.cagra.save`` writes it without the vectors): the dataset's
+element type as a NumPy type string ending in a zero byte, then NumPy .npy records: the version (int32), the
+number of vectors, the dimension and the graph's degree (uint32 each), the metric (int32), the graph (n x degree,
+uint32) and whether the vectors follow (uint32: 0). ``read_cagra`` and ``write_cagra`` handle that file; the vectors
+themselves stay siann's (a file that includes them is refused)."""
+from __future__ import annotations
+
+import ast
+import functools
+import io
+import struct
+
+import numpy as np
+
+CAGRA_VERSION = 5
+METRIC_CODES = {"l2": 0, "ip": 2}        # cuVS's DistanceType: L2Expanded, InnerProduct
+METRIC_NAMES = {"l2": "sqeuclidean", "ip": "inner_product"}
+
+
+def _records(f) -> tuple[str, list]:
+    prefix = b""
+    while not prefix.endswith(b"\x00"):
+        c = f.read(1)
+        if not c:
+            raise ValueError("not a cuVS file: no type string")
+        prefix += c
+    out = []
+    while magic := f.read(6):
+        if magic != b"\x93NUMPY":
+            raise ValueError("not a cuVS file: a record is not a .npy record")
+        major = f.read(2)[0]
+        hlen = struct.unpack("<H" if major == 1 else "<I", f.read(2 if major == 1 else 4))[0]
+        head = ast.literal_eval(f.read(hlen).decode("latin1"))
+        dt, shape = np.dtype(head["descr"]), head["shape"]
+        count = int(np.prod(shape)) if shape else 1
+        a = np.frombuffer(f.read(count * dt.itemsize), dtype=dt).reshape(shape)
+        out.append(a.item() if not shape else a)
+    return prefix[:-1].decode("latin1"), out
+
+
+def read_cagra(path) -> dict:
+    """A cuVS CAGRA file: {"links": (n, degree) int32, "metric": "l2" or "ip", "n", "d", "dtype"}."""
+    with open(path, "rb") as f:
+        dtype, r = _records(f)
+    if len(r) < 7 or r[0] != CAGRA_VERSION:
+        raise ValueError(f"cuVS CAGRA file version {r[0] if r else '?'}: siann reads version {CAGRA_VERSION}")
+    _, n, d, degree, metric, graph, with_data = r[:7]
+    if with_data:
+        raise ValueError("this cuVS CAGRA file includes its vectors: save it without them (include_dataset=False)")
+    names = {v: k for k, v in METRIC_CODES.items()}
+    if metric not in names:
+        raise ValueError(f"cuVS CAGRA file with metric {metric}: siann reads L2 ({METRIC_CODES['l2']}) and inner "
+                         f"product ({METRIC_CODES['ip']})")
+    links = np.ascontiguousarray(graph, dtype=np.int64)
+    links[links >= n] = -1
+    return {"links": links.astype(np.int32), "metric": names[metric], "n": int(n), "d": int(d), "dtype": dtype,
+            "degree": int(degree)}
+
+
+def cagra_bytes(links: np.ndarray, d: int, metric: str, dtype: str = "<f4") -> bytes:
+    """A cuVS CAGRA file, without the vectors, for a graph's ``links`` (n x degree; -1 where a list is short)
+    over ``d``-dimensional vectors stored as ``dtype`` (a NumPy type string, cuVS's dataset type)."""
+    n, degree = links.shape
+    graph = np.where(links >= 0, links, np.int64(0xFFFFFFFF)).astype("<u4")
+    out = io.BytesIO()
+    out.write(dtype.encode("latin1") + b"\x00")
+    for a in (np.int32(CAGRA_VERSION), np.uint32(n), np.uint32(d), np.uint32(degree),
+              np.int32(METRIC_CODES[metric]), graph, np.uint32(0)):      # 0: the vectors are not included
+        out.write(_record(np.asarray(a)))
+    return out.getvalue()
+
+
+def _record(a: np.ndarray) -> bytes:
+    """A .npy record (format 1.0) as cuVS writes one: its header without NumPy's trailing comma, padded with
+    spaces to a multiple of 128 bytes."""
+    shape = "(" + ", ".join(str(s) for s in a.shape) + ("," if a.ndim == 1 else "") + ")"
+    head = f"{{'descr': '{a.dtype.str}', 'fortran_order': False, 'shape': {shape}}}"
+    pad = -(10 + len(head) + 1) % 128
+    head = (head + " " * pad + "\n").encode("latin1")
+    return b"\x93NUMPY\x01\x00" + struct.pack("<H", len(head)) + head + np.ascontiguousarray(a).tobytes()
+
+
+def write_cagra(path, links: np.ndarray, d: int, metric: str, dtype: str = "<f4") -> None:
+    """Writes ``cagra_bytes`` to ``path``: a file ``cuvs.neighbors.cagra.load`` reads (then given the vectors)."""
+    with open(path, "wb") as f:
+        f.write(cagra_bytes(links, d, metric, dtype))
+
+
+@functools.cache
+def cuvs_version() -> str | None:
+    """cuVS's version where it is installed with CuPy and PyTorch finds an NVIDIA GPU, else None."""
+    try:
+        import cupy  # noqa: F401
+        import cuvs
+        import torch
+        from cuvs.neighbors import cagra  # noqa: F401
+        if not torch.cuda.is_available():
+            return None
+        return getattr(cuvs, "__version__", "?")
+    except Exception:  # noqa: BLE001 (not installed, or failing to load)
+        return None
+
+
+def _scaled(x: np.ndarray) -> tuple[np.ndarray, float]:
+    """x as float32 scaled to largest magnitude 1 (cuVS's build overflows float16 tables on SIFT's raw values;
+    a positive scale keeps every L2 and inner-product order), and the scale."""
+    m = float(np.abs(x).max()) if x.size else 0.0
+    scale = 1.0 / m if m > 0 else 1.0
+    return np.ascontiguousarray(x * np.float32(scale), dtype=np.float32), scale
+
+
+class Cagra:
+    """cuVS's CAGRA over ``x`` by ``metric`` ("l2" or "ip"): built by cuVS (``build``) or from siann's ``links``
+    (``from_links``), searched by cuVS's search."""
+
+    def __init__(self, index, scale: float, how: str):
+        self.index, self.scale, self.how = index, scale, how
+
+    @classmethod
+    def build(cls, x: np.ndarray, metric: str, degree: int, intermediate: int) -> Cagra:
+        import cupy as cp
+        from cuvs.neighbors import cagra
+        xs, scale = _scaled(x)
+        params = cagra.IndexParams(metric=METRIC_NAMES[metric], graph_degree=degree,
+                                   intermediate_graph_degree=intermediate)
+        index = cagra.build(params, cp.asarray(xs))
+        cp.cuda.Device().synchronize()
+        return cls(index, scale, "built")
+
+    @classmethod
+    def from_links(cls, x: np.ndarray, links: np.ndarray, metric: str) -> Cagra:
+        """cuVS's index over siann's graph: through cagra.from_graph where cuVS has it, otherwise its file format
+        loaded and given the vectors (update_dataset)."""
+        import cupy as cp
+        from cuvs.neighbors import cagra
+        xs, scale = _scaled(x)
+        data = cp.asarray(xs)
+        graph = np.where(links >= 0, links, 0).astype(np.uint32)          # a short list repeats vector 0
+        if hasattr(cagra, "from_graph"):
+            return cls(cagra.from_graph(cp.asarray(graph), data, metric=METRIC_NAMES[metric]), scale, "from_graph")
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "graph.cuvs")
+            write_cagra(path, graph.astype(np.int64), x.shape[1], metric)
+            index = cagra.load(path)
+        index.update_dataset(data)
+        return cls(index, scale, "load")
+
+    def links(self) -> np.ndarray:
+        import cupy as cp
+        return np.ascontiguousarray(cp.asnumpy(cp.asarray(self.index.graph)), dtype=np.int64).astype(np.int32)
+
+    def search(self, q: np.ndarray, k: int, width: int, algo: str = "auto") -> np.ndarray:
+        """Each query's k nearest found (int64, -1 where fewer), cuVS's search ``width`` (itopk_size) wide."""
+        import cupy as cp
+        from cuvs.neighbors import cagra
+        qs = cp.asarray(np.ascontiguousarray(q * np.float32(self.scale), dtype=np.float32))
+        _, found = cagra.search(cagra.SearchParams(itopk_size=int(width), algo=algo), self.index, qs, int(k))
+        out = cp.asnumpy(cp.asarray(found)).astype(np.int64)
+        out[(out < 0) | (out >= 0xFFFFFFFF)] = -1
+        return out

@@ -230,11 +230,13 @@ class Index:
     (PyTorch on Apple's GPU, or on an NVIDIA GPU). Each device's copy of the vectors is built the first time a search needs it; an index too
     large for the GPU's memory stays on the CPU. ``index.plan`` says what was chosen and why.
 
-    Plug-ins: ``graph_builder`` and ``graph_search`` ("auto", "siann" or "mlxvs") choose what builds the graph and
-    what searches it on the GPU. "siann" is siann's own code (its builder; its search in Metal on Apple's GPU and
-    in Triton on NVIDIA GPUs). "mlxvs" is mlxvs's (on MLX, for L2, cosine and inner product), refused where it
-    is not installed. "auto", the default, builds with mlxvs where it can, for its faster builds, and searches
-    with both where it can, each calibrated to the target and timed, routing each batch size to the faster.
+    Plug-ins: ``graph_builder`` and ``graph_search`` ("auto", "siann", "mlxvs" or "cuvs") choose what builds the
+    graph and what searches it on the GPU. "siann" is siann's own code (its builder; its search in Metal on
+    Apple's GPU and in Triton on NVIDIA GPUs). "mlxvs" (on MLX) and "cuvs" (NVIDIA's cuVS, on PyTorch on an
+    NVIDIA GPU) are the plug-ins, for L2, cosine and inner product, refused where they cannot run. "auto", the
+    default, builds with the GPU backend's plug-in where it is installed, for its faster builds, and searches with
+    both siann's search and the plug-in's, each calibrated to the target and timed, routing each batch size to
+    the faster.
 
     ``xb`` may be empty, of shape (0, d), for an index grown by ``add``: added vectors are searched exactly,
     and with a recall target, the choice between an IVF and exact search is made at the first merge and
@@ -532,15 +534,15 @@ class Index:
         made = built_by or f"built in {g.build_seconds:.1f} s by {g.builder}"
         gpu = ""
         if reached_gpu:
-            names = {"siann": g.gpu_label, "mlxvs": "mlxvs's search"}
-            widths = {g.gpu_search: g.itopk, **({"mlxvs": g.itopk_mlxvs} if g.both else {})}
-            gpu = "on the GPU, " + ", ".join(f"{names[s]} width {widths[s]} reaches recall@10 {r:.3f}"
+            widths = {g.gpu_search: g.itopk, **({g.plugin: g.itopk_plugin} if g.both else {})}
+            gpu = "on the GPU, " + ", ".join(f"{g.search_label(s)} width {widths[s]} reaches recall@10 {r:.3f}"
                                              for s, r in reached_gpu.items()) + "; "
         return (f"graph index: CAGRA ({DEGREE} links per vector), {made}; {gpu}on the CPU, ef {g.ef} reaches "
                 f"{reached_cpu:.3f} (target {self.recall}, on the same sample)")
 
     def _calibrate_graph(self, g, k1: int, dev: str):
-        """The graph's search widths for the target: on the GPU, by each search that runs there (siann's, mlxvs's),
+        """The graph's search widths for the target: on the GPU, by each search that runs there (siann's, the
+        plug-in's),
         and on the CPU. Returns their recalls: {search: recall} on the GPU (None where it cannot search it), and
         the CPU's."""
         reached_gpu = None
@@ -549,8 +551,8 @@ class Index:
                                                graph="gpu")
             reached_gpu = {g.gpu_search: r}
             if g.both:
-                g.itopk_mlxvs, reached_gpu["mlxvs"], _, _ = self._calibrate(
-                    self._ivf, self._cal_q, self._cal_ids, k1, self.recall, "gpu", graph="gpu-mlxvs")
+                g.itopk_plugin, reached_gpu[g.plugin], _, _ = self._calibrate(
+                    self._ivf, self._cal_q, self._cal_ids, k1, self.recall, "gpu", graph="gpu-plugin")
         g.ef, reached_cpu, _, _ = self._calibrate(self._ivf, self._cal_q, self._cal_ids, k1, self.recall, dev,
                                                   graph="cpu")
         return reached_gpu, reached_cpu
@@ -639,8 +641,8 @@ class Index:
         larger = self.metric in ("cosine", "ip")
         tscores = self._scores(q, truth)
         kth = tscores.min(axis=1) if larger else tscores.max(axis=1)
-        if graph in ("gpu", "gpu-mlxvs"):
-            using = "mlxvs" if graph == "gpu-mlxvs" else None
+        if graph in ("gpu", "gpu-plugin"):
+            using = ivf.graph.plugin if graph == "gpu-plugin" else None
 
             def search(p):
                 return ivf.graph.search(q, k1, max(p, k1), using)
@@ -723,9 +725,9 @@ class Index:
         if graph is not None:
             from ._graph import DEGREE, mlxvs_version
             meta["graph"] = {"itopk": graph.itopk, "ef": graph.ef, "degree": DEGREE,
-                             "builder": graph.builder or f"mlxvs {mlxvs_version()}",
+                             "builder": graph.builder or f"mlxvs {mlxvs_version()}", "plugin": graph.plugin,
                              "gpu_search": graph.gpu_search if graph.itopk is not None else None,
-                             "itopk_mlxvs": graph.itopk_mlxvs}
+                             "itopk_plugin": graph.itopk_plugin}
         bytes_ok = self._storage == "uint8"                 # every coordinate an integer 0-255: stored as bytes
         arrays = {"meta": np.frombuffer(json.dumps(meta).encode("utf-8"), dtype=np.uint8),
                   "x": self._x.astype(np.uint8) if bytes_ok else self._x}
@@ -814,10 +816,12 @@ class Index:
                                                               meta["graph"].get("gpu_search"))
                 if "gpu_search" not in meta["graph"] and meta["graph"].get("itopk") is not None:
                     saved_by = "mlxvs"                      # files from before siann's own GPU search
-                widths = {saved_by: meta["graph"].get("itopk"), "mlxvs": meta["graph"].get("itopk_mlxvs")
-                          or (meta["graph"].get("itopk") if saved_by == "mlxvs" else None)}
+                saved_plugin = meta["graph"].get("plugin", "mlxvs")
+                widths = {saved_by: meta["graph"].get("itopk")}
+                if meta["graph"].get("itopk_plugin") is not None:
+                    widths[saved_plugin] = meta["graph"]["itopk_plugin"]
                 g.itopk, g.ef = widths.get(g.gpu_search), meta["graph"].get("ef")
-                g.itopk_mlxvs = widths.get("mlxvs") if g.both else None
+                g.itopk_plugin = widths.get(g.plugin) if g.both else None
                 g.builder = meta["graph"].get("builder")
                 self._ivf.graph = g
                 from ._ivf import CALIBRATION_K
@@ -827,17 +831,16 @@ class Index:
                                                     "gpu" if gpu and self._device != "cpu" else "cpu", graph="cpu")
                 if on_gpu is None:
                     reasons.append("the graph index searched on the CPU only")
-                for using, graph_kind in ((g.gpu_search, "gpu"), *((("mlxvs", "gpu-mlxvs"),) if g.both else ())):
-                    if g.on_gpu and (g.itopk if graph_kind == "gpu" else g.itopk_mlxvs) is None:
+                for using, graph_kind in ((g.gpu_search, "gpu"), *(((g.plugin, "gpu-plugin"),) if g.both else ())):
+                    if g.on_gpu and (g.itopk if graph_kind == "gpu" else g.itopk_plugin) is None:
                         # no width saved for this search (another machine's, or none): calibrated here
                         w, reached, _, _ = self._calibrate(self._ivf, self._cal_q, self._cal_ids, k1, self.recall,
                                                            "gpu", graph=graph_kind)
                         if graph_kind == "gpu":
                             g.itopk = w
                         else:
-                            g.itopk_mlxvs = w
-                        name = g.gpu_label if using == "siann" else "mlxvs's search"
-                        reasons.append(f"the graph's GPU search width calibrated here ({name}): {w} reaches "
+                            g.itopk_plugin = w
+                        reasons.append(f"the graph's GPU search width calibrated here ({g.search_label(using)}): {w} reaches "
                                        f"recall@{CALIBRATION_K} {reached:.3f}")
                         redo = True                         # a new path: routing measured again
             if redo:
@@ -873,7 +876,7 @@ class Index:
                 if path.startswith("gpu") and not gpu_ok:
                     continue
                 if path.endswith("graph") and (graph is None or (path.startswith("gpu") and not graph.on_gpu)
-                                               or (path == "gpu-mlxvs-graph" and not graph.both)):
+                                               or (path == "gpu-plugin-graph" and not graph.both)):
                     continue
                 return path
             r = {k: v for k, v in r.items() if k not in ("table", "single", "exact_from")}   # none: the thresholds
@@ -885,7 +888,7 @@ class Index:
         if single:                                           # single queries: the path measured fastest
             usable = (not single.endswith("graph") or graph is not None) and (
                 single.startswith("cpu") or (gpu_ok and (not single.endswith("graph") or graph.on_gpu)
-                                             and (single != "gpu-mlxvs-graph" or graph.both)))
+                                             and (single != "gpu-plugin-graph" or graph.both)))
             if usable and (on is None or single.startswith(on)):
                 return single
         dev = device or (self._device if self._device != "auto" else

@@ -115,8 +115,8 @@ class IVF:
         nprobe = min(nprobe, self.nlist)
         if path == "gpu-graph":
             return self.graph.search(q, k)
-        if path == "gpu-mlxvs-graph":
-            return self.graph.search(q, k, using="mlxvs")
+        if path == "gpu-plugin-graph":
+            return self.graph.search(q, k, using=self.graph.plugin)
         if path == "cpu-graph":
             return self.graph.search_cpu(q, k)
         if path in ("gpu-query", "gpu-list"):
@@ -274,7 +274,7 @@ def measure_routes(ivf: IVF, q: np.ndarray, nprobe: int, gpu: bool, k: int = CAL
     list_major = gpu and hasattr(ivf.gpu(), "search_list_major")
     gpu_paths = ("gpu-query",) + (("gpu-list",) if list_major else ()) + (
         ("gpu-graph",) if gpu and ivf.graph is not None and ivf.graph.on_gpu else ()) + (
-        ("gpu-mlxvs-graph",) if gpu and ivf.graph is not None and ivf.graph.both else ())
+        ("gpu-plugin-graph",) if gpu and ivf.graph is not None and ivf.graph.both else ())
     cpu_graph = ("cpu-graph",) if ivf.graph is not None else ()
     gpu_exact = ("gpu-exact",) if exact and gpu and "gpu-exact" in exact else ()
     if gpu:
@@ -420,7 +420,7 @@ PATH_WORDS = {"cpu-split": "the CPU, split over 4 threads", "cpu-query": "the CP
               "cpu-graph": "the CPU, through the graph", "cpu-exact": "the CPU, by exact search",
               "gpu-query": "the GPU, query-major", "gpu-list": "the GPU, list-major",
               "gpu-graph": "the GPU, through the graph", "gpu-exact": "the GPU, by exact search",
-              "gpu-mlxvs-graph": "the GPU, through the graph by mlxvs's search"}
+              "gpu-plugin-graph": "the GPU, through the graph by its plug-in's search (mlxvs, cuVS)"}
 
 
 def describe_table(table: list) -> str:
@@ -447,7 +447,7 @@ SINGLE_WORDS = {"cpu-split": "on the CPU, split over 4 threads", "cpu-graph": "o
                 "cpu-exact": "on the CPU, by exact search", "gpu-exact": "on the GPU, by exact search",
                 "gpu-query": "on the GPU, query-major", "gpu-list": "on the GPU, list-major",
                 "gpu-graph": "on the GPU, through the graph",
-                "gpu-mlxvs-graph": "on the GPU, through the graph by mlxvs's search"}
+                "gpu-plugin-graph": "on the GPU, through the graph by its plug-in's search (mlxvs, cuVS)"}
 
 
 def clear_gpu_cache(backend: str | None) -> None:

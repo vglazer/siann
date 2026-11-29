@@ -63,9 +63,9 @@ def test_saved_and_loaded_with_its_graph(built, tmp_path):
     index.save(tmp_path / "g.siann")
     again = siann.Index.load(tmp_path / "g.siann")
     g, h = again._ivf.graph, index._ivf.graph
-    assert g is not None and (g.itopk, g.itopk_mlxvs) == (h.itopk, h.itopk_mlxvs)
+    assert g is not None and (g.itopk, g.itopk_plugin) == (h.itopk, h.itopk_plugin)
     assert "calibrated here" not in str(again.plan)
-    for path in ("gpu-graph", "gpu-mlxvs-graph"):
+    for path in ("gpu-graph", "gpu-plugin-graph"):
         np.testing.assert_array_equal(again._ivf.search(q, 10, again.nprobe, path),
                                       index._ivf.search(q, 10, index.nprobe, path))
 
@@ -143,7 +143,7 @@ def test_cosine_and_inner_product(metric):
     index = siann.Index(x, metric, recall=0.9, kind="graph", calibration_queries=q[:200])
     truth = siann.Index(x, metric).search(q[200:], 10, device="cpu").indices
     qq = np.ascontiguousarray(q[200:] / np.linalg.norm(q[200:], axis=1, keepdims=True)) if metric == "cosine" else q[200:]
-    for path in ("gpu-graph", "gpu-mlxvs-graph"):                     # siann's search, and mlxvs's
+    for path in ("gpu-graph", "gpu-plugin-graph"):                     # siann's search, and mlxvs's
         assert recall(index._ivf.search(qq, 10, index.nprobe, path), truth) >= 0.8
 
 
@@ -193,10 +193,10 @@ def test_mlxvs_refused_where_it_cannot_run():
 def test_auto_searches_with_both_each_calibrated(built):
     _, q, index, truth = built
     g = index._ivf.graph
-    assert g.both and g.itopk and g.itopk_mlxvs and g.builder.startswith("mlxvs")
+    assert g.both and g.itopk and g.itopk_plugin and g.builder.startswith("mlxvs")
     text = str(index.plan)
     assert "siann's Metal search width" in text and "mlxvs's search width" in text
-    for path in ("gpu-graph", "gpu-mlxvs-graph"):
+    for path in ("gpu-graph", "gpu-plugin-graph"):
         assert recall(index._ivf.search(q, 10, index.nprobe, path), truth) >= 0.85
 
 
@@ -207,7 +207,7 @@ def test_each_plugin_chosen_explicitly(tmp_path):
     index = siann.Index(x, "l2", recall=0.9, kind="graph", calibration_queries=q[:200], graph_builder="siann",
                         graph_search="mlxvs")
     g = index._ivf.graph
-    assert g.builder == "siann" and g.gpu_search == "mlxvs" and not g.both and g.itopk_mlxvs is None
+    assert g.builder == "siann" and g.gpu_search == "mlxvs" and not g.both and g.itopk_plugin is None
     assert "mlxvs's search width" in str(index.plan) and "Metal" not in str(index.plan)
     assert recall(index.search(q[200:], 10, device="gpu").indices, truth) >= 0.85
     index.save(tmp_path / "p.siann")
