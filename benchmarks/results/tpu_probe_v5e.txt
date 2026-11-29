@@ -1,0 +1,24 @@
+Colab, TPU v5 lite (v5e), 2026-11-28: benchmarks/colab/tpu_probe.ipynb (3cbf699), step 5 (jax_probe.py --budget, Run All)
+
+JAX 0.11.2 on TPU v5 lite (tpu): 200,000 Gaussian vectors, 128 dimensions, k = 10
+  NumPy's exact neighbors for the check: 1.7 s
+
+  compile cost of a new batch size (s: first call, compile included / second call; 25 s in all)
+    L2, matmul + top_k      1: 4.50/0.001  7: 3.38/0.001  64: 3.34/0.001  100: 3.77/0.001  257: 3.16/0.003  1000: 3.44/0.009
+    L1, Pallas 8 x 512      1: 0.24/0.002  7: 0.22/0.002  64: 0.23/0.012  100: 0.24/0.019  257: 0.27/0.046  1000: 0.39/0.173
+
+  queries per second; then the device's memory after the row, MB: in use / peak so far; then recall@10 and exact matches against NumPy. 7 rows; '-' where a batch was skipped (a call past 20 s skips its row's larger batches)
+                                                         batch 100   batch 1,000
+  [1/7] l2, matmul + top_k, precision default               31,861       104,312   (0.5 min so far)
+      memory 503 / 549; recall@10 0.9950, exact matches 0.7000
+  [2/7] l2, matmul + top_k, precision highest               32,099       100,569   (0.5 min so far)
+      memory 603 / 603; recall@10 1.0000, exact matches 1.0000
+  [3/7] l2, matmul + approx_min_k, precision default       122,005       507,287   (0.6 min so far)
+      memory 653 / 653; recall@10 0.9950, exact matches 0.7000
+  [4/7] ip, matmul + top_k, precision default               30,994       104,985   (0.7 min so far)
+      memory 702 / 703; recall@10 1.0000, exact matches 0.8000
+
+  L1, batch 100 (queries per second)
+    [5/7] built-in tiles (lax.scan)            10,583   memory 911 / 911; recall@10 1.0000, exact matches 1.0000; 0.7 min so far
+    [6/7] Pallas, blocks  8 x 512               5,491   memory 1,009 / 1,009; recall@10 1.0000, exact matches 1.0000; 0.7 min so far
+    [7/7] Pallas, blocks 16 x 512               7,862   memory 1,009 / 1,107; recall@10 1.0000, exact matches 1.0000; 0.7 min so far
