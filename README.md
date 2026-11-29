@@ -131,6 +131,15 @@ Against FAISS on the CPU, the same neighbors for exact search, matched recall fo
 | L2 | 0.64x | **1.05x** |
 | Inner product, cosine | 0.73-0.75x | 0.88-0.92x |
 
+The graph index (`kind="graph"`) on the same T4, searched on the GPU by siann's Triton kernel, against FAISS
+1.14's GPU IVF (`GpuIndexIVFFlat`) at the same recall, SIFT's first 200,000 vectors
+([Graphs on NVIDIA GPUs](BENCHMARKS.md#graphs-on-nvidia-gpus)):
+
+| Recall target (reached) | Batches of 100 | Batches of 1,000 |
+| --- | --- | --- |
+| 0.95 (0.951) | **1.29x** | **1.89x** |
+| 0.99 (0.990) | **1.94x** | **2.95x** |
+
 ## Documentation
 
 | Document | What it covers |

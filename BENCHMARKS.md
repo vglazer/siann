@@ -76,6 +76,15 @@ Against FAISS on the CPU, the same neighbors for exact search, matched recall fo
 | L2 | 0.64x | **1.05x** |
 | Inner product, cosine | 0.73-0.75x | 0.88-0.92x |
 
+The graph index (`kind="graph"`) on the same T4, searched on the GPU by siann's Triton kernel, against FAISS
+1.14's GPU IVF (`GpuIndexIVFFlat`) at the same recall, SIFT's first 200,000 vectors
+([Graphs on NVIDIA GPUs](#graphs-on-nvidia-gpus)):
+
+| Recall target (reached) | Batches of 100 | Batches of 1,000 |
+| --- | --- | --- |
+| 0.95 (0.951) | **1.29x** | **1.89x** |
+| 0.99 (0.990) | **1.94x** | **2.95x** |
+
 What decides it:
 
 - **Batch size:** the GPU pays a fixed cost per call; a graph index on the CPU touches far fewer vectors per
@@ -1144,6 +1153,39 @@ T4 (Kaggle); queries per second, distinct queries in each call (`nvidia_exact_t4
 | 1,000 | 15.22 | 21.88 | 24.08 | 6.07 | 20.04 |
 
   The choices that follow from it are in [BACKENDS](BACKENDS.md#pytorch-cuda).
+
+## Graphs on NVIDIA GPUs
+
+*Reproduce with `benchmarks/colab/nvidia_graph.ipynb` (Kaggle or Colab, a T4; `nvidia_graph.py`, which it
+embeds).*
+
+`siann.Index(xb, "l2", gpu="torch", recall=target, kind="graph", calibration_queries=...)` on a Tesla T4
+(Kaggle), SIFT's first 200,000 vectors, calibrated on 1,000 of SIFT's queries and tested on the other 9,000;
+each device pinned (`device="gpu"`, `device="cpu"`), k = 10, queries per second, distinct queries in each call
+(`nvidia_graph_t4.txt`). FAISS 1.14's GPU IVF has as many lists (1,789) and the smallest nprobe reaching the
+recall siann's GPU search reached; its GPU CAGRA (`GpuIndexCagra`), in FAISS's builds with cuVS, was not
+measured.
+
+| Search | Recall | Batches of 100 | Batches of 1,000 |
+| --- | ---: | ---: | ---: |
+| siann's graph on the GPU, target 0.95 (width 27) | 0.951 | **111,238** | **183,125** |
+| siann's graph on the CPU, target 0.95 (ef 27) | 0.951 | 34,261 | 38,714 |
+| FAISS's GPU IVF, nprobe 35 | 0.952 | 86,235 | 96,883 |
+| siann's graph on the GPU, target 0.99 (width 63) | 0.990 | **79,019** | **127,359** |
+| siann's graph on the CPU, target 0.99 (ef 64) | 0.990 | 19,094 | 20,353 |
+| FAISS's GPU IVF, nprobe 81 | 0.990 | 40,829 | 43,207 |
+| siann's exact search on the GPU | 1.000 | 28,971 | 49,309 |
+| FAISS's GPU brute force (`GpuIndexFlatL2`) | 1.000 | 34,758 | 48,185 |
+
+- **Against FAISS's GPU IVF,** at the same recall: 1.29x and 1.89x at 0.95, 1.94x and 2.95x at 0.99, in batches
+  of 100 and 1,000. The graph's lead grows with recall, as the IVF's work does faster than the graph's.
+- **The target holds:** calibrated on 1,000 queries, the GPU and the CPU searches each reached 0.951 and 0.990
+  on the 9,000 others.
+- **Against exact search** on the same GPU: 2.6-3.8x.
+- **The build,** in 17-19 s: the IVF (siann's k-means on the GPU), the graph (9.2-9.5 s: each vector's 64
+  nearest by exact search on the GPU, then CAGRA's pruning in Rust on the CPU), both search widths calibrated,
+  and routing timed (under 2 s). Routing sent batches below 5-9 queries to the graph on the CPU and larger
+  ones to the GPU.
 
 ## On Linux
 

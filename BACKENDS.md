@@ -86,12 +86,13 @@ kernels run on it with the Metal code unchanged (`siann.torch_kernels`, `siann.i
 ## PyTorch (CUDA)
 
 PyTorch on an NVIDIA GPU, with [Triton](https://triton-lang.org) (OpenAI's language for GPU kernels, written in
-Python, which PyTorch's CUDA builds include) for siann's kernels (`siann.triton_kernels`). `gpu="torch"` takes
-it where PyTorch finds no Apple GPU and finds an NVIDIA one; nothing beyond PyTorch is installed. Exact search
-and graph search run on the GPU (the graph's by siann's Triton beam search, `siann.triton_graph`, its width
-calibrated to the recall target as on the Mac), the IVF on the CPU, as the plan says. On a T4 it matches or leads FAISS's
-GPU brute force from 1,000 queries per call, except for inner product and cosine
-([Exact search on NVIDIA GPUs](BENCHMARKS.md#exact-search-on-nvidia-gpus)).
+Python, which PyTorch's CUDA builds include) for siann's kernels (`siann.triton_kernels`). `gpu="torch"` takes it
+where PyTorch finds no Apple GPU and finds an NVIDIA one; nothing beyond PyTorch is installed. Exact search and
+graph search run on the GPU (the graph's by siann's Triton beam search, `siann.triton_graph`, its width calibrated
+to the recall target as on the Mac), the IVF on the CPU, as the plan says. On a T4 it matches or leads FAISS's GPU
+brute force from 1,000 queries per call, except for inner product and cosine ([Exact search on NVIDIA
+GPUs](BENCHMARKS.md#exact-search-on-nvidia-gpus)), and its graph search runs 1.3-3.0x FAISS's GPU IVF at the same
+recall ([Graphs on NVIDIA GPUs](BENCHMARKS.md#graphs-on-nvidia-gpus)).
 
 - **L2, cosine and inner product** are cuBLAS's matrix multiply through `torch.matmul`, then siann's Triton
   selection, which reads the matrix a tile at a time and keeps each query's best k in registers (a float's

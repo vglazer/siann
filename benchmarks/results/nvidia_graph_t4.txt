@@ -1,0 +1,53 @@
+step 4 of 4: Build and benchmark, about 3 min: started, 0.4 min into the notebook's 5
+  downloaded ftp://ftp.irisa.fr/local/texmex/corpus/sift.tar.gz in 7 s
+Tesla T4: SIFT's first 200,000 vectors, 9,000 test queries, 1,000 for calibration; siann 0.5.0 (14 s so far)
+    siann's exact search on the GPU                          recall 1.000       28,971       49,309
+
+  siann.Index at recall=0.95, kind='graph': built in 19.2 s
+      kind: ivf
+      device: auto
+      approximate search: an IVF of 1,789 lists (about 4 sqrt(n)), built in 3.0 s (siann's k-means, 10 iterations)
+      lists stored as bytes (every coordinate an integer 0-255: lossless)
+      calibrated: nprobe 36 reaches recall@10 0.951 (target 0.95) on 1,000 of the given calibration queries
+      IVF chosen: 62.4 ms for 1,000 calibration queries on the CPU, against 352.2 ms for exact search (kind='graph' given)
+      graph index: CAGRA (32 links per vector), built in 9.5 s by siann; on the GPU, search width 27 reaches recall@10 0.950; on the CPU, ef 27 reaches 0.950 (target 0.95, on the same sample)
+      routing measured in 1.6 s: below 9 queries on the CPU (through the graph); larger batches on the GPU through the graph
+      GPU found: approximate searches routed as above
+      GPU backend: PyTorch (CUDA) (gpu='torch' given); exact search and the graph on the GPU (siann's Triton kernels), the IVF on the CPU (no GPU IVF on it)
+      memory: 98 MB of vectors, copied to the GPU when a search first needs them; each GPU call works within 3.6 GB (the GPU can use 14.6 GB)
+      neighbors depend on the path: each path (the graph on the CPU or the GPU, the IVF) is calibrated to the recall target on its own, and they find different neighbors
+    siann's graph on the GPU (target 0.95, width 27)         recall 0.951      111,238      183,125
+    siann's graph on the CPU (target 0.95, ef 27)            recall 0.951       34,261       38,714
+
+  FAISS 1.14.1
+  FAISS's GPU IVF: 1,789 lists, trained and filled in 1.1 s
+    FAISS's GPU IVF (GpuIndexIVFFlat), nprobe 35 (siann's 0.951) recall 0.952       86,235       96,883
+
+  siann.Index at recall=0.99, kind='graph': built in 17.0 s
+      kind: ivf
+      device: auto
+      approximate search: an IVF of 1,789 lists (about 4 sqrt(n)), built in 0.8 s (siann's k-means, 10 iterations)
+      lists stored as bytes (every coordinate an integer 0-255: lossless)
+      calibrated: nprobe 84 reaches recall@10 0.990 (target 0.99) on 1,000 of the given calibration queries
+      IVF chosen: 116.6 ms for 1,000 calibration queries on the CPU, against 341.5 ms for exact search (kind='graph' given)
+      graph index: CAGRA (32 links per vector), built in 9.2 s by siann; on the GPU, search width 63 reaches recall@10 0.990; on the CPU, ef 64 reaches 0.990 (target 0.99, on the same sample)
+      routing measured in 1.9 s: below 5 queries on the CPU (through the graph); larger batches on the GPU through the graph
+      GPU found: approximate searches routed as above
+      GPU backend: PyTorch (CUDA) (gpu='torch' given); exact search and the graph on the GPU (siann's Triton kernels), the IVF on the CPU (no GPU IVF on it)
+      memory: 98 MB of vectors, copied to the GPU when a search first needs them; each GPU call works within 3.6 GB (the GPU can use 14.6 GB)
+      neighbors depend on the path: each path (the graph on the CPU or the GPU, the IVF) is calibrated to the recall target on its own, and they find different neighbors
+    siann's graph on the GPU (target 0.99, width 63)         recall 0.990       79,019      127,359
+    siann's graph on the CPU (target 0.99, ef 64)            recall 0.990       19,094       20,353
+    FAISS's GPU IVF (GpuIndexIVFFlat), nprobe 81 (siann's 0.990) recall 0.990       40,829       43,207
+    FAISS's GPU brute force (GpuIndexFlatL2)                 recall 1.000       34,758       48,185
+
+  recall@10 and queries per second;                                         batch 100  batch 1,000
+    siann's exact search on the GPU                          recall 1.000       28,971       49,309
+    siann's graph on the GPU (target 0.95, width 27)         recall 0.951      111,238      183,125
+    siann's graph on the CPU (target 0.95, ef 27)            recall 0.951       34,261       38,714
+    FAISS's GPU IVF (GpuIndexIVFFlat), nprobe 35 (siann's 0.951) recall 0.952       86,235       96,883
+    siann's graph on the GPU (target 0.99, width 63)         recall 0.990       79,019      127,359
+    siann's graph on the CPU (target 0.99, ef 64)            recall 0.990       19,094       20,353
+    FAISS's GPU IVF (GpuIndexIVFFlat), nprobe 81 (siann's 0.990) recall 0.990       40,829       43,207
+    FAISS's GPU brute force (GpuIndexFlatL2)                 recall 1.000       34,758       48,185
+step 4 of 4: Build and benchmark: done in 1.3 min; that was the last step
