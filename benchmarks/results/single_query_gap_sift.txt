@@ -1,0 +1,16 @@
+sift: 1,000,000 x 128, l2, target 0.95; built in 12 s; graph by mlxvs 0.16.1, ef 42, itopk 42; nprobe 46; single queries routed to cpu-graph
+  routing measured in 4.8 s: queries per search 1-127: the CPU, through the graph; 128 and up: the GPU, through the graph
+
+  one query per call, 2,000 distinct test queries: microseconds per query, queries per second, recall@10
+    Index.search, routed (cpu-graph)                  49.7 us     20,107 q/s   recall 0.9500
+    Index.search, forced to cpu-graph                 48.9 us     20,448 q/s   recall 0.9500
+    Index.search, forced to gpu-graph                562.3 us      1,778 q/s   recall 0.9628
+    Index.search, forced to cpu-split                 81.6 us     12,254 q/s   recall 0.9491
+    Index.search, forced to cpu-query                129.1 us      7,747 q/s   recall 0.9491
+    raw Rust graph search, ef 42                      40.9 us     24,431 q/s   recall 0.9500
+    rank (exact scores of the 10 found)                2.4 us
+    the calibrated ef 42 reaches 0.9500 on these queries, below 0.95
+    FAISS HNSW, float32 (built 10 s), efSearch 43, 16 threads     122.7 us      8,150 q/s   recall 0.9506
+    FAISS HNSW, float32 (built 10 s), efSearch 43, 1 thread     119.3 us      8,382 q/s   recall 0.9506
+    FAISS HNSW, uint8 (built 6 s), efSearch 43, 16 threads      73.7 us     13,566 q/s   recall 0.9506
+    FAISS HNSW, uint8 (built 6 s), efSearch 43, 1 thread      68.7 us     14,549 q/s   recall 0.9506

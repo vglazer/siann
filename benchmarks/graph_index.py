@@ -30,20 +30,25 @@ METRIC = {"sift": "l2", "music100": "ip", "dbpedia": "l2"}
 
 
 def rate(fn, q, b):
-    """Queries per second searching b queries per call (best of three passes over up to 1,000 queries, or one
-    call where b is larger)."""
-    q = q[:max(b, min(len(q), 100 * b))]
-
-    def run():
-        for s in range(0, len(q), b):
-            fn(q[s:s + b])
-    run()
-    best = float("inf")
-    for _ in range(3):
-        t = time.perf_counter()
-        run()
-        best = min(best, time.perf_counter() - t)
-    return len(q) / best
+    """Queries per second searching b queries per call: each query searched once, after a warm-up on others (a
+    tenth of the queries); one call, best of three, where b takes every query. Repeating a few queries kept their
+    rows in the caches and flattered single queries, FAISS's HNSW about twice as much as siann (single_query_gap.py)."""
+    if b >= len(q):
+        fn(q)
+        best = float("inf")
+        for _ in range(3):
+            t = time.perf_counter()
+            fn(q)
+            best = min(best, time.perf_counter() - t)
+        return len(q) / best
+    warm = max(b, len(q) // 10 // b * b)
+    for s in range(0, warm, b):
+        fn(q[s:s + b])
+    timed = q[warm:warm + (len(q) - warm) // b * b]
+    t = time.perf_counter()
+    for s in range(0, len(timed), b):
+        fn(timed[s:s + b])
+    return len(timed) / (time.perf_counter() - t)
 
 
 def smallest(recall_at, want):

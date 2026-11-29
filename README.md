@@ -98,9 +98,9 @@ GloVe-100 (word embeddings, cosine), Music-100 (inner product), DBpedia OpenAI e
 | Exact, L1 or L-infinity | L1 **18.5-25x**, L-infinity **47-49x** (its CPU; neither GPU library has these metrics) | |
 | Exact, L2, cosine or inner product, batches of 100 | **2.7-2.9x** (its GPU) | **2.6-3.8x** in batches; 1.1-1.2x at 1,536 dimensions |
 | Exact, batches of 10,000 | L2 and cosine **5.6-6.0x** (its GPU), inner product **3.5x** (its CPU) | |
-| Approximate, single queries | SIFT 0.93x, Music-100 0.72x, GloVe **1.5-3.1x** (HNSW, its fastest variant) | CAGRA on the GPU: SIFT and Music-100 **10-14x** |
-| Approximate, batches of 100 | SIFT 0.96x, Music-100 0.90x, GloVe **1.2-1.8x** (HNSW) | CAGRA: SIFT 0.78x, Music-100 0.86x, GloVe level |
-| Approximate, batches of 9,000-10,000 | SIFT **3.1x**, Music-100 **2.8x**, GloVe **5.0x** (HNSW) | CAGRA: SIFT 0.86x, Music-100 0.94x, GloVe level |
+| Approximate, single queries | SIFT **1.32x**, Music-100 1.05x, GloVe **1.5-3.1x** (HNSW, its fastest variant) | CAGRA on the GPU: SIFT and Music-100 **10-11x** |
+| Approximate, batches of 100 | SIFT 0.98x, Music-100 0.93x, GloVe **1.2-1.8x** (HNSW) | CAGRA: SIFT 0.84x, Music-100 0.93x, GloVe level |
+| Approximate, batches of 9,000-10,000 | SIFT **3.2x**, Music-100 **2.9x**, GloVe **5.0x** (HNSW) | CAGRA: SIFT 0.83x, Music-100 0.97x, GloVe level |
 | Approximate, 1,536 dimensions (a million vectors) | single queries 0.36x; batches of 100 **3.9x**, of 9,000 **9.2x** (HNSW) | CAGRA: single queries level, batches 0.64-0.95x |
 
 Without a GPU, against FAISS on the CPU: exact L1 3.8-4.3x, L-infinity 7.3x, L2 and cosine 1.7-3.6x, inner

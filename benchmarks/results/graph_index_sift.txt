@@ -1,10 +1,10 @@
 sift, l2: 1,000,000 vectors, 128 dimensions; 1,000 calibration queries, recall@10 on 9,000 others; queries per second
-  graph index: CAGRA (32 links per vector), built in 4.5 s by mlxvs 0.16.1; on the GPU, search width 40 reaches recall@10 0.950; on the CPU, ef 41 reaches 0.952 (target 0.95, on the same sample)
-  routing measured in 5.0 s: queries per search 1-127: the CPU, through the graph; 128 and up: the GPU, through the graph
+  graph index: CAGRA (32 links per vector), built in 4.4 s by mlxvs 0.16.1; on the GPU, search width 41 reaches recall@10 0.950; on the CPU, ef 42 reaches 0.951 (target 0.95, on the same sample)
+  routing measured in 5.2 s: queries per search 1-127: the CPU, through the graph; 128 and up: the GPU, through the graph
 
                              build              batch 1: recall, path, q/s            batch 100: recall, path, q/s          batch 9,000: recall, path, q/s
-  siann, with the graph      12.4s    0.958      cpu-graph        24,959    0.958      cpu-graph       139,212    0.955      gpu-graph       714,371
-  siann, IVF only             4.1s    0.955      cpu-split        11,757    0.955      cpu-query        46,466    0.955       gpu-list       234,458
-  FAISS HNSW, float32        10.1s    0.959          ef 43        10,554    0.959          ef 43        79,346    0.955          ef 41       100,902
-  FAISS HNSW, uint8           5.6s    0.959          ef 43        26,803    0.959          ef 43       145,552    0.955          ef 41       227,608
-  mlxvs CAGRA                 4.5s    0.960       itopk 43         1,830    0.960       itopk 43       178,785    0.956       itopk 41       832,495
+  siann, with the graph      12.6s    0.960      cpu-graph        20,064    0.960      cpu-graph       137,913    0.957      gpu-graph       694,355
+  siann, IVF only             4.0s    0.955      cpu-split        12,285    0.955      gpu-query        91,630    0.955       gpu-list       235,217
+  FAISS HNSW, float32        10.1s    0.960          ef 44         8,939    0.960          ef 44        77,728    0.957          ef 42        99,278
+  FAISS HNSW, uint8           5.6s    0.960          ef 44        15,244    0.960          ef 44       141,281    0.957          ef 42       215,998
+  mlxvs CAGRA                 4.4s    0.960       itopk 43         1,801    0.960       itopk 43       163,508    0.957       itopk 41       838,626

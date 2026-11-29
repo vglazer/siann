@@ -1,0 +1,14 @@
+music100: 1,000,000 x 100, ip, target 0.95; built in 12 s; graph by mlxvs 0.16.1, ef 47, itopk 57; nprobe 25; single queries routed to cpu-split
+  routing measured in 4.1 s: queries per search 1: the CPU, split over 4 threads; 2-127: the CPU, through the graph; 128 and up: the GPU, through the graph
+
+  one query per call, 2,000 distinct test queries: microseconds per query, queries per second, recall@10
+    Index.search, routed (cpu-split)                  59.7 us     16,764 q/s   recall 0.9486
+    Index.search, forced to cpu-graph                 65.4 us     15,284 q/s   recall 0.9450
+    Index.search, forced to gpu-graph                547.7 us      1,826 q/s   recall 0.9498
+    Index.search, forced to cpu-split                 57.7 us     17,318 q/s   recall 0.9486
+    Index.search, forced to cpu-query                 59.4 us     16,822 q/s   recall 0.9486
+    raw Rust graph search, ef 47                      55.6 us     17,984 q/s   recall 0.9450
+    rank (exact scores of the 10 found)                1.6 us
+    the calibrated ef 47 reaches 0.9450 on these queries, below 0.95
+    FAISS HNSW, float32 (built 9 s), efSearch 60, 16 threads      71.5 us     13,994 q/s   recall 0.9488
+    FAISS HNSW, float32 (built 9 s), efSearch 60, 1 thread      65.8 us     15,191 q/s   recall 0.9488

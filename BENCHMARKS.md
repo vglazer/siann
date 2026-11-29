@@ -44,9 +44,9 @@ GPU) and against mlxvs 0.16.1 on the GPU.
 | Exact, L1 or L-infinity | L1 **18.5-25x**, L-infinity **47-49x** (its CPU; neither GPU library has these metrics) | |
 | Exact, L2, cosine or inner product, batches of 100 | **2.7-2.9x** (its GPU) | **2.6-3.8x** in batches; 1.1-1.2x at 1,536 dimensions |
 | Exact, batches of 10,000 | L2 and cosine **5.6-6.0x** (its GPU), inner product **3.5x** (its CPU) | |
-| Approximate, single queries | SIFT 0.93x, Music-100 0.72x, GloVe **1.5-3.1x** (HNSW, its fastest variant) | CAGRA on the GPU: SIFT and Music-100 **10-14x** |
-| Approximate, batches of 100 | SIFT 0.96x, Music-100 0.90x, GloVe **1.2-1.8x** (HNSW) | CAGRA: SIFT 0.78x, Music-100 0.86x, GloVe level |
-| Approximate, batches of 9,000-10,000 | SIFT **3.1x**, Music-100 **2.8x**, GloVe **5.0x** (HNSW) | CAGRA: SIFT 0.86x, Music-100 0.94x, GloVe level |
+| Approximate, single queries | SIFT **1.32x**, Music-100 1.05x, GloVe **1.5-3.1x** (HNSW, its fastest variant) | CAGRA on the GPU: SIFT and Music-100 **10-11x** |
+| Approximate, batches of 100 | SIFT 0.98x, Music-100 0.93x, GloVe **1.2-1.8x** (HNSW) | CAGRA: SIFT 0.84x, Music-100 0.93x, GloVe level |
+| Approximate, batches of 9,000-10,000 | SIFT **3.2x**, Music-100 **2.9x**, GloVe **5.0x** (HNSW) | CAGRA: SIFT 0.83x, Music-100 0.97x, GloVe level |
 | Approximate, 1,536 dimensions (a million vectors) | single queries 0.36x; batches of 100 **3.9x**, of 9,000 **9.2x** (HNSW) | CAGRA: single queries level, batches 0.64-0.95x |
 
 FAISS's GPU IVF is no faster than its own HNSW at matched recall in any case measured ("FAISS's Metal
@@ -910,32 +910,35 @@ on all 16 threads of an M3 Max (`graph_build_*.txt`, `cuvs_cagra_t4.txt`):
 `siann.Index(xb, metric, recall=0.95)` with its graph, calibrated on 1,000 of the dataset's queries and searched
 on 9,000 others at its own routes, against FAISS's HNSW (M = 32, its faster variant: byte vectors on SIFT) at
 the smallest efSearch that reaches siann's recall, and mlxvs's CAGRA at the smallest `itopk_size` that does;
-queries per second on the M3 Max (`graph_index_sift.txt`, `graph_index_music100.txt`, `graph_index_dbpedia.txt`):
+queries per second on the M3 Max, each query searched once after a warm-up on others (`graph_index_sift.txt`,
+`graph_index_music100.txt`, `graph_index_dbpedia.txt`):
 
 | Dataset | Batch | siann's path | siann | FAISS HNSW | mlxvs CAGRA |
 | --- | ---: | --- | ---: | ---: | ---: |
-| SIFT1M | 1 | CPU graph | 24,959 | 26,803 | 1,830 |
-| | 100 | CPU graph | 139,212 | 145,552 | 178,785 |
-| | 9,000 | GPU graph | 714,371 | 227,608 | 832,495 |
-| Music-100 | 1 | CPU IVF, split | 18,548 | 25,814 | 1,817 |
-| | 100 | CPU graph | 118,209 | 131,035 | 138,250 |
-| | 9,000 | GPU graph | 484,408 | 173,039 | 513,000 |
+| SIFT1M | 1 | CPU graph | 20,064 | 15,244 | 1,801 |
+| | 100 | CPU graph | 137,913 | 141,281 | 163,508 |
+| | 9,000 | GPU graph | 694,355 | 215,998 | 838,626 |
+| Music-100 | 1 | CPU IVF, split | 17,984 | 17,068 | 1,804 |
+| | 100 | CPU graph | 114,813 | 124,013 | 123,994 |
+| | 9,000 | GPU graph | 558,178 | 189,836 | 576,982 |
 | DBpedia, 990,000 x 1,536 | 1 | GPU graph | 695 | 1,916 | 701 |
 | | 100 | GPU graph | 24,692 | 6,251 | 38,598 |
 | | 9,000 | GPU graph | 59,270 | 6,455 | 62,651 |
 
-- **Large batches go to the graph on the GPU,** 2.8-9.2 times FAISS's HNSW, within 5-14% of mlxvs's CAGRA
+- **Large batches go to the graph on the GPU,** 2.9-9.2 times FAISS's HNSW, within 3-17% of mlxvs's CAGRA
   searching alone: siann's GPU path is mlxvs's search plus siann's own ranking of the results.
-- **Small batches go to the graph on the CPU,** within 4-10% of FAISS's HNSW on SIFT and Music-100;
-  Music-100's single queries go to the IVF, 0.72 times FAISS's HNSW. Single queries run 10-14 times as fast
-  as mlxvs's GPU search, which pays a GPU call's fixed cost for each.
-- **At batches of 100, mlxvs's CAGRA on the GPU is 1.17-1.28 times siann's CPU graph,** which routing chose
+- **Small batches go to the CPU:** single queries 1.32 times FAISS's HNSW on SIFT (the graph) and 1.05 times
+  on Music-100 (the IVF), batches of 100 within 2-7% of it (the graph). Single queries run 10-11 times as fast
+  as mlxvs's GPU search, which pays a GPU call's fixed cost for each. Timing a few queries repeatedly keeps their rows in
+  the caches and flatters HNSW about twice as much as siann, so each query here is searched once
+  (`single_query_gap.py`, `single_query_gap_sift.txt`, `single_query_gap_music100.txt`).
+- **At batches of 100, mlxvs's CAGRA on the GPU is 1.08-1.19 times siann's CPU graph,** which routing chose
   there: siann's own GPU path, the same CAGRA search, would probably have been faster, so the build's timing put the
   CPU-GPU crossover too high at that size on these runs.
 - **At 1,536 dimensions** the graph on the GPU leads FAISS 3.9-9.2 times from 100 queries; single queries
-  run at 0.36 times FAISS's HNSW, on the GPU as mlxvs's do, the CPU's paths being slower there.
-- **Building:** siann's index with its graph took 12.4 s (SIFT1M), 11.6 s (Music-100) and 85.2 s (DBpedia),
-  against FAISS's HNSW in 5.6, 8.6 and 96.5 s.
+  run at 0.36 times FAISS's HNSW, routed to the GPU as mlxvs's run.
+- **Building:** siann's index with its graph took 12.6 s (SIFT1M), 11.8 s (Music-100) and 85.2 s (DBpedia),
+  against FAISS's HNSW in 5.6, 8.7 and 96.5 s.
 
 On 4 Linux CPUs (a Docker machine on the M3 Max, no GPU), with siann's index and graph built there by siann's
 own builder, against FAISS's HNSW there, OpenBLAS's threads set to sleep for both (`cpu_graph_built_linux.txt`):

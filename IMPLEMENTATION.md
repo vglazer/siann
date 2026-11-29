@@ -474,10 +474,9 @@ The baseline is always the strongest option for the case: FAISS's on the CPU, it
 included, and mlxvs's on the GPU. How much each leads by is in the README's
 [How it compares](README.md#how-it-compares); the reasons are these.
 
-- **FAISS's HNSW for single queries and small batches,** by a little: siann's own graph on the CPU runs
-  within 4-10% of it on SIFT and Music-100 (single queries and batches of 100), Music-100's single queries,
-  answered by the IVF, at 0.72 times, and on 4 Linux CPUs siann leads at single SIFT queries and trails at
-  some sizes on both ([The graph through siann.Index](BENCHMARKS.md#the-graph-through-siannindex)). On GloVe-like data a graph must walk much further
+- **FAISS's HNSW for batches of about 100,** by a little: siann's own graph on the CPU runs within 2-7% of it
+  on SIFT and Music-100, while siann leads at single queries (1.32 times on SIFT, 1.05 times on Music-100,
+  answered by the IVF), and on 4 Linux CPUs siann leads at single SIFT queries and trails at some sizes on both ([The graph through siann.Index](BENCHMARKS.md#the-graph-through-siannindex)). On GloVe-like data a graph must walk much further
   for the same recall, and siann's IVF leads at every batch size.
 - **High-dimensional single queries.** At 1,536 dimensions FAISS's HNSW answers single queries 2.8 times as
   fast as siann, which sends them to the graph on the GPU, the path its build measured fastest there: a GPU
@@ -489,7 +488,7 @@ included, and mlxvs's on the GPU. How much each leads by is in the README's
 - **mlxvs's CAGRA searching alone, in GPU batches,** by 5-14%: siann searches the same graphs through
   mlxvs and then ranks the results itself. At batches of 100 the build's timing has sent SIFT and Music-100
   to the CPU graph where CAGRA on the GPU was 1.17-1.28 times faster. mlxvs has no L1 or L-infinity, and on
-  single queries siann's CPU graph is 10-14 times faster than mlxvs's GPU search.
+  single queries siann's CPU graph is 10-11 times faster than mlxvs's GPU search.
 
 ## Code layout
 
