@@ -245,7 +245,7 @@ def bench(n: int, budget: float, gaussian: bool = False, queries: int = 5000) ->
         for b in (100, 1000):
             if deadline.over(f"{name}, batch {b}"):
                 return
-            cells.append(per_second(fn, xq, b))
+            cells.append(per_second(fn, xq, b) if 2 * b <= len(xq) else float("nan"))   # distinct batches needed
         print(f"    {name:44s} recall {recall(found, truth):.3f} {cells[0]:>11,.0f} {cells[1]:>12,.0f}", flush=True)
 
     row("siann's exact search on the GPU", lambda qq: index.search(qq, K, device="gpu"), truth)

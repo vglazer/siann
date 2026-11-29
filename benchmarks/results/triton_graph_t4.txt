@@ -1,0 +1,24 @@
+Kaggle, Tesla T4, 2026-11-29: benchmarks/colab/triton_graph.ipynb (main at 71c8cba), steps 4 and 5; siann 0.5.0, PyTorch 2.11.0 for CUDA 13.0
+
+step 4 of 5: Check on small data
+  on cuda: 3,000 x 16 Gaussian, 40 queries, 32 links per vector
+    itopk 32, P 1: recall@10 1.000 (siann's CPU search at ef 32: 0.997); no index twice in a row: True
+    itopk 32, P 2: recall@10 1.000 (siann's CPU search at ef 32: 0.997); no index twice in a row: True
+    itopk 64, P 2: recall@10 1.000 (siann's CPU search at ef 64: 1.000); no index twice in a row: True
+
+step 5 of 5: Benchmark on SIFT
+  downloaded ftp://ftp.irisa.fr/local/texmex/corpus/sift.tar.gz in 10 s
+Tesla T4: SIFT's first 200,000 vectors, 5,000 queries (16 s so far)
+  graph: each vector's 64 nearest on the GPU, pruned to 32 links: 12.1 s
+
+  recall@10 and queries per second;                              batch 100   batch 1,000
+    siann's exact search on the GPU              recall 1.000      24,689       49,709
+    siann's graph search on the CPU, ef 32       recall 0.965       9,260        8,859
+    siann's graph search on the CPU, ef 64       recall 0.992       5,867        5,963
+    siann's graph search on the CPU, ef 128      recall 0.999       3,541        3,531
+    Triton beam search, itopk 32, P 1            recall 0.965     167,925      326,703
+    Triton beam search, itopk 32, P 2            recall 0.967     176,882      278,778
+    Triton beam search, itopk 64, P 1            recall 0.992     107,517      175,461
+    Triton beam search, itopk 64, P 2            recall 0.992     116,837      166,845
+    Triton beam search, itopk 128, P 1           recall 0.999      65,345       86,720
+    Triton beam search, itopk 128, P 2           recall 0.999      65,118       84,400
