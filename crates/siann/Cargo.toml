@@ -2,13 +2,16 @@
 name = "siann"
 version = "0.5.0"
 edition = "2024"
-# The engine of the siann Python package, which ships it inside its wheels; not published (the crates.io
-# name holds a placeholder, 0.0.1).
+# The engine of the siann Python package, which ships it inside its wheels, and the crate a Rust service uses to
+# search the indexes the package saves. Published with the package's releases (release.yml).
 publish = false
-description = "siann's CPU search in plain Rust: exact and IVF k-nearest neighbors for L1, L2, L-infinity and inner product"
+description = "Serve nearest-neighbor indexes built by the siann Python package (exact, IVF, CAGRA graphs) from Rust, on the CPU, with the same results"
+keywords = ["nearest-neighbor", "vector-search", "ann", "cagra", "knn"]
+categories = ["algorithms", "science"]
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/vglazer/siann"
 
 [dependencies]
 rayon = "1.12.0"
+serde_json = "1.0.154"

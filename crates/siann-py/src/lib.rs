@@ -611,8 +611,82 @@ fn widen_f16(py: Python<'_>, bits: &Bound<'_, PyAny>) -> PyResult<Vec<f32>> {
     Ok(h.into_iter().map(widen_half).collect())
 }
 
+/// An index file served by the siann crate's own API (`siann::Index`, what a Rust service calls), so that the
+/// Python tests check it against `siann.Index.search(..., device="cpu")`.
+#[pyclass]
+struct ServedIndex(siann::Index);
+
+#[pymethods]
+impl ServedIndex {
+    #[new]
+    fn py_new(py: Python<'_>, path: std::path::PathBuf) -> PyResult<Self> {
+        let index = py
+            .detach(|| siann::Index::load(&path))
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        Ok(ServedIndex(index))
+    }
+
+    /// Each query's k nearest: (ids, scores), both (nq, k). `method` is "auto", "exact", "ivf" or "graph";
+    /// `width` the IVF's nprobe or the graph's ef (the calibrated one where None).
+    #[pyo3(signature = (xq, k, method = "auto", width = None))]
+    fn search<'py>(
+        &self,
+        py: Python<'py>,
+        xq: &Bound<'_, PyAny>,
+        k: usize,
+        method: &str,
+        width: Option<usize>,
+    ) -> PyResult<Ranked<'py>> {
+        let how = match method {
+            "auto" => siann::Method::Auto,
+            "exact" => siann::Method::Exact,
+            "ivf" => siann::Method::Ivf { nprobe: width },
+            "graph" => siann::Method::Graph { ef: width },
+            _ => {
+                return Err(PyValueError::new_err(
+                    "method is 'auto', 'exact', 'ivf' or 'graph'",
+                ));
+            }
+        };
+        let v = read(py, xq, self.0.dim())?;
+        let found = py
+            .detach(|| self.0.search_with(&v, k, how))
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let nq = found.ids.len() / k;
+        Ok((
+            PyArray1::from_vec(py, found.ids).reshape([nq, k])?,
+            PyArray1::from_vec(py, found.scores).reshape([nq, k])?,
+        ))
+    }
+
+    /// (len, dim, metric, kind, nprobe, ef, has_graph), as the crate reports them.
+    fn describe(
+        &self,
+    ) -> (
+        usize,
+        usize,
+        String,
+        String,
+        Option<usize>,
+        Option<usize>,
+        bool,
+    ) {
+        let i = &self.0;
+        (
+            i.len(),
+            i.dim(),
+            i.metric().into(),
+            i.kind().into(),
+            i.nprobe(),
+            i.ef(),
+            i.has_graph(),
+        )
+    }
+}
+
 #[pymodule]
 fn _cpu(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<ServedIndex>()?;
     m.add_class::<FlatIndex>()?;
     m.add_class::<L2TopK>()?;
     m.add_function(wrap_pyfunction!(widen_f16, m)?)?;
