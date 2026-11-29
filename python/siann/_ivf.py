@@ -52,9 +52,44 @@ class IVF:
         self.built = built if built is not None else build_lists(x, nlist, metric, device=device_for_build)
         self.build_seconds = time.perf_counter() - t
         self._gpu = self._cpu = self._coarse = None
-        self.graph = None                              # a CAGRA graph for GPU batches (siann._graph), if built
+        self._graph = None                             # a CAGRA graph (siann._graph), if built
         self._lock = threading.Lock()                  # each device's copy is made once, by the first search to need it
         self._centroid_flat = None                     # the centroids in Rust's exact kernel, for nearest_lists
+        self._core = None                              # siann's CPU core (siann._cpu.Core), made on first use
+        self.serve_as = (metric, None)                 # the core's metric and ids: the index's (siann.Index sets them)
+
+    @property
+    def graph(self):
+        """The graph (siann._graph.Graph) or None. Set, it searches on the CPU through this IVF's core."""
+        return self._graph
+
+    @graph.setter
+    def graph(self, g) -> None:
+        self._graph = g
+        if g is not None:
+            g._core = lambda: self.core("graph")
+
+    def core(self, need: str = ""):
+        """siann's CPU core over these vectors (siann._cpu.Core: the crate's siann::Index, with the index's metric
+        and ids), made on first use; its IVF added when a search first needs it (``need`` "ivf"), and the graph
+        likewise ("graph"). Every CPU search runs through it, and every search is finished by it."""
+        with self._lock:
+            st = self._core
+            if st is None:
+                from ._cpu import Core
+                metric, ids = self.serve_as
+                st = self._core = {"core": Core(np.ascontiguousarray(self.x, dtype=np.float32), metric,
+                                                None if ids is None else np.ascontiguousarray(ids, dtype=np.int64)),
+                                   "lists": False, "graph": None}
+            c = st["core"]
+            if need in ("ivf", "graph") and not st["lists"]:
+                c.set_ivf(self.centroids(), np.ascontiguousarray(self.built.assign, dtype=np.int64), self.metric,
+                          self.storage == "uint8", 1)
+                st["lists"] = True
+            if need == "graph" and self._graph is not None and st["graph"] is not self._graph:
+                c.set_graph(np.ascontiguousarray(self._graph.links(), dtype=np.int64), self._graph.ef or 64)
+                st["graph"] = self._graph
+            return c
 
     @property
     def nlist(self) -> int:
@@ -131,23 +166,18 @@ class IVF:
             per_query = nprobe * max(1, n // self.nlist) * d             # the probed lists' coordinates
             return np.concatenate(paced((self.gpu_backend, path, self.metric), len(q), per_query, step,
                                         lambda a, b: np.asarray(scan(q[a:b], k, nprobe), dtype=np.int64)))
-        index = self.cpu()
+        core = self.core("ivf")
+        q = np.ascontiguousarray(q, dtype=np.float32)
         blas = path != "cpu-split" and self.metric in ("l2", "ip") and (
             coarse == "blas" or (coarse == "auto" and path in ("cpu-query-blas", "cpu-list")))
         if blas:
             # the coarse step's products by BLAS, BLAS_CHUNK queries at a time (each query's result
             # depends on it alone), ranked in Rust as its own coarse step ranks distances
             c = self.centroids()
-            scan = index.search_list_major if path == "cpu-list" else index.search
-            flat = np.concatenate([scan(q[s:s + BLAS_CHUNK], k, nprobe, products=q[s:s + BLAS_CHUNK] @ c.T)
+            return np.concatenate([core.rows(q[s:s + BLAS_CHUNK], k, path, nprobe,
+                                             np.ascontiguousarray(q[s:s + BLAS_CHUNK] @ c.T, dtype=np.float32))
                                    for s in range(0, len(q), BLAS_CHUNK)])
-        elif path == "cpu-list":
-            flat = index.search_list_major(q, k, nprobe)
-        else:
-            flat = index.search(q, k, nprobe, split=4 if path == "cpu-split" else 1)
-        out = np.asarray(flat, dtype=np.int64).reshape(len(q), k)
-        out[out >= len(self.x)] = -1                                     # the Rust IVF's "none found"
-        return out
+        return core.rows(q, k, "cpu-query" if path == "cpu-query-blas" else path, nprobe)
 
 
 def gpu_chunk(k: int, nprobe: int, nlist: int, budget: int) -> int:

@@ -23,9 +23,10 @@ const ENTRIES: usize = 256;
 /// The most links per vector a graph may have (CAGRA's are 32 or 64).
 pub const MAX_DEGREE: usize = 128;
 
-/// The vectors as the graph's search reads them: rows of f32, or of bytes (SIFT's integer coordinates).
+/// The vectors as the graph's search reads them: rows of f32 (shared, as the serving index's own copy is), or of
+/// bytes (SIFT's integer coordinates).
 pub enum Rows {
-    F32(Vec<f32>),
+    F32(std::sync::Arc<[f32]>),
     U8(Vec<u8>),
 }
 
@@ -333,4 +334,43 @@ impl Graph {
             }
         });
     }
+}
+
+/// The entry vectors of a GPU graph search (siann's Metal and Triton searches): `width` vectors spread evenly
+/// through the n rows (fewer, each once, where n is smaller), sorted, then -1 to `room` slots. The rows are NumPy's
+/// `np.unique(np.linspace(0, n - 1, min(width, n)).astype(np.int32))`, computed as NumPy computes them (float64
+/// steps, the last row exactly n - 1), so that the searches start where they always have.
+pub fn spread_entries(n: usize, width: usize, room: usize) -> Result<Vec<i32>> {
+    let num = width.min(n);
+    if num > room {
+        return Err(format!("room for {room} entries, but {num} are spread"));
+    }
+    let mut out = vec![-1i32; room];
+    if num == 0 {
+        return Ok(out);
+    }
+    let delta = (n - 1) as f64;
+    let mut rows: Vec<i32> = (0..num)
+        .map(|i| {
+            let y = if num > 1 {
+                let div = (num - 1) as f64;
+                let step = delta / div;
+                if step == 0.0 {
+                    (i as f64 / div) * delta
+                } else {
+                    i as f64 * step
+                }
+            } else {
+                i as f64 * delta
+            };
+            y as i32
+        })
+        .collect();
+    if num > 1 {
+        rows[num - 1] = (n - 1) as i32;
+    }
+    rows.sort_unstable();
+    rows.dedup();
+    out[..rows.len()].copy_from_slice(&rows);
+    Ok(out)
 }

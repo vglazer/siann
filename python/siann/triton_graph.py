@@ -110,10 +110,8 @@ def blocks(width: int) -> int:
 def entries(n: int, width: int, device) -> torch.Tensor:
     """``width`` entry vectors spread evenly through the base (fewer, each once, where n is smaller), -1 in the
     slots past them, as the kernel's kept set is wide."""
-    e = np.full(blocks(width), -1, dtype=np.int32)
-    spread = np.unique(np.linspace(0, n - 1, min(width, n)).astype(np.int32))
-    e[:len(spread)] = spread
-    return torch.from_numpy(e).to(device)
+    from ._cpu import graph_entries
+    return torch.from_numpy(graph_entries(n, width, blocks(width))).to(device)
 
 
 def search(x: torch.Tensor, links: torch.Tensor, ent: torch.Tensor, q: np.ndarray, k: int, width: int,

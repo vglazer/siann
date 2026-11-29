@@ -2,10 +2,12 @@
 //! `index.save(path)` wrote, and [`Index::search`] returns the same neighbors, in the same order, as the Python
 //! package's search on the CPU (`index.search(xq, k, device="cpu")`): the same path for each batch size (the
 //! routes measured when the index was built), the same calibrated widths (nprobe, the graph's ef), the same
-//! ranking by exact score, ties by row, and the index's own ids.
+//! ranking by exact score, ties by row, and the index's own ids. It is also the Python package's CPU core: the
+//! package builds one from its parts ([`Index::new`], [`Index::set_ivf`], [`Index::set_graph`]), searches the CPU's
+//! paths through [`Index::rows`] and finishes every search, the GPU's included, through [`Index::finish`].
 
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use serde_json::Value;
 
@@ -82,17 +84,32 @@ enum Route {
     List,
 }
 
+impl Route {
+    fn parse(path: &str) -> Result<Route, Error> {
+        Ok(match path {
+            "cpu-exact" => Route::Exact,
+            "cpu-graph" => Route::Graph,
+            "cpu-query" | "cpu-query-blas" => Route::Query,
+            "cpu-split" => Route::Split,
+            "cpu-list" => Route::List,
+            other => return Err(Error(format!("{other} is not a CPU path"))),
+        })
+    }
+}
+
 /// The IVF and its graph, where the index has them.
 struct Approx {
     ivf: Ivf,
+    metric: Kind,
+    bytes: bool,
     nprobe: usize,
     graph: Option<(Graph, usize)>,
     routes: Routes,
 }
 
-/// An index saved by the siann Python package (`index.save(path)`), searched on the CPU.
+/// An index searched on the CPU: loaded from a file the siann Python package saved, or built from its parts.
 pub struct Index {
-    x: Vec<f32>,
+    x: Arc<[f32]>,
     n: usize,
     d: usize,
     metric: String,
@@ -110,6 +127,96 @@ fn field<'a>(v: &'a Value, key: &str) -> Result<&'a Value, Error> {
 }
 
 impl Index {
+    /// An exact index over `x` (rows of `d`; normalized already for cosine), searched by `metric` ("l2", "l1",
+    /// "linf", "cosine" or "ip"), its rows known by `ids` (one each; their row numbers where None).
+    pub fn new(x: Vec<f32>, d: usize, metric: &str, ids: Option<Vec<i64>>) -> Result<Index, Error> {
+        if d == 0 || !x.len().is_multiple_of(d) {
+            return Err("x must hold rows of d values".into());
+        }
+        let n = x.len() / d;
+        if ids.as_ref().is_some_and(|i| i.len() != n) {
+            return Err("ids must hold one id per row".into());
+        }
+        let kernel = Kind::parse(if metric == "cosine" { "ip" } else { metric })?;
+        Ok(Index {
+            x: x.into(),
+            n,
+            d,
+            metric: metric.to_string(),
+            kernel,
+            ids,
+            flat: OnceLock::new(), // exact search's copy, made when a search first needs it
+            norms: OnceLock::new(),
+            approx: None,
+            recall: None,
+        })
+    }
+
+    /// Adds the IVF: its `centroids` (rows of d), each row's list (`assign`), searched by `ivf_metric` (cosine as
+    /// "l2" on unit vectors), its lists stored as bytes where `bytes`; probing `nprobe` lists by default.
+    pub fn set_ivf(
+        &mut self,
+        centroids: &[f32],
+        assign: &[i64],
+        ivf_metric: &str,
+        bytes: bool,
+        nprobe: usize,
+    ) -> Result<(), Error> {
+        let metric = Kind::parse(ivf_metric)?;
+        let stored = if bytes {
+            Stored::U8(self.x.iter().map(|&v| v as u8).collect())
+        } else {
+            Stored::F32
+        };
+        let assign_metric = if matches!(metric, Kind::Ip) {
+            Kind::L2
+        } else {
+            metric
+        };
+        let ivf = Ivf::new(
+            self.x.to_vec(),
+            centroids,
+            self.d,
+            metric,
+            assign_metric,
+            stored,
+            Some(assign),
+        )?;
+        self.approx = Some(Approx {
+            ivf,
+            metric,
+            bytes,
+            nprobe,
+            graph: None,
+            routes: Routes::parse(&Value::Null),
+        });
+        Ok(())
+    }
+
+    /// Adds the graph to the IVF: `links` (n x `degree`, rows or -1), searched `ef` candidates wide by default.
+    pub fn set_graph(&mut self, links: &[i64], degree: usize, ef: usize) -> Result<(), Error> {
+        let x = Arc::clone(&self.x);
+        let d = self.d;
+        let a = self
+            .approx
+            .as_mut()
+            .ok_or("a graph needs the IVF first (set_ivf)")?;
+        let rows = if a.bytes {
+            Rows::U8(x.iter().map(|&v| v as u8).collect())
+        } else {
+            Rows::F32(Arc::clone(&x))
+        };
+        a.graph = Some((Graph::new(&x, d, a.metric, rows, links, degree)?, ef));
+        Ok(())
+    }
+
+    /// Sets the routes (the JSON the index file keeps), for [`Index::search`]'s own choice of path.
+    pub fn set_routes(&mut self, routes: &Value) {
+        if let Some(a) = self.approx.as_mut() {
+            a.routes = Routes::parse(routes);
+        }
+    }
+
     /// Reads an index file that the siann Python package wrote (`index.save(path)`, format version 3 or
     /// earlier). Added vectors are merged and removed ones dropped when Python saves, so the file is searched
     /// as it is.
@@ -136,85 +243,39 @@ impl Index {
             .as_str()
             .ok_or("metric is not text")?
             .to_string();
-        let kernel = Kind::parse(if metric == "cosine" { "ip" } else { &metric })?;
         let ids = if z.has("ids") {
             Some(z.array("ids")?.i64s("ids")?)
         } else {
             None
         };
-        let flat = OnceLock::new(); // exact search's copy, made when a search first needs it
-        let recall = meta.get("recall").and_then(Value::as_f64);
-        let approx = if meta.get("kind").and_then(Value::as_str) == Some("ivf") && n > 0 {
-            let ivf_metric = Kind::parse(
-                field(&meta, "ivf_metric")?
-                    .as_str()
-                    .ok_or("ivf_metric is not text")?,
-            )?;
+        let mut index = Index::new(x, d, &metric, ids)?;
+        index.recall = meta.get("recall").and_then(Value::as_f64);
+        if meta.get("kind").and_then(Value::as_str) == Some("ivf") && n > 0 {
+            let ivf_metric = field(&meta, "ivf_metric")?
+                .as_str()
+                .ok_or("ivf_metric is not text")?;
             let bytes = meta.get("storage").and_then(Value::as_str) == Some("uint8");
             let centroids = z.array("centroids")?.f32s("centroids")?;
             let assign = z.array("assign")?.i64s("assign")?;
-            let stored = if bytes {
-                Stored::U8(x.iter().map(|&v| v as u8).collect())
-            } else {
-                Stored::F32
-            };
-            let assign_metric = if matches!(ivf_metric, Kind::Ip) {
-                Kind::L2
-            } else {
-                ivf_metric
-            };
-            let ivf = Ivf::new(
-                x.clone(),
-                &centroids,
-                d,
-                ivf_metric,
-                assign_metric,
-                stored,
-                Some(&assign),
-            )?;
             let nprobe = field(&meta, "nprobe")?
                 .as_u64()
                 .ok_or("nprobe is not a number")? as usize;
-            let graph = match (meta.get("graph"), z.has("graph")) {
-                (Some(g), true) if !g.is_null() => {
-                    let links = z.array("graph")?;
-                    let degree = *links.shape.get(1).ok_or("graph is not a matrix")?;
-                    let links = links.i64s("graph")?;
-                    let ef = g
-                        .get("ef")
-                        .and_then(Value::as_u64)
-                        .ok_or("the graph has no calibrated ef")?
-                        as usize;
-                    let rows = if bytes {
-                        Rows::U8(x.iter().map(|&v| v as u8).collect())
-                    } else {
-                        Rows::F32(x.clone())
-                    };
-                    Some((Graph::new(&x, d, ivf_metric, rows, &links, degree)?, ef))
-                }
-                _ => None,
-            };
-            Some(Approx {
-                ivf,
-                nprobe,
-                graph,
-                routes: Routes::parse(meta.get("routes").unwrap_or(&Value::Null)),
-            })
-        } else {
-            None
-        };
-        Ok(Index {
-            x,
-            n,
-            d,
-            metric,
-            kernel,
-            ids,
-            flat,
-            norms: OnceLock::new(),
-            approx,
-            recall,
-        })
+            index.set_ivf(&centroids, &assign, ivf_metric, bytes, nprobe)?;
+            if let (Some(g), true) = (meta.get("graph"), z.has("graph"))
+                && !g.is_null()
+            {
+                let links = z.array("graph")?;
+                let degree = *links.shape.get(1).ok_or("graph is not a matrix")?;
+                let links = links.i64s("graph")?;
+                let ef = g
+                    .get("ef")
+                    .and_then(Value::as_u64)
+                    .ok_or("the graph has no calibrated ef")? as usize;
+                index.set_graph(&links, degree, ef)?;
+            }
+            index.set_routes(meta.get("routes").unwrap_or(&Value::Null));
+        }
+        Ok(index)
     }
 
     /// The number of vectors.
@@ -294,17 +355,12 @@ impl Index {
             return Err("the queries hold infinity or NaN".into());
         }
         let nq = queries.len() / self.d;
-        let worst = if self.kernel.similarity() {
-            f32::NEG_INFINITY
-        } else {
-            f32::INFINITY
-        };
         let kk = k.min(self.n);
         if nq == 0 || kk == 0 {
-            return Ok(Neighbors {
-                ids: vec![-1; nq * k],
-                scores: vec![worst; nq * k],
-                k,
+            return self.finish(&[], &[], 0, k).map(|mut f| {
+                f.ids = vec![-1; nq * k];
+                f.scores = vec![self.worst(); nq * k];
+                f
             });
         }
         let q = if self.metric == "cosine" {
@@ -318,38 +374,83 @@ impl Index {
         } else {
             queries.to_vec()
         };
-        let (path, nprobe, ef) = self.path(nq, method)?;
-        let found: Vec<u32> = match path {
-            Route::Exact => self.exact(&q, nq, kk)?,
+        let (path, width) = self.path(nq, method)?;
+        let rows = self.rows_on(&q, kk, path, width, None)?;
+        self.finish(&q, &rows, kk, k)
+    }
+
+    /// The candidate rows of each query's k nearest (k at most `len()`) by one CPU path ("cpu-exact", "cpu-graph",
+    /// "cpu-query", "cpu-query-blas", "cpu-split", "cpu-list"), `width` the IVF's nprobe or the graph's ef: row
+    /// numbers, nq x k, -1 where fewer were found, nearest first by the path's own distances. `queries` are as the
+    /// index ranks them (normalized already for cosine). `products`, for the IVF's coarse step, are the queries'
+    /// products with the centroids (nq x nlist, as a BLAS multiply gives them).
+    pub fn rows(
+        &self,
+        queries: &[f32],
+        k: usize,
+        path: &str,
+        width: usize,
+        products: Option<&[f32]>,
+    ) -> Result<Vec<i64>, Error> {
+        if self.d == 0 || !queries.len().is_multiple_of(self.d) || k == 0 || k > self.n {
+            return Err("queries must hold rows of d values, and 0 < k <= len()".into());
+        }
+        self.rows_on(queries, k, Route::parse(path)?, width, products)
+    }
+
+    fn rows_on(
+        &self,
+        q: &[f32],
+        k: usize,
+        route: Route,
+        width: usize,
+        products: Option<&[f32]>,
+    ) -> Result<Vec<i64>, Error> {
+        let nq = q.len() / self.d;
+        let found: Vec<u32> = match route {
+            Route::Exact => self.exact(q, nq, k)?,
             Route::Graph => {
                 let (g, _) = self
                     .approx
                     .as_ref()
                     .and_then(|a| a.graph.as_ref())
                     .ok_or("the index has no graph")?;
-                g.search(&q, kk, ef.max(kk))?
+                g.search(q, k, width.max(k))?
             }
-            Route::Query | Route::Split => {
+            Route::Query | Route::Split | Route::List => {
                 let a = self.approx.as_ref().ok_or("the index has no IVF")?;
-                let split = if path == Route::Split { 4 } else { 1 };
-                a.ivf.search(
-                    &q,
-                    kk,
-                    nprobe,
-                    Options {
-                        split,
-                        gprobe: 0,
-                        threads: 0,
-                    },
-                    None,
-                )?
-            }
-            Route::List => {
-                let a = self.approx.as_ref().ok_or("the index has no IVF")?;
-                a.ivf.search_list_major(&q, kk, nprobe, None)?
+                let p = match products {
+                    Some(p) => {
+                        if p.len() % nq.max(1) != 0 {
+                            return Err("products must be (nq, nlist)".into());
+                        }
+                        Some(Mat {
+                            data: p,
+                            rows: nq,
+                            cols: p.len() / nq.max(1),
+                        })
+                    }
+                    None => None,
+                };
+                if route == Route::List {
+                    a.ivf.search_list_major(q, k, width.max(1), p)?
+                } else {
+                    let split = if route == Route::Split { 4 } else { 1 };
+                    a.ivf.search(
+                        q,
+                        k,
+                        width.max(1),
+                        Options {
+                            split,
+                            gprobe: 0,
+                            threads: 0,
+                        },
+                        p,
+                    )?
+                }
             }
         };
-        let rows: Vec<i64> = found
+        Ok(found
             .iter()
             .map(|&i| {
                 if (i as usize) < self.n {
@@ -358,25 +459,48 @@ impl Index {
                     -1
                 }
             })
-            .collect();
-        let (ids, scores) = ops::rank(
-            Mat {
-                data: &self.x,
-                rows: self.n,
-                cols: self.d,
-            },
-            Mat {
-                data: &q,
-                rows: nq,
-                cols: self.d,
-            },
-            Mat {
-                data: &rows,
-                rows: nq,
-                cols: kk,
-            },
-            self.kernel,
-        )?;
+            .collect())
+    }
+
+    /// Finishes a search: each query's candidate `rows` (nq x `kk`, -1 for none; any path's, the GPU's included)
+    /// ranked by their exact scores, ties by row, mapped to the index's ids, and padded to k with -1 and the
+    /// metric's worst score. `queries` as the index ranks them (normalized already for cosine).
+    pub fn finish(
+        &self,
+        queries: &[f32],
+        rows: &[i64],
+        kk: usize,
+        k: usize,
+    ) -> Result<Neighbors, Error> {
+        let nq = queries.len().checked_div(self.d).unwrap_or(0);
+        if rows.len() != nq * kk || kk > k {
+            return Err("rows must be (nq, kk), kk at most k".into());
+        }
+        if rows.iter().any(|&r| r >= self.n as i64) {
+            return Err("a row beyond the index".into());
+        }
+        let (ids, scores) = if nq == 0 || kk == 0 {
+            (Vec::new(), Vec::new())
+        } else {
+            ops::rank(
+                Mat {
+                    data: &self.x,
+                    rows: self.n,
+                    cols: self.d,
+                },
+                Mat {
+                    data: queries,
+                    rows: nq,
+                    cols: self.d,
+                },
+                Mat {
+                    data: rows,
+                    rows: nq,
+                    cols: kk,
+                },
+                self.kernel,
+            )?
+        };
         let ids: Vec<i64> = match &self.ids {
             Some(own) => ids
                 .iter()
@@ -387,6 +511,7 @@ impl Index {
         if kk == k {
             return Ok(Neighbors { ids, scores, k });
         }
+        let worst = self.worst();
         let mut out = Neighbors {
             ids: Vec::with_capacity(nq * k),
             scores: Vec::with_capacity(nq * k),
@@ -399,6 +524,15 @@ impl Index {
             out.scores.extend(std::iter::repeat_n(worst, k - kk));
         }
         Ok(out)
+    }
+
+    /// The metric's worst score: infinity for a distance, minus infinity for a similarity.
+    fn worst(&self) -> f32 {
+        if self.kernel.similarity() {
+            f32::NEG_INFINITY
+        } else {
+            f32::INFINITY
+        }
     }
 
     /// Exact search, as the Python package's search on the CPU runs it: L2 and inner product through the BLAS
@@ -420,27 +554,28 @@ impl Index {
             .search(q, k, 32, true)?)
     }
 
-    /// The path, nprobe and ef a batch of `batch` queries takes by `method`.
-    fn path(&self, batch: usize, method: Method) -> Result<(Route, usize, usize), Error> {
+    /// The path and width (nprobe or ef) a batch of `batch` queries takes by `method`.
+    fn path(&self, batch: usize, method: Method) -> Result<(Route, usize), Error> {
         let Some(a) = &self.approx else {
             return match method {
-                Method::Auto | Method::Exact => Ok((Route::Exact, 0, 0)),
+                Method::Auto | Method::Exact => Ok((Route::Exact, 0)),
                 _ => Err("an exact index has no IVF or graph".into()),
             };
         };
         let ef = a.graph.as_ref().map_or(0, |g| g.1);
         match method {
-            Method::Exact => Ok((Route::Exact, 0, 0)),
+            Method::Exact => Ok((Route::Exact, 0)),
             Method::Graph { ef: given } => {
                 if a.graph.is_none() {
                     return Err("the index has no graph".into());
                 }
-                Ok((Route::Graph, 0, given.unwrap_or(ef)))
+                Ok((Route::Graph, given.unwrap_or(ef)))
             }
-            Method::Ivf { nprobe } => {
-                Ok((self.routed(a, batch, true), nprobe.unwrap_or(a.nprobe), ef))
+            Method::Ivf { nprobe } => Ok((self.routed(a, batch, true), nprobe.unwrap_or(a.nprobe))),
+            Method::Auto => {
+                let r = self.routed(a, batch, false);
+                Ok((r, if r == Route::Graph { ef } else { a.nprobe }))
             }
-            Method::Auto => Ok((self.routed(a, batch, false), a.nprobe, ef)),
         }
     }
 
@@ -455,12 +590,6 @@ impl Index {
             graph_gpu: false,
             plugin_graph: false,
         };
-        match a.routes.path(batch as u64, &can).as_str() {
-            "cpu-exact" => Route::Exact,
-            "cpu-graph" => Route::Graph,
-            "cpu-split" => Route::Split,
-            "cpu-list" => Route::List,
-            _ => Route::Query, // "cpu-query", "cpu-query-blas" (the coarse step computed here)
-        }
+        Route::parse(&a.routes.path(batch as u64, &can)).unwrap_or(Route::Query)
     }
 }

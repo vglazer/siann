@@ -11,6 +11,7 @@ use numpy::{IntoPyArray, PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1, P
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use siann::Mat;
 use siann::elem::widen_half;
@@ -257,7 +258,7 @@ impl GraphIndex {
         let kind = self::metric(metric)?;
         let x = read(py, xb, d)?;
         let rows = match (storage, stored) {
-            ("float32", None) => Rows::F32(x.clone()),
+            ("float32", None) => Rows::F32(x.clone().into()),
             ("uint8", Some(buf)) => Rows::U8(PyBuffer::<u8>::get(buf)?.to_vec(py)?),
             _ => {
                 return Err(PyValueError::new_err(
@@ -611,23 +612,146 @@ fn widen_f16(py: Python<'_>, bits: &Bound<'_, PyAny>) -> PyResult<Vec<f32>> {
     Ok(h.into_iter().map(widen_half).collect())
 }
 
-/// An index file served by the siann crate's own API (`siann::Index`, what a Rust service calls), so that the
-/// Python tests check it against `siann.Index.search(..., device="cpu")`.
+/// The CPU core of an index: the siann crate's `siann::Index`, built from the Python index's parts or loaded from
+/// a file. Python's CPU searches run through its `rows`, and every search, the GPU's included, through its
+/// `finish` (ranking, ids, padding), so that Python and a Rust service run the same code. Behind a read-write
+/// lock: searches share it, and adding the IVF or the graph (at the first search that needs them) waits for them.
 #[pyclass]
-struct ServedIndex(siann::Index);
+struct Core(RwLock<siann::Index>);
 
-#[pymethods]
-impl ServedIndex {
-    #[new]
-    fn py_new(py: Python<'_>, path: std::path::PathBuf) -> PyResult<Self> {
-        let index = py
-            .detach(|| siann::Index::load(&path))
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
-        Ok(ServedIndex(index))
+fn core_error(e: siann::Error) -> PyErr {
+    PyValueError::new_err(e.to_string())
+}
+
+impl Core {
+    fn get(&self) -> PyResult<RwLockReadGuard<'_, siann::Index>> {
+        self.0
+            .read()
+            .map_err(|_| PyValueError::new_err("the core's lock is poisoned"))
     }
 
-    /// Each query's k nearest: (ids, scores), both (nq, k). `method` is "auto", "exact", "ivf" or "graph";
-    /// `width` the IVF's nprobe or the graph's ef (the calibrated one where None).
+    fn get_mut(&self) -> PyResult<RwLockWriteGuard<'_, siann::Index>> {
+        self.0
+            .write()
+            .map_err(|_| PyValueError::new_err("the core's lock is poisoned"))
+    }
+}
+
+#[pymethods]
+impl Core {
+    /// An exact index over `x` (n, d; normalized already for cosine) by `metric`, its rows known by `ids`.
+    #[new]
+    #[pyo3(signature = (x, metric, ids = None))]
+    fn py_new(
+        py: Python<'_>,
+        x: PyReadonlyArray2<'_, f32>,
+        metric: &str,
+        ids: Option<PyReadonlyArray1<'_, i64>>,
+    ) -> PyResult<Self> {
+        let xm = mat(&x, "x must be C-contiguous")?;
+        let (data, d) = (xm.data.to_vec(), xm.cols);
+        let ids = match &ids {
+            Some(a) => Some(vector(a, "ids must be contiguous")?.to_vec()),
+            None => None,
+        };
+        let index = py
+            .detach(|| siann::Index::new(data, d, metric, ids))
+            .map_err(core_error)?;
+        Ok(Core(RwLock::new(index)))
+    }
+
+    /// An index file saved by `index.save`, as a Rust service loads it.
+    #[staticmethod]
+    fn load(py: Python<'_>, path: std::path::PathBuf) -> PyResult<Self> {
+        let index = py
+            .detach(|| siann::Index::load(&path))
+            .map_err(core_error)?;
+        Ok(Core(RwLock::new(index)))
+    }
+
+    /// Adds the IVF (siann::Index::set_ivf).
+    fn set_ivf(
+        &self,
+        py: Python<'_>,
+        centroids: PyReadonlyArray2<'_, f32>,
+        assign: PyReadonlyArray1<'_, i64>,
+        ivf_metric: &str,
+        bytes: bool,
+        nprobe: usize,
+    ) -> PyResult<()> {
+        let c = mat(&centroids, "centroids must be C-contiguous")?;
+        let a = vector(&assign, "assign must be contiguous")?;
+        py.detach(|| {
+            self.get_mut()?
+                .set_ivf(c.data, a, ivf_metric, bytes, nprobe)
+                .map_err(core_error)
+        })
+    }
+
+    /// Adds the graph (siann::Index::set_graph): links (n, degree) int64.
+    fn set_graph(
+        &self,
+        py: Python<'_>,
+        links: PyReadonlyArray2<'_, i64>,
+        ef: usize,
+    ) -> PyResult<()> {
+        let l = mat(&links, "links must be C-contiguous")?;
+        py.detach(|| {
+            self.get_mut()?
+                .set_graph(l.data, l.cols, ef)
+                .map_err(core_error)
+        })
+    }
+
+    /// The candidate rows (nq, k) int64 of one CPU path (siann::Index::rows).
+    #[pyo3(signature = (xq, k, path, width = 0, products = None))]
+    fn rows<'py>(
+        &self,
+        py: Python<'py>,
+        xq: PyReadonlyArray2<'_, f32>,
+        k: usize,
+        path: &str,
+        width: usize,
+        products: Option<PyReadonlyArray2<'_, f32>>,
+    ) -> PyResult<Bound<'py, PyArray2<i64>>> {
+        let q = mat(&xq, "xq must be C-contiguous")?;
+        let p = match &products {
+            Some(a) => Some(mat(a, "products must be C-contiguous")?.data),
+            None => None,
+        };
+        let rows = py.detach(|| {
+            self.get()?
+                .rows(q.data, k, path, width, p)
+                .map_err(core_error)
+        })?;
+        PyArray1::from_vec(py, rows).reshape([q.rows, k])
+    }
+
+    /// A search finished (siann::Index::finish): (ids, scores), (nq, k) each.
+    fn finish<'py>(
+        &self,
+        py: Python<'py>,
+        xq: PyReadonlyArray2<'_, f32>,
+        rows: PyReadonlyArray2<'_, i64>,
+        k: usize,
+    ) -> PyResult<Ranked<'py>> {
+        let (q, r) = (
+            mat(&xq, "xq must be C-contiguous")?,
+            mat(&rows, "rows must be C-contiguous")?,
+        );
+        let found = py.detach(|| {
+            self.get()?
+                .finish(q.data, r.data, r.cols, k)
+                .map_err(core_error)
+        })?;
+        Ok((
+            PyArray1::from_vec(py, found.ids).reshape([q.rows, k])?,
+            PyArray1::from_vec(py, found.scores).reshape([q.rows, k])?,
+        ))
+    }
+
+    /// Each query's k nearest as a Rust service searches (siann::Index::search_with): (ids, scores). `method` is
+    /// "auto", "exact", "ivf" or "graph"; `width` the IVF's nprobe or the graph's ef (the calibrated one where None).
     #[pyo3(signature = (xq, k, method = "auto", width = None))]
     fn search<'py>(
         &self,
@@ -648,10 +772,9 @@ impl ServedIndex {
                 ));
             }
         };
-        let v = read(py, xq, self.0.dim())?;
-        let found = py
-            .detach(|| self.0.search_with(&v, k, how))
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let d = self.get()?.dim();
+        let v = read(py, xq, d)?;
+        let found = py.detach(|| self.get()?.search_with(&v, k, how).map_err(core_error))?;
         let nq = found.ids.len() / k;
         Ok((
             PyArray1::from_vec(py, found.ids).reshape([nq, k])?,
@@ -660,9 +783,10 @@ impl ServedIndex {
     }
 
     /// (len, dim, metric, kind, nprobe, ef, has_graph), as the crate reports them.
+    #[allow(clippy::type_complexity)] // the tuple Python receives
     fn describe(
         &self,
-    ) -> (
+    ) -> PyResult<(
         usize,
         usize,
         String,
@@ -670,9 +794,9 @@ impl ServedIndex {
         Option<usize>,
         Option<usize>,
         bool,
-    ) {
-        let i = &self.0;
-        (
+    )> {
+        let i = self.get()?;
+        Ok((
             i.len(),
             i.dim(),
             i.metric().into(),
@@ -680,8 +804,21 @@ impl ServedIndex {
             i.nprobe(),
             i.ef(),
             i.has_graph(),
-        )
+        ))
     }
+}
+
+/// The entry vectors of a GPU graph search: `width` rows spread evenly through n, -1 to `room` slots
+/// (siann::graph::spread_entries).
+#[pyfunction]
+fn graph_entries<'py>(
+    py: Python<'py>,
+    n: usize,
+    width: usize,
+    room: usize,
+) -> PyResult<Bound<'py, PyArray1<i32>>> {
+    let e = siann::graph::spread_entries(n, width, room).map_err(value_error)?;
+    Ok(PyArray1::from_vec(py, e))
 }
 
 /// Whether siann's Rust code calls a BLAS (Accelerate, on macOS) for exact L2 and inner product.
@@ -804,13 +941,14 @@ impl Routes {
 #[pymodule]
 fn _cpu(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Routes>()?;
+    m.add_function(wrap_pyfunction!(graph_entries, m)?)?;
     m.add_function(wrap_pyfunction!(blas_available, m)?)?;
     m.add_function(wrap_pyfunction!(blas_from, m)?)?;
     m.add_function(wrap_pyfunction!(exact_blas, m)?)?;
     m.add_function(wrap_pyfunction!(routes_from_rates, m)?)?;
     m.add_function(wrap_pyfunction!(route_dips, m)?)?;
     m.add_function(wrap_pyfunction!(crossover_with_margin, m)?)?;
-    m.add_class::<ServedIndex>()?;
+    m.add_class::<Core>()?;
     m.add_class::<FlatIndex>()?;
     m.add_class::<L2TopK>()?;
     m.add_function(wrap_pyfunction!(widen_f16, m)?)?;

@@ -34,10 +34,8 @@ def wmax(width: int) -> int:
 def entries(n: int, width: int) -> np.ndarray:
     """``width`` entry vectors spread evenly through the base (fewer, each once, where n is smaller), -1 past
     them, as siann's CPU graph search starts."""
-    e = np.full(wmax(width), -1, dtype=np.int32)
-    spread = np.unique(np.linspace(0, n - 1, min(width, n)).astype(np.int32))
-    e[:len(spread)] = spread
-    return e
+    from ._cpu import graph_entries
+    return graph_entries(n, width, wmax(width))
 
 
 def _check(width: int, k: int, degree: int) -> None:

@@ -514,6 +514,7 @@ class Index:
         lines = []
         build_device = self._build_device()
         ivf = IVF(self._x, ivf_metric, nlist, "uint8" if st == "uint8" else "float", build_device, gpu=self._gpu)
+        ivf.serve_as = (self.metric, self._ids)
         lines.append(f"approximate search: an IVF of {ivf.nlist:,} lists"
                      + (" (about 4 sqrt(n))" if not nlist or nlist == default_nlist(n) else "")
                      + f", built in {ivf.build_seconds:.1f} s (siann's k-means, 10 iterations)")
@@ -814,6 +815,7 @@ class Index:
             built = lists_from_assign(data["centroids"], data["assign"])
             self._ivf = IVF(self._x, meta["ivf_metric"], len(built.centroids),
                             "uint8" if self._storage == "uint8" else "float", "cpu", built=built, gpu=self._gpu)
+            self._ivf.serve_as = (self.metric, self._ids)
             self._cal_q = np.ascontiguousarray(data["calibration_queries"], dtype=np.float32)
             self._cal_ids = data.get("calibration_ids")
             if self._cal_ids is None and meta.get("calibration") == "given":
@@ -971,12 +973,11 @@ class Index:
                 idx = self._ivf.search(q, kk, int(nprobe or self._nprobe), path)
             else:
                 idx = (self._search_gpu if dev == "gpu" else self._search_cpu)(q, kk)
-            # best first by the exact scores returned, ties by row
-            from ._cpu import rank
-            idx, sc = rank(self._x, np.ascontiguousarray(q, dtype=np.float32), np.ascontiguousarray(idx, dtype=np.int64),
-                           self._kernel_metric)
-            if self._ids is not None:
-                idx = np.where(idx >= 0, self._ids[np.maximum(idx, 0)], -1)
+            # finished by the core, as a Rust service's search is: best first by the exact scores, ties by row,
+            # the index's ids, padded to k
+            idx, sc = self._core().finish(np.ascontiguousarray(q, dtype=np.float32),
+                                          np.ascontiguousarray(idx, dtype=np.int64), int(k))
+            return SearchResult(idx, sc)
         if kk < k:
             pad = (len(q), k - kk)
             idx = np.concatenate([idx, np.full(pad, -1, dtype=np.int64)], axis=1)
@@ -1184,6 +1185,7 @@ class Index:
             self._last_recluster = f"{reason}: {nlist:,} lists in {seconds:.1f} s"
         old_graph = self._ivf.graph
         self._ivf = IVF(self._x, self._ivf.metric, built.nlist, storage, build_dev, built=built, gpu=self._gpu)
+        self._ivf.serve_as = (self.metric, self._ids)
         if self._cal_ids is not None:                  # calibrated on its own vectors: a fresh sample of them
             self._cal_q, self._cal_ids, k1, _ = self._calibration_sample()
         else:
@@ -1233,7 +1235,25 @@ class Index:
         return _exact_gpu(self._x, self._layouts, q, k, self._kernel_metric, self._gpu or "mlx")
 
     def _search_cpu(self, q: np.ndarray, k: int) -> np.ndarray:
+        """Exact search on the CPU: through the core (siann's Rust kernel; for L2 and inner product the BLAS it
+        calls, where it links one), else for L2 and inner product NumPy's BLAS with Rust's ranking."""
+        from ._cpu import blas_available
+        if self._kernel_metric in ("l1", "linf") or blas_available():
+            return self._core().rows(np.ascontiguousarray(q, dtype=np.float32), int(k), "cpu-exact")
         return _exact_cpu(self._x, self._layouts, q, k, self._kernel_metric)
+
+    def _core(self):
+        """siann's CPU core (siann._cpu.Core): the IVF's where the index has one, else one over the vectors alone,
+        made on first use. It finishes every search, and runs every CPU search."""
+        if self._ivf is not None:
+            return self._ivf.core()
+        with _COPY_LOCK:
+            if "core" not in self._layouts:
+                from ._cpu import Core
+                self._layouts["core"] = Core(np.ascontiguousarray(self._x, dtype=np.float32), self.metric,
+                                             None if self._ids is None else np.ascontiguousarray(self._ids,
+                                                                                                 dtype=np.int64))
+            return self._layouts["core"]
 
     def _scores(self, q: np.ndarray, idx: np.ndarray) -> np.ndarray:
         """Each returned neighbor's natural score, computed from the vectors in float32 (in Rust, for every

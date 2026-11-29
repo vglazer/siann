@@ -126,6 +126,7 @@ class Graph:
         self._cuvs = None                              # cuVS's index (siann._cuvs.Cagra), built or from the links
         self._links = None if links is None else np.ascontiguousarray(links, dtype=np.int32)
         self._cagra, self._cpu = cagra, None
+        self._core = None                              # the IVF's core, once the graph belongs to an IVF
         self._lock = threading.Lock()
         self.build_seconds = 0.0
         self.builder = f"mlxvs {mlxvs_version()}" if cagra is not None else None
@@ -324,8 +325,11 @@ class Graph:
 
     def search_cpu(self, q: np.ndarray, k: int, ef: int | None = None) -> np.ndarray:
         """The k nearest rows of x to each query on the CPU, by siann's own graph search with ``ef`` candidates
-        (the calibrated number by default); -1 where fewer than k were found."""
+        (the calibrated number by default); -1 where fewer than k were found. Through the IVF's core where the graph
+        belongs to one (siann._ivf.IVF.graph), as every CPU search runs."""
         width = max(int(ef or self.ef or 64), k)
+        if self._core is not None:
+            return self._core().rows(np.ascontiguousarray(q, dtype=np.float32), k, "cpu-graph", width)
         found = np.asarray(self._cpu_index().search(np.ascontiguousarray(q, dtype=np.float32), k, width),
                            dtype=np.int64).reshape(len(q), k)
         found[found >= len(self.x)] = -1

@@ -4,7 +4,7 @@ index.search(..., device="cpu") at every batch size (each takes the CPU path the
 metric, every kind (exact, the IVF, the graph), byte storage, and the index's own ids; explicit methods, fewer
 vectors than k, and the errors."""
 import siann
-from siann._cpu import ServedIndex
+from siann._cpu import Core
 
 import numpy as np
 import pytest
@@ -23,7 +23,7 @@ def data(n, d, seed, integer=False):
 
 def same_as_python(index, path, q, k=10):
     index.save(path)
-    served = ServedIndex(path)
+    served = Core.load(path)
     n, d, metric, kind, nprobe, ef, graph = served.describe()
     assert (n, d, metric, kind, nprobe) == (index.n, index.d, index.metric, index.kind, index.nprobe)
     assert graph == (index.kind == "ivf" and index._ivf.graph is not None)
@@ -68,7 +68,7 @@ def test_methods_and_edges(tmp_path):
     x, q = data(6000, 16, 7), data(200, 16, 8)
     index = siann.Index(x, "l2", recall=0.9, kind="graph", calibration_queries=q[:100], device="cpu")
     index.save(tmp_path / "m.siann")
-    served = ServedIndex(tmp_path / "m.siann")
+    served = Core.load(tmp_path / "m.siann")
     truth = siann.Index(x, "l2").search(q, 10).indices
 
     def recall(ids):
@@ -79,12 +79,12 @@ def test_methods_and_edges(tmp_path):
     assert recall(served.search(q, 10, "ivf", width=1)[0]) < recall(served.search(q, 10, "ivf", width=64)[0])
     small = siann.Index(x[:3], "l1")
     small.save(tmp_path / "s.siann")
-    ids, scores = ServedIndex(tmp_path / "s.siann").search(q[:2], 5)
+    ids, scores = Core.load(tmp_path / "s.siann").search(q[:2], 5)
     assert (ids[:, 3:] == -1).all() and np.isinf(scores[:, 3:]).all()
     with pytest.raises(ValueError, match="d columns"):
         served.search(np.zeros((2, 15), dtype=np.float32), 10)
     with pytest.raises(ValueError, match="has no IVF or graph"):
-        ServedIndex(tmp_path / "s.siann").search(q[:2], 5, "graph")
+        Core.load(tmp_path / "s.siann").search(q[:2], 5, "graph")
     (tmp_path / "bad.siann").write_bytes(b"not an index")
     with pytest.raises(ValueError, match="not a siann index file"):
-        ServedIndex(tmp_path / "bad.siann")
+        Core.load(tmp_path / "bad.siann")

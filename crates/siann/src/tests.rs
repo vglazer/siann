@@ -238,11 +238,11 @@ fn graph_search_on_a_nearest_neighbor_graph_is_exact() {
             .chunks(deg + 1)
             .flat_map(|r| r[1..].iter().map(|&i| i as i64))
             .collect();
-        let g = Graph::new(&x, d, kind, Rows::F32(x.clone()), &links, deg).unwrap();
+        let g = Graph::new(&x, d, kind, Rows::F32(x.clone().into()), &links, deg).unwrap();
         let found = g.search(&q, k, 64).unwrap();
         same_up_to_rounding(&found, &brute(&x, &q, d, k, kind), &x, &q, d, k, kind);
     }
-    assert!(Graph::new(&x, d, Kind::L2, Rows::F32(x.clone()), &[0; 3], 2).is_err());
+    assert!(Graph::new(&x, d, Kind::L2, Rows::F32(x.clone().into()), &[0; 3], 2).is_err());
 }
 
 #[test]
@@ -277,7 +277,7 @@ fn an_optimized_graph_keeps_its_rows_valid_and_finds_the_neighbors() {
             into.iter().filter(|&&c| c == 0).count() < n / 100,
             "vectors no link reaches"
         );
-        let g = Graph::new(&x, d, kind, Rows::F32(x.clone()), &links, deg).unwrap();
+        let g = Graph::new(&x, d, kind, Rows::F32(x.clone().into()), &links, deg).unwrap();
         let found = g.search(&q, k, 48).unwrap();
         let truth = brute(&x, &q, d, k, kind);
         let hits: usize = found
