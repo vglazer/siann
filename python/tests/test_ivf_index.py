@@ -55,10 +55,11 @@ def test_routes_are_measured_at_build():
     r = index._routes
     assert {"cpu_below", "gpu_list_from", "cpu_list_from", "cpu_blas_from"} <= set(r)
     assert index._ivf_path(1, None) in ("cpu-split", "cpu-query", "cpu-query-blas", "gpu-query", "gpu-list")
-    from siann._ivf import table_entry
+    def entry(b):                                                  # the largest measured size at or below b
+        return [paths for size, paths in r["table"] if size <= b][-1]
     for b in (1, 16, 300, 5000):                                   # every batch: a path from its table entry
         path = index._ivf_path(b, None)
-        assert path in table_entry(r["table"], b)
+        assert path in entry(b)
         assert path.startswith("cpu") or siann.gpu_available()
     assert index._ivf_path(10, "cpu") in ("cpu-query", "cpu-query-blas", "cpu-list")
 
@@ -175,17 +176,6 @@ def test_single_queries_take_the_path_measured_fastest():
     assert found.shape == (1, 10) and (found >= 0).all()
 
 
-def test_single_path_is_what_the_thresholds_give():
-    from siann._ivf import DEFAULT_ROUTES, NEVER, single_path
-    r = dict(DEFAULT_ROUTES)
-    assert single_path(r, graph_gpu=False, graph_cpu=False) == "cpu-split"
-    assert single_path({**r, "cpu_ivf_from": 8}, graph_gpu=False, graph_cpu=True) == "cpu-graph"
-    assert single_path({**r, "cpu_below": 1}, graph_gpu=False, graph_cpu=False) == "gpu-query"
-    assert single_path({**r, "cpu_below": 1, "graph_from": 1}, graph_gpu=True, graph_cpu=True) == "gpu-graph"
-    assert single_path({**r, "cpu_below": 1, "gpu_list_from": 1, "graph_from": NEVER}, graph_gpu=True,
-                       graph_cpu=True) == "gpu-list"
-
-
 def test_exact_search_is_routed_from_where_it_is_faster():
     x = clustered(30_000, 16, 3)
     q = x[:300] + 0.01
@@ -204,31 +194,12 @@ def test_exact_search_is_routed_from_where_it_is_faster():
     assert recall(approx.indices, truth.indices) < 1.0
 
 
-def test_routed_path_follows_the_thresholds():
-    from siann._ivf import DEFAULT_ROUTES, NEVER, routed_path
-    r = {**DEFAULT_ROUTES, "cpu_below": 64, "gpu_list_from": 1000, "exact_from": 4096}
-    assert routed_path(r, 1, False, False) == "cpu-split"
-    assert routed_path(r, 10, False, False) == "cpu-query"
-    assert routed_path(r, 100, False, False) == "gpu-query"
-    assert routed_path(r, 2000, False, False) == "gpu-list"
-    assert routed_path(r, 5000, False, False) == "gpu-exact"
-    assert routed_path({**r, "exact_from": NEVER, "graph_from": 128}, 200, True, True) == "gpu-graph"
-    assert routed_path({**r, "cpu_ivf_from": 32}, 10, True, True) == "cpu-graph"
-
-
-def test_the_route_table_takes_each_batch_to_its_measured_path():
-    from siann._ivf import describe_table, route_table, table_entry
-    rates = {("cpu-split", 1): 100.0, ("cpu-graph", 1): 50.0,
-             ("cpu-graph", 8): 900.0, ("gpu-graph", 8): 600.0, ("gpu-query", 8): 300.0,
-             ("gpu-graph", 64): 9000.0, ("gpu-query", 64): 3000.0, ("gpu-list", 64): 4000.0,
-             ("gpu-graph", 512): 20000.0, ("gpu-list", 512): 30000.0, ("gpu-query", 512): 21000.0}
-    table = route_table(rates, (1, 8, 64, 512), graph_gpu=True, graph_cpu=True)
-    assert [paths[0] for _, paths in table] == ["cpu-split", "cpu-graph", "gpu-graph", "gpu-list"]
-    # the default path (gpu-query below 1,000) is kept first unless another is 10% faster
-    close = route_table({("gpu-query", 64): 1000.0, ("gpu-graph", 64): 1050.0}, (64,), True, True)
-    assert close[0][1][0] == "gpu-query"
-    assert table_entry(table, 1)[0] == table_entry(table, 7)[0] == "cpu-split" and table_entry(table, 8)[0] == "cpu-graph"
-    assert table_entry(table, 100)[0] == "gpu-graph" and table_entry(table, 10_000)[0] == "gpu-list"
+def test_the_route_table_in_words():
+    """The table itself, its order and lookups, are the crate's (siann::routes, tested there); its words are the
+    plan's."""
+    from siann._ivf import describe_table
+    table = [[1, ["cpu-split", "cpu-graph"]], [8, ["cpu-graph", "gpu-graph"]], [64, ["gpu-graph", "gpu-list"]],
+             [512, ["gpu-list", "gpu-graph"]]]
     words = describe_table(table)
     assert "1-7: the CPU, split" in words and "8-63: the CPU, through the graph" in words
     assert "64-511: the GPU, through the graph" in words and "512 and up: the GPU, list-major" in words

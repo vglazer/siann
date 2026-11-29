@@ -37,6 +37,8 @@ mod npz;
 pub mod ops;
 #[doc(hidden)]
 pub mod products;
+#[doc(hidden)]
+pub mod routes;
 #[cfg(test)]
 mod tests;
 

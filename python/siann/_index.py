@@ -859,51 +859,17 @@ class Index:
 
     def _ivf_path(self, batch: int, device: str | None, approximate: bool = False) -> str:
         """The path a batch takes: by the device (given, or chosen by the profile) and the batch size; exact
-        search where measured faster ("cpu-exact", "gpu-exact"), unless ``approximate``."""
-        r = {**DEFAULT_ROUTES, **self._routes}
-        if approximate:
-            r.pop("exact_from", None)
-            if str(r.get("single", "")).endswith("exact"):
-                r.pop("single")
+        search where measured faster ("cpu-exact", "gpu-exact"), unless ``approximate``. Decided in Rust
+        (siann::routes::Routes::path), as the crate's serving API takes it."""
+        cached = self.__dict__.get("_routes_rs")
+        if cached is None or cached[0] is not self._routes:
+            from ._cpu import Routes
+            cached = (self._routes, Routes(json.dumps(self._routes)))
+            self._routes_rs = cached
         graph = self._ivf.graph
-        gpu_ok = self._gpu is not None and not self._too_big
-        on = device or (self._device if self._device != "auto" else None)
-        if r.get("table"):                                   # the measured table: the first path this search may use
-            from ._ivf import table_entry
-            for path in table_entry(r["table"], batch):
-                if (approximate and path.endswith("exact")) or (on and not path.startswith(on)):
-                    continue
-                if path.startswith("gpu") and not gpu_ok:
-                    continue
-                if path.endswith("graph") and (graph is None or (path.startswith("gpu") and not graph.on_gpu)
-                                               or (path == "gpu-plugin-graph" and not graph.both)):
-                    continue
-                return path
-            r = {k: v for k, v in r.items() if k not in ("table", "single", "exact_from")}   # none: the thresholds
-        if batch >= r.get("exact_from", NEVER):              # exact search measured faster from here
-            dev = on or ("gpu" if gpu_ok and batch >= r["cpu_below"] else "cpu")
-            if dev == "cpu" or gpu_ok:
-                return f"{dev}-exact"
-        single = r.get("single") if batch == 1 else None
-        if single:                                           # single queries: the path measured fastest
-            usable = (not single.endswith("graph") or graph is not None) and (
-                single.startswith("cpu") or (gpu_ok and (not single.endswith("graph") or graph.on_gpu)
-                                             and (single != "gpu-plugin-graph" or graph.both)))
-            if usable and (on is None or single.startswith(on)):
-                return single
-        dev = device or (self._device if self._device != "auto" else
-                         ("cpu" if batch < r["cpu_below"] else "gpu"))
-        if dev == "gpu":
-            if graph is not None and graph.on_gpu and batch >= r["graph_from"]:
-                return "gpu-graph"
-            return "gpu-list" if batch >= r["gpu_list_from"] else "gpu-query"
-        if graph is not None and batch < r["cpu_ivf_from"]:
-            return "cpu-graph"
-        if batch == 1:
-            return "cpu-split"
-        if batch >= r["cpu_list_from"]:
-            return "cpu-list"
-        return "cpu-query-blas" if batch >= r["cpu_blas_from"] else "cpu-query"
+        return cached[1].path(batch, device or (self._device if self._device != "auto" else None), approximate,
+                              self._gpu is not None and not self._too_big, graph is not None,
+                              graph is not None and graph.on_gpu, graph is not None and graph.both)
 
     @property
     def kind(self) -> str:

@@ -684,8 +684,87 @@ impl ServedIndex {
     }
 }
 
+/// The routes from measured rates, as `siann._ivf.measure_routes` decides them: `rates` (path, batch, queries per
+/// second) in the order measured, `batches` the sizes timed, `gpu` whether the GPU was. Returns the routes as JSON.
+#[pyfunction]
+fn routes_from_rates(
+    rates: Vec<(String, u64, f64)>,
+    batches: Vec<u64>,
+    gpu: bool,
+) -> PyResult<String> {
+    let v = siann::routes::from_rates(&rates, &batches, gpu).map_err(value_error)?;
+    Ok(v.to_string())
+}
+
+/// The (path, batch) rates to time again (siann::routes::dips).
+#[pyfunction]
+fn route_dips(rates: Vec<(String, u64, f64)>) -> Vec<(String, u64)> {
+    siann::routes::dips(&rates)
+}
+
+/// The batch size from which path b is taken over path a (siann::routes::crossover_with_margin): each a list of
+/// (batch, rate).
+#[pyfunction]
+fn crossover_with_margin(a: Vec<(u64, f64)>, b: Vec<(u64, f64)>, default: u64) -> u64 {
+    siann::routes::crossover_with_margin(&a, &b, default)
+}
+
+/// An index's routes (JSON, as the index file keeps them), parsed once, for the path each search takes.
+#[pyclass]
+struct Routes(siann::routes::Routes);
+
+#[pymethods]
+impl Routes {
+    #[new]
+    fn py_new(json: &str) -> PyResult<Self> {
+        let v: serde_json::Value = serde_json::from_str(json)
+            .map_err(|e| PyValueError::new_err(format!("routes: {e}")))?;
+        Ok(Routes(siann::routes::Routes::parse(&v)))
+    }
+
+    /// The path a batch of `batch` queries takes: `device` "cpu", "gpu" or None (either); `approximate`, exact
+    /// search left out; `gpu`, the GPU usable; `graph`, the index has a graph; `graph_gpu`, the GPU searches it;
+    /// `plugin_graph`, the plug-in's search too.
+    #[pyo3(signature = (batch, device = None, approximate = false, gpu = false, graph = false, graph_gpu = false, plugin_graph = false))]
+    #[allow(clippy::too_many_arguments)] // PyO3 takes the keyword arguments as parameters
+    fn path(
+        &self,
+        batch: u64,
+        device: Option<&str>,
+        approximate: bool,
+        gpu: bool,
+        graph: bool,
+        graph_gpu: bool,
+        plugin_graph: bool,
+    ) -> PyResult<String> {
+        let device = match device {
+            None => None,
+            Some("cpu") => Some("cpu"),
+            Some("gpu") => Some("gpu"),
+            Some(other) => {
+                return Err(PyValueError::new_err(format!(
+                    "device must be 'cpu' or 'gpu', not {other}"
+                )));
+            }
+        };
+        let can = siann::routes::Can {
+            device,
+            approximate,
+            gpu,
+            graph,
+            graph_gpu,
+            plugin_graph,
+        };
+        Ok(self.0.path(batch, &can))
+    }
+}
+
 #[pymodule]
 fn _cpu(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<Routes>()?;
+    m.add_function(wrap_pyfunction!(routes_from_rates, m)?)?;
+    m.add_function(wrap_pyfunction!(route_dips, m)?)?;
+    m.add_function(wrap_pyfunction!(crossover_with_margin, m)?)?;
     m.add_class::<ServedIndex>()?;
     m.add_class::<FlatIndex>()?;
     m.add_class::<L2TopK>()?;

@@ -14,6 +14,7 @@ use super::graph::{Graph, Rows};
 use super::ivf::{Ivf, Options, Stored};
 use super::metric::Kind;
 use super::npz::Npz;
+use super::routes::{Can, Routes};
 use super::{Mat, ops};
 
 /// An error loading or searching an index.
@@ -44,7 +45,6 @@ impl From<&str> for Error {
 const FORMAT: &str = "siann-index";
 /// The latest format version this crate reads.
 const FORMAT_VERSION: u64 = 3;
-const NEVER: u64 = 1_000_000_000;
 
 /// Each query's k nearest: `ids` and `scores`, row-major (`queries * k`), best first; -1 and the metric's
 /// worst score (infinity for a distance, minus infinity for a similarity) where fewer than k were found.
@@ -85,7 +85,7 @@ struct Approx {
     ivf: Ivf,
     nprobe: usize,
     graph: Option<(Graph, usize)>,
-    routes: Value,
+    routes: Routes,
 }
 
 /// An index saved by the siann Python package (`index.save(path)`), searched on the CPU.
@@ -195,7 +195,7 @@ impl Index {
                 ivf,
                 nprobe,
                 graph,
-                routes: meta.get("routes").cloned().unwrap_or(Value::Null),
+                routes: Routes::parse(meta.get("routes").unwrap_or(&Value::Null)),
             })
         } else {
             None
@@ -424,65 +424,23 @@ impl Index {
         }
     }
 
-    /// The CPU path Python's `Index._ivf_path(batch, "cpu")` takes: the first CPU path of the measured table's
-    /// entry for the batch size, or else the thresholds. ``ivf_only``: the IVF's paths only (as with
-    /// `search(..., nprobe=)`).
+    /// The CPU path the Python package's search on the CPU takes (siann::routes::Routes::path, held to the CPU);
+    /// ``ivf_only``: the IVF's paths only (exact search and the graph left out).
     fn routed(&self, a: &Approx, batch: usize, ivf_only: bool) -> Route {
-        let r = &a.routes;
-        let has_graph = a.graph.is_some();
-        let named = |p: &str| -> Option<Route> {
-            match p {
-                "cpu-exact" if !ivf_only => Some(Route::Exact),
-                "cpu-graph" if has_graph && !ivf_only => Some(Route::Graph),
-                "cpu-query" | "cpu-query-blas" => Some(Route::Query),
-                "cpu-split" => Some(Route::Split),
-                "cpu-list" => Some(Route::List),
-                _ => None,
-            }
+        let can = Can {
+            device: Some("cpu"),
+            approximate: ivf_only,
+            gpu: false,
+            graph: a.graph.is_some() && !ivf_only,
+            graph_gpu: false,
+            plugin_graph: false,
         };
-        if let Some(table) = r
-            .get("table")
-            .and_then(Value::as_array)
-            .filter(|t| !t.is_empty())
-        {
-            let mut entry = table[0].get(1);
-            for e in table {
-                if e.get(0).and_then(Value::as_u64).unwrap_or(0) as usize > batch {
-                    break;
-                }
-                entry = e.get(1);
-            }
-            if let Some(paths) = entry.and_then(Value::as_array) {
-                for p in paths.iter().filter_map(Value::as_str) {
-                    if let Some(path) = named(p) {
-                        return path;
-                    }
-                }
-            }
-        } else {
-            if !ivf_only
-                && batch as u64 >= r.get("exact_from").and_then(Value::as_u64).unwrap_or(NEVER)
-            {
-                return Route::Exact;
-            }
-            if batch == 1
-                && let Some(path) = r.get("single").and_then(Value::as_str).and_then(named)
-            {
-                return path;
-            }
+        match a.routes.path(batch as u64, &can).as_str() {
+            "cpu-exact" => Route::Exact,
+            "cpu-graph" => Route::Graph,
+            "cpu-split" => Route::Split,
+            "cpu-list" => Route::List,
+            _ => Route::Query, // "cpu-query", "cpu-query-blas" (the coarse step computed here)
         }
-        let t = |key: &str, default: u64| {
-            r.get(key).and_then(Value::as_u64).unwrap_or(default) as usize
-        };
-        if has_graph && !ivf_only && batch < t("cpu_ivf_from", 1) {
-            return Route::Graph;
-        }
-        if batch == 1 {
-            return Route::Split;
-        }
-        if batch >= t("cpu_list_from", NEVER) {
-            return Route::List;
-        }
-        Route::Query
     }
 }

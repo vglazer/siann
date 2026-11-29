@@ -3,6 +3,7 @@ device's copy made on first use, nprobe calibrated to the target on sample queri
 queries, or the index's own vectors), and each search routed by its batch size along routes timed on them."""
 from __future__ import annotations
 
+import json
 import threading
 import time
 
@@ -196,7 +197,6 @@ def calibrate(search, scores, truth_kth: np.ndarray, sample_ids: np.ndarray, tar
 ROUTE_BATCHES = (1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096)
 NEVER = 10 ** 9          # a threshold no batch reaches
 CPU_GIVE_UP = 0.3        # seconds: a CPU call this slow at one batch size is not timed at larger ones
-DIP = 0.8                # a rate below this share of what its neighbors imply is timed again
 MIN_TIMED = 0.02         # seconds each path is timed for at each batch size (at most MAX_CALLS calls)
 MAX_CALLS = 100          # distinct batches each path is timed on: a graph's cost varies from query to query
 
@@ -207,18 +207,16 @@ MARGIN = 1.1             # a measured path replaces the default one only where i
 
 
 def crossover_with_margin(a: dict[int, float], b: dict[int, float], default: int) -> int:
-    """The batch size from which path b is taken over path a, where by default b is taken from ``default``
-    up. At a measured batch, b wins from ``default`` up unless a is ``MARGIN`` times faster, and below it
-    only if b is ``MARGIN`` times faster. b is taken from the smallest measured batch from which it wins at
-    every larger one; between that batch and the measured one below it (or past the largest measured
-    batch, where a wins), the default decides."""
-    batches = sorted(a)
-    wins = {x: (b[x] * MARGIN >= a[x]) if x >= default else (b[x] >= MARGIN * a[x]) for x in batches}
-    i = next((i for i in range(len(batches)) if all(wins[y] for y in batches[i:])), len(batches))
-    if i == 0:
-        return batches[0]
-    upper = batches[i] if i < len(batches) else NEVER
-    return max(batches[i - 1] + 1, min(upper, default))
+    """The batch size from which path b is taken over path a, where by default b is taken from ``default`` up
+    (siann::routes::crossover_with_margin: b wins at a measured batch from ``default`` up unless a is MARGIN times
+    faster, and below it only if b is MARGIN times faster)."""
+    from ._cpu import crossover_with_margin as rust
+    return rust(list(a.items()), [(x, b[x]) for x in a], default)
+
+
+def rate_list(rates: dict) -> list:
+    """The rates {(path, batch): rate} as Rust takes them: (path, batch, rate), in the order measured."""
+    return [(p, b, r) for (p, b), r in rates.items()]
 
 
 def measure_routes(ivf: IVF, q: np.ndarray, nprobe: int, gpu: bool, k: int = CALIBRATION_K,
@@ -310,109 +308,13 @@ def measure_routes(ivf: IVF, q: np.ndarray, nprobe: int, gpu: bool, k: int = CAL
                 cpu_on = gpu_wins < 2 and max(slowest[p] for p in paths) < CPU_GIVE_UP
     # a second look at dips: a rate well below the one its neighbors (half and double the batch) imply is
     # retimed, the better reading kept (a transient slowdown can only understate a path); GPU paths first
-    dips = []
-    for (path, b), r in rates.items():
-        lo, hi = rates.get((path, b // 2)), rates.get((path, b * 2))
-        if lo and hi and r < DIP * (lo * hi) ** 0.5:
-            dips.append((not path.startswith("gpu"), b, path))
-    for _, b, path in sorted(dips):
+    from ._cpu import route_dips, routes_from_rates
+    for path, b in route_dips(rate_list(rates)):
         again, _ = time_paths(b, (path,))
         rates[(path, b)] = max(rates[(path, b)], again[path])
-    cpu_batches = sorted({b for (p, b) in rates if p.startswith("cpu") and p != "cpu-exact"})   # the CPU's IVF
-    many = [b for b in cpu_batches if b > 1]
-    cq = {b: rates[("cpu-query", b)] for b in many}
-    cl = {b: rates[("cpu-list", b)] for b in many}
-    routes = {"cpu_blas_from": NEVER}
-    if blas and cq:
-        cqb = {b: rates[("cpu-query-blas", b)] for b in many}
-        routes["cpu_blas_from"] = crossover_with_margin(cq, cqb, DEFAULT_ROUTES["cpu_blas_from"])
-        cq = {b: cqb[b] if b >= routes["cpu_blas_from"] else cq[b] for b in many}    # the query-major scan as routed
-    routes["cpu_list_from"] = crossover_with_margin(cq, cl, DEFAULT_ROUTES["cpu_list_from"]) if cq else NEVER
-    cpu = {b: rates[("cpu-split", b)] if b == 1 else max(cq[b], cl[b]) for b in cpu_batches}    # the IVF as routed
-    routes["cpu_ivf_from"] = DEFAULT_ROUTES["cpu_ivf_from"]
-    if cpu_graph:
-        cg = {b: rates[("cpu-graph", b)] for b in cpu_batches}
-        routes["cpu_ivf_from"] = crossover_with_margin(cg, cpu, DEFAULT_ROUTES["cpu_ivf_from"])
-        cpu = {b: cpu[b] if b >= routes["cpu_ivf_from"] else cg[b] for b in cpu_batches}
-    if gpu:
-        gq = {b: rates[("gpu-query", b)] for b in batches}
-        ivf_gpu, routes["gpu_list_from"] = gq, NEVER
-        if list_major:
-            gl = {b: rates[("gpu-list", b)] for b in batches}
-            routes["gpu_list_from"] = crossover_with_margin(gq, gl, DEFAULT_ROUTES["gpu_list_from"])
-            ivf_gpu = {b: gl[b] if b >= routes["gpu_list_from"] else gq[b] for b in batches}   # the IVF as routed
-        routes["graph_from"] = NEVER
-        if "gpu-graph" in gpu_paths:
-            gg = {b: rates[("gpu-graph", b)] for b in batches}
-            routes["graph_from"] = crossover_with_margin(ivf_gpu, gg, DEFAULT_ROUTES["graph_from"])
-        best_gpu = {b: max(rates[(p, b)] for p in gpu_paths) for b in cpu_batches}
-        routes["cpu_below"] = crossover_with_margin(cpu, best_gpu, DEFAULT_ROUTES["cpu_below"])
-    else:
-        routes["cpu_below"], routes["gpu_list_from"], routes["graph_from"] = NEVER, NEVER, NEVER
-    graph_gpu, graph_cpu = ivf.graph is not None and "gpu-graph" in gpu_paths, ivf.graph is not None
-    routes["exact_from"] = NEVER
-    if exact:
-        r = {**DEFAULT_ROUTES, **routes}
-        ex, ap = {}, {}
-        for b in batches:
-            e = [rates[(p, b)] for p in ("gpu-exact", "cpu-exact") if (p, b) in rates]
-            a = rates.get((routed_path(r, b, graph_gpu, graph_cpu), b))
-            if e and a:
-                ex[b], ap[b] = max(e), a
-        if ex:
-            routes["exact_from"] = crossover_with_margin(ap, ex, NEVER)
-    routes["table"] = route_table(rates, batches, graph_gpu, graph_cpu)
-    one = {p: r for (p, b), r in rates.items() if b == 1}
-    given = routed_path({**DEFAULT_ROUTES, **routes}, 1, graph_gpu, graph_cpu)
-    best = max(one, key=one.get) if one else None
-    if best and given in one and best != given and one[best] >= MARGIN * one[given]:
-        routes["single"] = best
+    # the routes from the rates, decided in Rust (siann::routes::from_rates), as the crate takes them
+    routes = json.loads(routes_from_rates(rate_list(rates), batches, gpu))
     return routes, rates
-
-
-def routed_path(r: dict, b: int, graph_gpu: bool, graph_cpu: bool) -> str:
-    """The path the thresholds give a batch of ``b`` (no device given; the single-query route aside), as
-    Index._ivf_path takes it: exact search from ``exact_from``, else by device, graph and scan."""
-    if b >= r.get("exact_from", NEVER):
-        return "gpu-exact" if b >= r["cpu_below"] else "cpu-exact"
-    if b >= r["cpu_below"]:
-        if graph_gpu and b >= r["graph_from"]:
-            return "gpu-graph"
-        return "gpu-list" if b >= r["gpu_list_from"] else "gpu-query"
-    if graph_cpu and b < r["cpu_ivf_from"]:
-        return "cpu-graph"
-    if b == 1:
-        return "cpu-split"
-    if b >= r["cpu_list_from"]:
-        return "cpu-list"
-    return "cpu-query-blas" if b >= r["cpu_blas_from"] else "cpu-query"
-
-
-def route_table(rates: dict, batches, graph_gpu: bool, graph_cpu: bool) -> list:
-    """[[batch, [paths fastest first]], ...] at each batch size measured: the default path (the one routing
-    takes before any measurement) first unless another is ``MARGIN`` times faster, the others by rate."""
-    table = []
-    for b in batches:
-        here = {p: r for (p, bb), r in rates.items() if bb == b}
-        if not here:
-            continue
-        order = sorted(here, key=lambda p: -here[p])
-        default = routed_path(DEFAULT_ROUTES, b, graph_gpu, graph_cpu)
-        if default in here and here[order[0]] < MARGIN * here[default]:
-            order.remove(default)
-            order.insert(0, default)
-        table.append([b, order])
-    return table
-
-
-def table_entry(table: list, batch: int) -> list:
-    """The paths of the largest measured batch size at or below ``batch`` (the first entry below it)."""
-    entry = table[0][1]
-    for b, paths in table:
-        if b > batch:
-            break
-        entry = paths
-    return entry
 
 
 PATH_WORDS = {"cpu-split": "the CPU, split over 4 threads", "cpu-query": "the CPU, query-major",
@@ -436,11 +338,6 @@ def describe_table(table: list) -> str:
         parts.append(f"{span}: {PATH_WORDS.get(table[i][1][0], table[i][1][0])}")
         i = j + 1
     return "queries per search " + "; ".join(parts)
-
-
-def single_path(r: dict, graph_gpu: bool, graph_cpu: bool) -> str:
-    """The path the thresholds alone give a single query (no device given)."""
-    return routed_path(r, 1, graph_gpu, graph_cpu)
 
 
 SINGLE_WORDS = {"cpu-split": "on the CPU, split over 4 threads", "cpu-graph": "on the CPU, through the graph",
