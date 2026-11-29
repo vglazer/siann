@@ -1,6 +1,7 @@
 """siann.Index through PyTorch's NVIDIA path (gpu="torch" on CUDA): exact search on the GPU, every metric,
 identical to the CPU's; fewer vectors than k; an IVF index built through the backend and searched on the CPU,
-where the backend has no GPU IVF. Runs where that path is active: on an NVIDIA GPU, or on PyTorch's CPU device
+where the backend has no GPU IVF; a graph index searched on the GPU by siann's Triton kernel, calibrated, routed,
+saved and loaded. Runs where that path is active: on an NVIDIA GPU, or on PyTorch's CPU device
 under Triton's interpreter (SIANN_TORCH_DEVICE=cpu TRITON_INTERPRET=1, as CI runs it)."""
 import siann
 from siann import _backends
@@ -37,7 +38,7 @@ def test_the_ivf_searches_on_the_cpu():
     xq = rng.standard_normal((200, 16), dtype=np.float32)
     index = siann.Index(xb, "l2", gpu="torch", recall=0.9, calibration_queries=xq, kind="ivf")
     assert all(index._ivf_path(b, None).startswith("cpu") for b in (1, 64, 4096))
-    assert "the IVF and the graph on the CPU" in str(index.plan)
+    assert "exact search on the GPU, the IVF on the CPU" in str(index.plan)
     truth = siann.Index(xb, "l2").search(xq, 10).indices
     found = index.search(xq, 10).indices
     assert np.mean([len(set(f) & set(t)) / 10 for f, t in zip(found, truth, strict=True)]) >= 0.85
@@ -54,3 +55,75 @@ def test_selection_kernel_orders_by_distance_then_column(k):
     got = select_k(torch.from_numpy(d).to(torch_backend.device()), k).cpu().numpy()
     want = np.stack([np.lexsort((np.arange(d.shape[1]), row + 0.0))[:k] for row in d])
     assert np.array_equal(got, want)
+
+
+@pytest.mark.parametrize("metric", ["l2", "ip", "l1", "linf"])
+def test_graph_kernel_finds_what_the_cpu_graph_search_finds(metric):
+    from siann import triton_graph
+    from siann._cpu import GraphIndex
+    from siann._graph_build import build_links
+
+    import torch
+    rng = np.random.default_rng(11)
+    xb = rng.standard_normal((1500, 12), dtype=np.float32)
+    xq = rng.standard_normal((16, 12), dtype=np.float32)
+    links, _ = build_links(xb, metric, 32, device="cpu", gpu=None)
+    truth = siann.Index(xb, metric).search(xq, 10).indices
+    dev = torch_backend.device()
+    found = triton_graph.search(torch.from_numpy(xb).to(dev), torch.from_numpy(links).to(dev),
+                                triton_graph.entries(len(xb), 40, dev), xq, 10, 40, metric)
+    cpu = np.asarray(GraphIndex(xb, np.ascontiguousarray(links, dtype=np.int64), 12, metric).search(xq, 10, 40),
+                     dtype=np.int64).reshape(-1, 10)
+
+    def recall(f):
+        return np.mean([len(set(a) & set(t)) / 10 for a, t in zip(f, truth, strict=True)])
+    assert all(len(set(r)) == len(r) for r in found)
+    assert recall(found) >= recall(cpu) - 0.03 and recall(found) >= 0.9
+
+
+def test_graph_kernel_with_fewer_vectors_than_k():
+    from siann import triton_graph
+
+    import torch
+    dev = torch_backend.device()
+    x = torch.from_numpy(np.arange(12, dtype=np.float32).reshape(3, 4)).to(dev)
+    links = torch.tensor([[1, 2], [0, 2], [0, 1]], dtype=torch.int32, device=dev)
+    found = triton_graph.search(x, links, triton_graph.entries(3, 10, dev), np.zeros((1, 4), np.float32), 5, 10,
+                                "l2")
+    assert found[0].tolist() == [0, 1, 2, -1, -1]
+
+
+@pytest.fixture(scope="module")
+def graph_index():
+    """A graph index (kind="graph") on the NVIDIA path, routing timed at batches of 1-4 only (each GPU search
+    through Triton's interpreter takes a tenth of a second per query)."""
+    import siann._ivf
+    rng = np.random.default_rng(7)
+    xb = rng.standard_normal((2000, 16), dtype=np.float32)
+    xq = rng.standard_normal((24, 16), dtype=np.float32)
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(siann._ivf, "ROUTE_BATCHES", (1, 2, 4))
+        index = siann.Index(xb, "l2", gpu="torch", recall=0.9, kind="graph", calibration_queries=xq)
+    return index, xb, xq
+
+
+def test_graph_searches_on_the_gpu(graph_index):
+    index, xb, xq = graph_index
+    g = index._ivf.graph
+    assert g.gpu_search == "triton" and g.itopk is not None
+    assert index._ivf_path(64, None) == "gpu-graph" and index._ivf_path(1, "gpu") == "gpu-graph"
+    plan = str(index.plan)
+    assert "on the GPU, search width" in plan and "exact search and the graph on the GPU" in plan
+    assert "lists stored as float32" in plan
+    truth = siann.Index(xb, "l2").search(xq, 10).indices
+    found = index.search(xq, 10, device="gpu").indices
+    assert np.mean([len(set(f) & set(t)) / 10 for f, t in zip(found, truth, strict=True)]) >= 0.85
+
+
+def test_graph_saved_and_loaded_keeps_its_gpu_width(graph_index, tmp_path):
+    index, _, xq = graph_index
+    index.save(tmp_path / "g.npz")
+    back = siann.Index.load(tmp_path / "g.npz", remeasure=False)
+    assert back._ivf.graph.gpu_search == "triton" and back._ivf.graph.itopk == index._ivf.graph.itopk
+    assert "calibrated here" not in str(back.plan)
+    assert np.array_equal(back.search(xq[:6], 10, device="gpu").indices, index.search(xq[:6], 10, device="gpu").indices)

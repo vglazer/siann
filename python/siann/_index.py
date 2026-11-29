@@ -138,10 +138,15 @@ def _exact_gpu(x: np.ndarray, layouts: dict, q: np.ndarray, k: int, metric: str,
     """Exact search of x on the GPU, through ``backend`` (siann._backends); x's copy there is made on first use
     and kept in ``layouts``."""
     b = _backends.get(backend)
+    return b.exact(_gpu_layout(x, layouts, metric, backend), q, k, metric, _exact_tile(len(x), backend))
+
+
+def _gpu_layout(x: np.ndarray, layouts: dict, metric: str, backend: str):
+    """x's copy on the GPU (the backend's), made on first use and kept in ``layouts``."""
     with _COPY_LOCK:
         if "gpu" not in layouts:
-            layouts["gpu"] = b.copy(x, metric)
-    return b.exact(layouts["gpu"], q, k, metric, _exact_tile(len(x), backend))
+            layouts["gpu"] = _backends.get(backend).copy(x, metric)
+    return layouts["gpu"]
 
 
 EXACT_BYTES = 6           # its working memory per query and base vector: 6 bytes for L2 on SIFT1M, 4 for L1
@@ -223,8 +228,8 @@ class Index:
     metric; otherwise the CPU), "gpu" or "cpu". ``profile`` is a ``siann.Profile`` (from ``siann.tune``),
     by default the one set by ``siann.use_profile`` or siann's own; it is fixed when the index is built.
     ``gpu`` is the GPU backend: "auto" (MLX where it finds a GPU, otherwise PyTorch), "mlx" or "torch"
-    (PyTorch on Apple's GPU, or on an NVIDIA GPU, where exact search runs on the GPU and the IVF and the graph on
-    the CPU). Each device's copy of the vectors is built the first time a search needs it; an index too
+    (PyTorch on Apple's GPU, or on an NVIDIA GPU, where exact search and the graph's search run on the GPU and
+    the IVF on the CPU). Each device's copy of the vectors is built the first time a search needs it; an index too
     large for the GPU's memory stays on the CPU. ``index.plan`` says what was chosen and why.
 
     ``xb`` may be empty, of shape (0, d), for an index grown by ``add``: added vectors are searched exactly,
@@ -401,7 +406,9 @@ class Index:
             reasons.append(f"GPU backend: {_backends.get(self._gpu).label}"
                            + (f" (gpu={self._gpu_arg!r} given)" if self._gpu_arg != "auto" else "")
                            + ("" if self._gpu_has_ivf() or self._ivf is None else
-                              "; exact search on the GPU, the IVF and the graph on the CPU (no GPU IVF on it)"))
+                              "; exact search and the graph on the GPU (siann's Triton kernels), the IVF on the "
+                              "CPU (no GPU IVF on it)" if self._ivf.graph is not None and self._ivf.graph.on_gpu
+                              else "; exact search on the GPU, the IVF on the CPU (no GPU IVF on it)"))
         if self._gpu is not None and not self._too_big and self._device != "cpu":
             from ._memory import budget, gb, working_set
             ws = working_set(self._gpu)
@@ -467,7 +474,7 @@ class Index:
         lines.append(f"approximate search: an IVF of {ivf.nlist:,} lists"
                      + (" (about 4 sqrt(n))" if not nlist or nlist == default_nlist(n) else "")
                      + f", built in {ivf.build_seconds:.1f} s (siann's k-means, 10 iterations)")
-        lines.append(self._storage_line(st, build_device))
+        lines.append(self._storage_line(st, build_device if self._gpu_has_ivf() else "cpu"))
         dev = "gpu" if build_device != "cpu" and self._gpu_has_ivf() else "cpu"   # where the IVF is timed
         q, ids, k1, source = self._calibration_sample(calibration_queries)
         nprobe, reached, exact_seconds, ivf_seconds = self._calibrate(ivf, q, ids, k1, recall, dev)
@@ -502,12 +509,12 @@ class Index:
                 f"{reached_cpu:.3f} (target {self.recall}, on the same sample)")
 
     def _calibrate_graph(self, g, k1: int, dev: str):
-        """The graph's search widths for the target: on the GPU (where mlxvs can search it) and on the CPU.
-        Returns their recalls (None for the GPU where it cannot)."""
+        """The graph's search widths for the target: on the GPU (where it can search it: through siann's Triton
+        kernel or mlxvs) and on the CPU. Returns their recalls (None for the GPU where it cannot)."""
         reached_gpu = None
-        if g.on_gpu and dev == "gpu":
-            g.itopk, reached_gpu, _, _ = self._calibrate(self._ivf, self._cal_q, self._cal_ids, k1, self.recall, dev,
-                                                         graph="gpu")
+        if g.on_gpu and self._gpu_usable() and (dev == "gpu" or g.gpu_search == "triton"):
+            g.itopk, reached_gpu, _, _ = self._calibrate(self._ivf, self._cal_q, self._cal_ids, k1, self.recall,
+                                                         "gpu", graph="gpu")
         g.ef, reached_cpu, _, _ = self._calibrate(self._ivf, self._cal_q, self._cal_ids, k1, self.recall, dev,
                                                   graph="cpu")
         return reached_gpu, reached_cpu
@@ -518,13 +525,13 @@ class Index:
         from ._graph import Graph, why_not
         if kind not in ("auto", "graph"):
             return []
-        on_gpu = self._gpu if not self._too_big and self._device != "cpu" and self._gpu_has_ivf() else None
+        on_gpu = self._gpu if self._gpu_usable() else None
         reason = why_not(self._ivf.metric)
         if reason:
             if kind == "graph":
                 raise RuntimeError(f"kind='graph', but {reason.removeprefix('no graph index: ')}")
             return [reason] if self._ivf.metric in ("l2", "ip") else []
-        g = Graph(self._x, self._ivf.metric, self._storage, ivf=self._ivf, gpu=on_gpu)
+        g = Graph(self._x, self._ivf.metric, self._storage, ivf=self._ivf, gpu=on_gpu, rows=self._graph_rows())
         self._ivf.graph = g
         reached_gpu, reached_cpu = self._calibrate_graph(g, k1, dev)
         worst = min(r for r in (reached_gpu, reached_cpu) if r is not None)
@@ -535,6 +542,17 @@ class Index:
                                    f"the target {self.recall}")
             return [f"no graph index: its widest search reached recall@10 {worst:.3f}, below the target"]
         return [self._graph_line(g, reached_gpu, reached_cpu)]
+
+    def _gpu_usable(self) -> bool:
+        """Whether searches may run on the GPU: there is one, the index fits it and device="cpu" was not given."""
+        return self._gpu is not None and not self._too_big and self._device != "cpu"
+
+    def _graph_rows(self):
+        """Where the graph's Triton search finds the rows on the GPU: exact search's copy (made on first use)."""
+        if self._gpu != "torch":
+            return None
+        x, layouts, metric = self._x, self._layouts, self._kernel_metric
+        return lambda: _gpu_layout(x, layouts, metric, "torch")["x"]
 
     def _gpu_has_ivf(self) -> bool:
         """Whether the GPU backend has the GPU IVF (siann._backends): PyTorch on CUDA searches exactly on the GPU,
@@ -614,7 +632,7 @@ class Index:
     def _route(self) -> str:
         """Sets the IVF's routes, from the profile or measured on the calibration sample; returns the plan's line."""
         from ._ivf import ROUTE_BATCHES, describe_routes, measure_routes
-        on_gpu = self._gpu is not None and self._device != "cpu" and self._gpu_has_ivf()
+        on_gpu = self._gpu is not None and self._device != "cpu"
         if self._profile.ivf:
             self._routes = dict(self._profile.ivf)
             return f"routing from the profile: {describe_routes(self._routes, on_gpu)}"
@@ -633,7 +651,8 @@ class Index:
             if on_gpu and not self._too_big:
                 exact["gpu-exact"] = lambda qq: self._search_gpu(qq, CALIBRATION_K)
         self._routes, _ = measure_routes(self._ivf, np.concatenate([q, extra])[:want], self._nprobe, on_gpu,
-                                         rounds=2 if self._gpu == "torch" else 1, exact=exact)
+                                         rounds=2 if self._gpu == "torch" else 1, exact=exact,
+                                         gpu_ivf=self._gpu_has_ivf())
         if self._kind_arg == "graph" and self._ivf.graph is not None:
             self._routes["cpu_ivf_from"] = 10 ** 9         # every batch through the graph, on either device
             for key in ("single", "exact_from", "table"):  # the thresholds, forced, decide
@@ -665,7 +684,8 @@ class Index:
         if graph is not None:
             from ._graph import DEGREE, mlxvs_version
             meta["graph"] = {"itopk": graph.itopk, "ef": graph.ef, "degree": DEGREE,
-                             "builder": graph.builder or f"mlxvs {mlxvs_version()}"}
+                             "builder": graph.builder or f"mlxvs {mlxvs_version()}",
+                             "gpu_search": graph.gpu_search if graph.itopk is not None else None}
         bytes_ok = self._storage == "uint8"                 # every coordinate an integer 0-255: stored as bytes
         arrays = {"meta": np.frombuffer(json.dumps(meta).encode("utf-8"), dtype=np.uint8),
                   "x": self._x.astype(np.uint8) if bytes_ok else self._x}
@@ -745,18 +765,27 @@ class Index:
                 self._clustered = (len(self._x), float(sizes.max() / sizes.mean()))
             if meta.get("graph"):
                 from ._graph import Graph, gpu_search_reason
-                g = Graph(self._x, meta["ivf_metric"], self._storage, links=data["graph"])
+                on_gpu = self._gpu if gpu and self._gpu_usable() else None
+                g = Graph(self._x, meta["ivf_metric"], self._storage, links=data["graph"], gpu=on_gpu,
+                          rows=self._graph_rows())
                 g.itopk, g.ef = meta["graph"].get("itopk"), meta["graph"].get("ef")
                 g.builder = meta["graph"].get("builder")
                 self._ivf.graph = g
+                from ._ivf import CALIBRATION_K
+                k1 = (CALIBRATION_K + 1) if self._cal_ids is not None else min(CALIBRATION_K, len(self._x))
                 if g.ef is None:                            # a file from before the CPU graph search
-                    from ._ivf import CALIBRATION_K
-                    k1 = (CALIBRATION_K + 1) if self._cal_ids is not None else min(CALIBRATION_K, len(self._x))
                     g.ef, _, _, _ = self._calibrate(self._ivf, self._cal_q, self._cal_ids, k1, self.recall,
                                                     "gpu" if gpu and self._device != "cpu" else "cpu", graph="cpu")
-                reason = gpu_search_reason(self._gpu if gpu and self._device != "cpu" else None)
+                reason = gpu_search_reason(on_gpu)
+                saved_by = meta["graph"].get("gpu_search", "mlxvs" if g.itopk is not None else None)
                 if reason:
                     reasons.append(f"the graph index searched on the CPU only: {reason}")
+                elif g.on_gpu and saved_by != g.gpu_search:
+                    # a width calibrated for another GPU search (mlxvs's, or none): calibrated again for this one
+                    g.itopk, reached, _, _ = self._calibrate(self._ivf, self._cal_q, self._cal_ids, k1, self.recall,
+                                                             "gpu", graph="gpu")
+                    reasons.append(f"the graph's GPU search width calibrated here ({g.gpu_search}): {g.itopk} "
+                                   f"reaches recall@{CALIBRATION_K} {reached:.3f}")
             if redo:
                 reasons.append(self._route().replace("routing measured", "routing re-measured on this machine", 1))
             else:
@@ -780,14 +809,15 @@ class Index:
             if str(r.get("single", "")).endswith("exact"):
                 r.pop("single")
         graph = self._ivf.graph
-        gpu_ok = self._gpu is not None and not self._too_big and self._gpu_has_ivf()
+        gpu_ok = self._gpu is not None and not self._too_big
+        gpu_ivf = gpu_ok and self._gpu_has_ivf()
         on = device or (self._device if self._device != "auto" else None)
         if r.get("table"):                                   # the measured table: the first path this search may use
             from ._ivf import table_entry
             for path in table_entry(r["table"], batch):
                 if (approximate and path.endswith("exact")) or (on and not path.startswith(on)):
                     continue
-                if path.startswith("gpu") and not gpu_ok:
+                if path.startswith("gpu") and not gpu_ok or path in ("gpu-query", "gpu-list") and not gpu_ivf:
                     continue
                 if path.endswith("graph") and (graph is None or (path.startswith("gpu") and not graph.on_gpu)):
                     continue
@@ -800,14 +830,17 @@ class Index:
         single = r.get("single") if batch == 1 else None
         if single:                                           # single queries: the path measured fastest
             usable = (not single.endswith("graph") or graph is not None) and (
-                single.startswith("cpu") or (gpu_ok and (not single.endswith("graph") or graph.on_gpu)))
+                single.startswith("cpu") or (gpu_ok and (not single.endswith("graph") or graph.on_gpu)
+                                             and (gpu_ivf or single in ("gpu-graph", "gpu-exact"))))
             if usable and (on is None or single.startswith(on)):
                 return single
         dev = device or (self._device if self._device != "auto" else
                          ("cpu" if batch < r["cpu_below"] else "gpu"))
         if dev == "gpu":
-            if graph is not None and graph.on_gpu and batch >= r["graph_from"]:
+            if graph is not None and graph.on_gpu and (batch >= r["graph_from"] or not gpu_ivf):
                 return "gpu-graph"
+            if not gpu_ivf:                                  # no IVF on this GPU, nor a graph: exact search
+                return "gpu-exact"
             return "gpu-list" if batch >= r["gpu_list_from"] else "gpu-query"
         if graph is not None and batch < r["cpu_ivf_from"]:
             return "cpu-graph"
@@ -1124,10 +1157,11 @@ class Index:
         graph_reached = None
         if old_graph is not None:
             from ._graph import Graph
-            on_gpu = self._gpu if dev == "gpu" and self._gpu_has_ivf() else None
+            on_gpu = self._gpu if self._gpu_usable() else None
             if reason or had_dead or bytes_lost or b is None or not old_graph.extendable:
                 # rows gone or moved, or no mlxvs to link new ones in: a new graph (siann's builder without mlxvs)
-                g = Graph(self._x, self._ivf.metric, self._storage, ivf=self._ivf, gpu=on_gpu)
+                g = Graph(self._x, self._ivf.metric, self._storage, ivf=self._ivf, gpu=on_gpu,
+                          rows=self._graph_rows())
             else:
                 g = old_graph.extended(self._x, b["x"])                # new rows linked in, after the others
             self._ivf.graph = g

@@ -64,7 +64,7 @@ flowchart TB
     ebatch -- no --> metric{"metric?"}
     metric -- "L2, cosine, inner product" --> cb["NumPy BLAS + Rust top-k"]
     metric -- "L1, L-infinity" --> cr["Rust blocked kernel"]
-    approx --> paths["the table's path for the batch size:<br/>the graph on the CPU (Rust) or the GPU (mlxvs),<br/>the IVF's CPU or GPU scans, or exact search"]
+    approx --> paths["the table's path for the batch size:<br/>the graph on the CPU (Rust) or the GPU (mlxvs, Triton),<br/>the IVF's CPU or GPU scans, or exact search"]
 ```
 
 ### From a recall target to an index
@@ -386,7 +386,18 @@ the product a tile at a time, forms each distance (|x|^2 - 2 q.x, or -q.x) and k
 registers as 64-bit keys (the distance's bits, made to sort as the float does, then the index); L1 and
 L-infinity as one Triton kernel that computes the distances and selects in the same pass. Both split the base
 into stretches so that about eight programs run per multiprocessor, then merge each query's few survivors
-with `torch.topk`. The IVF and the graph search on the CPU there.
+with `torch.topk`. The IVF searches on the CPU there.
+
+Graphs on an NVIDIA GPU are searched by a Triton beam search (`siann.triton_graph`), one program per query. It
+keeps the best `width` candidates in registers as 64-bit keys (the distance's bits made to order as signed
+integers, so that inner product's negated similarities order too; a flag set once the candidate is expanded; the
+index), expands the nearest unexpanded one at each step, drops its links already kept or repeated, computes the
+rest's distances 32 coordinates at a time and moves each nearer than the worst kept in by replacing it, without a
+sort. It starts from `width` vectors spread evenly through the base, as the CPU's search does, and needs no
+visited table: once the kept set is full its worst only improves, so a vector dropped from it is never nearer than
+the worst again, and the search ends. It reads exact search's copy of the vectors on the GPU. Where the GPU has no
+IVF, the graph's build finds each vector's 64 nearest by exact search on the GPU where that is timed faster than
+the IVF on the CPU.
 
 The two-stage top-k, for one query's row of distances to a million base vectors:
 
@@ -552,12 +563,13 @@ flowchart TB
 | --- | --- |
 | `python/siann/_index.py` | `siann.Index`: building, searching, the plan, exact routing |
 | `python/siann/_ivf.py` | The IVF behind `Index(recall=)`: calibration, the timed choice against exact search, measured routing |
-| `python/siann/_graph.py`, `_graph_build.py` | The graph index: built by mlxvs or by siann's own builder, searched on the CPU or through mlxvs on the GPU |
+| `python/siann/_graph.py`, `_graph_build.py` | The graph index: built by mlxvs or by siann's own builder, searched on the CPU, or on the GPU through mlxvs (Apple) or siann's Triton kernel (NVIDIA) |
 | `python/siann/_profile.py` | `siann.Profile`, `siann.tune`, the default profile |
 | `python/siann/_memory.py` | The GPU memory budget, MLX's cache cap and whether an index fits on the GPU |
 | `python/siann/_pace.py` | GPU calls sized by time: at most half a second each, by the rate measured |
 | `python/siann/_backends.py` | The GPU backends (MLX, PyTorch on MPS or CUDA) behind the same operations |
 | `python/siann/triton_kernels.py` | Exact search on NVIDIA GPUs: the Triton selection and L1/L-infinity kernels |
+| `python/siann/triton_graph.py` | Graph search on NVIDIA GPUs: the Triton beam search |
 | `python/siann/_build.py` | Checks run before the Rust extension loads: the processor's features, OpenBLAS's threads |
 | `python/siann/kmeans.py`, `ivf_build.py` | siann's k-means and the IVF's lists, built once for every backend |
 | `python/siann/_metal.py` | The Metal kernels' text, shared by both GPU backends: the two-stage top-k, the tiled L1 and L-infinity kernel, the IVF scans |

@@ -81,8 +81,8 @@ GPU searches stay within a memory budget, and an index too large for the GPU sta
 - **[FAISS](https://github.com/facebookresearch/faiss)** (Meta) is the standard for similarity search on the CPU,
   and the main baseline below. siann does not call it.
 - **[cuVS](https://github.com/rapidsai/cuvs)** (NVIDIA) is GPU search on NVIDIA GPUs; CAGRA is its graph index.
-  siann's graphs are CAGRA graphs, but siann does not use cuVS: on NVIDIA GPUs it runs its own exact search,
-  through PyTorch (`gpu="torch"`), with the IVF and the graph on the CPU.
+  siann's graphs are CAGRA graphs, but siann does not use cuVS: on NVIDIA GPUs it runs its own exact search
+  and graph search, through PyTorch (`gpu="torch"`), with the IVF on the CPU.
 - **[mlxvs](https://github.com/mikepapadim/mlxvs)** brings cuVS's methods to the Mac, on MLX. siann does not need
   it: with it installed (`pip install siann[graph]`, Apple silicon), siann has mlxvs build its graphs, faster on
   the GPU, and search them in GPU batches; without it, siann builds its graphs itself and searches them on the
@@ -123,7 +123,7 @@ Against FAISS on the CPU, the same neighbors for exact search, matched recall fo
 ### On an NVIDIA GPU
 
 `gpu="torch"` on a Tesla T4: exact search on the GPU, against FAISS 1.14's GPU brute force, 200,000 vectors of
-128 dimensions, the same neighbors; the IVF and the graph search on the CPU there.
+128 dimensions, the same neighbors.
 
 | Metric | Batches of 100 | Batches of 1,000 |
 | --- | --- | --- |

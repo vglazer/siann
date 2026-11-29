@@ -125,8 +125,8 @@ class MLX(Backend):
 
 class Torch(Backend):
     """PyTorch on Apple's GPU (MPS: siann's Metal kernels) or on an NVIDIA GPU (CUDA: cuBLAS and siann's Triton
-    kernels, siann.triton_kernels), whichever PyTorch finds, Apple's first. On CUDA, exact search only: no GPU
-    IVF, so the IVF's searches run on the CPU. ``SIANN_TORCH_DEVICE`` (for tests) names the device, "cpu"
+    kernels, siann.triton_kernels; graphs searched by siann.triton_graph), whichever PyTorch finds, Apple's
+    first. On CUDA, no GPU IVF: the IVF's searches run on the CPU. ``SIANN_TORCH_DEVICE`` (for tests) names the device, "cpu"
     included, where the CUDA code runs under Triton's interpreter (TRITON_INTERPRET=1)."""
     name, build_device = "torch", "torch"
 

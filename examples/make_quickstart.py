@@ -444,7 +444,8 @@ print("same neighbors:", (loaded.search(rest, 10).indices == approx.search(rest,
 - **PyTorch instead of MLX.** siann's GPU kernels run on MLX or on PyTorch's MPS backend: the same Metal
   code, the same neighbors. `gpu="torch"` runs every GPU step through PyTorch, without importing MLX, for
   programs that already use it (`pip install siann[torch]`). On a machine with an NVIDIA GPU, the same
-  `gpu="torch"` runs exact search there, through siann's Triton kernels; the IVF and graphs search on the CPU.
+  `gpu="torch"` runs exact search and graph search there, through siann's Triton kernels; the IVF searches on
+  the CPU.
 - **Memory.** On Apple silicon the GPU's memory is the machine's. siann splits each GPU search to stay within
   a budget (4 GB, or a quarter of what the GPU can use on smaller machines), which never changes the results,
   and keeps an index too large for the GPU on the CPU. The plan's memory line says which.

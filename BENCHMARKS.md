@@ -68,7 +68,7 @@ Against FAISS on the CPU, the same neighbors for exact search, matched recall fo
 ### On an NVIDIA GPU
 
 `gpu="torch"` on a Tesla T4: exact search on the GPU, against FAISS 1.14's GPU brute force, 200,000 vectors of
-128 dimensions, the same neighbors; the IVF and the graph search on the CPU there ("Exact search on NVIDIA GPUs").
+128 dimensions, the same neighbors ("Exact search on NVIDIA GPUs").
 
 | Metric | Batches of 100 | Batches of 1,000 |
 | --- | --- | --- |

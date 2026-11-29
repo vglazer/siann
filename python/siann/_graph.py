@@ -1,7 +1,7 @@
 """A graph index: a CAGRA graph (NVIDIA cuVS's graph, 32 links per vector), built by mlxvs (cuVS's methods on
 MLX) where it is installed and by siann's own builder elsewhere (siann._graph_build: on any machine), searched on
-the GPU through mlxvs for batches and on the CPU by siann's own graph search (siann._cpu.GraphIndex) anywhere,
-Linux included. An IVF index keeps one alongside its lists where the metric is L2, cosine or inner product, and
+the GPU through mlxvs on Apple's GPU and through siann's Triton kernel (siann.triton_graph) on NVIDIA GPUs, and on
+the CPU by siann's own graph search (siann._cpu.GraphIndex) anywhere, Linux included. An IVF index keeps one alongside its lists where the metric is L2, cosine or inner product, and
 routes to it the batch sizes it measured faster. The search widths (``itopk_size`` on the GPU, ``ef`` on the
 CPU) are calibrated to the recall target as nprobe is. A saved index keeps the graph."""
 from __future__ import annotations
@@ -40,8 +40,20 @@ def why_not(metric: str, gpu_backend: str | None = None) -> str | None:
     return None
 
 
+def triton_search(gpu_backend: str | None) -> bool:
+    """Whether the GPU searches graphs by siann's Triton kernel here: PyTorch's backend on an NVIDIA GPU (or on
+    PyTorch's CPU device under Triton's interpreter, as tests run it)."""
+    if gpu_backend != "torch":
+        return False
+    from . import _backends
+    return _backends.get("torch").device() not in (None, "mps")
+
+
 def gpu_search_reason(gpu_backend: str | None) -> str | None:
-    """Why the GPU cannot search (or build) a graph here, or None where it can: that needs mlxvs, on MLX."""
+    """Why the GPU cannot search a graph here, or None where it can: through siann's Triton kernel on an NVIDIA
+    GPU, through mlxvs on MLX."""
+    if triton_search(gpu_backend):
+        return None
     if gpu_backend != "mlx":
         return "mlxvs runs on MLX" + ("" if gpu_backend is None else ", not on PyTorch")
     if mlxvs_version() is None:
@@ -54,11 +66,15 @@ class Graph:
     bytes where the IVF's lists are, else as float16 on the GPU and float32 on the CPU. Built (unless ``links``
     (n, DEGREE) are given, as when loading, or ``cagra``, an mlxvs index already built) by mlxvs where ``gpu`` is
     "mlx" and mlxvs is installed, otherwise by siann's own builder, which reuses ``ivf`` (the index's IVF over
-    ``x``) for each vector's nearest, on ``gpu`` where given, else on the CPU. ``builder`` says which."""
+    ``x``) for each vector's nearest, on ``gpu`` where given, else on the CPU. ``builder`` says which. ``gpu``
+    is also the backend that searches it on the GPU: on PyTorch on an NVIDIA GPU, siann's Triton kernel, reading
+    the rows ``rows()`` gives (exact search's copy of x on the GPU, shared) or, without it, a copy of its own."""
 
     def __init__(self, x: np.ndarray, metric: str, storage: str, links: np.ndarray | None = None, cagra=None,
-                 ivf=None, gpu: str | None = None):
+                 ivf=None, gpu: str | None = None, rows=None):
         self.x, self.metric, self.storage = x, metric, storage
+        self.gpu, self._rows = gpu, rows
+        self._triton = None                            # the links and entry vectors on the GPU, for Triton
         self.dtype = "uint8" if storage == "uint8" else "float16"
         self.itopk = self.ef = None                    # the GPU's and the CPU's calibrated search widths
         self._links = None if links is None else np.ascontiguousarray(links, dtype=np.int32)
@@ -68,7 +84,7 @@ class Graph:
         self.builder = f"mlxvs {mlxvs_version()}" if cagra is not None else None
         if cagra is None and links is None:
             t = time.perf_counter()
-            if gpu_search_reason(gpu) is None and metric in METRICS:
+            if gpu == "mlx" and mlxvs_version() is not None and metric in METRICS:
                 import mlxvs
                 self._cagra = mlxvs.CagraIndex.build(x, graph_degree=DEGREE, metric=METRICS[metric],
                                                      intermediate_graph_degree=INTERMEDIATE, dtype=self.dtype)
@@ -82,8 +98,15 @@ class Graph:
 
     @property
     def on_gpu(self) -> bool:
-        """Whether the GPU can search it: mlxvs is installed and has the metric (L2, cosine, inner product)."""
-        return self._cagra is not None or (mlxvs_version() is not None and self.metric in METRICS)
+        """Whether the GPU can search it: through siann's Triton kernel (PyTorch on an NVIDIA GPU, any metric), or
+        through mlxvs where it is installed and has the metric (L2, cosine, inner product)."""
+        return (self._cagra is not None or triton_search(self.gpu)
+                or (mlxvs_version() is not None and self.metric in METRICS))
+
+    @property
+    def gpu_search(self) -> str:
+        """What searches it on the GPU: "triton" or "mlxvs"."""
+        return "triton" if self._cagra is None and triton_search(self.gpu) else "mlxvs"
 
     @property
     def extendable(self) -> bool:
@@ -121,11 +144,44 @@ class Graph:
                         self._cpu = GraphIndex(self.x, links, d, self.metric)
         return self._cpu
 
+    def _on_triton(self):
+        if self._triton is None:
+            with self._lock:
+                if self._triton is None:
+                    import torch
+
+                    from . import _backends
+                    device = _backends.get("torch").device()
+                    if self._rows is not None:
+                        x = self._rows()
+                    elif self.storage == "uint8":
+                        x = torch.from_numpy(np.ascontiguousarray(self.x.astype(np.uint8))).to(device)
+                    else:
+                        x = torch.from_numpy(np.ascontiguousarray(self.x, dtype=np.float32)).to(device)
+                    self._triton = {"x": x, "links": torch.from_numpy(self.links()).to(device), "entries": {}}
+        return self._triton
+
+    def _search_triton(self, q: np.ndarray, k: int, width: int) -> np.ndarray:
+        """Through siann's Triton kernel, in calls sized by time (siann._pace)."""
+        from . import triton_graph
+        from ._pace import paced
+        t = self._on_triton()
+        ent = t["entries"].get(width)
+        if ent is None:
+            ent = t["entries"][width] = triton_graph.entries(len(self.x), width, t["x"].device)
+        per_query = width * DEGREE * self.x.shape[1]                 # roughly: each expansion's distances
+        return np.concatenate(paced(("torch graph", self.metric), len(q), per_query, 1 << 16, lambda a, b:
+                                    triton_graph.search(t["x"], t["links"], ent, q[a:b], k, width, self.metric)))
+
     def search(self, q: np.ndarray, k: int, itopk: int | None = None) -> np.ndarray:
         """The k nearest rows of x to each query on the GPU (int64, -1 where fewer than k were found), searching
-        ``itopk`` candidates wide (the calibrated width by default), in chunks within the GPU's memory budget."""
-        import mlx.core as mx
+        ``itopk`` candidates wide (the calibrated width by default): through siann's Triton kernel on an NVIDIA
+        GPU, otherwise through mlxvs, in chunks within the GPU's memory budget."""
         width = max(int(itopk or self.itopk or 64), k)
+        if self.gpu_search == "triton":
+            return self._search_triton(q, k, width)
+        import mlx.core as mx
+
         from ._memory import budget
         step = max(1024, budget("mlx") // (64 * width + 4 * DEGREE * width) // 1024 * 1024)
         cagra = self._gpu()
@@ -152,6 +208,6 @@ class Graph:
         old = self._gpu()
         copy = mlxvs.CagraIndex(old._dataset, old._graph, METRICS[self.metric])
         copy.extend(rows.astype(np.uint8) if self.dtype == "uint8" else rows)
-        g = Graph(x, self.metric, self.storage, cagra=copy)
+        g = Graph(x, self.metric, self.storage, cagra=copy, gpu=self.gpu)
         g.itopk, g.ef = self.itopk, self.ef
         return g
