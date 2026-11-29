@@ -21,6 +21,7 @@ class Backend:
     name = ""
     build_device = ""            # what siann.ivf_build calls this backend's device ("gpu" for MLX, "torch")
     has_ivf = True               # whether it has the GPU IVF (``ivf``); without it, the IVF searches on the CPU
+    max_tile = 256               # queries per exact-search call at most (fewer by the memory budget and siann._pace)
 
     def available(self) -> bool:
         """Whether this backend is installed and finds a GPU (checked once per process)."""
@@ -150,6 +151,12 @@ class Torch(Backend):
     @property
     def has_ivf(self) -> bool:
         return self.device() == "mps"
+
+    @property
+    def max_tile(self) -> int:
+        """On CUDA a call takes as many queries as the budget allows (up to 4,096): each call pays its copies,
+        launches and final merge, a fifth of a T4's time for 1,000 queries in calls of 256."""
+        return 256 if self.device() == "mps" else 4096
 
     @property
     def label(self) -> str:

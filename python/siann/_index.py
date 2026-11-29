@@ -144,15 +144,15 @@ def _exact_gpu(x: np.ndarray, layouts: dict, q: np.ndarray, k: int, metric: str,
     return b.exact(layouts["gpu"], q, k, metric, _exact_tile(len(x), backend))
 
 
-EXACT_TILE = 256          # queries per exact GPU call, fewer for large collections
 EXACT_BYTES = 6           # its working memory per query and base vector: 6 bytes for L2 on SIFT1M, 4 for L1
 
 
 def _exact_tile(n: int, backend: str) -> int:
-    """Queries per exact GPU call: EXACT_TILE, or fewer where a tile's distances to all n vectors would
-    exceed the memory budget (above about 2.8 million vectors on a machine with a 4 GB budget)."""
+    """Queries per exact GPU call: the backend's max_tile (256 on Apple's GPU, 4,096 on CUDA), or fewer where a tile's
+    distances to all n vectors would exceed the memory budget (above about 2.8 million vectors on a machine
+    with a 4 GB budget)."""
     from ._memory import budget
-    return int(max(1, min(EXACT_TILE, budget(backend) // (EXACT_BYTES * max(n, 1)))))
+    return int(max(1, min(_backends.get(backend).max_tile, budget(backend) // (EXACT_BYTES * max(n, 1)))))
 
 
 def _exact_cpu(x: np.ndarray, layouts: dict, q: np.ndarray, k: int, metric: str) -> np.ndarray:
