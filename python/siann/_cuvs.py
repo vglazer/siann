@@ -18,6 +18,11 @@ import numpy as np
 CAGRA_VERSION = 5
 METRIC_CODES = {"l2": 0, "ip": 2}        # cuVS's DistanceType: L2Expanded, InnerProduct
 METRIC_NAMES = {"l2": "sqeuclidean", "ip": "inner_product"}
+# cuVS's search algorithm, pinned: its "auto" chooses by batch size (a multi-CTA search for small batches, a
+# single-CTA one for large), and a width calibrated through it did not hold (Gaussian inner product on a T4: width
+# 10, calibrated for 0.9 in calls of 16 and 84 queries, reached 0.709 on 200 others in one call); calibration
+# needs one search at every batch size (benchmarks/nvidia_cuvs.py times the others)
+ALGO = "single_cta"
 
 
 def _records(f) -> tuple[str, list]:
@@ -158,8 +163,9 @@ class Cagra:
         import cupy as cp
         return np.ascontiguousarray(cp.asnumpy(cp.asarray(self.index.graph)), dtype=np.int64).astype(np.int32)
 
-    def search(self, q: np.ndarray, k: int, width: int, algo: str = "auto") -> np.ndarray:
-        """Each query's k nearest found (int64, -1 where fewer), cuVS's search ``width`` (itopk_size) wide."""
+    def search(self, q: np.ndarray, k: int, width: int, algo: str = ALGO) -> np.ndarray:
+        """Each query's k nearest found (int64, -1 where fewer), cuVS's search ``width`` (itopk_size) wide, by
+        ``algo`` (ALGO by default)."""
         import cupy as cp
         from cuvs.neighbors import cagra
         qs = cp.asarray(np.ascontiguousarray(q * np.float32(self.scale), dtype=np.float32))

@@ -7,9 +7,9 @@ graph_search="cuvs"), each against exact search, with the way cuVS was given sia
 its file format loaded and given the vectors). Then, on SIFT's first --n vectors at each recall target: the
 default index (cuVS builds, siann's Triton search and cuVS's both calibrated), recall@10 on queries apart from the
 1,000 calibration queries and queries per second through each search pinned (Index's paths "gpu-graph" and
-"gpu-plugin-graph"), cuVS's search options at its calibrated width (algo single_cta, multi_cta, auto), and
-siann.Index's own routing on the GPU; then siann's own graph (graph_builder="siann"), searched by both. Rates: a
-warm-up call, then distinct batches for at least MIN_TIMED seconds.
+"gpu-plugin-graph"; cuVS's single_cta), cuVS's other search options at its calibrated width (algo multi_cta,
+auto); then siann's own graph (graph_builder="siann"), searched by both. Every row pins its path; routing
+is the choice benchmark's to measure. Rates: a warm-up call, then distinct batches for at least MIN_TIMED seconds.
 
     python nvidia_cuvs.py --budget 200            # on an NVIDIA GPU with cuVS (Kaggle, Colab); with nvidia_graph.py
 """
@@ -98,13 +98,11 @@ def main() -> None:
                 found = index._ivf.search(test, K, index.nprobe, path)
                 row(label, lambda qq, path=path: index._ivf.search(qq, K, index.nprobe, path), found)
             if builder == "auto":
-                for algo in ("single_cta", "multi_cta"):
+                for algo in ("multi_cta", "auto"):          # siann's calls take single_cta
                     w = g.itopk_plugin
                     found = g._cuvs.search(test, K, w, algo)
                     row(f"cuVS's search alone, algo {algo}, width {w}", lambda qq, algo=algo, w=w:
                         g._cuvs.search(qq, K, w, algo), found)
-                row("siann.Index.search(device='gpu'), routed", lambda qq: index.search(qq, K, device="gpu"),
-                    index.search(test, K, device="gpu").indices)
     print("\n".join(out), flush=True)
 
 
