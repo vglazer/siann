@@ -1,10 +1,9 @@
 [package]
 name = "siann"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 # The engine of the siann Python package, which ships it inside its wheels, and the crate a Rust service uses to
 # search the indexes the package saves. Published with the package's releases (release.yml).
-publish = false
 description = "Serve nearest-neighbor indexes built by the siann Python package (exact, IVF, CAGRA graphs) from Rust, on the CPU, with the same results"
 keywords = ["nearest-neighbor", "vector-search", "ann", "cagra", "knn"]
 categories = ["algorithms", "science"]

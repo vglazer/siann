@@ -2,21 +2,24 @@ name: Release
 
 # Runs the CI tests, builds wheels for Linux (x86-64 and ARM), macOS (Apple silicon) and Windows (x86-64)
 # plus a source distribution, smoke-tests each wheel on its own platform, then publishes them with PyPI's
-# trusted publishing (no stored tokens). The x86-64 wheels require AVX2 and FMA (x86-64-v3); the source
+# trusted publishing (no stored tokens), and after them the siann crate (crates/siann: the serving API and the
+# engine the wheels ship) with crates.io's. The x86-64 wheels require AVX2 and FMA (x86-64-v3); the source
 # distribution builds for the machine it is installed on. Each wheel is abi3: built against Python's stable interface, so one
 # wheel per platform serves Python 3.12 and later.
 #
 # - To release: set the version in crates/siann-py/Cargo.toml, commit and push, then create a release on
 #   GitHub (https://github.com/vglazer/siann/releases/new) with the tag `v` followed by that version, e.g.
-#   v0.1.0. Publishing the release publishes to PyPI.
+#   v0.1.0 (crates/siann/Cargo.toml must have the same version). Publishing the release publishes to PyPI,
+#   then to crates.io.
 # - To rehearse: run it by hand (Actions > Release > Run workflow), which publishes to TestPyPI. Each
 #   rehearsal publishes its own development release, VERSION.devN with N the run number, since an index
-#   accepts each version only once.
+#   accepts each version only once. crates.io has no test registry: a rehearsal packages and builds the crate
+#   as crates.io would (cargo publish --dry-run) and uploads nothing.
 #
 # One-time setup: this repository is a trusted publisher on pypi.org (environment pypi) and must be one on
-# test.pypi.org too (owner vglazer, repository siann, workflow release.yml, environment testpypi).
-# The siann crate on crates.io is a name placeholder: the Rust code (crates/siann, the engine, and
-# crates/siann-py, its Python bindings) ships inside the wheels.
+# test.pypi.org too (owner vglazer, repository siann, workflow release.yml, environment testpypi), and on
+# crates.io for the siann crate (the same, environment crates-io). crates/siann-py, the Python bindings, is not
+# published: it ships inside the wheels.
 
 on:
   release:
@@ -40,6 +43,11 @@ jobs:
           version=$(grep -m1 '^version = ' crates/siann-py/Cargo.toml | cut -d'"' -f2)
           if [ "v${version}" != "${TAG}" ]; then
             echo "::error::crates/siann-py/Cargo.toml has version ${version}, but the release tag is ${TAG}"
+            exit 1
+          fi
+          crate=$(grep -m1 '^version = ' crates/siann/Cargo.toml | cut -d'"' -f2)
+          if [ "v${crate}" != "${TAG}" ]; then
+            echo "::error::crates/siann/Cargo.toml has version ${crate}, but the release tag is ${TAG}"
             exit 1
           fi
 
@@ -170,3 +178,41 @@ jobs:
       - name: Publish to PyPI
         if: github.event_name == 'release'
         uses: pypa/gh-action-pypi-publish@release/v1
+
+  crate-rehearsal:
+    name: Package the crate as crates.io would (cargo publish --dry-run)
+    if: github.event_name == 'workflow_dispatch'
+    needs: [publish]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: crates/siann
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo publish --dry-run
+
+  crate:
+    name: Publish the crate to crates.io
+    if: github.event_name == 'release'
+    # after PyPI: the crate is published only once the wheels are
+    needs: [publish]
+    runs-on: ubuntu-latest
+    # must match the environment name in the trusted publisher settings on crates.io
+    environment:
+      name: crates-io
+      url: https://crates.io/crates/siann
+    permissions:
+      id-token: write # for trusted publishing
+    defaults:
+      run:
+        working-directory: crates/siann
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
+      - name: Publish to crates.io
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: cargo publish

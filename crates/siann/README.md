@@ -20,7 +20,7 @@ let found = index.search(&queries, 10)?;      // queries: row by row, index.dim(
   and inner product.
 - **Checked against Python:** the Python package's tests save indexes of every kind and metric and compare this
   crate's results with `index.search(..., device="cpu")`, which must be identical
-  (`python/tests/test_rust_serving.py`).
+  ([`python/tests/test_rust_serving.py`](https://github.com/vglazer/siann/blob/main/python/tests/test_rust_serving.py)).
 
 `cargo run --release --example search -- index.siann` loads a file and searches it. This crate is also the
-Python package's CPU engine (bound as `siann._cpu` by `crates/siann-py`); its other modules are internal.
+Python package's CPU engine (bound as `siann._cpu` by [`crates/siann-py`](https://github.com/vglazer/siann/tree/main/crates/siann-py)); its other modules are internal.
