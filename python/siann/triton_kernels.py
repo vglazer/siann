@@ -68,12 +68,15 @@ def _merge_topk(qt_ptr, xt_ptr, out_ptr, nq, n, d, per_split,
 
 
 @triton.jit
-def _select_topk(d_ptr, out_ptr, nq, n, per_split,
-                 BLOCK_Q: tl.constexpr, BLOCK_N: tl.constexpr, K: tl.constexpr, KP: tl.constexpr):
+def _select_topk(d_ptr, norms_ptr, out_ptr, nq, n, per_split,
+                 BLOCK_Q: tl.constexpr, BLOCK_N: tl.constexpr, K: tl.constexpr, KP: tl.constexpr,
+                 MODE: tl.constexpr):
     """Each program: BLOCK_Q rows of the distance matrix d (nq x n, row-major) over one stretch of its columns,
-    the rows' best K keys written to their slots of out (nq x splits*K). A distance may be negative (L2 less the
-    query's norm, minus the inner product), so its bits are made to sort as the float does: a non-negative
-    value's sign bit set, a negative value's bits all flipped."""
+    the rows' best K keys written to their slots of out (nq x splits*K). MODE 0 reads distances as they are;
+    1 reads a matrix of products q.x and ranks |x|^2 - 2 q.x (L2, |x|^2 from norms); 2 ranks -q.x (inner
+    product): so that cuBLAS writes the bare product, and no other pass over the matrix is made. A distance may
+    be negative, so its bits are made to sort as the float does: a non-negative value's sign bit set, a
+    negative value's bits all flipped."""
     pq = tl.program_id(0)
     ps = tl.program_id(1)
     nsplit = tl.num_programs(1)
@@ -87,6 +90,10 @@ def _select_topk(d_ptr, out_ptr, nq, n, per_split,
         rn = s0 + tl.arange(0, BLOCK_N)
         ok = (rq[:, None] < nq) & (rn[None, :] < stop)
         dv = tl.load(d_ptr + rq[:, None].to(tl.int64) * n + rn[None, :], mask=ok, other=0.0)
+        if MODE == 1:
+            dv = tl.load(norms_ptr + rn, mask=rn < stop, other=0.0)[None, :] - 2.0 * dv
+        elif MODE == 2:
+            dv = -dv
         bits = (dv + 0.0).to(tl.int32, bitcast=True)                 # -0.0 as +0.0: equal distances tie
         mono = bits ^ ((bits >> 31) & 0x7FFFFFFF)                     # signed order = the float's order
         key = (mono.to(tl.int64) << 32) | rn[None, :].to(tl.int64)      # signed: by distance, then column
@@ -115,16 +122,17 @@ def _splits(device, nq: int, n: int, bq: int, bn: int) -> tuple[int, int]:
     return triton.cdiv(n, per), per
 
 
-def select_k(dist: torch.Tensor, k: int) -> torch.Tensor:
+def select_k(dist: torch.Tensor, k: int, norms: torch.Tensor | None = None, mode: int = 0) -> torch.Tensor:
     """Each row's k smallest columns of the distance matrix (int64, smallest first, ties by column), through the
-    selection kernel; the twin of torch.topk(dist, k, largest=False).indices."""
+    selection kernel; the twin of torch.topk(dist, k, largest=False).indices. With ``mode`` 1 or 2, ``dist``
+    holds products q.x, ranked as L2 (``norms``: |x|^2) or as inner product (see _select_topk)."""
     nq, n = dist.shape
     bq, bn, warps = MERGE["BLOCK_Q"], MERGE["BLOCK_N"], MERGE["num_warps"]
     split, per = _splits(dist.device, nq, n, bq, bn)
     kp = 1 << (k - 1).bit_length()
     out = torch.empty((nq, split * k), dtype=torch.int64, device=dist.device)
-    _select_topk[(triton.cdiv(nq, bq), split)](dist.contiguous(), out, nq, n, per, BLOCK_Q=bq, BLOCK_N=bn, K=k,
-                                               KP=kp, num_warps=warps)
+    _select_topk[(triton.cdiv(nq, bq), split)](dist.contiguous(), dist if norms is None else norms, out, nq, n, per,
+                                               BLOCK_Q=bq, BLOCK_N=bn, K=k, KP=kp, MODE=mode, num_warps=warps)
     return torch.topk(out, k, dim=1, largest=False, sorted=True).values & 0xFFFFFFFF
 
 
@@ -160,11 +168,12 @@ def dense_knn(x: torch.Tensor, norms: torch.Tensor | None, q: torch.Tensor, k: i
               select: str = "triton") -> torch.Tensor:
     """Each query's k nearest rows of x through the distance matrix, selected by siann's kernel (``select``
     "triton", for k up to MERGE_MAX_K) or by torch.topk ("torch")."""
-    dist = distance_matrix(x, norms, q, metric)
     k = min(k, x.shape[0])
     if select == "triton" and k <= MERGE_MAX_K:
-        return select_k(dist, k)
-    return torch.topk(dist, k, dim=1, largest=False, sorted=True).indices
+        if metric in ("l2", "ip"):                     # the bare product: the kernel forms the distance
+            return select_k(q @ x.T, k, norms, 1 if metric == "l2" else 2)
+        return select_k(distance_matrix(x, norms, q, metric), k)
+    return torch.topk(distance_matrix(x, norms, q, metric), k, dim=1, largest=False, sorted=True).indices
 
 
 def copy(x: np.ndarray, metric: str, device: str) -> dict:

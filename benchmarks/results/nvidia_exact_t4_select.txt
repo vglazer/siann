@@ -1,0 +1,41 @@
+Kaggle, Tesla T4, 2026-11-29: benchmarks/colab/nvidia_exact.ipynb (main at c1d2990: the Triton selection kernel), step 4
+
+siann 0.4.1, PyTorch (CUDA) on Tesla T4; 200,000 Gaussian vectors, 128 dimensions, k = 10
+
+  the check: siann's neighbors on the GPU against its CPU's, 200 queries
+    l2      identical on 100% of queries (5.5 s)
+    l1      identical on 100% of queries (3.3 s)
+    linf    identical on 100% of queries (2.9 s)
+    cosine  identical on 100% of queries (0.2 s)
+    ip      identical on 100% of queries (0.1 s)
+
+  queries per second, on the GPU
+    metric   batch      siann
+    l2         100     19,253
+    l2       1,000     31,341
+    l1         100      9,789
+    l1       1,000     16,435
+    linf       100      9,850
+    linf     1,000     16,198
+    cosine     100     22,484
+    cosine   1,000     29,810
+    ip         100     23,013
+    ip       1,000     30,226
+
+  where L2's time goes, milliseconds per batch (the GPU synchronized)
+     batch   matrix     topk   Triton  Index.search
+       100     1.78     2.16     1.42          3.70
+     1,000    22.37    23.57     7.03         32.40
+
+  against FAISS 1.14.1's GPU brute force (GpuIndexFlat): queries per second, and the share of its neighbors siann finds
+    metric   batch      siann      FAISS   ratio  shared
+    l2         100     19,253     31,779   0.61x  1.0000
+    l2       1,000     31,341     46,556   0.67x  1.0000
+    ip         100     23,013     36,334   0.63x  1.0000
+    ip       1,000     30,226     49,189   0.61x  1.0000
+    cosine     100     22,484     36,435   0.62x  1.0000
+    cosine   1,000     29,810     47,939   0.62x  1.0000
+    l1         100      9,789      8,909   1.10x  1.0000
+    l1       1,000     16,435     11,192   1.47x  1.0000
+    linf       100      9,850      8,860   1.11x  1.0000
+    linf     1,000     16,198     11,155   1.45x  1.0000

@@ -63,9 +63,10 @@ def gpu_ms(fn, reps=5):
 
 
 def breakdown(xb, xq, batches, indexes, deadline) -> None:
-    """Where L2's time goes at each batch size: the distance matrix (cuBLAS), the selection from it by torch.topk
-    and by siann's Triton kernel, and Index.search in all (its calls of at most 256 queries, the copies to and
-    from the GPU, the exact scores)."""
+    """Where L2's time goes at each batch size: the bare product q.x (cuBLAS), the L2 distance matrix as
+    torch.addmm forms it (|x|^2 - 2 q.x, an extra pass over the matrix) and torch.topk over it, siann's Triton
+    selection forming the distance from the bare product as it reads it, and Index.search in all (its calls of
+    at most 256 queries, the copies to and from the GPU, the exact scores)."""
     from siann.triton_kernels import distance_matrix, select_k
 
     import torch
@@ -74,16 +75,18 @@ def breakdown(xb, xq, batches, indexes, deadline) -> None:
     x = torch.from_numpy(xb).cuda()
     norms = (x * x).sum(1)
     print("\n  where L2's time goes, milliseconds per batch (the GPU synchronized)", flush=True)
-    print(f"    {'batch':>6s} {'matrix':>8s} {'topk':>8s} {'Triton':>8s} {'Index.search':>13s}", flush=True)
+    print(f"    {'batch':>6s} {'product':>8s} {'addmm':>8s} {'topk':>8s} {'Triton':>8s} {'Index.search':>13s}",
+          flush=True)
     for b in batches:
         q = torch.from_numpy(xq[:b]).cuda()
-        dist = distance_matrix(x, norms, q, "l2")
+        dist, prod = distance_matrix(x, norms, q, "l2"), q @ x.T
+        p = gpu_ms(lambda q=q: q @ x.T)
         m = gpu_ms(lambda q=q: distance_matrix(x, norms, q, "l2"))
         tk = gpu_ms(lambda dist=dist: torch.topk(dist, K, dim=1, largest=False, sorted=True))
-        tr = gpu_ms(lambda dist=dist: select_k(dist, K))
+        tr = gpu_ms(lambda prod=prod: select_k(prod, K, norms, 1))
         total = gpu_ms(lambda b=b: indexes["l2"].search(xq[b:2 * b], K, device="gpu"))
-        print(f"    {b:>6,} {m:>8.2f} {tk:>8.2f} {tr:>8.2f} {total:>13.2f}", flush=True)
-        del dist
+        print(f"    {b:>6,} {p:>8.2f} {m:>8.2f} {tk:>8.2f} {tr:>8.2f} {total:>13.2f}", flush=True)
+        del dist, prod
 
 
 def main() -> None:
