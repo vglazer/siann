@@ -1258,6 +1258,42 @@ measured.
   search widths calibrated, and routing timed (under 2 s). Routing sent batches below 5-9 queries to the graph
   on the CPU and larger ones to the GPU.
 
+## cuVS as a plug-in on NVIDIA GPUs
+
+*Reproduce with `benchmarks/colab/nvidia_cuvs.ipynb` (Kaggle or Colab, a T4; `nvidia_cuvs.py` and
+`nvidia_graph.py`, which it embeds).*
+
+`siann.Index(xb, "l2", gpu="torch", recall=target, kind="graph", calibration_queries=...)` on a Tesla T4
+(Kaggle) with cuVS 26.06, SIFT's first 200,000 vectors, calibrated on 1,000 of SIFT's queries and tested on the
+other 9,000: the graph built by cuVS (`graph_builder="auto"`, cuVS installed) or by siann
+(`graph_builder="siann"`), each searched by siann's Triton search and by cuVS's (its `single_cta` algorithm, as
+siann calls it), each search pinned and calibrated to the target on its own; k = 10, queries per second, distinct
+queries in each call (`nvidia_cuvs_t4.txt`).
+
+| Target | Graph (built in) | Search, width | Recall | Batches of 100 | Batches of 1,000 |
+| --- | --- | --- | ---: | ---: | ---: |
+| 0.95 | cuVS's (4.3 s) | siann's Triton, 30 | 0.951 | **170,085** | **308,056** |
+| | | cuVS's, 30 | 0.950 | 71,341 | 297,147 |
+| | siann's (4.8 s) | siann's Triton, 27 | 0.951 | **177,975** | 311,404 |
+| | | cuVS's, 27 | 0.950 | 73,207 | **313,473** |
+| 0.99 | cuVS's (0.9 s) | siann's Triton, 71 | 0.990 | **84,093** | 119,389 |
+| | | cuVS's, 71 | 0.991 | 52,846 | **143,124** |
+| | siann's (4.3 s) | siann's Triton, 63 | 0.990 | **95,019** | 140,736 |
+| | | cuVS's, 63 | 0.990 | 59,036 | **179,618** |
+
+- **In batches of 100 siann's search leads, 1.6-2.4 times;** in batches of 1,000 the two are level at 0.95
+  and cuVS's leads 1.20-1.28 times at 0.99. With cuVS installed, siann times both and routes each batch size to
+  the faster: here the largest batches (from 2,048 or 4,096 queries) to cuVS's search.
+- **siann's graph needs a narrower search for the same recall** (27 against 30, 63 against 71), so both searches
+  run as fast or faster on it; the fastest at 0.99 in batches of 1,000 is cuVS's search on siann's graph.
+- **Builds:** siann's graph in 4.3-4.8 s (each vector's 64 nearest through siann's IVF on the GPU), cuVS's in
+  4.3 s, then 0.9 s in the same process.
+- **cuVS's other search algorithms** at the same widths: `multi_cta` 0.68-0.92 times `single_cta`'s speed;
+  `auto` the same as `single_cta`. siann pins `single_cta`, since `auto` chooses by batch size and a width
+  calibrated through it did not hold at another batch size.
+- **The targets hold** for every search on both graphs, and cuVS searches siann's graphs, given to it through
+  `cagra.from_graph`, for L2, inner product and cosine (the check at the start of the run).
+
 ## On Linux
 
 *Reproduce with the `x86_bench.yml` workflow (Actions, CPU benchmark on Linux, Run workflow), which runs

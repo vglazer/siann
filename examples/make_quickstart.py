@@ -295,11 +295,11 @@ if siann.gpu_available():
     print(f"graph on the GPU: recall@10 {recall(l1.search(g_rest, 10, device='gpu').indices, l1_truth):.3f}")
 """),
     md("""
-[mlxvs](https://github.com/mikepapadim/mlxvs) is an optional plug-in: installed (`pip install siann[graph]`,
-Apple silicon), it builds L2, cosine and inner-product graphs faster on the GPU, and its search is calibrated and
-timed beside siann's, each batch size going to the faster. `graph_builder=` and `graph_search=` (`"auto"`,
-`"siann"` or `"mlxvs"`) choose either explicitly, even where it is slower:
-`siann.Index(xb, "l2", recall=0.95, graph_builder="mlxvs", graph_search="siann")`.
+[mlxvs](https://github.com/mikepapadim/mlxvs) on the Mac and [cuVS](https://github.com/rapidsai/cuvs) on NVIDIA
+GPUs are optional plug-ins: installed (`pip install siann[graph]` for mlxvs), they build L2, cosine and
+inner-product graphs faster on the GPU, and their search is calibrated and timed beside siann's, each batch size
+going to the faster. `graph_builder=` and `graph_search=` (`"auto"`, `"siann"`, `"mlxvs"` or `"cuvs"`) choose
+explicitly, even where slower: `siann.Index(xb, "l2", recall=0.95, graph_builder="mlxvs", graph_search="siann")`.
 """),
 
     # 5. Where searches run

@@ -84,9 +84,11 @@ library's implementation is a plug-in: optional, used where it is installed and 
 
 - **[FAISS](https://github.com/facebookresearch/faiss)** (Meta) is the standard for similarity search on the CPU,
   and the main baseline below. siann does not call it.
-- **[cuVS](https://github.com/rapidsai/cuvs)** (NVIDIA) is GPU search on NVIDIA GPUs; CAGRA is its graph index.
-  siann's graphs are CAGRA graphs, but siann does not use cuVS: on NVIDIA GPUs it runs its own exact search,
-  IVF and graph search, through PyTorch (`gpu="torch"`).
+- **[cuVS](https://github.com/rapidsai/cuvs)** (NVIDIA), a plug-in, is GPU search on NVIDIA GPUs; CAGRA is its
+  graph index, and siann's graphs are CAGRA graphs. siann does not need it: on NVIDIA GPUs it runs its own exact
+  search, IVF and graph search, through PyTorch (`gpu="torch"`). With cuVS installed, cuVS builds the graphs and
+  its search is calibrated and timed beside siann's, each batch size going to the faster; `graph_builder="cuvs"`
+  or `graph_search="cuvs"` chooses it. siann reads and writes cuVS's CAGRA files.
 - **[mlxvs](https://github.com/mikepapadim/mlxvs)**, a plug-in, brings cuVS's methods to the Mac, on MLX. siann
   does not need it: it builds and searches its graphs itself on every device. With mlxvs installed
   (`pip install siann[graph]`, Apple silicon), mlxvs builds the graphs, 2.4-3.3 times faster than siann's

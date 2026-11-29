@@ -23,8 +23,8 @@ wanted. siann takes the recall target and measures the rest:
 | How many lists a query scans (nprobe), how wide a graph search runs | the least that reaches the target on a sample of queries |
 | Exact search, the IVF or the graph, on the CPU or the GPU, and which scan, by batch size | every path timed on 1 to 4,096 queries when the index is built: a table of the fastest at each size |
 | How the lists are stored | the data: bytes where lossless, float16 for GPU batches |
-| Who builds the graph | mlxvs where it is installed (for L2, cosine and inner product), siann's own builder elsewhere; `graph_builder=` chooses |
-| Who searches the graph on the GPU | siann's own search, and mlxvs's too where it is installed, each calibrated to the target and timed by batch size; `graph_search=` chooses |
+| Who builds the graph | the GPU backend's plug-in where it is installed (mlxvs on MLX, cuVS on NVIDIA GPUs; L2, cosine and inner product), siann's own builder elsewhere; `graph_builder=` chooses |
+| Who searches the graph on the GPU | siann's own search, and the plug-in's too where it is installed, each calibrated to the target and timed by batch size; `graph_search=` chooses |
 
 The choices interact, which is why they are measured together rather than set from rules of thumb: where
 the CPU and the GPU cross depends on how many lists a query scans, and that depends on the data and the
@@ -367,8 +367,9 @@ across the lanes by shuffles, then each new and kept candidate's place found by 
 vectors computed so far, in threadgroup memory, filled by atomic compare-and-swap and refilled from the kept set
 when three quarters full, skips repeats: a vector computed before is either kept or can never get in again, since
 once the kept set is full its worst only improves, so skipping it changes nothing. The Triton kernel keeps its
-candidates unsorted in registers and checks repeats against the kept set alone. Where mlxvs is installed, its own
-CAGRA search (L2, cosine and inner product) is calibrated and timed as another path.
+candidates unsorted in registers and checks repeats against the kept set alone. Where the GPU backend's plug-in
+is installed (mlxvs, cuVS), its own CAGRA search (L2, cosine and inner product) is calibrated and timed as another
+path; cuVS is given siann's graphs through `cagra.from_graph` and searched with its `single_cta` algorithm.
 
 **Where a graph fails.** Data made of tight clusters far apart from each other leaves each cluster linked
 only to itself, and a search reaches only the clusters its entry vectors fall in: on the quickstart
@@ -579,6 +580,7 @@ flowchart TB
 | `python/siann/_index.py` | `siann.Index`: building, searching, the plan, exact routing |
 | `python/siann/_ivf.py` | The IVF behind `Index(recall=)`: calibration, the timed choice against exact search, measured routing |
 | `python/siann/_graph.py`, `_graph_build.py` | The graph index: built by siann's own builder or mlxvs, searched on the CPU, and on the GPU by siann's own search or mlxvs's |
+| `python/siann/_cuvs.py` | cuVS as a plug-in: its CAGRA build and search, and its CAGRA file format, read and written |
 | `python/siann/graph_metal.py` | Graph search on Apple's GPU: siann's Metal beam search (in `_metal.py`), on MLX and PyTorch MPS |
 | `python/siann/_profile.py` | `siann.Profile`, `siann.tune`, the default profile |
 | `python/siann/_memory.py` | The GPU memory budget, MLX's cache cap and whether an index fits on the GPU |

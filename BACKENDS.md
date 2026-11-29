@@ -27,13 +27,15 @@ each supports them, and of the speed of its built-in matrix multiply.
 ## Backends and plug-ins
 
 A backend is how siann's own code reaches a device: the sections below. A plug-in is another library's
-implementation, which siann can use in place of its own; siann is complete without any. The one plug-in is
-[mlxvs](https://github.com/mikepapadim/mlxvs) (cuVS's methods on MLX; `pip install siann[graph]`, Apple
-silicon), which builds CAGRA graphs, for L2, cosine and inner product, faster than siann's builder, and searches
-them on the GPU. By default (`graph_builder="auto"`, `graph_search="auto"`) siann builds with mlxvs where it is
-installed, and calibrates and times both GPU searches, routing each batch size to the faster; the plan says
-which. `"siann"` or `"mlxvs"` chooses one, even where it is slower (to compare them, or to keep the graphs of a
-pipeline built on mlxvs). A plug-in chosen where it cannot run is refused with the reason; a saved index that
+implementation, which siann can use in place of its own; siann is complete without any. Each GPU backend has
+one, for CAGRA graphs (L2, cosine and inner product): [mlxvs](https://github.com/mikepapadim/mlxvs) on MLX
+(cuVS's methods on the Mac; `pip install siann[graph]`), and [cuVS](https://github.com/rapidsai/cuvs) on
+PyTorch on NVIDIA GPUs (`pip install cuvs-cu12 cupy-cuda12x --extra-index-url=https://pypi.nvidia.com`, or the
+CUDA 13 packages). Each builds graphs faster than siann's builder and searches them on the GPU. By default
+(`graph_builder="auto"`, `graph_search="auto"`) siann builds with the plug-in where it is installed, and
+calibrates and times both GPU searches, routing each batch size to the faster; the plan says which. `"siann"`,
+`"mlxvs"` or `"cuvs"` chooses one, even where it is slower (to compare them, or to keep the graphs of a pipeline
+built on the plug-in). siann searches cuVS's own graphs (siann._cuvs reads cuVS's CAGRA files), and cuVS siann's. A plug-in chosen where it cannot run is refused with the reason; a saved index that
 chose one loads on any machine, with siann's own code where the plug-in cannot run, the plan saying so.
 
 ## MLX

@@ -1,0 +1,65 @@
+step 5 of 5: Check and benchmark, about 3 min: started, 0.4 min into the notebook's 5
+Tesla T4: siann 0.5.0, cuVS 26.06.00
+  check: 5,000 x 32 Gaussian, 100 calibration queries, 200 test queries, target 0.9
+    l2     built by cuVS 26.06.00  searched by cuVS (built), width 25: recall 0.926
+    l2     built by siann          searched by cuVS (from_graph), width 26: recall 0.928
+    ip     built by cuVS 26.06.00  searched by cuVS (built), width 23: recall 0.903
+    ip     built by siann          searched by cuVS (from_graph), width 26: recall 0.917
+    cosine built by cuVS 26.06.00  searched by cuVS (built), width 21: recall 0.905
+    cosine built by siann          searched by cuVS (from_graph), width 24: recall 0.910
+  downloaded ftp://ftp.irisa.fr/local/texmex/corpus/sift.tar.gz in 7 s
+
+  recall=0.95, graph_builder='auto': built in 15.1 s, the graph by cuVS 26.06.00 in 4.3 s
+      IVF chosen: 3.2 ms for 1,000 calibration queries on the GPU, against 14.9 ms for exact search (kind='graph' given)
+      graph index: CAGRA (32 links per vector), built in 4.3 s by cuVS 26.06.00; on the GPU, siann's Triton search width 30 reaches recall@10 0.951, cuVS's search width 30 reaches recall@10 0.950; on the CPU, ef 30 reaches 0.951 (target 0.95, on the same sample)
+      routing measured in 3.2 s: queries per search 1-7: the CPU, through the graph; 8-4,095: the GPU, through the graph; 4,096 and up: the GPU, through the graph by its plug-in's search (mlxvs, cuVS)
+      neighbors depend on the path: each path (the graph on the CPU or the GPU, the IVF) is calibrated to the recall target on its own, and they find different neighbors
+    siann's Triton search, width 30                          recall 0.951      170,085      308,056
+    cuVS's search, width 30                                  recall 0.950       71,341      297,147
+    cuVS's search alone, algo multi_cta, width 30            recall 0.953       63,813      201,639
+    cuVS's search alone, algo auto, width 30                 recall 0.950       71,663      295,459
+
+  recall=0.95, graph_builder='siann': built in 9.9 s, the graph by siann in 4.8 s
+      IVF chosen: 3.2 ms for 1,000 calibration queries on the GPU, against 15.0 ms for exact search (kind='graph' given)
+      graph index: CAGRA (32 links per vector), built in 4.8 s by siann; on the GPU, siann's Triton search width 27 reaches recall@10 0.950, cuVS's search width 27 reaches recall@10 0.952; on the CPU, ef 27 reaches 0.950 (target 0.95, on the same sample)
+      routing measured in 3.0 s: queries per search 1-7: the CPU, through the graph; 8-4,095: the GPU, through the graph; 4,096 and up: the GPU, through the graph by its plug-in's search (mlxvs, cuVS)
+      neighbors depend on the path: each path (the graph on the CPU or the GPU, the IVF) is calibrated to the recall target on its own, and they find different neighbors
+    siann's Triton search, width 27                          recall 0.951      177,975      311,404
+    cuVS's search, width 27                                  recall 0.950       73,207      313,473
+
+  recall=0.99, graph_builder='auto': built in 9.7 s, the graph by cuVS 26.06.00 in 0.9 s
+      IVF chosen: 7.1 ms for 1,000 calibration queries on the GPU, against 15.5 ms for exact search (kind='graph' given)
+      graph index: CAGRA (32 links per vector), built in 0.9 s by cuVS 26.06.00; on the GPU, siann's Triton search width 71 reaches recall@10 0.991, cuVS's search width 71 reaches recall@10 0.991; on the CPU, ef 71 reaches 0.990 (target 0.99, on the same sample)
+      routing measured in 4.0 s: queries per search 1-7: the CPU, through the graph; 8-2,047: the GPU, through the graph; 2,048 and up: the GPU, through the graph by its plug-in's search (mlxvs, cuVS)
+      neighbors depend on the path: each path (the graph on the CPU or the GPU, the IVF) is calibrated to the recall target on its own, and they find different neighbors
+    siann's Triton search, width 71                          recall 0.990       84,093      119,389
+    cuVS's search, width 71                                  recall 0.991       52,846      143,124
+    cuVS's search alone, algo multi_cta, width 71            recall 0.995       48,731      103,425
+    cuVS's search alone, algo auto, width 71                 recall 0.991       52,023      142,113
+
+  recall=0.99, graph_builder='siann': built in 11.3 s, the graph by siann in 4.3 s
+      IVF chosen: 7.5 ms for 1,000 calibration queries on the GPU, against 15.7 ms for exact search (kind='graph' given)
+      graph index: CAGRA (32 links per vector), built in 4.3 s by siann; on the GPU, siann's Triton search width 63 reaches recall@10 0.990, cuVS's search width 63 reaches recall@10 0.990; on the CPU, ef 64 reaches 0.990 (target 0.99, on the same sample)
+      routing measured in 3.8 s: queries per search 1-7: the CPU, through the graph; 8-2,047: the GPU, through the graph; 2,048 and up: the GPU, through the graph by its plug-in's search (mlxvs, cuVS)
+      neighbors depend on the path: each path (the graph on the CPU or the GPU, the IVF) is calibrated to the recall target on its own, and they find different neighbors
+    siann's Triton search, width 63                          recall 0.990       95,019      140,736
+    cuVS's search, width 63                                  recall 0.990       59,036      179,618
+
+  SIFT's first 200,000: recall@10 and queries per second;                     batch 100  batch 1,000
+  target 0.95, the graph by cuVS 26.06.00 (4.3 s)
+    siann's Triton search, width 30                          recall 0.951      170,085      308,056
+    cuVS's search, width 30                                  recall 0.950       71,341      297,147
+    cuVS's search alone, algo multi_cta, width 30            recall 0.953       63,813      201,639
+    cuVS's search alone, algo auto, width 30                 recall 0.950       71,663      295,459
+  target 0.95, the graph by siann (4.8 s)
+    siann's Triton search, width 27                          recall 0.951      177,975      311,404
+    cuVS's search, width 27                                  recall 0.950       73,207      313,473
+  target 0.99, the graph by cuVS 26.06.00 (0.9 s)
+    siann's Triton search, width 71                          recall 0.990       84,093      119,389
+    cuVS's search, width 71                                  recall 0.991       52,846      143,124
+    cuVS's search alone, algo multi_cta, width 71            recall 0.995       48,731      103,425
+    cuVS's search alone, algo auto, width 71                 recall 0.991       52,023      142,113
+  target 0.99, the graph by siann (4.3 s)
+    siann's Triton search, width 63                          recall 0.990       95,019      140,736
+    cuVS's search, width 63                                  recall 0.990       59,036      179,618
+step 5 of 5: Check and benchmark: done in 2.4 min; that was the last step
