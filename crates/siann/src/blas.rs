@@ -34,6 +34,22 @@ mod ffi {
             c: *mut f32,
             ldc: i32,
         );
+
+        #[allow(clippy::too_many_arguments)]
+        pub fn cblas_sgemv(
+            order: i32,
+            trans: i32,
+            m: i32,
+            n: i32,
+            alpha: f32,
+            a: *const f32,
+            lda: i32,
+            x: *const f32,
+            incx: i32,
+            beta: f32,
+            y: *mut f32,
+            incy: i32,
+        );
     }
 }
 
@@ -69,6 +85,30 @@ pub fn products(a: &[f32], b: &[f32], d: usize, out: &mut [f32]) -> Result<()> {
 #[cfg(any(target_os = "macos", feature = "openblas"))]
 #[allow(unsafe_code)]
 fn sgemm_nt(a: &[f32], b: &[f32], m: usize, n: usize, d: usize, out: &mut [f32]) -> Result<()> {
+    if m == 1 {
+        // one query: a matrix-vector product, which BLAS libraries take a faster path for (OpenBLAS's sgemm with
+        // one row ran 2.5 times slower than its sgemv on 200,000 x 128)
+        // SAFETY: `products` checked that b holds n rows of d values, a (one row) d values and out n, and that n
+        // and d fit in i32. Row-major, no transpose, lda = d: reads exactly b's n x d elements and a's d, writes
+        // exactly out's n; the slices are borrowed for the call, out exclusively, and no pointer outlives it.
+        unsafe {
+            ffi::cblas_sgemv(
+                ffi::ROW_MAJOR,
+                ffi::NO_TRANS,
+                n as i32,
+                d as i32,
+                1.0,
+                b.as_ptr(),
+                d as i32,
+                a.as_ptr(),
+                1,
+                0.0,
+                out.as_mut_ptr(),
+                1,
+            );
+        }
+        return Ok(());
+    }
     // SAFETY: `products` checked that a holds m rows of d values, b n rows of d, and out m x n, and that m, n
     // and d fit in i32. Row-major with lda = d, ldb = d (b transposed) and ldc = n reads exactly those elements
     // of a and b and writes exactly those of out; the slices are borrowed for the call, out exclusively, and
@@ -126,6 +166,13 @@ mod tests {
                 let want: f32 = (0..d).map(|t| a[i * d + t] * b[j * d + t]).sum();
                 assert!((out[i * n + j] - want).abs() < 1e-4, "{i} {j}");
             }
+        }
+        // one query: the matrix-vector path
+        let mut one = vec![0.0; n];
+        products(&a[..d], &b, d, &mut one).unwrap();
+        for j in 0..n {
+            let want: f32 = (0..d).map(|t| a[t] * b[j * d + t]).sum();
+            assert!((one[j] - want).abs() < 1e-4, "{j}");
         }
         assert!(products(&a, &b, 4, &mut out).is_err());
         assert!(products(&a, &b, d, &mut out[..5]).is_err());

@@ -40,7 +40,7 @@ jobs:
         with:
           target: ${{ matrix.target }}
           manylinux: "2_28"
-          docker-options: -e SIANN_OPENBLAS_DIR=/tmp/openblas
+          docker-options: -e SIANN_OPENBLAS_DIR=/tmp/openblas -e OPENBLAS_VERSION
           before-script-linux: |
             set -e
             t=$(date +%s)
