@@ -23,9 +23,9 @@ cells = [
     md(f"""
 # siann quickstart
 
-siann is one framework for nearest-neighbor search across the CPU, Apple's GPU and NVIDIA GPUs: exact search,
-an IVF and CAGRA graphs, with the same methods and results on each, so the code you experiment with is the code
-you serve with. By default it picks the method and, for each batch size, the device, from measurements on your
+siann is fast nearest-neighbor search on any CPU and on Apple and NVIDIA GPUs, with few dependencies: exact
+search, an IVF and CAGRA graphs, with the same methods and neighbors on each, so an index you build on one
+machine is searched on any other, in Python or from Rust. By default it picks the method and, for each batch size, the device, from measurements on your
 data and machine, and with a recall target it calibrates how deep to search; `index.plan` says what it chose.
 
 The sections:

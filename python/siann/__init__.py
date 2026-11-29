@@ -1,4 +1,4 @@
-"""siann: one framework for nearest-neighbor search across CPUs and Apple and NVIDIA GPUs.
+"""siann: fast nearest-neighbor search on any CPU and on Apple and NVIDIA GPUs, with few dependencies.
 
 ``siann.Index(xb, metric)`` builds an index over dense base vectors and ``index.search(xq, k)`` returns each
 query's k nearest, exactly; ``siann.Index(xb, metric, recall=0.95)`` builds an IVF and a CAGRA graph instead,

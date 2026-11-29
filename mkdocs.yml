@@ -1,5 +1,5 @@
 site_name: siann
-site_description: One framework for nearest-neighbor search across CPUs and Apple and NVIDIA GPUs
+site_description: Fast nearest-neighbor search on any CPU and on Apple and NVIDIA GPUs, with few dependencies
 repo_url: https://github.com/vglazer/siann
 docs_dir: docs/src        # filled by docs/prepare.sh from the pages at the top of the repository
 theme:

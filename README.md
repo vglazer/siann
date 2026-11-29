@@ -4,30 +4,33 @@
 [![PyPI](https://img.shields.io/pypi/v/siann)](https://pypi.org/project/siann/)
 [![Documentation](https://img.shields.io/readthedocs/siann/latest)](https://siann.readthedocs.io)
 
-**One framework for nearest-neighbor search, from research to production, across accelerators.** siann
-searches dense vectors (Euclidean L2, cosine, inner product, Manhattan L1, Chebyshev L-infinity) by exact
-search, an IVF or CAGRA graphs (the graph index of NVIDIA's cuVS), with the same methods, and the same neighbors
-up to near-ties, on any CPU (Linux, macOS, Windows), on Apple's GPU and on NVIDIA GPUs. Experiment on a laptop, build a graph on
-whichever GPU builds it fastest, and search the saved index on any of them, from Python or from a Rust service.
+**Fast nearest-neighbor search on any CPU and on Apple and NVIDIA GPUs, with few dependencies.** Do your
+research on a Mac, build graphs on an NVIDIA GPU, and serve them from a Rust service on any CPU: the same index,
+the same neighbors.
 
-Every path is siann's own: Rust on the CPU, Metal kernels on Apple's GPU (through MLX or PyTorch's MPS backend)
-and Triton kernels on NVIDIA GPUs (through PyTorch). cuVS and mlxvs are optional plug-ins, used where they
-measure faster or where you choose them.
+- **Fast.** Against FAISS on the same hardware: exact search on a Mac's GPU 2.7-6.0 times as fast for L2 and
+  cosine, 18-25 times for L1; on an NVIDIA T4, at the same recall, siann's IVF 1.4-3.1 times FAISS's GPU IVF and
+  its graph search 1.3-3.0 times; on the CPU, single queries through the graph 1.32 times FAISS's HNSW on SIFT.
+  Where another library is faster, [How it compares](#how-it-compares) says so.
+- **Universal.** Exact search, an IVF and CAGRA graphs (the graph index of NVIDIA's cuVS), by L2, cosine, inner
+  product, L1 and L-infinity, on any CPU (Linux, macOS and Windows; x86-64 and ARM), on Apple's GPU and on
+  NVIDIA GPUs, with the same methods and the same neighbors up to near-ties: every path is siann's own code
+  (Rust on the CPU, Metal on Apple's GPU, Triton on NVIDIA's). AMD GPUs should work in principle, through
+  PyTorch's ROCm builds and Triton's AMD backend running the same kernels, but are untested. An index saved on
+  one machine loads on any other, in Python or in Rust through the [siann crate](crates/siann/README.md),
+  which finds the same neighbors as Python's CPU search.
+- **Convenient.** A Python API over NumPy arrays. Give a recall target and siann calibrates how deep to search,
+  picks the method and, for each batch size, the device, from timings on your data and machine; `index.plan`
+  says what it chose, and every choice can be overridden. The target holds on average for queries like the
+  calibration sample: pass representative `calibration_queries=` and check recall where it matters.
+- **Few dependencies.** NumPy, MLX and PyTorch, and nothing else: no FAISS, no CUDA toolkit or compiler, no BLAS
+  library of its own. siann's GPU kernels are compiled as it runs, by MLX and PyTorch's MPS backend on Apple's
+  GPU and by Triton (which comes with PyTorch's CUDA builds) on NVIDIA's; on the CPU it is Rust inside its
+  wheels, with NumPy's BLAS for matrix multiplies. MLX installs with siann on Apple silicon; PyTorch is needed
+  only for NVIDIA GPUs. cuVS and mlxvs are optional plug-ins, used where they are installed and measured
+  faster. The Rust crate needs only rayon and serde_json.
 
-- **For research:** every metric on every device; every result can be checked against exact search on the same
-  hardware; siann's own code and the plug-ins can be compared directly, on the same graph; `index.plan`
-  records what ran and why.
-- **For production:** an index saves to one file that loads on any machine, in Python or in a Rust service
-  through the [siann crate](crates/siann/README.md), which finds the same neighbors as Python's CPU search; in
-  Python an index takes additions and removals while searches run from several threads, and GPU searches stay
-  within a memory budget.
-- **Choices made for you, each overridable:** the method, and for each batch size the device, from timings on
-  your data and machine; with a recall target, how deep to search, calibrated on a sample of queries. The
-  target holds on average for queries like the sample, not for every query set: pass representative
-  `calibration_queries=` and check recall where it matters.
-
-Where another library is faster, [How it compares](#how-it-compares) says so. Start with the
-[quickstart notebook](https://github.com/vglazer/siann/blob/main/examples/quickstart.ipynb).
+Start with the [quickstart notebook](https://github.com/vglazer/siann/blob/main/examples/quickstart.ipynb).
 
 ![One query (an orange dot) among 600 points, and its 25 nearest by three metrics, found by siann: under L2 they fill a circle around the query, under L1 a diamond, under L-infinity a square](https://raw.githubusercontent.com/vglazer/siann/main/assets/metrics.png)
 

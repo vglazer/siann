@@ -110,6 +110,11 @@ GPUs](BENCHMARKS.md#exact-search-on-nvidia-gpus)); its IVF runs 1.4-3.1x FAISS's
 its graph search 1.3-3.0x ([The IVF on NVIDIA GPUs](BENCHMARKS.md#the-ivf-on-nvidia-gpus), [Graphs on NVIDIA
 GPUs](BENCHMARKS.md#graphs-on-nvidia-gpus)).
 
+**AMD GPUs** should work in principle: PyTorch's ROCm builds expose an AMD GPU through the same `torch.cuda`
+interface, and Triton has an AMD backend, so `gpu="torch"` would run the same kernels there. It is untested:
+siann has not run on AMD hardware, and the kernels' block sizes were tuned on NVIDIA's 32-thread warps, where
+AMD's data-center GPUs run 64-thread wavefronts. cuVS, the NVIDIA plug-in, does not run there.
+
 - **L2, cosine and inner product** are cuBLAS's matrix multiply through `torch.matmul`, then siann's Triton
   selection, which reads the matrix a tile at a time and keeps each query's best k in registers (a float's
   bits made to sort as the float does, negative distances included; ties by index). L1 and L-infinity are a

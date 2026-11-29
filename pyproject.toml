@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "siann"
-description = "One nearest-neighbor search framework across CPUs and Apple and NVIDIA GPUs: exact, IVF and CAGRA graph search, the same results on each"
+description = "Fast nearest-neighbor search on any CPU and on Apple and NVIDIA GPUs: exact, IVF and CAGRA graphs, few dependencies, and a Rust crate to serve the indexes"
 readme = "README.md"
 license = "MIT"
 authors = [{ name = "Victor Glazer" }]
@@ -20,7 +20,7 @@ Repository = "https://github.com/vglazer/siann"
 
 [project.optional-dependencies]
 torch = ["torch>=2.15.0"]
-# graph search for GPU batches: NVIDIA cuVS's CAGRA on the Apple GPU, through mlxvs
+# mlxvs, an optional plug-in on Apple silicon: faster graph builds on the GPU, and its search timed beside siann's
 graph = ["mlxvs>=0.16.1; sys_platform == 'darwin' and platform_machine == 'arm64'"]
 
 [dependency-groups]
