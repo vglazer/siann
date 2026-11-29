@@ -13,7 +13,9 @@ reached again, at the cost of a repeated distance.
 beside siann's CPU graph search on the same graph. --bench, on an NVIDIA GPU: SIFT's first --n vectors (from the
 TEXMEX corpus, or ann-benchmarks' file where that refuses), the graph built here (each vector's 64 nearest by
 siann's exact search on the GPU, pruned to 32 links by siann's Rust code), then recall@10 and queries per second
-at each ITOPK against siann's exact search on the GPU and siann's graph search on the CPU (all threads).
+at each ITOPK against siann's exact search on the GPU and siann's graph search on the CPU (all threads); and where
+cuVS is installed, cuVS's CAGRA built on the same vectors, searched by cuVS at the same widths and by the Triton
+kernel, so that the search code and the graph are compared apart.
 
     TRITON_INTERPRET=1 python triton_graph_probe.py --check      # anywhere, on the CPU
     python triton_graph_probe.py --bench --budget 200            # on a CUDA GPU (Kaggle, Colab)
@@ -250,20 +252,57 @@ def bench(n: int, budget: float, gaussian: bool = False, queries: int = 5000) ->
 
     row("siann's exact search on the GPU", lambda qq: index.search(qq, K, device="gpu"), truth)
     g = GraphIndex(xb, np.ascontiguousarray(links), xb.shape[1], "l2")
-    for ef in (32, 64, 128):
-        if deadline.over(f"the CPU graph from ef {ef}"):
-            break
-        found = np.asarray(g.search(xq, K, ef), dtype=np.int64).reshape(-1, K)
-        row(f"siann's graph search on the CPU, ef {ef}", lambda qq, ef=ef: g.search(qq, K, ef), found)
-    for itopk in (32, 64, 128):
-        for p in (1, 2):
-            if deadline.over(f"Triton itopk {itopk}, P {p}"):
+    found = np.asarray(g.search(xq, K, 64), dtype=np.int64).reshape(-1, K)
+    row("siann's graph search on the CPU, ef 64", lambda qq: g.search(qq, K, 64), found)
+
+    def triton_rows(graph, label):
+        for itopk in (32, 64, 128):
+            if deadline.over(f"Triton on {label}, itopk {itopk}"):
                 return
             ent = torch.from_numpy(spread(n, itopk)).to(device)
 
-            def run(qq, itopk=itopk, p=p, ent=ent):
-                return beam_search(x, lt, torch.from_numpy(np.ascontiguousarray(qq)).to(device), ent, itopk, p)
-            row(f"Triton beam search, itopk {itopk}, P {p}", run, run(xq))
+            def run(qq, itopk=itopk, ent=ent):
+                return beam_search(x, graph, torch.from_numpy(np.ascontiguousarray(qq)).to(device), ent, itopk)
+            row(f"Triton on {label}, itopk {itopk}", run, run(xq))
+
+    triton_rows(lt, "siann's graph")
+    cuvs_rows(xb, xq, truth, deadline, row, lambda graph: triton_rows(graph, "cuVS's graph"), device)
+
+
+def cuvs_rows(xb, xq, truth, deadline, row, triton_on, device) -> None:
+    """cuVS's CAGRA on the same vectors (its default build, the vectors scaled by 1/255: SIFT's squared distances
+    overflow the half-precision tables of the IVF-PQ index that build starts from; L2 order is unchanged), searched
+    by cuVS at the same widths, and its graph searched by the Triton kernel."""
+    try:
+        import cupy as cp
+        import cuvs
+        from cuvs.neighbors import cagra
+    except ImportError as e:
+        print(f"\n  cuVS not available ({e}): its rows skipped", flush=True)
+        return
+    if deadline.over("cuVS"):
+        return
+    b = cp.asarray(xb / 255.0, dtype=cp.float32)
+    t = time.perf_counter()
+    index = cagra.build(cagra.IndexParams(metric="sqeuclidean", graph_degree=DEG, intermediate_graph_degree=64), b)
+    cp.cuda.Device().synchronize()
+    print(f"  cuVS {getattr(cuvs, '__version__', '?')}'s CAGRA on the same vectors: built in "
+          f"{time.perf_counter() - t:.1f} s", flush=True)
+    for itopk in (32, 64, 128):
+        if deadline.over(f"cuVS's search from itopk {itopk}"):
+            return
+        sp = cagra.SearchParams(itopk_size=itopk)
+
+        def run(qq, sp=sp):
+            _, found = cagra.search(sp, index, cp.asarray(np.ascontiguousarray(qq) / 255.0, dtype=cp.float32), K)
+            out = cp.asnumpy(found)
+            return out
+        row(f"cuVS's search of its graph, itopk {itopk}", run, run(xq))
+    graph = getattr(index, "graph", None)
+    if graph is None:
+        print("  this cuVS gives no access to its graph (index.graph): the Triton rows on it skipped", flush=True)
+        return
+    triton_on(torch.as_tensor(cp.asarray(graph).astype(cp.int32), device=device))
 
 
 def main() -> None:
