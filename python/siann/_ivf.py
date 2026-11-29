@@ -126,12 +126,13 @@ class IVF:
         if path in ("gpu-query", "gpu-list"):
             scan = self.gpu().search if path == "gpu-query" else self.gpu().search_list_major
             from ._memory import budget
+            from ._pace import paced
             chunks = -(-len(q) // gpu_chunk(k, nprobe, self.nlist, budget(self.gpu_backend)))
-            if chunks == 1:
-                return np.asarray(scan(q, k, nprobe), dtype=np.int64)
             step = -(-len(q) // chunks)                                 # equal chunks: none left small
-            return np.concatenate([np.asarray(scan(q[s:s + step], k, nprobe), dtype=np.int64)
-                                   for s in range(0, len(q), step)])
+            n, d = self.x.shape
+            per_query = nprobe * max(1, n // self.nlist) * d             # the probed lists' coordinates
+            return np.concatenate(paced((self.gpu_backend, path, self.metric), len(q), per_query, step,
+                                        lambda a, b: np.asarray(scan(q[a:b], k, nprobe), dtype=np.int64)))
         index = self.cpu()
         blas = path != "cpu-split" and self.metric in ("l2", "ip") and (
             coarse == "blas" or (coarse == "auto" and path in ("cpu-query-blas", "cpu-list")))

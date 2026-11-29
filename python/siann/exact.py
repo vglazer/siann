@@ -16,12 +16,14 @@ def knn(q: mx.array, x: mx.array, norms: mx.array | None, k: int, metric: str) -
 
 
 def mlx_knn(xb: mx.array, xq: np.ndarray, k: int, metric: str, tile: int = 256) -> np.ndarray:
-    """Exact k nearest neighbors on the GPU, a tile of queries at a time, each tile evaluated before
-    the next so that only one tile's work is held in memory."""
+    """Exact k nearest neighbors on the GPU, a tile of queries at a time (at most ``tile``, fewer where a call
+    would run past siann._pace.TARGET seconds), each tile evaluated before the next so that only one tile's
+    work is held in memory."""
+    from ._pace import paced
     norms = mx.sum(xb * xb, axis=1) if metric == "l2" else None
-    out = []
-    for start in range(0, len(xq), tile):
-        result = knn(mx.array(xq[start:start + tile]), xb, norms, k, metric)
+
+    def call(start, stop):
+        result = knn(mx.array(xq[start:start + (stop - start)]), xb, norms, k, metric)
         mx.eval(result)
-        out.append(np.array(result))
-    return np.concatenate(out)
+        return np.array(result)
+    return np.concatenate(paced(("mlx exact", metric), len(xq), xb.shape[0] * xb.shape[1], tile, call))

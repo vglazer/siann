@@ -127,6 +127,11 @@ smaller:
   The chunk is the budget over that, 25,600 queries on SIFT1M at nprobe 46. Exact search works on 256
   queries at a time, fewer once a tile's distances to every base vector would exceed the budget (from
   about 2.8 million vectors).
+- **Calls are sized by time too.** macOS ends a GPU command that runs for more than a few seconds, and a slow
+  GPU, such as a virtual machine's, can take that long on a call a fast one finishes in milliseconds. Each
+  call of exact search and of the IVF's GPU scans takes at most as many queries as fit in half a second at
+  the fastest rate measured in the process for that kind of work, and the first call of each kind takes 16
+  (`siann._pace`).
 - **Splitting never changes results,** as each query's depends on it alone, so the budget may depend on
   the machine and the neighbors still do not.
 - **MLX's cache of freed buffers is capped** at twice the budget (by default it may hold as much as the
@@ -535,6 +540,7 @@ flowchart TB
 | `python/siann/_graph.py`, `_graph_build.py` | The graph index: built by mlxvs or by siann's own builder, searched on the CPU or through mlxvs on the GPU |
 | `python/siann/_profile.py` | `siann.Profile`, `siann.tune`, the default profile |
 | `python/siann/_memory.py` | The GPU memory budget, MLX's cache cap and whether an index fits on the GPU |
+| `python/siann/_pace.py` | GPU calls sized by time: at most half a second each, by the rate measured |
 | `python/siann/_build.py` | Checks run before the Rust extension loads: the processor's features, OpenBLAS's threads |
 | `python/siann/kmeans.py`, `ivf_build.py` | siann's k-means and the IVF's lists, built once for every backend |
 | `python/siann/_metal.py` | The Metal kernels' text, shared by both GPU backends: the two-stage top-k, the tiled L1 and L-infinity kernel, the IVF scans |

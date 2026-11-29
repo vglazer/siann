@@ -75,18 +75,20 @@ def l2_knn(q: torch.Tensor, x: torch.Tensor, norms: torch.Tensor, k: int, thread
 
 def torch_knn(x: torch.Tensor, norms: torch.Tensor | None, xq: np.ndarray, k: int, metric: str,
               tile: int = 256) -> np.ndarray:
-    """Exact k nearest neighbors of the queries xq among the rows of x (on MPS), a tile of queries at a time:
+    """Exact k nearest neighbors of the queries xq among the rows of x (on MPS), a tile of queries at a time (at
+    most ``tile``, fewer where a call would run past siann._pace.TARGET seconds):
     a matrix multiply then select_k for L2 (``norms``, the rows' squared norms) and inner product (no norms:
     ranked by -2 q.x, the same order as -q.x), the tiled kernel for L1 and L-infinity. The twin of
     siann.exact.mlx_knn."""
-    out = []
-    for start in range(0, len(xq), tile):
-        q = torch.from_numpy(np.ascontiguousarray(xq[start:start + tile])).to(x.device)
+    from ._pace import paced
+
+    def call(start, stop):
+        q = torch.from_numpy(np.ascontiguousarray(xq[start:stop])).to(x.device)
         if metric == "l2":
             r = l2_knn(q, x, norms, k)
         elif metric == "ip":
             r = select_k(torch.mm(q, x.T).mul_(-2), k)
         else:
             r = knn_tiled(q, x, k, metric)
-        out.append(r.cpu().numpy())
-    return np.concatenate(out).astype(np.int64)
+        return r.cpu().numpy()                     # synchronizes: the call's time is its GPU work's
+    return np.concatenate(paced(("torch exact", metric), len(xq), x.shape[0] * x.shape[1], tile, call)).astype(np.int64)
