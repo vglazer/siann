@@ -41,3 +41,16 @@ def test_the_ivf_searches_on_the_cpu():
     truth = siann.Index(xb, "l2").search(xq, 10).indices
     found = index.search(xq, 10).indices
     assert np.mean([len(set(f) & set(t)) / 10 for f, t in zip(found, truth, strict=True)]) >= 0.85
+
+
+@pytest.mark.parametrize("k", [1, 10, 33])
+def test_selection_kernel_orders_by_distance_then_column(k):
+    from siann.triton_kernels import select_k
+
+    import torch
+    rng = np.random.default_rng(k)
+    d = rng.integers(-3, 4, (45, 3000)).astype(np.float32)        # negative values, and ties everywhere
+    d[:, :5] = -0.0                                                 # signed zeros tie with +0.0
+    got = select_k(torch.from_numpy(d).to(torch_backend.device()), k).cpu().numpy()
+    want = np.stack([np.lexsort((np.arange(d.shape[1]), row + 0.0))[:k] for row in d])
+    assert np.array_equal(got, want)

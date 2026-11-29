@@ -1,7 +1,8 @@
 """siann's exact search on NVIDIA GPUs through PyTorch: L2, cosine and inner product as a matrix multiply
-(cuBLAS, through torch.matmul) followed by torch.topk; L1 and L-infinity, which have no matrix-multiply form,
-by a Triton kernel that computes a tile of distances and keeps each query's best k in registers (the "merge"
-kernel: no distance matrix is written), then torch.topk over each query's few survivors.
+(cuBLAS, through torch.matmul) followed by siann's Triton selection kernel, which reads the distance matrix a
+tile at a time and keeps each query's best k in registers; L1 and L-infinity, which have no matrix-multiply
+form, by a Triton kernel that computes a tile of distances and keeps each query's best k the same way (the
+"merge" kernel: no distance matrix is written). Both then take torch.topk over each query's few survivors.
 
 The merge kernel: each program takes BLOCK_Q queries and one stretch of the base, scans it BLOCK_N vectors at a
 time, and keeps its queries' best K as 64-bit keys (a distance's bits above, the vector's index below: distances
@@ -66,18 +67,75 @@ def _merge_topk(qt_ptr, xt_ptr, out_ptr, nq, n, d, per_split,
     tl.store(out, run, mask=(rq[:, None] < nq) & (lane[None, :] < K))
 
 
+@triton.jit
+def _select_topk(d_ptr, out_ptr, nq, n, per_split,
+                 BLOCK_Q: tl.constexpr, BLOCK_N: tl.constexpr, K: tl.constexpr, KP: tl.constexpr):
+    """Each program: BLOCK_Q rows of the distance matrix d (nq x n, row-major) over one stretch of its columns,
+    the rows' best K keys written to their slots of out (nq x splits*K). A distance may be negative (L2 less the
+    query's norm, minus the inner product), so its bits are made to sort as the float does: a non-negative
+    value's sign bit set, a negative value's bits all flipped."""
+    pq = tl.program_id(0)
+    ps = tl.program_id(1)
+    nsplit = tl.num_programs(1)
+    rq = pq * BLOCK_Q + tl.arange(0, BLOCK_Q)
+    lane = tl.arange(0, KP)
+    # unused lanes hold the smallest key, never the worst: real keys may be negative here
+    run = tl.where(lane[None, :] < K, tl.full((BLOCK_Q, KP), 0x7FFFFFFFFFFFFFFF, tl.int64), -0x7FFFFFFFFFFFFFFF - 1)
+    start = ps * per_split
+    stop = tl.minimum(start + per_split, n)
+    for s0 in range(start, stop, BLOCK_N):
+        rn = s0 + tl.arange(0, BLOCK_N)
+        ok = (rq[:, None] < nq) & (rn[None, :] < stop)
+        dv = tl.load(d_ptr + rq[:, None].to(tl.int64) * n + rn[None, :], mask=ok, other=0.0)
+        bits = (dv + 0.0).to(tl.int32, bitcast=True)                 # -0.0 as +0.0: equal distances tie
+        mono = bits ^ ((bits >> 31) & 0x7FFFFFFF)                     # signed order = the float's order
+        key = (mono.to(tl.int64) << 32) | rn[None, :].to(tl.int64)      # signed: by distance, then column
+        key = tl.where(ok, key, 0x7FFFFFFFFFFFFFFF)
+        worst = tl.max(run, axis=1)
+        key = tl.where(key < worst[:, None], key, 0x7FFFFFFFFFFFFFFF)
+        passes = tl.minimum(tl.max(tl.sum((key < 0x7FFFFFFFFFFFFFFF).to(tl.int32), axis=1), axis=0), K)
+        for _ in range(passes):
+            m = tl.min(key, axis=1)
+            worst = tl.max(run, axis=1)
+            take = m < worst
+            slot = tl.min(tl.where(run == worst[:, None], lane[None, :], KP), axis=1)
+            run = tl.where((lane[None, :] == slot[:, None]) & take[:, None], m[:, None], run)
+            key = tl.where(key == m[:, None], 0x7FFFFFFFFFFFFFFF, key)
+    out = out_ptr + rq[:, None] * (nsplit * K) + ps * K + lane[None, :]
+    tl.store(out, run, mask=(rq[:, None] < nq) & (lane[None, :] < K))
+
+
+def _splits(device, nq: int, n: int, bq: int, bn: int) -> tuple[int, int]:
+    """Stretches of the base per query block, and their width, so that about eight programs run per
+    multiprocessor: many for small batches, few for large ones."""
+    sms = torch.cuda.get_device_properties(device).multi_processor_count if device.type == "cuda" else 2
+    nblocks = triton.cdiv(n, bn)
+    split = max(1, min(nblocks, triton.cdiv(8 * sms, triton.cdiv(nq, bq))))
+    per = triton.cdiv(nblocks, split) * bn                          # whole blocks per stretch
+    return triton.cdiv(n, per), per
+
+
+def select_k(dist: torch.Tensor, k: int) -> torch.Tensor:
+    """Each row's k smallest columns of the distance matrix (int64, smallest first, ties by column), through the
+    selection kernel; the twin of torch.topk(dist, k, largest=False).indices."""
+    nq, n = dist.shape
+    bq, bn, warps = MERGE["BLOCK_Q"], MERGE["BLOCK_N"], MERGE["num_warps"]
+    split, per = _splits(dist.device, nq, n, bq, bn)
+    kp = 1 << (k - 1).bit_length()
+    out = torch.empty((nq, split * k), dtype=torch.int64, device=dist.device)
+    _select_topk[(triton.cdiv(nq, bq), split)](dist.contiguous(), out, nq, n, per, BLOCK_Q=bq, BLOCK_N=bn, K=k,
+                                               KP=kp, num_warps=warps)
+    return torch.topk(out, k, dim=1, largest=False, sorted=True).values & 0xFFFFFFFF
+
+
 def merge_knn(xt: torch.Tensor, q: torch.Tensor, k: int, metric: str) -> torch.Tensor:
     """Each query's k nearest by L1 or L-infinity through the merge kernel (xt: the base transposed, d x n,
     contiguous; q: the queries, nq x d), int64 indices, nearest first, ties by index."""
     d, n = xt.shape
     nq = q.shape[0]
     bq, bn, warps = MERGE["BLOCK_Q"], MERGE["BLOCK_N"], MERGE["num_warps"]
-    sms = torch.cuda.get_device_properties(xt.device).multi_processor_count if xt.device.type == "cuda" else 2
     qblocks = triton.cdiv(nq, bq)
-    nblocks = triton.cdiv(n, bn)
-    split = max(1, min(nblocks, triton.cdiv(8 * sms, qblocks)))     # about eight programs per multiprocessor
-    per = triton.cdiv(nblocks, split) * bn                          # whole blocks per stretch
-    split = triton.cdiv(n, per)
+    split, per = _splits(xt.device, nq, n, bq, bn)
     kp = 1 << (k - 1).bit_length()
     out = torch.empty((nq, split * k), dtype=torch.int64, device=xt.device)
     _merge_topk[(qblocks, split)](q.T.contiguous(), xt, out, nq, n, d, per, BLOCK_Q=bq, BLOCK_N=bn, K=k, KP=kp,
@@ -85,17 +143,28 @@ def merge_knn(xt: torch.Tensor, q: torch.Tensor, k: int, metric: str) -> torch.T
     return torch.topk(out, k, dim=1, largest=False, sorted=True).values & 0xFFFFFFFF
 
 
-def dense_knn(x: torch.Tensor, norms: torch.Tensor | None, q: torch.Tensor, k: int, metric: str) -> torch.Tensor:
-    """Each query's k nearest rows of x through a distance matrix: L2 as |x|^2 - 2 q.x (``norms``: |x|^2; the
-    query's own norm does not change its order), inner product as -q.x, both by matrix multiply; L1 and
-    L-infinity by torch.cdist (for k above MERGE_MAX_K)."""
+def distance_matrix(x: torch.Tensor, norms: torch.Tensor | None, q: torch.Tensor, metric: str) -> torch.Tensor:
+    """The queries' distances to every row of x, smaller nearer: L2 as |x|^2 - 2 q.x (``norms``: |x|^2; the
+    query's own norm does not change its order), inner product as -q.x, both by matrix multiply (cuBLAS); L1
+    and L-infinity by torch.cdist (for k above MERGE_MAX_K)."""
     if metric == "l2":
         dist = torch.addmm(norms[None, :], q, x.T, alpha=-2.0)
     elif metric == "ip":
         dist = -(q @ x.T)
     else:
         dist = torch.cdist(q, x, p=1.0 if metric == "l1" else float("inf"))
-    return torch.topk(dist, min(k, x.shape[0]), dim=1, largest=False, sorted=True).indices
+    return dist
+
+
+def dense_knn(x: torch.Tensor, norms: torch.Tensor | None, q: torch.Tensor, k: int, metric: str,
+              select: str = "triton") -> torch.Tensor:
+    """Each query's k nearest rows of x through the distance matrix, selected by siann's kernel (``select``
+    "triton", for k up to MERGE_MAX_K) or by torch.topk ("torch")."""
+    dist = distance_matrix(x, norms, q, metric)
+    k = min(k, x.shape[0])
+    if select == "triton" and k <= MERGE_MAX_K:
+        return select_k(dist, k)
+    return torch.topk(dist, k, dim=1, largest=False, sorted=True).indices
 
 
 def copy(x: np.ndarray, metric: str, device: str) -> dict:

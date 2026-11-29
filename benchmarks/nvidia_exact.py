@@ -48,6 +48,44 @@ def rate(call, q, b):
     return done / (time.perf_counter() - start)
 
 
+def gpu_ms(fn, reps=5):
+    """Milliseconds per call on the GPU: the median of ``reps`` synchronized calls after a warm-up."""
+    import torch
+    fn()
+    torch.cuda.synchronize()
+    times = []
+    for _ in range(reps):
+        t = time.perf_counter()
+        fn()
+        torch.cuda.synchronize()
+        times.append(time.perf_counter() - t)
+    return 1e3 * float(np.median(times))
+
+
+def breakdown(xb, xq, batches, indexes, deadline) -> None:
+    """Where L2's time goes at each batch size: the distance matrix (cuBLAS), the selection from it by torch.topk
+    and by siann's Triton kernel, and Index.search in all (its calls of at most 256 queries, the copies to and
+    from the GPU, the exact scores)."""
+    from siann.triton_kernels import distance_matrix, select_k
+
+    import torch
+    if not torch.cuda.is_available() or deadline.over("the breakdown"):
+        return
+    x = torch.from_numpy(xb).cuda()
+    norms = (x * x).sum(1)
+    print("\n  where L2's time goes, milliseconds per batch (the GPU synchronized)", flush=True)
+    print(f"    {'batch':>6s} {'matrix':>8s} {'topk':>8s} {'Triton':>8s} {'Index.search':>13s}", flush=True)
+    for b in batches:
+        q = torch.from_numpy(xq[:b]).cuda()
+        dist = distance_matrix(x, norms, q, "l2")
+        m = gpu_ms(lambda q=q: distance_matrix(x, norms, q, "l2"))
+        tk = gpu_ms(lambda dist=dist: torch.topk(dist, K, dim=1, largest=False, sorted=True))
+        tr = gpu_ms(lambda dist=dist: select_k(dist, K))
+        total = gpu_ms(lambda b=b: indexes["l2"].search(xq[b:2 * b], K, device="gpu"))
+        print(f"    {b:>6,} {m:>8.2f} {tk:>8.2f} {tr:>8.2f} {total:>13.2f}", flush=True)
+        del dist
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--n", type=int, default=200_000)
@@ -89,6 +127,7 @@ def main() -> None:
             ours[metric, b] = rate(lambda q, index=index: index.search(q, K, device="gpu"), xq, b)
             print(f"    {metric:7s} {b:>6,} {ours[metric, b]:>10,.0f}", flush=True)
 
+    breakdown(xb, xq, batches, indexes, deadline)
     try:
         import faiss
     except ImportError as e:
