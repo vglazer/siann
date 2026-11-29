@@ -4,15 +4,30 @@
 [![PyPI](https://img.shields.io/pypi/v/siann)](https://pypi.org/project/siann/)
 [![Documentation](https://img.shields.io/readthedocs/siann/latest)](https://siann.readthedocs.io)
 
-**Nearest-neighbor search that decides how to search.** Give siann dense NumPy vectors, a metric (Euclidean
-L2, cosine, inner product, Manhattan L1 or Chebyshev L-infinity) and either "exact" or a recall target. It
-picks the method (exact search, an IVF or a graph) and, for each batch size, where to run it (the CPU, or the
-GPU: on Apple silicon, or an NVIDIA GPU for exact search), from measurements on your data and machine, and `index.plan` says why.
+**One framework for nearest-neighbor search, from research to production, across accelerators.** siann
+searches dense vectors (Euclidean L2, cosine, inner product, Manhattan L1, Chebyshev L-infinity) by exact
+search, an IVF or CAGRA graphs (the graph index of NVIDIA's cuVS), with the same methods, and the same neighbors
+up to near-ties, on any CPU (Linux, macOS, Windows), on Apple's GPU and on NVIDIA GPUs. Experiment on a laptop, build a graph on
+whichever GPU builds it fastest, and search the saved index on any of them, from Python or from a Rust service.
 
-Every path is siann's own: Metal kernels on the Apple GPU (through MLX, or PyTorch's MPS backend), Triton kernels
-for exact search on NVIDIA GPUs (through PyTorch), and Rust
-on the CPU, on Linux, macOS and Windows. Where another library is faster, [How it compares](#how-it-compares)
-says so. Start with the [quickstart notebook](https://github.com/vglazer/siann/blob/main/examples/quickstart.ipynb).
+Every path is siann's own: Rust on the CPU, Metal kernels on Apple's GPU (through MLX or PyTorch's MPS backend)
+and Triton kernels on NVIDIA GPUs (through PyTorch). cuVS and mlxvs are optional plug-ins, used where they
+measure faster or where you choose them.
+
+- **For research:** every metric on every device; every result can be checked against exact search on the same
+  hardware; siann's own code and the plug-ins can be compared directly, on the same graph; `index.plan`
+  records what ran and why.
+- **For production:** an index saves to one file that loads on any machine, in Python or in a Rust service
+  through the [siann crate](crates/siann/README.md), which finds the same neighbors as Python's CPU search; in
+  Python an index takes additions and removals while searches run from several threads, and GPU searches stay
+  within a memory budget.
+- **Choices made for you, each overridable:** the method, and for each batch size the device, from timings on
+  your data and machine; with a recall target, how deep to search, calibrated on a sample of queries. The
+  target holds on average for queries like the sample, not for every query set: pass representative
+  `calibration_queries=` and check recall where it matters.
+
+Where another library is faster, [How it compares](#how-it-compares) says so. Start with the
+[quickstart notebook](https://github.com/vglazer/siann/blob/main/examples/quickstart.ipynb).
 
 ![One query (an orange dot) among 600 points, and its 25 nearest by three metrics, found by siann: under L2 they fill a circle around the query, under L1 a diamond, under L-infinity a square](https://raw.githubusercontent.com/vglazer/siann/main/assets/metrics.png)
 
@@ -26,10 +41,10 @@ uv add siann            # or: pip install siann
 
 Python 3.12 or later. siann runs on the CPU on Linux, macOS and Windows, and on the GPU too on Macs with Apple
 silicon, where it installs [MLX](https://github.com/ml-explore/mlx), Apple's array framework; with
-[PyTorch](https://pytorch.org) installed, it also searches exactly on an NVIDIA GPU (`gpu="torch"`). Wheels (built
-packages) cover Linux on x86-64 and ARM, macOS on Apple silicon and Windows on x86-64; the x86-64 ones need a
-processor with AVX2 (Intel from 2013, AMD from 2015), and `pip install --no-binary siann siann` builds from
-source elsewhere, with a [Rust](https://rustup.rs) toolchain.
+[PyTorch](https://pytorch.org) installed, it also searches on an NVIDIA GPU (`gpu="torch"`: exact search, the IVF
+and graphs). Wheels (built packages) cover Linux on x86-64 and ARM, macOS on Apple silicon and Windows on x86-64;
+the x86-64 ones need a processor with AVX2 (Intel from 2013, AMD from 2015), and
+`pip install --no-binary siann siann` builds from source elsewhere, with a [Rust](https://rustup.rs) toolchain.
 
 **Import siann before NumPy.** On Linux and Windows, siann sets up NumPy's BLAS as it loads, which can make
 some CPU searches twice as fast; it warns if NumPy came first ([TUNING](TUNING.md#numpys-blas-on-linux-and-windows)).
@@ -58,17 +73,21 @@ for cosine and inner product. Every choice can be overridden: `kind="exact"`, `"
 `device="cpu"` or `"gpu"`, `nprobe=` for one search, `gpu="torch"` for PyTorch instead of MLX (on Apple's GPU or an NVIDIA one), and a profile
 from `siann.tune` ([TUNING](TUNING.md)).
 
-## What siann decides
+## What siann chooses for you
 
 - **How hard to search.** A recall target is calibrated when the index is built: the fewest IVF lists to scan
   and the narrowest graph search that reach it on a sample of queries (`calibration_queries=`, or the index's
-  own vectors). On new queries recall lands within a few thousandths of the target, either way.
+  own vectors). It holds on average for queries like the sample: on new queries recall lands within a few
+  thousandths of the target either way (1,000 calibration queries carry about 0.006 of sampling noise), and
+  calibrating on the index's own vectors falls 0.005-0.01 short when the queries differ from them.
+  `search(..., nprobe=)` sets the IVF's depth for one search.
 - **Which method, on which device, for each batch size.** Every path, exact search included, is timed at batch
   sizes from 1 to 4,096 when the index is built, and each search takes the fastest for its size: typically
   the graph on the CPU for single queries and small batches, the GPU for large ones.
-- **Graphs on any machine, by any metric.** siann builds its own graphs (CAGRA graphs, the kind NVIDIA's cuVS
-  builds), on Linux and Windows too, for L1 and L-infinity as well: by L1 on SIFT1M, 6.2 times siann's IVF at
-  recall 0.95. A graph that cannot reach the target is declined.
+- **Graphs on any machine, by any metric.** siann builds and searches its own graphs (CAGRA graphs, the kind
+  NVIDIA's cuVS builds) on the CPU and the GPU, on Linux and Windows too, for L1 and L-infinity as well: by L1
+  on SIFT1M, 6.2 times siann's IVF at recall 0.95. A graph built elsewhere (by cuVS, mlxvs or siann on a GPU)
+  is searched at the width calibrated for it. A graph that cannot reach the target is declined.
 - **As the index changes,** it merges added vectors, recalibrates, re-clusters, and switches methods once
   another is faster; it can start empty, keep your own ids, and be searched from several threads while it
   changes.
@@ -76,7 +95,7 @@ from `siann.tune` ([TUNING](TUNING.md)).
 GPU searches stay within a memory budget, and an index too large for the GPU stays on the CPU
 ([IMPLEMENTATION](IMPLEMENTATION.md) explains each choice).
 
-## FAISS, cuVS and mlxvs
+## Backends, plug-ins and FAISS
 
 siann's own code runs on every device through its backends ([BACKENDS](BACKENDS.md)): Rust on the CPU, MLX or
 PyTorch on Apple's GPU, PyTorch with Triton on NVIDIA GPUs, the same methods and the same results on each. Another

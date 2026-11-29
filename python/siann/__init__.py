@@ -1,17 +1,15 @@
-"""siann: fast similarity search on Apple silicon.
+"""siann: one framework for nearest-neighbor search across CPUs and Apple and NVIDIA GPUs.
 
-``siann.Index(xb, metric)`` builds an index over dense base vectors and ``index.search(xq, k)``
-returns each query's k nearest, exactly; ``siann.Index(xb, metric, recall=0.95)`` builds an IVF calibrated to
-that recall instead, where it is faster (``calibration_queries=`` at the build, or ``index.calibrate`` later,
-calibrates on representative queries). Each search runs on the GPU (through MLX, or PyTorch's MPS backend with
-``gpu="torch"``) or the CPU (siann's Rust kernels, and BLAS through NumPy) by batch size: for exact search from
-a ``siann.Profile`` (siann's default, or one measured on your own data and hardware by ``siann.tune``), for an
-IVF as the index measured when it was built. ``index.add``, ``index.remove`` and ``index.recluster`` change an
-index, which may start empty; ``index.save`` and ``siann.Index.load`` keep it, and ``index.plan`` says what was
-chosen and why. The kernels themselves are in
-``siann.knn_kernels``, ``siann.exact``, ``siann.ivf_gpu`` and ``siann.blas_l2`` (the same kernels on
-PyTorch's MPS backend in ``siann.torch_kernels`` and ``siann.ivf_torch``), and the Rust ones in
-``siann._cpu``.
+``siann.Index(xb, metric)`` builds an index over dense base vectors and ``index.search(xq, k)`` returns each
+query's k nearest, exactly; ``siann.Index(xb, metric, recall=0.95)`` builds an IVF and a CAGRA graph instead,
+where they are faster, calibrated to that recall (``calibration_queries=`` at the build, or ``index.calibrate``
+later, calibrates on representative queries). Each search runs where it was measured fastest for its batch size:
+on the CPU (siann's Rust code, and BLAS through NumPy) or on the GPU (siann's Metal kernels through MLX or
+PyTorch's MPS backend on Apple's GPU, its Triton kernels through PyTorch on NVIDIA GPUs; ``gpu=`` chooses the
+backend). mlxvs and cuVS are optional plug-ins for building and searching graphs (``graph_builder=``,
+``graph_search=``). ``index.add``, ``index.remove`` and ``index.recluster`` change an index, which may start
+empty; ``index.save`` and ``siann.Index.load`` keep it, on any machine; ``index.plan`` says what was chosen and
+why. ``siann.tune`` measures a profile of where exact search runs on your hardware.
 """
 from importlib.metadata import version as _version
 

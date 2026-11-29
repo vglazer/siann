@@ -1,5 +1,5 @@
 site_name: siann
-site_description: Fast similarity search on Apple silicon, and a benchmark of the Mac's compute backends
+site_description: One framework for nearest-neighbor search across CPUs and Apple and NVIDIA GPUs
 repo_url: https://github.com/vglazer/siann
 docs_dir: docs/src        # filled by docs/prepare.sh from the pages at the top of the repository
 theme:

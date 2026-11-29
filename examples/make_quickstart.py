@@ -23,9 +23,10 @@ cells = [
     md(f"""
 # siann quickstart
 
-siann is nearest-neighbor search that decides how to search. Ask for exact neighbors or a recall target, and
-it picks the method (exact search, an IVF or a graph) and, for each batch size, the device (the CPU, or the
-Apple GPU), from measurements on your data and machine; `index.plan` says why.
+siann is one framework for nearest-neighbor search across the CPU, Apple's GPU and NVIDIA GPUs: exact search,
+an IVF and CAGRA graphs, with the same methods and results on each, so the code you experiment with is the code
+you serve with. By default it picks the method and, for each batch size, the device, from measurements on your
+data and machine, and with a recall target it calibrates how deep to search; `index.plan` says what it chose.
 
 The sections:
 

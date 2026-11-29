@@ -4,12 +4,12 @@ build-backend = "maturin"
 
 [project]
 name = "siann"
-description = "Fast similarity search on Apple silicon, across metrics"
+description = "One nearest-neighbor search framework across CPUs and Apple and NVIDIA GPUs: exact, IVF and CAGRA graph search, the same results on each"
 readme = "README.md"
 license = "MIT"
 authors = [{ name = "Victor Glazer" }]
 requires-python = ">=3.12"
-# MLX, siann's GPU backend, runs only on Apple silicon; elsewhere siann searches on the CPU
+# MLX, siann's default GPU backend, runs only on Apple silicon; elsewhere the CPU, or PyTorch's GPUs where installed
 dependencies = ["numpy>=2.5.5", "mlx>=0.32.4; sys_platform == 'darwin' and platform_machine == 'arm64'"]
 dynamic = ["version"]
 
