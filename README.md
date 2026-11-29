@@ -81,8 +81,8 @@ GPU searches stay within a memory budget, and an index too large for the GPU sta
 - **[FAISS](https://github.com/facebookresearch/faiss)** (Meta) is the standard for similarity search on the CPU,
   and the main baseline below. siann does not call it.
 - **[cuVS](https://github.com/rapidsai/cuvs)** (NVIDIA) is GPU search on NVIDIA GPUs; CAGRA is its graph index.
-  siann's graphs are CAGRA graphs, but siann does not use cuVS: on NVIDIA GPUs it runs its own exact search
-  and graph search, through PyTorch (`gpu="torch"`), with the IVF on the CPU.
+  siann's graphs are CAGRA graphs, but siann does not use cuVS: on NVIDIA GPUs it runs its own exact search,
+  IVF and graph search, through PyTorch (`gpu="torch"`).
 - **[mlxvs](https://github.com/mikepapadim/mlxvs)** brings cuVS's methods to the Mac, on MLX. siann does not need
   it: with it installed (`pip install siann[graph]`, Apple silicon), siann has mlxvs build its graphs, faster on
   the GPU, and search them in GPU batches; without it, siann builds its graphs itself and searches them on the
@@ -131,14 +131,16 @@ Against FAISS on the CPU, the same neighbors for exact search, matched recall fo
 | L2 | 0.64x | **1.05x** |
 | Inner product, cosine | 0.73-0.75x | 0.88-0.92x |
 
-The graph index (`kind="graph"`) on the same T4, searched on the GPU by siann's Triton kernel, against FAISS
-1.14's GPU IVF (`GpuIndexIVFFlat`) at the same recall, SIFT's first 200,000 vectors
-([Graphs on NVIDIA GPUs](BENCHMARKS.md#graphs-on-nvidia-gpus)):
+Approximate search on the same T4, on the GPU, against FAISS 1.14's GPU IVF (`GpuIndexIVFFlat`) at the same
+recall, SIFT's first 200,000 vectors ([The IVF on NVIDIA GPUs](BENCHMARKS.md#the-ivf-on-nvidia-gpus), [Graphs on
+NVIDIA GPUs](BENCHMARKS.md#graphs-on-nvidia-gpus)):
 
-| Recall target (reached) | Batches of 100 | Batches of 1,000 |
+| siann's index, recall target (reached) | Batches of 100 | Batches of 1,000 |
 | --- | --- | --- |
-| 0.95 (0.951) | **1.29x** | **1.89x** |
-| 0.99 (0.990) | **1.94x** | **2.95x** |
+| IVF, 0.95 (0.953) | **1.44x** | **2.79x** |
+| IVF, 0.99 (0.990) | **2.16x** | **3.11x** |
+| Graph, 0.95 (0.951) | **1.29x** | **1.89x** |
+| Graph, 0.99 (0.990) | **1.94x** | **2.95x** |
 
 ## Documentation
 

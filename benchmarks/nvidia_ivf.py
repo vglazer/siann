@@ -1,5 +1,5 @@
-"""siann's IVF on an NVIDIA GPU (siann.ivf_triton): its two scans, siann's Triton kernel and PyTorch's built-in
-operations, on the lists siann.Index builds (gpu="torch", kind="ivf", nprobe calibrated on 1,000 of SIFT's
+"""siann's IVF on an NVIDIA GPU (siann.ivf_triton): its Triton scan, and a scan in PyTorch's built-in operations
+(here: each query's probed lists gathered into one padded block, their distances, torch.topk), on the lists siann.Index builds (gpu="torch", kind="ivf", nprobe calibrated on 1,000 of SIFT's
 queries apart from the test queries), at recall targets 0.95 and 0.99, on SIFT's first --n vectors (lists as
 bytes, as siann stores SIFT). First the check, on small Gaussian data: both scans' neighbors are the CPU IVF's,
 every metric. Then recall@10 and queries per second at the calibrated nprobe: each scan, siann's IVF on the CPU,
@@ -23,9 +23,53 @@ from siann._ivf import IVF
 from siann.ivf_triton import CudaIVF
 
 import numpy as np
+import torch
 from nvidia_graph import Deadline, Faiss, load_sift, rate, recall
 
 K = 10
+
+
+def builtin_scan(g: CudaIVF, xq: np.ndarray, k: int, nprobe: int, budget: int = 1 << 30) -> np.ndarray:
+    """The IVF's search with the scan in PyTorch's built-in operations: each query's probed lists gathered into
+    one padded block of candidates, their distances, torch.topk; queries in chunks within ``budget`` bytes."""
+    q = torch.from_numpy(np.ascontiguousarray(xq, dtype=np.float32)).to(g.device)
+    probes = g.probe_lists(q, min(nprobe, g.nlist))
+    sizes = g.offsets[1:] - g.offsets[:-1]
+    longest = int(sizes.max())
+    nq, d = q.shape
+    nprobe = probes.shape[1]
+    span = torch.arange(longest, device=g.device)
+    width = nprobe * longest
+    chunk = max(1, budget // max(1, width * d * 4 * 3))
+    out = []
+    for a in range(0, nq, chunk):
+        p = probes[a:a + chunk]
+        pos = g.offsets[p][:, :, None] + span                         # (queries, nprobe, longest)
+        ok = (span < sizes[p][:, :, None]).reshape(len(p), width)
+        pos = torch.where(ok, pos.reshape(len(p), width), 0)
+        xg = g.x[pos].float()                                         # (queries, candidates, d)
+        qq = q[a:a + chunk, None, :]
+        if g.metric == "l2":
+            dist = ((xg - qq) ** 2).sum(-1)
+        elif g.metric == "ip":
+            dist = -(xg * qq).sum(-1)
+        elif g.metric == "l1":
+            dist = (xg - qq).abs().sum(-1)
+        else:
+            dist = (xg - qq).abs().amax(-1)
+        dist = torch.where(ok, dist, float("inf"))
+        kk = min(k, width)
+        val, at = torch.topk(dist, kk, dim=1, largest=False, sorted=True)
+        got = torch.where(torch.isinf(val), -1, torch.gather(pos, 1, at))
+        if kk < k:
+            got = torch.cat([got, torch.full((len(p), k - kk), -1, device=g.device, dtype=got.dtype)], 1)
+        out.append(got)
+    pos = torch.cat(out)
+    return torch.where(pos >= 0, g.ids[pos.clamp(min=0)], -1).cpu().numpy()
+
+
+def scan(g: CudaIVF, which: str, xq, k: int, nprobe: int) -> np.ndarray:
+    return g.search(xq, k, nprobe) if which == "triton" else builtin_scan(g, xq, k, nprobe)
 
 
 def check(device: str) -> None:
@@ -38,10 +82,10 @@ def check(device: str) -> None:
         g = CudaIVF(xb, ivf.built, metric, "float32", device=device)
         for k, nprobe in ((10, 5), (33, 40)):
             want = ivf.search(xq, k, nprobe, "cpu-query")
-            for scan in ("triton", "torch"):
-                got = g.search(xq, k, nprobe, scan)
+            for which in ("triton", "torch"):
+                got = scan(g, which, xq, k, nprobe)
                 same = np.mean([len(set(a) & set(b)) / k for a, b in zip(got, want, strict=True)])
-                print(f"    {metric:4s} k {k:2d} nprobe {nprobe:2d} {scan:6s}: the CPU IVF's neighbors {same:.4f}",
+                print(f"    {metric:4s} k {k:2d} nprobe {nprobe:2d} {which:6s}: the CPU IVF's neighbors {same:.4f}",
                       flush=True)
                 assert same >= 0.999
 
@@ -58,7 +102,6 @@ def main() -> None:
     a.add_argument("--gaussian", action="store_true", help="Gaussian stand-in data, for a dry run")
     args = a.parse_args()
     deadline = Deadline(args.budget)
-    import torch
     device = os.environ.get("SIANN_TORCH_DEVICE", "cuda")
     check(device)
     t0 = time.perf_counter()
@@ -103,19 +146,19 @@ def main() -> None:
         print(f"\n  siann.Index at recall={target}, kind='ivf': built in {t1 - t:.1f} s, nprobe {nprobe} of "
               f"{index._ivf.nlist:,} lists; on the GPU ({storage}) in {time.perf_counter() - t1:.1f} s", flush=True)
         reached = None
-        for scan in ("triton", "torch"):
-            found = gpu.search(test, K, nprobe, scan)
+        for which in ("triton", "torch"):
+            found = scan(gpu, which, test, K, nprobe)
             reached = reached or recall(found, truth)
-            row(f"siann's IVF on the GPU, {scan} scan (nprobe {nprobe})",
-                lambda qq, scan=scan: gpu.search(qq, K, nprobe, scan), found)
+            row(f"siann's IVF on the GPU, {which} scan (nprobe {nprobe})",
+                lambda qq, which=which: scan(gpu, which, qq, K, nprobe), found)
         row(f"siann's IVF on the CPU (nprobe {nprobe})", lambda qq: index.search(qq, K, device="cpu"),
             index.search(test, K, device="cpu").indices)
         faiss.ivf_row(reached)
     if gpu is not None and not deadline.over("the graph build's step"):
         rows = xb[np.random.default_rng(1).choice(len(xb), min(args.build_rows, len(xb)), replace=False)]
-        knn = gpu.search(rows[:256], 65, 16, "triton")
+        knn = gpu.search(rows[:256], 65, 16)
         t = time.perf_counter()
-        knn = gpu.search(rows, 65, 16, "triton")
+        knn = gpu.search(rows, 65, 16)
         ivf_rate = len(rows) / (time.perf_counter() - t)
         ex = exact.search(rows[:256], 65, device="gpu").indices
         t = time.perf_counter()

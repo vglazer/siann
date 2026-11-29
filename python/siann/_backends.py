@@ -20,7 +20,6 @@ class Backend:
 
     name = ""
     build_device = ""            # what siann.ivf_build calls this backend's device ("gpu" for MLX, "torch")
-    has_ivf = True               # whether it has the GPU IVF (``ivf``); without it, the IVF searches on the CPU
     max_tile = 256               # queries per exact-search call at most (fewer by the memory budget and siann._pace)
 
     def available(self) -> bool:
@@ -125,8 +124,8 @@ class MLX(Backend):
 
 class Torch(Backend):
     """PyTorch on Apple's GPU (MPS: siann's Metal kernels) or on an NVIDIA GPU (CUDA: cuBLAS and siann's Triton
-    kernels, siann.triton_kernels; graphs searched by siann.triton_graph), whichever PyTorch finds, Apple's
-    first. On CUDA, no GPU IVF: the IVF's searches run on the CPU. ``SIANN_TORCH_DEVICE`` (for tests) names the device, "cpu"
+    kernels, siann.triton_kernels; the IVF by siann.ivf_triton, graphs by siann.triton_graph), whichever PyTorch
+    finds, Apple's first. ``SIANN_TORCH_DEVICE`` (for tests) names the device, "cpu"
     included, where the CUDA code runs under Triton's interpreter (TRITON_INTERPRET=1)."""
     name, build_device = "torch", "torch"
 
@@ -147,10 +146,6 @@ class Torch(Backend):
 
     def available(self) -> bool:
         return self.device() is not None
-
-    @property
-    def has_ivf(self) -> bool:
-        return self.device() == "mps"
 
     @property
     def max_tile(self) -> int:
@@ -212,8 +207,9 @@ class Torch(Backend):
                                for s in range(0, len(x), tile)])
 
     def ivf(self, x, built, metric, lists):
-        if not self.has_ivf:
-            raise NotImplementedError(f"{self.label} has no GPU IVF: the IVF searches on the CPU")
+        if self.device() != "mps":
+            from .ivf_triton import CudaIVF
+            return CudaIVF(x, built, metric, lists, device=self.device())
         from .ivf_torch import TorchIVF
         return TorchIVF(x, built.centroids, metric, built=built, lists=lists)
 

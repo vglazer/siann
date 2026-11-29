@@ -228,8 +228,7 @@ class Index:
     metric; otherwise the CPU), "gpu" or "cpu". ``profile`` is a ``siann.Profile`` (from ``siann.tune``),
     by default the one set by ``siann.use_profile`` or siann's own; it is fixed when the index is built.
     ``gpu`` is the GPU backend: "auto" (MLX where it finds a GPU, otherwise PyTorch), "mlx" or "torch"
-    (PyTorch on Apple's GPU, or on an NVIDIA GPU, where exact search and the graph's search run on the GPU and
-    the IVF on the CPU). Each device's copy of the vectors is built the first time a search needs it; an index too
+    (PyTorch on Apple's GPU, or on an NVIDIA GPU). Each device's copy of the vectors is built the first time a search needs it; an index too
     large for the GPU's memory stays on the CPU. ``index.plan`` says what was chosen and why.
 
     ``xb`` may be empty, of shape (0, d), for an index grown by ``add``: added vectors are searched exactly,
@@ -372,7 +371,7 @@ class Index:
             self._refresh_plan()
             return None
         from ._ivf import CALIBRATION_K
-        dev = "gpu" if self._build_device() != "cpu" and self._gpu_has_ivf() else "cpu"
+        dev = "gpu" if self._build_device() != "cpu" else "cpu"
         q, ids, k1, source = self._calibration_sample(self._cal_given)
         self._cal_q, self._cal_ids = q, ids
         self._nprobe, reached, _, _ = self._calibrate(self._ivf, q, ids, k1, self.recall, dev)
@@ -404,11 +403,7 @@ class Index:
             reasons.append(f"on the CPU: {cpu_path}")
         if self._gpu is not None:
             reasons.append(f"GPU backend: {_backends.get(self._gpu).label}"
-                           + (f" (gpu={self._gpu_arg!r} given)" if self._gpu_arg != "auto" else "")
-                           + ("" if self._gpu_has_ivf() or self._ivf is None else
-                              "; exact search and the graph on the GPU (siann's Triton kernels), the IVF on the "
-                              "CPU (no GPU IVF on it)" if self._ivf.graph is not None and self._ivf.graph.on_gpu
-                              else "; exact search on the GPU, the IVF on the CPU (no GPU IVF on it)"))
+                           + (f" (gpu={self._gpu_arg!r} given)" if self._gpu_arg != "auto" else ""))
         if self._gpu is not None and not self._too_big and self._device != "cpu":
             from ._memory import budget, gb, working_set
             ws = working_set(self._gpu)
@@ -474,8 +469,8 @@ class Index:
         lines.append(f"approximate search: an IVF of {ivf.nlist:,} lists"
                      + (" (about 4 sqrt(n))" if not nlist or nlist == default_nlist(n) else "")
                      + f", built in {ivf.build_seconds:.1f} s (siann's k-means, 10 iterations)")
-        lines.append(self._storage_line(st, build_device if self._gpu_has_ivf() else "cpu"))
-        dev = "gpu" if build_device != "cpu" and self._gpu_has_ivf() else "cpu"   # where the IVF is timed
+        lines.append(self._storage_line(st, build_device))
+        dev = "gpu" if build_device != "cpu" else "cpu"   # where the IVF is timed
         q, ids, k1, source = self._calibration_sample(calibration_queries)
         nprobe, reached, exact_seconds, ivf_seconds = self._calibrate(ivf, q, ids, k1, recall, dev)
         lines.append(f"calibrated: nprobe {nprobe} reaches recall@{CALIBRATION_K} {reached:.3f} (target {recall}) "
@@ -512,7 +507,7 @@ class Index:
         """The graph's search widths for the target: on the GPU (where it can search it: through siann's Triton
         kernel or mlxvs) and on the CPU. Returns their recalls (None for the GPU where it cannot)."""
         reached_gpu = None
-        if g.on_gpu and self._gpu_usable() and (dev == "gpu" or g.gpu_search == "triton"):
+        if g.on_gpu and self._gpu_usable() and dev == "gpu":
             g.itopk, reached_gpu, _, _ = self._calibrate(self._ivf, self._cal_q, self._cal_ids, k1, self.recall,
                                                          "gpu", graph="gpu")
         g.ef, reached_cpu, _, _ = self._calibrate(self._ivf, self._cal_q, self._cal_ids, k1, self.recall, dev,
@@ -553,11 +548,6 @@ class Index:
             return None
         x, layouts, metric = self._x, self._layouts, self._kernel_metric
         return lambda: _gpu_layout(x, layouts, metric, "torch")["x"]
-
-    def _gpu_has_ivf(self) -> bool:
-        """Whether the GPU backend has the GPU IVF (siann._backends): PyTorch on CUDA searches exactly on the GPU,
-        and the IVF (and graph) on the CPU."""
-        return self._gpu is not None and _backends.get(self._gpu).has_ivf
 
     def _build_device(self) -> str:
         """Where building runs (k-means, list assignment): "gpu" (MLX), "torch" or "cpu"."""
@@ -651,8 +641,7 @@ class Index:
             if on_gpu and not self._too_big:
                 exact["gpu-exact"] = lambda qq: self._search_gpu(qq, CALIBRATION_K)
         self._routes, _ = measure_routes(self._ivf, np.concatenate([q, extra])[:want], self._nprobe, on_gpu,
-                                         rounds=2 if self._gpu == "torch" else 1, exact=exact,
-                                         gpu_ivf=self._gpu_has_ivf())
+                                         rounds=2 if self._gpu == "torch" else 1, exact=exact)
         if self._kind_arg == "graph" and self._ivf.graph is not None:
             self._routes["cpu_ivf_from"] = 10 ** 9         # every batch through the graph, on either device
             for key in ("single", "exact_from", "table"):  # the thresholds, forced, decide
@@ -810,14 +799,13 @@ class Index:
                 r.pop("single")
         graph = self._ivf.graph
         gpu_ok = self._gpu is not None and not self._too_big
-        gpu_ivf = gpu_ok and self._gpu_has_ivf()
         on = device or (self._device if self._device != "auto" else None)
         if r.get("table"):                                   # the measured table: the first path this search may use
             from ._ivf import table_entry
             for path in table_entry(r["table"], batch):
                 if (approximate and path.endswith("exact")) or (on and not path.startswith(on)):
                     continue
-                if path.startswith("gpu") and not gpu_ok or path in ("gpu-query", "gpu-list") and not gpu_ivf:
+                if path.startswith("gpu") and not gpu_ok:
                     continue
                 if path.endswith("graph") and (graph is None or (path.startswith("gpu") and not graph.on_gpu)):
                     continue
@@ -830,17 +818,14 @@ class Index:
         single = r.get("single") if batch == 1 else None
         if single:                                           # single queries: the path measured fastest
             usable = (not single.endswith("graph") or graph is not None) and (
-                single.startswith("cpu") or (gpu_ok and (not single.endswith("graph") or graph.on_gpu)
-                                             and (gpu_ivf or single in ("gpu-graph", "gpu-exact"))))
+                single.startswith("cpu") or (gpu_ok and (not single.endswith("graph") or graph.on_gpu)))
             if usable and (on is None or single.startswith(on)):
                 return single
         dev = device or (self._device if self._device != "auto" else
                          ("cpu" if batch < r["cpu_below"] else "gpu"))
         if dev == "gpu":
-            if graph is not None and graph.on_gpu and (batch >= r["graph_from"] or not gpu_ivf):
+            if graph is not None and graph.on_gpu and batch >= r["graph_from"]:
                 return "gpu-graph"
-            if not gpu_ivf:                                  # no IVF on this GPU, nor a graph: exact search
-                return "gpu-exact"
             return "gpu-list" if batch >= r["gpu_list_from"] else "gpu-query"
         if graph is not None and batch < r["cpu_ivf_from"]:
             return "cpu-graph"
@@ -1124,7 +1109,7 @@ class Index:
             self._storage = "float32"                  # an added vector is not bytes: the lists become float
         storage = "uint8" if self._storage == "uint8" else "float"
         build_dev = self._build_device()
-        dev = "gpu" if build_dev != "cpu" and self._gpu_has_ivf() else "cpu"    # where the IVF is timed
+        dev = "gpu" if build_dev != "cpu" else "cpu"    # where the IVF is timed
         built = lists_from_assign(self._ivf.built.centroids, assign.astype(np.int64))
         sizes = built.sizes()
         imbalance = float(sizes.max() / sizes.mean())

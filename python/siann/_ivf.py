@@ -118,7 +118,8 @@ class IVF:
         if path == "cpu-graph":
             return self.graph.search_cpu(q, k)
         if path in ("gpu-query", "gpu-list"):
-            scan = self.gpu().search if path == "gpu-query" else self.gpu().search_list_major
+            g = self.gpu()
+            scan = g.search if path == "gpu-query" else getattr(g, "search_list_major", g.search)
             from ._memory import budget
             from ._pace import paced
             chunks = -(-len(q) // gpu_chunk(k, nprobe, self.nlist, budget(self.gpu_backend)))
@@ -219,7 +220,7 @@ def crossover_with_margin(a: dict[int, float], b: dict[int, float], default: int
 
 
 def measure_routes(ivf: IVF, q: np.ndarray, nprobe: int, gpu: bool, k: int = CALIBRATION_K,
-                   rounds: int = 1, exact: dict | None = None, gpu_ivf: bool = True) -> tuple[dict, dict]:
+                   rounds: int = 1, exact: dict | None = None) -> tuple[dict, dict]:
     """Where this IVF's searches should run, measured: each path timed by itself (the median call after a
     warm-up) at batch sizes doubling from 1 to 4,096 queries of ``q``. The CPU is no
     longer timed once the GPU has beaten it at two sizes in a row, or once one of its calls takes 0.3 s.
@@ -239,8 +240,7 @@ def measure_routes(ivf: IVF, q: np.ndarray, nprobe: int, gpu: bool, k: int = CAL
     size measured, the paths measured there, fastest first (the default path first unless another is 10%
     faster); a search takes the entry of the largest measured batch size at or below its own, and in it the first
     path it may use. The table is what siann routes by; the thresholds remain for profiles and for files saved
-    without a table. ``gpu_ivf`` False: the GPU has no IVF (an NVIDIA GPU), and only its graph search and exact
-    search are timed there."""
+    without a table. A GPU IVF without a list-major scan (NVIDIA's: one scan) is timed by its query-major one."""
 
     def time_paths(b, paths):
         """Each path's rate at batch b and its slowest call. Each path is timed by itself, its calls back to
@@ -269,7 +269,8 @@ def measure_routes(ivf: IVF, q: np.ndarray, nprobe: int, gpu: bool, k: int = CAL
         return rates, slowest
 
     batches = [b for b in ROUTE_BATCHES if b <= len(q)]
-    gpu_paths = (("gpu-query", "gpu-list") if gpu_ivf else ()) + (
+    list_major = gpu and hasattr(ivf.gpu(), "search_list_major")
+    gpu_paths = ("gpu-query",) + (("gpu-list",) if list_major else ()) + (
         ("gpu-graph",) if gpu and ivf.graph is not None and ivf.graph.on_gpu else ())
     cpu_graph = ("cpu-graph",) if ivf.graph is not None else ()
     gpu_exact = ("gpu-exact",) if exact and gpu and "gpu-exact" in exact else ()
@@ -299,7 +300,7 @@ def measure_routes(ivf: IVF, q: np.ndarray, nprobe: int, gpu: bool, k: int = CAL
             for path, r in measured.items():                      # over rounds, each path's best rate
                 rates[(path, b)] = max(r, rates.get((path, b), 0.0))
             if cpu_on:
-                if gpu and gpu_paths:
+                if gpu:
                     cpu_best = max(measured[p] for p in paths)
                     gpu_best = max(measured[p] for p in gpu_paths)
                     gpu_wins = gpu_wins + 1 if gpu_best > cpu_best else 0
@@ -330,18 +331,17 @@ def measure_routes(ivf: IVF, q: np.ndarray, nprobe: int, gpu: bool, k: int = CAL
         cg = {b: rates[("cpu-graph", b)] for b in cpu_batches}
         routes["cpu_ivf_from"] = crossover_with_margin(cg, cpu, DEFAULT_ROUTES["cpu_ivf_from"])
         cpu = {b: cpu[b] if b >= routes["cpu_ivf_from"] else cg[b] for b in cpu_batches}
-    if gpu and gpu_paths:
-        if gpu_ivf:
-            gq = {b: rates[("gpu-query", b)] for b in batches}
+    if gpu:
+        gq = {b: rates[("gpu-query", b)] for b in batches}
+        ivf_gpu, routes["gpu_list_from"] = gq, NEVER
+        if list_major:
             gl = {b: rates[("gpu-list", b)] for b in batches}
             routes["gpu_list_from"] = crossover_with_margin(gq, gl, DEFAULT_ROUTES["gpu_list_from"])
             ivf_gpu = {b: gl[b] if b >= routes["gpu_list_from"] else gq[b] for b in batches}   # the IVF as routed
-            routes["graph_from"] = NEVER
-            if "gpu-graph" in gpu_paths:
-                gg = {b: rates[("gpu-graph", b)] for b in batches}
-                routes["graph_from"] = crossover_with_margin(ivf_gpu, gg, DEFAULT_ROUTES["graph_from"])
-        else:                                             # the graph: the GPU's only approximate path
-            routes["gpu_list_from"], routes["graph_from"] = NEVER, 1
+        routes["graph_from"] = NEVER
+        if "gpu-graph" in gpu_paths:
+            gg = {b: rates[("gpu-graph", b)] for b in batches}
+            routes["graph_from"] = crossover_with_margin(ivf_gpu, gg, DEFAULT_ROUTES["graph_from"])
         best_gpu = {b: max(rates[(p, b)] for p in gpu_paths) for b in cpu_batches}
         routes["cpu_below"] = crossover_with_margin(cpu, best_gpu, DEFAULT_ROUTES["cpu_below"])
     else:

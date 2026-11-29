@@ -1,13 +1,11 @@
 """siann's IVF on NVIDIA GPUs, through PyTorch: the lists stored contiguously on the GPU (float16, or bytes where
 every coordinate is an integer 0-255; distances in float32), the coarse step by cuBLAS (L2, inner product) or
-torch.cdist (L1, L-infinity) and torch.topk, then one of two scans of each query's probed lists:
-
-- "triton", siann's Triton kernel: a program per query and stretch of its probes, which walks its lists
-  BLOCK_N vectors at a time and keeps the best k as 64-bit keys in registers (the distance's bits made to order
-  as signed integers, then the vector's position), as siann's exact kernels do; torch.topk then merges each
-  query's stretches.
-- "torch", PyTorch's built-in operations: each query's probed lists gathered into one padded block of
-  candidates, their distances, torch.topk; queries in chunks within the memory budget.
+torch.cdist (L1, L-infinity) and torch.topk, then siann's Triton scan: a program per query and stretch of its
+probes, which walks its lists BLOCK_N vectors at a time and keeps the best k as 64-bit keys in registers (the
+distance's bits made to order as signed integers, then the vector's position), as siann's exact kernels do;
+torch.topk then merges each query's stretches. One scan serves every batch size (on a T4, 28-71x a scan in
+PyTorch's built-in operations, which gathers each query's probed lists: benchmarks/nvidia_ivf.py), so there is no
+list-major scan as on Apple's GPU.
 
 Lists are by L2 for inner product, probes by inner product (as siann's other IVFs). The same code runs on
 PyTorch's CPU device under Triton's interpreter (TRITON_INTERPRET=1), which is how it is tested on machines
@@ -81,9 +79,8 @@ class CudaIVF:
     """The GPU IVF over the lists ``built`` (siann.ivf_build.Lists) on ``device``, stored as ``lists``
     ("float16", "uint8" or "float32"), searched by ``metric`` ("l1", "l2", "linf", "ip")."""
 
-    def __init__(self, xb: np.ndarray, built, metric: str, lists: str = "float16", device: str = "cuda",
-                 scan: str = "triton"):
-        self.metric, self.built, self.nlist, self.scan = metric, built, built.nlist, scan
+    def __init__(self, xb: np.ndarray, built, metric: str, lists: str = "float16", device: str = "cuda"):
+        self.metric, self.built, self.nlist = metric, built, built.nlist
         self.device = torch.device(device)
         self.centroids = torch.from_numpy(np.ascontiguousarray(built.centroids, dtype=np.float32)).to(device)
         self.cnorms = (self.centroids * self.centroids).sum(1)
@@ -92,8 +89,6 @@ class CudaIVF:
         self.x = torch.from_numpy(rows.astype(np.uint8) if lists == "uint8" else rows.astype(np.float32)).to(
             device).to(TORCH_TYPE[lists])
         self.offsets = torch.from_numpy(built.offsets.astype(np.int64)).to(device)
-        self.sizes = self.offsets[1:] - self.offsets[:-1]
-        self.longest = int(np.diff(built.offsets).max()) if self.nlist else 0
         sms = torch.cuda.get_device_properties(self.device).multi_processor_count if self.device.type == "cuda" else 2
         self.programs = 8 * sms                     # programs that fill the GPU: about eight per multiprocessor
 
@@ -107,19 +102,17 @@ class CudaIVF:
             dist = torch.cdist(q, self.centroids, p=1.0 if self.metric == "l1" else float("inf"))
         return torch.topk(dist, nprobe, dim=1, largest=False, sorted=False).indices
 
-    def search(self, xq: np.ndarray, k: int, nprobe: int, scan: str | None = None) -> np.ndarray:
+    def search(self, xq: np.ndarray, k: int, nprobe: int) -> np.ndarray:
         """Each query's k nearest base ids (int64, nearest first; -1 where fewer than k were found), probing
-        nprobe lists, by ``scan`` ("triton" or "torch"; the index's by default)."""
+        nprobe lists."""
         nprobe = min(nprobe, self.nlist)
         q = torch.from_numpy(np.ascontiguousarray(xq, dtype=np.float32)).to(self.device)
         if len(q) == 0:
             return np.empty((0, k), dtype=np.int64)
         probes = self.probe_lists(q, nprobe)
-        pos = (self._triton if (scan or self.scan) == "triton" else self._torch)(q, probes, k)
+        pos = self._triton(q, probes, k)
         ids = torch.where(pos >= 0, self.ids[pos.clamp(min=0)], -1)
         return ids.cpu().numpy()                    # synchronizes: a call's time is its GPU work's
-
-    search_list_major = search                      # one scan on CUDA: routing finds them equal
 
     def _triton(self, q: torch.Tensor, probes: torch.Tensor, k: int) -> torch.Tensor:
         nq, d = q.shape
@@ -132,34 +125,3 @@ class CudaIVF:
         keys = torch.topk(out, min(k, out.shape[1]), dim=1, largest=False, sorted=True).values
         pos = keys & 0xFFFFFFFF
         return torch.where(keys == MAX, -1, pos)
-
-    def _torch(self, q: torch.Tensor, probes: torch.Tensor, k: int, budget: int = 1 << 30) -> torch.Tensor:
-        nq, d = q.shape
-        nprobe = probes.shape[1]
-        span = torch.arange(self.longest, device=self.device)
-        width = nprobe * self.longest
-        chunk = max(1, budget // max(1, width * d * 4 * 3))
-        out = []
-        for a in range(0, nq, chunk):
-            p = probes[a:a + chunk]
-            pos = self.offsets[p][:, :, None] + span                  # (queries, nprobe, longest)
-            ok = (span < self.sizes[p][:, :, None]).reshape(len(p), width)
-            pos = torch.where(ok, pos.reshape(len(p), width), 0)
-            xg = self.x[pos].float()                                 # (queries, candidates, d)
-            qq = q[a:a + chunk, None, :]
-            if self.metric == "l2":
-                dist = ((xg - qq) ** 2).sum(-1)
-            elif self.metric == "ip":
-                dist = -(xg * qq).sum(-1)
-            elif self.metric == "l1":
-                dist = (xg - qq).abs().sum(-1)
-            else:
-                dist = (xg - qq).abs().amax(-1)
-            dist = torch.where(ok, dist, float("inf"))
-            kk = min(k, width)
-            val, at = torch.topk(dist, kk, dim=1, largest=False, sorted=True)
-            got = torch.where(torch.isinf(val), -1, torch.gather(pos, 1, at))
-            if kk < k:
-                got = torch.cat([got, torch.full((len(p), k - kk), -1, device=self.device, dtype=got.dtype)], 1)
-            out.append(got)
-        return torch.cat(out)

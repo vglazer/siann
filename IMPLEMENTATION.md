@@ -386,7 +386,13 @@ the product a tile at a time, forms each distance (|x|^2 - 2 q.x, or -q.x) and k
 registers as 64-bit keys (the distance's bits, made to sort as the float does, then the index); L1 and
 L-infinity as one Triton kernel that computes the distances and selects in the same pass. Both split the base
 into stretches so that about eight programs run per multiprocessor, then merge each query's few survivors
-with `torch.topk`. The IVF searches on the CPU there.
+with `torch.topk`.
+
+The IVF on an NVIDIA GPU (`siann.ivf_triton`) stores siann's lists contiguously (float16, or bytes), finds
+each query's lists by cuBLAS (L2, inner product) or `torch.cdist` (L1, L-infinity) and `torch.topk`, then scans
+them with one Triton kernel: a program per query and stretch of its probes walks its lists 64 vectors at a time
+and keeps the best k in registers as the exact kernels do, and `torch.topk` merges the stretches. The same scan
+in PyTorch's built-in operations, which gathers each query's lists into one tensor, is 28-71x slower on a T4.
 
 Graphs on an NVIDIA GPU are searched by a Triton beam search (`siann.triton_graph`), one program per query. It
 keeps the best `width` candidates in registers as 64-bit keys (the distance's bits made to order as signed
@@ -395,9 +401,7 @@ index), expands the nearest unexpanded one at each step, drops its links already
 rest's distances 32 coordinates at a time and moves each nearer than the worst kept in by replacing it, without a
 sort. It starts from `width` vectors spread evenly through the base, as the CPU's search does, and needs no
 visited table: once the kept set is full its worst only improves, so a vector dropped from it is never nearer than
-the worst again, and the search ends. It reads exact search's copy of the vectors on the GPU. Where the GPU has no
-IVF, the graph's build finds each vector's 64 nearest by exact search on the GPU where that is timed faster than
-the IVF on the CPU.
+the worst again, and the search ends. It reads exact search's copy of the vectors on the GPU.
 
 The two-stage top-k, for one query's row of distances to a million base vectors:
 
@@ -570,6 +574,7 @@ flowchart TB
 | `python/siann/_backends.py` | The GPU backends (MLX, PyTorch on MPS or CUDA) behind the same operations |
 | `python/siann/triton_kernels.py` | Exact search on NVIDIA GPUs: the Triton selection and L1/L-infinity kernels |
 | `python/siann/triton_graph.py` | Graph search on NVIDIA GPUs: the Triton beam search |
+| `python/siann/ivf_triton.py` | The IVF on NVIDIA GPUs: the Triton scan |
 | `python/siann/_build.py` | Checks run before the Rust extension loads: the processor's features, OpenBLAS's threads |
 | `python/siann/kmeans.py`, `ivf_build.py` | siann's k-means and the IVF's lists, built once for every backend |
 | `python/siann/_metal.py` | The Metal kernels' text, shared by both GPU backends: the two-stage top-k, the tiled L1 and L-infinity kernel, the IVF scans |

@@ -1,0 +1,53 @@
+step 5 of 5: Check and benchmark, about 3 min: started, 0.4 min into the notebook's 5
+  check on cuda: 3,000 x 20 Gaussian, 40 queries, 40 lists
+    l2   k 10 nprobe  5 triton: the CPU IVF's neighbors 1.0000
+    l2   k 10 nprobe  5 torch : the CPU IVF's neighbors 1.0000
+    l2   k 33 nprobe 40 triton: the CPU IVF's neighbors 1.0000
+    l2   k 33 nprobe 40 torch : the CPU IVF's neighbors 1.0000
+    ip   k 10 nprobe  5 triton: the CPU IVF's neighbors 1.0000
+    ip   k 10 nprobe  5 torch : the CPU IVF's neighbors 1.0000
+    ip   k 33 nprobe 40 triton: the CPU IVF's neighbors 1.0000
+    ip   k 33 nprobe 40 torch : the CPU IVF's neighbors 1.0000
+    l1   k 10 nprobe  5 triton: the CPU IVF's neighbors 1.0000
+    l1   k 10 nprobe  5 torch : the CPU IVF's neighbors 1.0000
+    l1   k 33 nprobe 40 triton: the CPU IVF's neighbors 1.0000
+    l1   k 33 nprobe 40 torch : the CPU IVF's neighbors 1.0000
+    linf k 10 nprobe  5 triton: the CPU IVF's neighbors 1.0000
+    linf k 10 nprobe  5 torch : the CPU IVF's neighbors 1.0000
+    linf k 33 nprobe 40 triton: the CPU IVF's neighbors 1.0000
+    linf k 33 nprobe 40 torch : the CPU IVF's neighbors 1.0000
+  downloaded ftp://ftp.irisa.fr/local/texmex/corpus/sift.tar.gz in 10 s
+
+Tesla T4: SIFT's first 200,000 vectors, 9,000 test queries, 1,000 for calibration (16 s so far)
+
+  siann.Index at recall=0.95, kind='ivf': built in 16.6 s, nprobe 36 of 1,789 lists; on the GPU (uint8) in 0.1 s
+    siann's IVF on the GPU, triton scan (nprobe 36)          recall 0.953      121,958      264,409
+    siann's IVF on the GPU, torch scan (nprobe 36)           recall 0.953        4,286        4,360
+    siann's IVF on the CPU (nprobe 36)                       recall 0.953       17,882       20,022
+
+  FAISS 1.14.1
+  FAISS's GPU IVF: 1,789 lists, trained and filled in 1.1 s
+    FAISS's GPU IVF (GpuIndexIVFFlat), nprobe 36 (siann's 0.953) recall 0.954       84,889       94,938
+
+  siann.Index at recall=0.99, kind='ivf': built in 25.8 s, nprobe 84 of 1,789 lists; on the GPU (uint8) in 0.1 s
+    siann's IVF on the GPU, triton scan (nprobe 84)          recall 0.990       87,963      133,524
+    siann's IVF on the GPU, torch scan (nprobe 84)           recall 0.990        1,864        1,874
+    siann's IVF on the CPU (nprobe 84)                       recall 0.990        9,357       10,407
+    FAISS's GPU IVF (GpuIndexIVFFlat), nprobe 82 (siann's 0.990) recall 0.990       40,715       42,941
+
+  the graph build's step, each of 20,000 base vectors' 64 nearest (k = 65): Triton IVF scan at nprobe 16 218,188/s (holding 0.793 of the true ones), exact search on the GPU 20,598/s; for all 200,000: 0.9 s against 9.7 s
+    FAISS's GPU brute force (GpuIndexFlatL2)                 recall 1.000       36,028       50,116
+
+  recall@10 and queries per second;                                         batch 100  batch 1,000
+    siann's IVF on the GPU, triton scan (nprobe 36)          recall 0.953      121,958      264,409
+    siann's IVF on the GPU, torch scan (nprobe 36)           recall 0.953        4,286        4,360
+    siann's IVF on the CPU (nprobe 36)                       recall 0.953       17,882       20,022
+    FAISS's GPU IVF (GpuIndexIVFFlat), nprobe 36 (siann's 0.953) recall 0.954       84,889       94,938
+    siann's IVF on the GPU, triton scan (nprobe 84)          recall 0.990       87,963      133,524
+    siann's IVF on the GPU, torch scan (nprobe 84)           recall 0.990        1,864        1,874
+    siann's IVF on the CPU (nprobe 84)                       recall 0.990        9,357       10,407
+    FAISS's GPU IVF (GpuIndexIVFFlat), nprobe 82 (siann's 0.990) recall 0.990       40,715       42,941
+
+  the graph build's step, each of 20,000 base vectors' 64 nearest (k = 65): Triton IVF scan at nprobe 16 218,188/s (holding 0.793 of the true ones), exact search on the GPU 20,598/s; for all 200,000: 0.9 s against 9.7 s
+    FAISS's GPU brute force (GpuIndexFlatL2)                 recall 1.000       36,028       50,116
+step 5 of 5: Check and benchmark: done in 1.7 min; that was the last step
