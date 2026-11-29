@@ -7,9 +7,10 @@
 **Nearest-neighbor search that decides how to search.** Give siann dense NumPy vectors, a metric (Euclidean
 L2, cosine, inner product, Manhattan L1 or Chebyshev L-infinity) and either "exact" or a recall target. It
 picks the method (exact search, an IVF or a graph) and, for each batch size, where to run it (the CPU, or the
-GPU on Apple silicon), from measurements on your data and machine, and `index.plan` says why.
+GPU: on Apple silicon, or an NVIDIA GPU for exact search), from measurements on your data and machine, and `index.plan` says why.
 
-Every path is siann's own: Metal kernels on the Apple GPU (through MLX, or PyTorch's MPS backend) and Rust
+Every path is siann's own: Metal kernels on the Apple GPU (through MLX, or PyTorch's MPS backend), Triton kernels
+for exact search on NVIDIA GPUs (through PyTorch), and Rust
 on the CPU, on Linux, macOS and Windows. Where another library is faster, [How it compares](#how-it-compares)
 says so. Start with the [quickstart notebook](https://github.com/vglazer/siann/blob/main/examples/quickstart.ipynb).
 
@@ -24,7 +25,8 @@ uv add siann            # or: pip install siann
 ```
 
 Python 3.12 or later. siann runs on the CPU on Linux, macOS and Windows, and on the GPU too on Macs with Apple
-silicon, where it installs [MLX](https://github.com/ml-explore/mlx), Apple's array framework. Wheels (built
+silicon, where it installs [MLX](https://github.com/ml-explore/mlx), Apple's array framework; with
+[PyTorch](https://pytorch.org) installed, it also searches exactly on an NVIDIA GPU (`gpu="torch"`). Wheels (built
 packages) cover Linux on x86-64 and ARM, macOS on Apple silicon and Windows on x86-64; the x86-64 ones need a
 processor with AVX2 (Intel from 2013, AMD from 2015), and `pip install --no-binary siann siann` builds from
 source elsewhere, with a [Rust](https://rustup.rs) toolchain.
@@ -53,7 +55,7 @@ approx.save("approx.siann")                  # siann.Index.load("approx.siann"),
 
 Scores are each metric's natural value: the distance for L2 (not squared), L1 and L-infinity, the similarity
 for cosine and inner product. Every choice can be overridden: `kind="exact"`, `"ivf"` or `"graph"`,
-`device="cpu"` or `"gpu"`, `nprobe=` for one search, `gpu="torch"` for PyTorch instead of MLX, and a profile
+`device="cpu"` or `"gpu"`, `nprobe=` for one search, `gpu="torch"` for PyTorch instead of MLX (on Apple's GPU or an NVIDIA one), and a profile
 from `siann.tune` ([TUNING](TUNING.md)).
 
 ## What siann decides
@@ -79,7 +81,8 @@ GPU searches stay within a memory budget, and an index too large for the GPU sta
 - **[FAISS](https://github.com/facebookresearch/faiss)** (Meta) is the standard for similarity search on the CPU,
   and the main baseline below. siann does not call it.
 - **[cuVS](https://github.com/rapidsai/cuvs)** (NVIDIA) is GPU search on NVIDIA GPUs; CAGRA is its graph index.
-  siann's graphs are CAGRA graphs, but siann does not use cuVS, and runs on no NVIDIA GPU.
+  siann's graphs are CAGRA graphs, but siann does not use cuVS: on NVIDIA GPUs it runs its own exact search,
+  through PyTorch (`gpu="torch"`), with the IVF and the graph on the CPU.
 - **[mlxvs](https://github.com/mikepapadim/mlxvs)** brings cuVS's methods to the Mac, on MLX. siann does not need
   it: with it installed (`pip install siann[graph]`, Apple silicon), siann has mlxvs build its graphs, faster on
   the GPU, and search them in GPU batches; without it, siann builds its graphs itself and searches them on the
@@ -87,9 +90,13 @@ GPU searches stay within a memory budget, and an index too large for the GPU sta
 
 ## How it compares
 
-On an Apple M3 Max: queries per second of siann's routed path divided by the other library's, above 1 where
-siann is faster, exact search returning the same neighbors and approximate search compared at matched recall
-(0.95 to 0.96). Against FAISS 1.16's faster path (CPU or Metal GPU) and mlxvs 0.16.1 on the GPU. FAISS's HNSW
+Queries per second of siann's routed path divided by the other library's, above 1 where siann is faster, on
+each platform. [BENCHMARKS](BENCHMARKS.md) has the measurements and the scripts that reproduce them.
+
+### On a Mac with Apple silicon
+
+On an Apple M3 Max, exact search returning the same neighbors and approximate search compared at matched
+recall (0.95 to 0.96). Against FAISS 1.16's faster path (CPU or Metal GPU) and mlxvs 0.16.1 on the GPU. FAISS's HNSW
 and mlxvs's CAGRA are graph indexes. The datasets ([DATASETS](DATASETS.md)): SIFT1M (image descriptors, L2),
 GloVe-100 (word embeddings, cosine), Music-100 (inner product), DBpedia OpenAI embeddings (1,536 dimensions).
 
@@ -103,10 +110,26 @@ GloVe-100 (word embeddings, cosine), Music-100 (inner product), DBpedia OpenAI e
 | Approximate, batches of 9,000-10,000 | SIFT **3.2x**, Music-100 **2.9x**, GloVe **5.0x** (HNSW) | CAGRA: SIFT 0.83x, Music-100 0.97x, GloVe level |
 | Approximate, 1,536 dimensions (a million vectors) | single queries 0.36x; batches of 100 **3.9x**, of 9,000 **9.2x** (HNSW) | CAGRA: single queries level, batches 0.64-0.95x |
 
-Without a GPU, against FAISS on the CPU: exact L1 3.8-4.3x, L-infinity 7.3x, L2 and cosine 1.7-3.6x, inner
-product 0.9-2.7x. On 4 Linux CPUs, approximate, at single queries, batches of 10 and of 100: SIFT 1.16x,
-0.84x, 0.99x; Music-100 0.78x, 0.94x, 1.78x. [BENCHMARKS](BENCHMARKS.md) has the measurements and the scripts
-that reproduce them.
+### On the CPU alone
+
+Against FAISS on the CPU, the same neighbors for exact search, matched recall for approximate search:
+
+| Workload | Against FAISS |
+| --- | --- |
+| Exact, L1 or L-infinity | L1 **3.8-4.3x**, L-infinity **7.3x** |
+| Exact, L2, cosine or inner product | L2 and cosine **1.7-3.6x**, inner product 0.9-2.7x |
+| Approximate on 4 Linux CPUs: single queries, batches of 10, of 100 | SIFT **1.16x**, 0.84x, 0.99x; Music-100 0.78x, 0.94x, **1.78x** (HNSW) |
+
+### On an NVIDIA GPU
+
+`gpu="torch"` on a Tesla T4: exact search on the GPU, against FAISS 1.14's GPU brute force, 200,000 vectors of
+128 dimensions, the same neighbors; the IVF and the graph search on the CPU there.
+
+| Metric | Batches of 100 | Batches of 1,000 |
+| --- | --- | --- |
+| L1, L-infinity | **1.12-1.14x** | **1.39-1.41x** |
+| L2 | 0.64x | **1.05x** |
+| Inner product, cosine | 0.73-0.75x | 0.88-0.92x |
 
 ## Documentation
 
@@ -116,7 +139,7 @@ that reproduce them.
 | [IMPLEMENTATION](IMPLEMENTATION.md) | How siann chooses, the search methods, the kernels, where other libraries are faster |
 | [TUNING](TUNING.md) | What siann measures, on what, and how to measure it on your own queries, data and hardware |
 | [BENCHMARKS](BENCHMARKS.md) | Every measurement, with the scripts that reproduce them |
-| [BACKENDS](BACKENDS.md) | MLX, PyTorch MPS and siann's Rust code, and FAISS as the baseline: what each offers, and their pitfalls |
+| [BACKENDS](BACKENDS.md) | MLX, PyTorch (on Apple's GPU and on NVIDIA's) and siann's Rust code, and FAISS as the baseline: what each offers, and their pitfalls |
 | [DATASETS](DATASETS.md) | SIFT1M, GloVe-100, Music-100, DBpedia OpenAI and Gaussian vectors |
 | [DEVELOPMENT](DEVELOPMENT.md) | Building, testing, releasing, the rules for changing the code, and the ideas that do not pay |
 | [API reference](https://siann.readthedocs.io/en/latest/API/) | Every public class, method and function |

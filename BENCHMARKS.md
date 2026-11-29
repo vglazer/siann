@@ -35,9 +35,12 @@ comparison, and [IMPLEMENTATION](IMPLEMENTATION.md) explains where the speed com
 
 ## How it compares
 
-The README's table, summing up the sections below: queries per second of siann's routed path divided
-by the other's, at matched recall for approximate search; against FAISS 1.16's faster path (CPU or Metal
-GPU) and against mlxvs 0.16.1 on the GPU.
+The README's tables, summing up the sections below: queries per second of siann's routed path divided
+by the other's, at matched recall for approximate search, on each platform.
+
+### On a Mac with Apple silicon
+
+On an Apple M3 Max, against FAISS 1.16's faster path (CPU or Metal GPU) and against mlxvs 0.16.1 on the GPU:
 
 | Workload | Against FAISS | Against mlxvs |
 | --- | --- | --- |
@@ -51,6 +54,27 @@ GPU) and against mlxvs 0.16.1 on the GPU.
 
 FAISS's GPU IVF is no faster than its own HNSW at matched recall in any case measured ("FAISS's Metal
 path on the GPU"), so HNSW is FAISS's approximate method on the Mac.
+
+### On the CPU alone
+
+Against FAISS on the CPU, the same neighbors for exact search, matched recall for approximate search:
+
+| Workload | Against FAISS |
+| --- | --- |
+| Exact, L1 or L-infinity | L1 **3.8-4.3x**, L-infinity **7.3x** |
+| Exact, L2, cosine or inner product | L2 and cosine **1.7-3.6x**, inner product 0.9-2.7x |
+| Approximate on 4 Linux CPUs: single queries, batches of 10, of 100 | SIFT **1.16x**, 0.84x, 0.99x; Music-100 0.78x, 0.94x, **1.78x** (HNSW) |
+
+### On an NVIDIA GPU
+
+`gpu="torch"` on a Tesla T4: exact search on the GPU, against FAISS 1.14's GPU brute force, 200,000 vectors of
+128 dimensions, the same neighbors; the IVF and the graph search on the CPU there ("Exact search on NVIDIA GPUs").
+
+| Metric | Batches of 100 | Batches of 1,000 |
+| --- | --- | --- |
+| L1, L-infinity | **1.12-1.14x** | **1.39-1.41x** |
+| L2 | 0.64x | **1.05x** |
+| Inner product, cosine | 0.73-0.75x | 0.88-0.92x |
 
 What decides it:
 
@@ -1086,6 +1110,40 @@ PyTorch / MLX (single queries go to the CPU on both):
 PyTorch runs at 0.79-0.86 times MLX's speed in batches of 100, 0.90-1.07 at 1,000 and 0.82-0.99 at 10,000.
 Building takes longer: its k-means is slower, and its routes are measured twice
 ([BACKENDS](BACKENDS.md#pytorch-mps)).
+
+## Exact search on NVIDIA GPUs
+
+*Reproduce with `benchmarks/colab/nvidia_exact.ipynb` (Kaggle or Colab, a T4; `nvidia_exact.py`, which it
+embeds).*
+
+`siann.Index(xb, metric, gpu="torch")` on CUDA, pinned to the GPU, against FAISS 1.14's GPU brute force
+(`GpuIndexFlat`, the base kept on the GPU), on 200,000 Gaussian vectors of 128 dimensions, k = 10, on a Tesla
+T4 (Kaggle); queries per second, distinct queries in each call (`nvidia_exact_t4_tiles.txt`):
+
+| Metric | siann, 100 | FAISS, 100 | Ratio | siann, 1,000 | FAISS, 1,000 | Ratio |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| L2 | 20,139 | 31,270 | 0.64x | 47,953 | 45,640 | **1.05x** |
+| Inner product | 26,022 | 34,730 | 0.75x | 43,698 | 47,750 | 0.92x |
+| Cosine | 25,483 | 35,098 | 0.73x | 42,979 | 48,878 | 0.88x |
+| L1 | 9,743 | 8,577 | **1.14x** | 15,074 | 10,673 | **1.41x** |
+| L-infinity | 9,488 | 8,492 | **1.12x** | 14,776 | 10,607 | **1.39x** |
+
+- **The same neighbors:** siann's GPU results equal its CPU's on every metric, and hold every one of FAISS's.
+- **L1 and L-infinity lead,** through siann's Triton kernel, which computes a tile of distances and keeps
+  each query's best k in registers, so no distance matrix is written; FAISS has no matrix-multiply form for
+  them either.
+- **L2, inner product and cosine** are cuBLAS's matrix multiply (`torch.matmul`), as FAISS's are, then siann's
+  Triton selection. At 1,000 queries per call `Index.search` takes 20.0 ms: the product 15.2 ms, the
+  selection 6.1 ms. In batches of 100 the same run's timing of one repeated call puts L2 at 3.2 ms per
+  batch, near FAISS's 3.2 ms, so the 0.64-0.75x there carries a wide spread.
+- **Where L2's time goes,** milliseconds per batch, the GPU synchronized:
+
+| Batch | The product q.x | torch.addmm (with the norms) | torch.topk over the matrix | siann's selection | Index.search |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 1.27 | 1.77 | 2.42 | 1.53 | 3.20 |
+| 1,000 | 15.22 | 21.88 | 24.08 | 6.07 | 20.04 |
+
+  The choices that follow from it are in [BACKENDS](BACKENDS.md#pytorch-cuda).
 
 ## On Linux
 

@@ -125,7 +125,7 @@ smaller:
 - **A large batch is searched in equal chunks.** The IVF's working memory grows with the batch: each
   query's distances to every centroid, and in the list-major scan 16 lanes of k candidates per probed list.
   The chunk is the budget over that, 25,600 queries on SIFT1M at nprobe 46. Exact search works on 256
-  queries at a time, fewer once a tile's distances to every base vector would exceed the budget (from
+  queries at a time on Apple's GPU (4,096 on CUDA), fewer once a tile's distances to every base vector would exceed the budget (from
   about 2.8 million vectors).
 - **Calls are sized by time too.** macOS ends a GPU command that runs for more than a few seconds, and a slow
   GPU, such as a virtual machine's, can take that long on a call a fast one finishes in milliseconds. Each
@@ -375,9 +375,18 @@ elsewhere, and after removals or re-clustering, the graph is rebuilt.
 
 ### On the GPU
 
-siann's GPU kernels are Metal source, written once (`siann._metal`) and compiled by either GPU backend: MLX
-(`mx.fast.metal_kernel`, the faster on Apple silicon) or PyTorch's MPS backend (`torch.mps.compile_shader`),
-chosen by `siann.Index(..., gpu="mlx" | "torch")`.
+siann's GPU kernels on Apple silicon are Metal source, written once (`siann._metal`) and compiled by either GPU
+backend: MLX (`mx.fast.metal_kernel`, the faster there) or PyTorch's MPS backend (`torch.mps.compile_shader`),
+chosen by `siann.Index(..., gpu="mlx" | "torch")`. Each backend gives the code above it the same operations
+(`siann._backends`): a device copy, exact search, each row's nearest centroid, the GPU IVF.
+
+On an NVIDIA GPU, `gpu="torch"` runs exact search through PyTorch (`siann.triton_kernels`): L2, cosine and
+inner product as cuBLAS's matrix multiply of the bare product q.x, then a Triton selection kernel that reads
+the product a tile at a time, forms each distance (|x|^2 - 2 q.x, or -q.x) and keeps each query's best k in
+registers as 64-bit keys (the distance's bits, made to sort as the float does, then the index); L1 and
+L-infinity as one Triton kernel that computes the distances and selects in the same pass. Both split the base
+into stretches so that about eight programs run per multiprocessor, then merge each query's few survivors
+with `torch.topk`. The IVF and the graph search on the CPU there.
 
 The two-stage top-k, for one query's row of distances to a million base vectors:
 
@@ -476,7 +485,7 @@ multiplies on the chip's matrix units).
 ## Where other libraries are faster, and why
 
 The baseline is always the strongest option for the case: FAISS's on the CPU, its compressed indexes
-included, and mlxvs's on the GPU. How much each leads by is in the README's
+included, mlxvs's on Apple's GPU and FAISS's GPU brute force on NVIDIA's. How much each leads by is in the README's
 [How it compares](README.md#how-it-compares); the reasons are these.
 
 - **FAISS's HNSW for batches of about 100,** by a little: siann's own graph on the CPU runs within 2-7% of it
@@ -490,10 +499,16 @@ included, and mlxvs's on the GPU. How much each leads by is in the README's
   recall, and FAISS's HNSW with inner product is the approximate method; siann's exact search on the GPU,
   4-18 times FAISS's exact search, is the choice where recall must be 1.0
   ([Inner product](BENCHMARKS.md#inner-product)).
-- **mlxvs's CAGRA searching alone, in GPU batches,** by 5-14%: siann searches the same graphs through
+- **mlxvs's CAGRA searching alone, in GPU batches,** by 3-17%: siann searches the same graphs through
   mlxvs and then ranks the results itself. At batches of 100 the build's timing has sent SIFT and Music-100
-  to the CPU graph where CAGRA on the GPU was 1.17-1.28 times faster. mlxvs has no L1 or L-infinity, and on
+  to the CPU graph where CAGRA on the GPU was 1.08-1.19 times faster. mlxvs has no L1 or L-infinity, and on
   single queries siann's CPU graph is 10-11 times faster than mlxvs's GPU search.
+- **FAISS's GPU brute force on NVIDIA, for inner product and cosine, and in batches of about 100:** at 1,000
+  queries per call it leads inner product and cosine 1.09-1.14 times, while siann leads L2 by 5% and L1 and
+  L-infinity by 39-41%; in batches of 100 it leads L2, inner product and cosine 1.3-1.6 times, a measurement
+  with a wide spread. Both compute the product with cuBLAS
+  ([Exact search on NVIDIA GPUs](BENCHMARKS.md#exact-search-on-nvidia-gpus)). siann searches the IVF and
+  graphs on the CPU there.
 
 ## Code layout
 
@@ -541,6 +556,8 @@ flowchart TB
 | `python/siann/_profile.py` | `siann.Profile`, `siann.tune`, the default profile |
 | `python/siann/_memory.py` | The GPU memory budget, MLX's cache cap and whether an index fits on the GPU |
 | `python/siann/_pace.py` | GPU calls sized by time: at most half a second each, by the rate measured |
+| `python/siann/_backends.py` | The GPU backends (MLX, PyTorch on MPS or CUDA) behind the same operations |
+| `python/siann/triton_kernels.py` | Exact search on NVIDIA GPUs: the Triton selection and L1/L-infinity kernels |
 | `python/siann/_build.py` | Checks run before the Rust extension loads: the processor's features, OpenBLAS's threads |
 | `python/siann/kmeans.py`, `ivf_build.py` | siann's k-means and the IVF's lists, built once for every backend |
 | `python/siann/_metal.py` | The Metal kernels' text, shared by both GPU backends: the two-stage top-k, the tiled L1 and L-infinity kernel, the IVF scans |

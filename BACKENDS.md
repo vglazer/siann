@@ -2,8 +2,9 @@
 
 *Part of the [siann documentation](README.md#documentation).*
 
-A Mac has several ways to run numerical code on its GPU and CPU. siann measures each of them on the
-same searches, with the same algorithms, and checks every result against exact search. This page
+A Mac has several ways to run numerical code on its GPU and CPU, and PyTorch reaches NVIDIA GPUs too. siann
+measures each of them on the same searches, with the same algorithms, and checks every result against exact
+search. This page
 describes what each backend offers and its pitfalls; [BENCHMARKS](BENCHMARKS.md) has the full
 measurements. The comparisons run through `benchmarks/backends.py`, which starts each backend in its own
 process.
@@ -15,6 +16,7 @@ process.
 | FAISS 1.16 | CPU | no (it is a library of indexes) | 0.39 s / 1.8 s |
 | MLX 0.32 | GPU (Metal), CPU | yes: `mx.fast.metal_kernel` | 0.046 s / 0.081 s with siann's kernels |
 | PyTorch 2.15, MPS backend | GPU (Metal), CPU | yes: `torch.mps.compile_shader` | 0.10 s / 0.082 s with siann's kernels |
+| PyTorch, CUDA | NVIDIA GPUs | yes: Triton | on a T4, 200,000 x 128: 0.021 s / 0.066 s with siann's kernels |
 | siann's Rust code | CPU | (it is the kernel) | L1: 0.47 s |
 
 With only each framework's built-in operations, every GPU backend is slower than FAISS on the CPU:
@@ -80,6 +82,30 @@ kernels run on it with the Metal code unchanged (`siann.torch_kernels`, `siann.i
 - **FAISS and PyTorch cannot share a process on macOS:** each loads its own copy of the OpenMP
   runtime (the library both use for CPU threads), and the second aborts ("libomp.dylib already
   initialized"). Run them in separate processes.
+
+## PyTorch (CUDA)
+
+PyTorch on an NVIDIA GPU, with [Triton](https://triton-lang.org) (OpenAI's language for GPU kernels, written in
+Python, which PyTorch's CUDA builds include) for siann's kernels (`siann.triton_kernels`). `gpu="torch"` takes
+it where PyTorch finds no Apple GPU and finds an NVIDIA one; nothing beyond PyTorch is installed. Exact search
+runs on the GPU; the IVF and the graph search on the CPU, as the plan says. On a T4 it matches or leads FAISS's
+GPU brute force from 1,000 queries per call, except for inner product and cosine
+([Exact search on NVIDIA GPUs](BENCHMARKS.md#exact-search-on-nvidia-gpus)).
+
+- **L2, cosine and inner product** are cuBLAS's matrix multiply through `torch.matmul`, then siann's Triton
+  selection, which reads the matrix a tile at a time and keeps each query's best k in registers (a float's
+  bits made to sort as the float does, negative distances included; ties by index). L1 and L-infinity are a
+  Triton kernel that computes the distances and selects in one pass, writing no matrix.
+- **`torch.topk` over a long row is slow:** 24.1 ms for 1,000 rows of 200,000 distances, against 6.1 ms for
+  siann's selection.
+- **`torch.addmm` adds the norms as a full matrix** (it expands the vector before the multiply): 21.9 ms
+  against 15.2 ms for the bare product. siann's selection forms |x|^2 - 2 q.x (or -q.x) as it reads the
+  product instead, so the matrix is written once and read once.
+- **Large calls pay:** a call's copies, launches and final merge took a fifth of the time for 1,000 queries
+  in calls of 256 (27.6 against 20.0 ms, `nvidia_exact_t4_product.txt`, `nvidia_exact_t4_tiles.txt`), so a
+  call takes up to 4,096 queries on CUDA, within the memory budget.
+- **Tested without a GPU:** the same code runs on PyTorch's CPU device through Triton's interpreter
+  (`SIANN_TORCH_DEVICE=cpu TRITON_INTERPRET=1`), which is how CI checks it against NumPy.
 
 ## FAISS
 
