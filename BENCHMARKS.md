@@ -200,6 +200,23 @@ Mac, whose Accelerate uses the chip's matrix units, and 1.1-10.4 times on Linux,
 and small batches. `OPENBLAS_THREAD_TIMEOUT=4` leaves the multiply alone unchanged; it matters when Rust
 code follows on the same cores ([On Linux](#on-linux)).
 
+Exact L2 search through each, SIFT1M, k = 10, queries per second, each query searched once (`cpu_blas.py`;
+`cpu_blas_*.txt`): siann's Rust kernel, the products by NumPy's BLAS ranked in Rust, and, on the Mac, the same
+tiles multiplied by Accelerate called from Rust (what siann runs there from 10 queries):
+
+| Machine | Path | 1 | 10 | 100 | 1,000 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| M3 Max | siann's Rust kernel | **189** | 851 | 1,300 | 1,461 |
+| | NumPy's BLAS (Accelerate) | 150 | 891 | 3,322 | **4,719** |
+| | Accelerate from Rust | 150 | 876 | **3,382** | 4,711 |
+| Linux, 4 ARM CPUs | siann's Rust kernel | 115 | 386 | 367 | 459 |
+| | NumPy's BLAS (OpenBLAS) | **196** | **505** | **1,105** | **1,303** |
+| | the same, NumPy imported before siann | 196 | 463 | 929 | 1,018 |
+
+BLAS leads 2.5-3.2 times from 100 queries; Accelerate from Rust runs as fast as through NumPy, and on the Mac
+siann's kernel leads at one query. With NumPy imported first, OpenBLAS's spinning threads cost the BLAS path
+8-22% on Linux (`OPENBLAS_THREAD_TIMEOUT` below).
+
 ### FAISS's BLAS threshold
 
 *Reproduce with `faiss_blas.py`.*

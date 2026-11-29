@@ -94,3 +94,86 @@ impl L2TopK {
             .collect()
     }
 }
+
+/// The batch size from which exact L2 and inner product go through the BLAS (`crate::blas`), where one is linked;
+/// below it, siann's own kernel. On an M3 Max, SIFT1M, the kernel ran 1.25 times Accelerate at one query, the two
+/// level at 10, Accelerate 2.6-3.2 times the kernel from 100; on 4 Linux ARM CPUs, siann's OpenBLAS led the kernel
+/// at every batch size, 1.9 times at one query (benchmarks/cpu_blas.py).
+pub const BLAS_FROM: usize = if cfg!(target_os = "macos") { 10 } else { 1 };
+
+/// The query tile and base block exact search through BLAS takes for `nq` queries: up to 512 queries, and a block
+/// of about 2^22 products (16 MB), rounded down to a power of two. Products of 4-8 million values were fast on SIFT
+/// and GloVe; smaller ones pay per-call overhead, larger ones fall out of cache (BENCHMARKS.md).
+pub fn default_tiles(nq: usize) -> (usize, usize) {
+    let qtile = nq.clamp(1, 512);
+    let target = (1usize << 22) / qtile;
+    (qtile, 1usize << (usize::BITS - 1 - target.leading_zeros()))
+}
+
+/// Exact L2 by the products of a BLAS matrix multiply (`crate::blas`), ranked by |x|^2 - 2 q.x: for each tile of
+/// queries and block of the base, one multiply, then the top-k update. `norms` are the base vectors' squared norms
+/// (zeros for inner product, ranked by -q.x). The indices of each query's k nearest, flattened, nearest first.
+/// A BLAS that runs its own threads (Accelerate) takes each block in turn, the ranking spread over the queries; a
+/// single-threaded one (siann's OpenBLAS) is called from siann's threads, each taking blocks of the base (at least
+/// four per thread) and keeping its own best k, merged at the end: the same results either way, since equal
+/// distances are kept by index whatever the order.
+pub fn exact_blas(x: &[f32], norms: &[f32], d: usize, q: &[f32], k: usize) -> Result<Vec<u32>> {
+    if d == 0 || x.len() != norms.len() * d || !q.len().is_multiple_of(d) {
+        return Err("x must be (n, d), norms (n,), q rows of d".into());
+    }
+    let (n, nq) = (norms.len(), q.len() / d);
+    let (qtile, block) = default_tiles(nq);
+    let mut out = Vec::with_capacity(nq * k);
+    if crate::blas::THREADED {
+        let mut p = vec![0.0f32; qtile * block.min(n.max(1))];
+        for s in (0..nq).step_by(qtile) {
+            let qs = &q[s * d..(s + qtile).min(nq) * d];
+            let rows = qs.len() / d;
+            let mut top = L2TopK::new(rows, k)?;
+            for b in (0..n).step_by(block) {
+                let e = (b + block).min(n);
+                let buf = &mut p[..rows * (e - b)];
+                crate::blas::products(qs, &x[b * d..e * d], d, buf)?;
+                top.push_l2(buf, &norms[b..e], b)?;
+            }
+            out.extend(top.result());
+        }
+        return Ok(out);
+    }
+    let threads = rayon::current_num_threads().max(1);
+    let block = block.min(n.div_ceil(4 * threads)).max(1);
+    for s in (0..nq).step_by(qtile) {
+        let qs = &q[s * d..(s + qtile).min(nq) * d];
+        let rows = qs.len() / d;
+        let starts: Vec<usize> = (0..n).step_by(block).collect();
+        let tops = starts
+            .par_iter()
+            .map(|&b| -> Result<Vec<TopK>> {
+                let e = (b + block).min(n);
+                let mut p = vec![0.0f32; rows * (e - b)];
+                crate::blas::products(qs, &x[b * d..e * d], d, &mut p)?;
+                let mut tops: Vec<TopK> = (0..rows).map(|_| TopK::new(k)).collect();
+                for (top, row) in tops.iter_mut().zip(p.chunks(e - b)) {
+                    for (j, (&pv, &nv)) in row.iter().zip(&norms[b..e]).enumerate() {
+                        top.push(nv - 2.0 * pv, (b + j) as u32);
+                    }
+                }
+                Ok(tops)
+            })
+            .try_reduce(
+                || (0..rows).map(|_| TopK::new(k)).collect(),
+                |mut a, b| {
+                    for (ta, tb) in a.iter_mut().zip(b) {
+                        for (&v, &i) in tb.dist.iter().zip(&tb.idx) {
+                            if i != u32::MAX {
+                                ta.push(v, i);
+                            }
+                        }
+                    }
+                    Ok(a)
+                },
+            )?;
+        out.extend(tops.iter().flat_map(|t| t.idx.iter().copied()));
+    }
+    Ok(out)
+}

@@ -1,0 +1,9 @@
+siann 0.6.0, NumPy 2.5.5, Linux aarch64: SIFT's first 1,000,000, k = 10; siann imported first
+  siann's Rust kernel (the crate's): 1.0000 of NumPy's BLAS path's neighbors on 200 queries (ties may differ)
+  NumPy's BLAS products, Rust ranking: 1.0000 of NumPy's BLAS path's neighbors on 200 queries (ties may differ)
+  the BLAS called from Rust (siann::blas): 1.0000 of NumPy's BLAS path's neighbors on 200 queries (ties may differ)
+
+  queries per second                                         batch 1      batch 10     batch 100   batch 1,000
+  siann's Rust kernel (the crate's)                              115           387           367           460
+  NumPy's BLAS products, Rust ranking                            198           507         1,118         1,308
+  the BLAS called from Rust (siann::blas)                        215           706         1,227         1,300

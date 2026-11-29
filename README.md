@@ -27,7 +27,8 @@ the same neighbors.
 - **Few dependencies.** NumPy, MLX and PyTorch, and nothing else: no FAISS, no CUDA toolkit or compiler, no BLAS
   library of its own. siann's GPU kernels are compiled as it runs, by MLX and PyTorch's MPS backend on Apple's
   GPU and by Triton (which comes with PyTorch's CUDA builds) on NVIDIA's; on the CPU it is Rust inside its
-  wheels, with NumPy's BLAS for matrix multiplies. MLX installs with siann on Apple silicon; PyTorch is needed
+  wheels, with a BLAS for matrix multiplies (on a Mac Apple's Accelerate, part of macOS, called from the Rust
+  code; elsewhere NumPy's). MLX installs with siann on Apple silicon; PyTorch is needed
   only for NVIDIA GPUs. cuVS and mlxvs are optional plug-ins, used where they are installed and measured
   faster. The Rust crate needs only rayon and serde_json.
 

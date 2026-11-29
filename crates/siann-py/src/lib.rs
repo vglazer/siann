@@ -684,6 +684,48 @@ impl ServedIndex {
     }
 }
 
+/// Whether siann's Rust code calls a BLAS (Accelerate, on macOS) for exact L2 and inner product.
+#[pyfunction]
+fn blas_available() -> bool {
+    siann::blas::available()
+}
+
+/// The batch size from which exact L2 and inner product go through that BLAS (siann::products::BLAS_FROM).
+#[pyfunction]
+fn blas_from() -> usize {
+    siann::products::BLAS_FROM
+}
+
+/// Exact L2 (or inner product, with zero norms) through the BLAS siann's Rust code calls: each query's k nearest
+/// rows of `x` (n, d), int64 (nq, k); `norms` the rows' squared norms.
+#[pyfunction]
+fn exact_blas<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray2<'_, f32>,
+    norms: PyReadonlyArray1<'_, f32>,
+    q: PyReadonlyArray2<'_, f32>,
+    k: usize,
+) -> PyResult<Bound<'py, PyArray2<i64>>> {
+    let (xm, qm) = (
+        mat(&x, "x must be C-contiguous")?,
+        mat(&q, "q must be C-contiguous")?,
+    );
+    let nm = vector(&norms, "norms must be contiguous")?;
+    if xm.cols != qm.cols {
+        return Err(PyValueError::new_err(
+            "x and q must have the same number of columns",
+        ));
+    }
+    let found = py
+        .detach(|| siann::products::exact_blas(xm.data, nm, xm.cols, qm.data, k))
+        .map_err(value_error)?;
+    let ids: Vec<i64> = found
+        .into_iter()
+        .map(|i| if i == u32::MAX { -1 } else { i64::from(i) })
+        .collect();
+    PyArray1::from_vec(py, ids).reshape([qm.rows, k])
+}
+
 /// The routes from measured rates, as `siann._ivf.measure_routes` decides them: `rates` (path, batch, queries per
 /// second) in the order measured, `batches` the sizes timed, `gpu` whether the GPU was. Returns the routes as JSON.
 #[pyfunction]
@@ -762,6 +804,9 @@ impl Routes {
 #[pymodule]
 fn _cpu(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Routes>()?;
+    m.add_function(wrap_pyfunction!(blas_available, m)?)?;
+    m.add_function(wrap_pyfunction!(blas_from, m)?)?;
+    m.add_function(wrap_pyfunction!(exact_blas, m)?)?;
     m.add_function(wrap_pyfunction!(routes_from_rates, m)?)?;
     m.add_function(wrap_pyfunction!(route_dips, m)?)?;
     m.add_function(wrap_pyfunction!(crossover_with_margin, m)?)?;

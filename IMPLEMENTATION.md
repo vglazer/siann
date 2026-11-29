@@ -63,7 +63,7 @@ flowchart TB
     exact --> ebatch{"GPU, and a batch<br/>above the profile's threshold?"}
     ebatch -- yes --> ge["GPU kernels<br/>L2, cosine, inner product: matrix multiply + two-stage top-k<br/>L1, L-infinity: tiled kernel + top-k"]
     ebatch -- no --> metric{"metric?"}
-    metric -- "L2, cosine, inner product" --> cb["NumPy BLAS + Rust top-k"]
+    metric -- "L2, cosine, inner product" --> cb["BLAS (Accelerate from Rust on a Mac) + Rust top-k"]
     metric -- "L1, L-infinity" --> cr["Rust blocked kernel"]
     approx --> paths["the table's path for the batch size:<br/>the graph on the CPU (Rust) or the GPU (siann's Metal or Triton search, mlxvs's),<br/>the IVF's CPU or GPU scans, or exact search"]
 ```
@@ -466,12 +466,16 @@ partition all of it.
 ### On the CPU
 
 On the CPU siann runs a small Rust extension, exposed to Python through PyO3 (the bridge that lets Python
-call Rust), plus NumPy's matrix multiply, which on a Mac is Apple's Accelerate BLAS (it runs matrix
-multiplies on the chip's matrix units).
+call Rust), plus a BLAS matrix multiply: on a Mac Apple's Accelerate (it runs matrix multiplies on the chip's
+matrix units), called from the Rust code itself, the same code the Rust crate serves with; elsewhere NumPy's.
 
-- **L2 through BLAS, in cache-sized tiles.** NumPy's `@` computes the products of a tile of queries with a
-  block of the base, and a Rust top-k ranks them by |x|² - 2 q·x, reading NumPy's arrays in place (through
-  rust-numpy, without copying) and keeping each query's best k across blocks. Products of 4-8 million
+- **L2 through BLAS, in cache-sized tiles.** A BLAS multiply computes the products of a tile of queries with a
+  block of the base, and a Rust top-k ranks them by |x|² - 2 q·x, keeping each query's best k across blocks.
+  On a Mac the Rust code calls Accelerate's `cblas_sgemm` itself (`crates/siann/src/blas.rs`, the crate's only
+  `unsafe` code: the calls, behind functions that check every shape) from 10 queries per call, and its own
+  kernel below, where it is faster (1.25 times at one query on SIFT1M); from Rust Accelerate runs as fast as
+  through NumPy (`cpu_blas_mac.txt`). Elsewhere NumPy's `@` computes them, and the Rust top-k reads its arrays
+  in place (through rust-numpy, without copying). Products of 4-8 million
   values (16-32 MB) are fast; smaller ones pay per-call overhead and larger ones fall out of cache. The
   default takes up to 512 queries and about 4 million values per product. FAISS's exact L2 is the same
   Accelerate multiply, and its own blocks (4,096 queries by 1,024 vectors) fall in the same window, so

@@ -161,8 +161,22 @@ def _exact_tile(n: int, backend: str) -> int:
 
 
 def _exact_cpu(x: np.ndarray, layouts: dict, q: np.ndarray, k: int, metric: str) -> np.ndarray:
-    """Exact search of x on the CPU: siann's Rust kernel for L1 and L-infinity, BLAS for L2 and inner product."""
-    if metric in ("l1", "linf"):
+    """Exact search of x on the CPU: siann's Rust kernel for L1 and L-infinity; for L2 and inner product, where
+    siann's Rust code links a BLAS (Accelerate, on macOS), the same Rust code the crate serves with (the BLAS from
+    siann._cpu.blas_from() queries, the kernel below), and elsewhere NumPy's BLAS with Rust's ranking."""
+    from ._cpu import blas_available, blas_from
+    if metric in ("l2", "ip") and blas_available():
+        if len(q) >= blas_from():
+            from ._cpu import exact_blas, sq_norms
+            with _COPY_LOCK:
+                if "norms" not in layouts:
+                    layouts["norms"] = np.ascontiguousarray(
+                        sq_norms(x) if metric == "l2" else np.zeros(len(x)), dtype=np.float32)
+            return exact_blas(x, layouts["norms"], np.ascontiguousarray(q, dtype=np.float32), k)
+        metric_kernel = True
+    else:
+        metric_kernel = metric in ("l1", "linf")
+    if metric_kernel:
         from ._cpu import FlatIndex
         with _COPY_LOCK:
             if "cpu" not in layouts:
@@ -171,12 +185,12 @@ def _exact_cpu(x: np.ndarray, layouts: dict, q: np.ndarray, k: int, metric: str)
         return np.asarray(flat, dtype=np.int64).reshape(len(q), k)
     from .blas_l2 import default_tiles, siann_l2
     with _COPY_LOCK:
-        if "cpu" not in layouts:
+        if "norms" not in layouts:
             from ._cpu import sq_norms
             norms = sq_norms(x) if metric == "l2" else np.zeros(len(x), dtype=np.float32)
-            layouts["cpu"] = np.ascontiguousarray(norms, dtype=np.float32)
+            layouts["norms"] = np.ascontiguousarray(norms, dtype=np.float32)
     qtile, block = default_tiles(len(q))
-    return np.asarray(siann_l2(x, layouts["cpu"], q, k, qtile, block), dtype=np.int64)
+    return np.asarray(siann_l2(x, layouts["norms"], q, k, qtile, block), dtype=np.int64)
 
 
 def _normalized(a: np.ndarray, name: str) -> np.ndarray:

@@ -9,11 +9,13 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 
+use super::blas;
 use super::flat::Flat;
 use super::graph::{Graph, Rows};
 use super::ivf::{Ivf, Options, Stored};
 use super::metric::Kind;
 use super::npz::Npz;
+use super::products::{BLAS_FROM, exact_blas};
 use super::routes::{Can, Routes};
 use super::{Mat, ops};
 
@@ -97,6 +99,7 @@ pub struct Index {
     kernel: Kind,
     ids: Option<Vec<i64>>,
     flat: OnceLock<Flat>,
+    norms: OnceLock<Vec<f32>>,
     approx: Option<Approx>,
     recall: Option<f64>,
 }
@@ -208,6 +211,7 @@ impl Index {
             kernel,
             ids,
             flat,
+            norms: OnceLock::new(),
             approx,
             recall,
         })
@@ -316,10 +320,7 @@ impl Index {
         };
         let (path, nprobe, ef) = self.path(nq, method)?;
         let found: Vec<u32> = match path {
-            Route::Exact => self
-                .flat
-                .get_or_init(|| Flat::new(&self.x, self.d, self.kernel))
-                .search(&q, kk, 32, true)?,
+            Route::Exact => self.exact(&q, nq, kk)?,
             Route::Graph => {
                 let (g, _) = self
                     .approx
@@ -398,6 +399,25 @@ impl Index {
             out.scores.extend(std::iter::repeat_n(worst, k - kk));
         }
         Ok(out)
+    }
+
+    /// Exact search, as the Python package's search on the CPU runs it: L2 and inner product through the BLAS
+    /// from `BLAS_FROM` queries where one is linked, siann's own kernel otherwise.
+    fn exact(&self, q: &[f32], nq: usize, k: usize) -> Result<Vec<u32>, Error> {
+        if blas::available() && matches!(self.kernel, Kind::L2 | Kind::Ip) && nq >= BLAS_FROM {
+            let norms = self.norms.get_or_init(|| {
+                if matches!(self.kernel, Kind::L2) {
+                    ops::sq_norms(&self.x, self.d)
+                } else {
+                    vec![0.0; self.n]
+                }
+            });
+            return Ok(exact_blas(&self.x, norms, self.d, q, k)?);
+        }
+        Ok(self
+            .flat
+            .get_or_init(|| Flat::new(&self.x, self.d, self.kernel))
+            .search(q, k, 32, true)?)
     }
 
     /// The path, nprobe and ef a batch of `batch` queries takes by `method`.

@@ -1,0 +1,8 @@
+cpu_blas.py:17: RuntimeWarning: NumPy was imported before siann, and its BLAS (OpenBLAS) keeps its threads spinning after each call, which can make siann's searches on the CPU up to 2x slower: set OPENBLAS_THREAD_TIMEOUT=4 in the environment, or import siann before NumPy
+  import siann
+siann 0.6.0, NumPy 2.5.5, Linux aarch64: SIFT's first 1,000,000, k = 10; NumPy imported first, so OpenBLAS spins
+  the same neighbors on 200 queries: 1.0000 (ties may differ)
+
+  queries per second                                         batch 1      batch 10     batch 100   batch 1,000
+  siann's Rust kernel (the crate's)                              113           383           366           459
+  NumPy's BLAS products, Rust ranking                            196           463           929         1,018

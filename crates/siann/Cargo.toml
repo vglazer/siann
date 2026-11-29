@@ -11,6 +11,11 @@ license = "MIT"
 readme = "README.md"
 repository = "https://github.com/vglazer/siann"
 
+[features]
+# OpenBLAS, built single-threaded (USE_THREAD=0 USE_LOCKING=1) as a static library, for exact L2 and inner product
+# on Linux and Windows: its directory in SIANN_OPENBLAS_DIR (build.rs). macOS always uses Accelerate.
+openblas = []
+
 [dependencies]
 rayon = "1.12.0"
 serde_json = "1.0.154"
