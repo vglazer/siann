@@ -1,0 +1,26 @@
+Colab, Tesla T4, 2026-11-29: benchmarks/colab/triton_graph.ipynb (main at b3bf9d5), steps 4 and 5; siann 0.5.0, cuVS 26.06.00
+
+step 4 of 5: Check on small data
+  on cuda: 3,000 x 16 Gaussian, 40 queries, 32 links per vector
+    itopk 32, P 1: recall@10 1.000 (siann's CPU search at ef 32: 0.997); no index twice in a row: True
+    itopk 32, P 2: recall@10 1.000 (siann's CPU search at ef 32: 0.997); no index twice in a row: True
+    itopk 64, P 2: recall@10 1.000 (siann's CPU search at ef 64: 1.000); no index twice in a row: True
+
+step 5 of 5: Benchmark on SIFT
+  downloaded ftp://ftp.irisa.fr/local/texmex/corpus/sift.tar.gz in 14 s
+Tesla T4: SIFT's first 200,000 vectors, 5,000 queries (20 s so far)
+  graph: each vector's 64 nearest on the GPU, pruned to 32 links: 12.0 s
+
+  recall@10 and queries per second;                              batch 100   batch 1,000
+    siann's exact search on the GPU              recall 1.000      26,501       49,525
+    siann's graph search on the CPU, ef 64       recall 0.992       6,039        5,939
+    Triton on siann's graph, itopk 32            recall 0.967     143,170      278,788
+    Triton on siann's graph, itopk 64            recall 0.992     117,219      171,593
+    Triton on siann's graph, itopk 128           recall 0.999      64,983       86,562
+  cuVS 26.06.00's CAGRA on the same vectors: built in 4.3 s
+    cuVS's search of its graph, itopk 32         recall 0.950      57,956      295,959
+    cuVS's search of its graph, itopk 64         recall 0.987      61,491      186,684
+    cuVS's search of its graph, itopk 128        recall 0.998      46,704      100,143
+    Triton on cuVS's graph, itopk 32             recall 0.955     154,045      268,643
+    Triton on cuVS's graph, itopk 64             recall 0.988     124,882      161,765
+    Triton on cuVS's graph, itopk 128            recall 0.998      70,076       84,249
