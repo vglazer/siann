@@ -114,10 +114,11 @@ def _scaled(x: np.ndarray) -> tuple[np.ndarray, float]:
 
 class Cagra:
     """cuVS's CAGRA over ``x`` by ``metric`` ("l2" or "ip"): built by cuVS (``build``) or from siann's ``links``
-    (``from_links``), searched by cuVS's search."""
+    (``from_links``), searched by cuVS's search. It keeps ``data``, the vectors on the GPU: cuVS's index refers
+    to arrays already there without copying them, so they must outlive it."""
 
-    def __init__(self, index, scale: float, how: str):
-        self.index, self.scale, self.how = index, scale, how
+    def __init__(self, index, data, scale: float, how: str):
+        self.index, self.data, self.scale, self.how = index, data, scale, how
 
     @classmethod
     def build(cls, x: np.ndarray, metric: str, degree: int, intermediate: int) -> Cagra:
@@ -126,9 +127,10 @@ class Cagra:
         xs, scale = _scaled(x)
         params = cagra.IndexParams(metric=METRIC_NAMES[metric], graph_degree=degree,
                                    intermediate_graph_degree=intermediate)
-        index = cagra.build(params, cp.asarray(xs))
+        data = cp.asarray(xs)
+        index = cagra.build(params, data)
         cp.cuda.Device().synchronize()
-        return cls(index, scale, "built")
+        return cls(index, data, scale, "built")
 
     @classmethod
     def from_links(cls, x: np.ndarray, links: np.ndarray, metric: str) -> Cagra:
@@ -140,7 +142,9 @@ class Cagra:
         data = cp.asarray(xs)
         graph = np.where(links >= 0, links, 0).astype(np.uint32)          # a short list repeats vector 0
         if hasattr(cagra, "from_graph"):
-            return cls(cagra.from_graph(cp.asarray(graph), data, metric=METRIC_NAMES[metric]), scale, "from_graph")
+            g = cp.asarray(graph)
+            index = cagra.from_graph(g, data, metric=METRIC_NAMES[metric])
+            return cls(index, (data, g), scale, "from_graph")
         import os
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
@@ -148,7 +152,7 @@ class Cagra:
             write_cagra(path, graph.astype(np.int64), x.shape[1], metric)
             index = cagra.load(path)
         index.update_dataset(data)
-        return cls(index, scale, "load")
+        return cls(index, data, scale, "load")
 
     def links(self) -> np.ndarray:
         import cupy as cp
