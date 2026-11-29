@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/vglazer/siann/actions/workflows/ci.yml/badge.svg)](https://github.com/vglazer/siann/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/siann)](https://pypi.org/project/siann/)
+[![crates.io](https://img.shields.io/crates/v/siann?label=crates.io)](https://crates.io/crates/siann)
 [![Documentation](https://img.shields.io/readthedocs/siann/latest)](https://siann.readthedocs.io)
 
 **Fast nearest-neighbor search on any CPU and on Apple and NVIDIA GPUs, with few dependencies.** Do your
@@ -75,6 +76,23 @@ Scores are each metric's natural value: the distance for L2 (not squared), L1 an
 for cosine and inner product. Every choice can be overridden: `kind="exact"`, `"ivf"` or `"graph"`,
 `device="cpu"` or `"gpu"`, `nprobe=` for one search, `gpu="torch"` for PyTorch instead of MLX (on Apple's GPU or an NVIDIA one), and a profile
 from `siann.tune` ([TUNING](TUNING.md)).
+
+## Rust
+
+Serve a saved index from a Rust service with the [`siann`](https://crates.io/crates/siann) crate, which needs
+Rust 1.85 or later. Add it with `cargo add siann`; its API is documented on [docs.rs](https://docs.rs/siann). It
+loads the file `index.save` wrote and searches it on the CPU, with the same neighbors and scores as the Python
+package's search on the CPU: each batch on the path the index routes its size to, at the calibrated widths.
+Building stays in Python, on whatever hardware builds fastest.
+
+```rust
+// in Python: siann.Index(xb, "cosine", recall=0.95).save("approx.siann")
+let index = siann::Index::load("approx.siann")?;
+let queries = vec![0.1f32; 100 * index.dim()];                  // 100 queries, row by row
+let found = index.search(&queries, 10)?;                         // each query's 10 nearest, best first
+let exact = index.search_with(&queries, 10, siann::Method::Exact)?;
+println!("{:?} {:?}", &found.ids[..10], &found.scores[..10]);
+```
 
 ## What siann chooses for you
 
