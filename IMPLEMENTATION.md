@@ -23,7 +23,8 @@ wanted. siann takes the recall target and measures the rest:
 | How many lists a query scans (nprobe), how wide a graph search runs | the least that reaches the target on a sample of queries |
 | Exact search, the IVF or the graph, on the CPU or the GPU, and which scan, by batch size | every path timed on 1 to 4,096 queries when the index is built: a table of the fastest at each size |
 | How the lists are stored | the data: bytes where lossless, float16 for GPU batches |
-| Who builds the graph | mlxvs where it is installed (for L2, cosine and inner product), siann's own builder elsewhere |
+| Who builds the graph | mlxvs where it is installed (for L2, cosine and inner product), siann's own builder elsewhere; `graph_builder=` chooses |
+| Who searches the graph on the GPU | siann's own search, and mlxvs's too where it is installed, each calibrated to the target and timed by batch size; `graph_search=` chooses |
 
 The choices interact, which is why they are measured together rather than set from rules of thumb: where
 the CPU and the GPU cross depends on how many lists a query scans, and that depends on the data and the
@@ -64,7 +65,7 @@ flowchart TB
     ebatch -- no --> metric{"metric?"}
     metric -- "L2, cosine, inner product" --> cb["NumPy BLAS + Rust top-k"]
     metric -- "L1, L-infinity" --> cr["Rust blocked kernel"]
-    approx --> paths["the table's path for the batch size:<br/>the graph on the CPU (Rust) or the GPU (mlxvs, Triton),<br/>the IVF's CPU or GPU scans, or exact search"]
+    approx --> paths["the table's path for the batch size:<br/>the graph on the CPU (Rust) or the GPU (siann's Metal or Triton search, mlxvs's),<br/>the IVF's CPU or GPU scans, or exact search"]
 ```
 
 ### From a recall target to an index
@@ -322,9 +323,9 @@ each list once for many queries.
 A graph index links each vector to some of its near neighbors and searches by walking the links from a few
 entry vectors, keeping the best candidates found, so a query touches far fewer vectors than an IVF scans.
 siann's graphs are CAGRA graphs (the graph index of NVIDIA's cuVS, which siann does not use): 32 links per
-vector, each list chosen from 64 near neighbors. siann builds and searches them itself; mlxvs, cuVS's methods
-on the Mac, is optional, and where it is installed siann uses it for two things it does faster on the GPU:
-building the graph and searching GPU batches.
+vector, each list chosen from 64 near neighbors. siann builds and searches them itself, on the CPU and the GPU;
+mlxvs, cuVS's methods on the Mac, is an optional plug-in: where it is installed it builds the graph, faster on the
+GPU, and its GPU search is timed beside siann's.
 
 **Building.** Where [mlxvs](https://github.com/mikepapadim/mlxvs) is installed (`pip install siann[graph]`,
 Apple silicon) and the metric is L2, cosine or inner product, mlxvs builds the graph on the GPU. Everywhere
@@ -356,9 +357,18 @@ vectors are marked in a per-thread array of epochs, so nothing is cleared betwee
 runs on the calling thread; small batches on a thread pool sized to the batch. `ef` is calibrated to the
 target like nprobe.
 
-**Searching on the GPU** goes through mlxvs's CAGRA search, whichever builder made the graph, at an
-`itopk_size` calibrated to the target; mlxvs has L2, cosine and inner product, so a graph for L1 or
-L-infinity is searched on the CPU.
+**Searching on the GPU** is siann's own beam search, the same design in Metal (`siann.graph_metal`, on MLX and
+PyTorch MPS) and in Triton (`siann.triton_graph`, on NVIDIA GPUs), for any of siann's metrics, at a width
+calibrated to the target. Each query keeps its best `width` candidates sorted, expands the nearest not yet
+expanded, computes the distances of its 32 links, those not computed before, and merges them in. In Metal a query
+is one simdgroup of 32 threads: the kept candidates sit in threadgroup memory (double-buffered for the merge),
+each lane takes one link and computes its whole distance, and the merge is parallel (the new candidates sorted
+across the lanes by shuffles, then each new and kept candidate's place found by a binary search). A table of the
+vectors computed so far, in threadgroup memory, filled by atomic compare-and-swap and refilled from the kept set
+when three quarters full, skips repeats: a vector computed before is either kept or can never get in again, since
+once the kept set is full its worst only improves, so skipping it changes nothing. The Triton kernel keeps its
+candidates unsorted in registers and checks repeats against the kept set alone. Where mlxvs is installed, its own
+CAGRA search (L2, cosine and inner product) is calibrated and timed as another path.
 
 **Where a graph fails.** Data made of tight clusters far apart from each other leaves each cluster linked
 only to itself, and a search reaches only the clusters its entry vectors fall in: on the quickstart
@@ -368,7 +378,7 @@ whose coarse step goes to the right clusters whatever their distance; `kind="gra
 
 The graph and the IVF find different neighbors, each calibrated to the target on its own, so an index's
 results can depend on the batch size it routes; `index.plan` says so. A saved index keeps its graph, and any
-machine searches it on the CPU. Adding vectors extends the graph through mlxvs where it is installed;
+machine searches it, on the CPU or with siann's own GPU search. Adding vectors extends the graph through mlxvs where it is installed;
 elsewhere, and after removals or re-clustering, the graph is rebuilt.
 
 ## The kernels in detail
@@ -514,10 +524,10 @@ included, mlxvs's on Apple's GPU and FAISS's GPU brute force on NVIDIA's. How mu
   recall, and FAISS's HNSW with inner product is the approximate method; siann's exact search on the GPU,
   4-18 times FAISS's exact search, is the choice where recall must be 1.0
   ([Inner product](BENCHMARKS.md#inner-product)).
-- **mlxvs's CAGRA searching alone, in GPU batches,** by 3-17%: siann searches the same graphs through
-  mlxvs and then ranks the results itself. At batches of 100 the build's timing has sent SIFT and Music-100
-  to the CPU graph where CAGRA on the GPU was 1.08-1.19 times faster. mlxvs has no L1 or L-infinity, and on
-  single queries siann's CPU graph is 10-11 times faster than mlxvs's GPU search.
+- **mlxvs's CAGRA search in GPU batches of about 100,** 1.2-1.7 times siann's own on Music-100 and GloVe at the
+  same width: siann's runs one simdgroup per query, which 100 queries leave mostly idle. From 1,000 queries
+  siann's leads 1.1-2.5 times ([Graph search on Apple's GPU](BENCHMARKS.md#graph-search-on-apples-gpu)); where
+  mlxvs is installed siann times both and routes each batch size to the faster. mlxvs has no L1 or L-infinity.
 - **FAISS's GPU brute force on NVIDIA, for inner product and cosine, and in batches of about 100:** at 1,000
   queries per call it leads inner product and cosine 1.09-1.14 times, while siann leads L2 by 5% and L1 and
   L-infinity by 39-41%; in batches of 100 it leads L2, inner product and cosine 1.3-1.6 times, a measurement
@@ -539,7 +549,7 @@ flowchart TB
     end
 
     subgraph gpu["GPU backend: MLX (or PyTorch, the same kernels)"]
-        kern["_metal.py, knn_kernels.py<br/>custom Metal kernels:<br/>tiled L1 and L-infinity, two-stage top-k"]
+        kern["_metal.py, knn_kernels.py, graph_metal.py<br/>custom Metal kernels:<br/>tiled L1 and L-infinity, two-stage top-k, graph search"]
         ivfg["ivf_gpu.py<br/>IVF: query-major and list-major scans"]
     end
 
@@ -552,7 +562,8 @@ flowchart TB
     idx --> ivfp
     ivfp --> graphp
     graphp --> rust
-    graphp -- "GPU search" --> mlxvs(["mlxvs (optional)"])
+    graphp --> kern
+    graphp -- "build, GPU search" --> mlxvs(["mlxvs (optional plug-in)"])
     idx --> prof
     idx --> kern
     idx --> rust
@@ -567,7 +578,8 @@ flowchart TB
 | --- | --- |
 | `python/siann/_index.py` | `siann.Index`: building, searching, the plan, exact routing |
 | `python/siann/_ivf.py` | The IVF behind `Index(recall=)`: calibration, the timed choice against exact search, measured routing |
-| `python/siann/_graph.py`, `_graph_build.py` | The graph index: built by mlxvs or by siann's own builder, searched on the CPU, or on the GPU through mlxvs (Apple) or siann's Triton kernel (NVIDIA) |
+| `python/siann/_graph.py`, `_graph_build.py` | The graph index: built by siann's own builder or mlxvs, searched on the CPU, and on the GPU by siann's own search or mlxvs's |
+| `python/siann/graph_metal.py` | Graph search on Apple's GPU: siann's Metal beam search (in `_metal.py`), on MLX and PyTorch MPS |
 | `python/siann/_profile.py` | `siann.Profile`, `siann.tune`, the default profile |
 | `python/siann/_memory.py` | The GPU memory budget, MLX's cache cap and whether an index fits on the GPU |
 | `python/siann/_pace.py` | GPU calls sized by time: at most half a second each, by the rate measured |

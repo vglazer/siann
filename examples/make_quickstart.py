@@ -286,9 +286,20 @@ speed; on real data the graph pulls ahead: by L1 on SIFT1M, 6.2 times the IVF at
 ([BENCHMARKS]({GH}BENCHMARKS.md#graphs-for-l1-and-l-infinity)). The two find different neighbors, each
 calibrated to the target on its own, so results can depend on the batch size's route; the plan says so.
 
-[mlxvs](https://github.com/mikepapadim/mlxvs) is optional: installed (`pip install siann[graph]`, Apple
-silicon), it builds L2, cosine and inner-product graphs faster on the GPU and searches GPU batches through
-them.
+On a GPU siann searches the graph with its own kernel (Metal on Apple's GPU, Triton on NVIDIA GPUs), its width
+calibrated to the target as the CPU's is:
+"""),
+    code("""
+if siann.gpu_available():
+    print(next(line.strip() for line in str(l1.plan).splitlines() if "graph index" in line))
+    print(f"graph on the GPU: recall@10 {recall(l1.search(g_rest, 10, device='gpu').indices, l1_truth):.3f}")
+"""),
+    md("""
+[mlxvs](https://github.com/mikepapadim/mlxvs) is an optional plug-in: installed (`pip install siann[graph]`,
+Apple silicon), it builds L2, cosine and inner-product graphs faster on the GPU, and its search is calibrated and
+timed beside siann's, each batch size going to the faster. `graph_builder=` and `graph_search=` (`"auto"`,
+`"siann"` or `"mlxvs"`) choose either explicitly, even where it is slower:
+`siann.Index(xb, "l2", recall=0.95, graph_builder="mlxvs", graph_search="siann")`.
 """),
 
     # 5. Where searches run

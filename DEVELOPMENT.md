@@ -158,6 +158,10 @@ cover three more (`f32::max`, the global thread pool, timing devices in alternat
 - **The graph optimization's reverse links in parallel** (atomic counters, the same links to the bit;
   timed by `graph_optimize_time.py`): 2.36 against 2.40 s on SIFT1M on an M3 Max, 6.62 against 6.70 s on 4
   Linux CPUs. The time is in counting detours, already parallel, not in the reverse links.
+- **Graph search on Apple's GPU with each candidate's distance spread over the lanes** (`metal_graph.py
+  --spread`): the 32 lanes read a candidate's coordinates together and sum across them, one candidate at a time;
+  each lane computing its own candidate's whole distance is 1.7-3.4 times faster on SIFT1M
+  ([Graph search on Apple's GPU](BENCHMARKS.md#graph-search-on-apples-gpu)).
 - **The IVF's scan on NVIDIA GPUs in PyTorch's built-in operations** (`nvidia_ivf.py`): gathering each query's
   probed lists into one tensor runs 28-71x slower than siann's Triton scan on a T4
   ([The IVF on NVIDIA GPUs](BENCHMARKS.md#the-ivf-on-nvidia-gpus)).

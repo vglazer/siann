@@ -1,6 +1,7 @@
-"""A graph index alongside the IVF (CAGRA through mlxvs): built and calibrated where mlxvs is installed, routed
-to the batch sizes where it is faster, kept through changes, saved and loaded, and refused or skipped, with a
-reason, where it cannot be used. Skipped where mlxvs or an Apple GPU is missing (as in CI)."""
+"""A graph index alongside the IVF: built by mlxvs where it is installed and by siann's own builder elsewhere,
+searched on the GPU by siann's own search and by mlxvs's, calibrated, routed to the batch sizes where it is faster,
+kept through changes, saved and loaded; graph_builder= and graph_search= choosing either, and refused where the
+plug-in cannot run. The tests that need mlxvs or an Apple GPU are skipped without them (as in CI)."""
 import siann
 from siann import _graph, _index
 
@@ -9,6 +10,7 @@ import pytest
 
 has_mlxvs = _graph.mlxvs_version() is not None
 needs_mlxvs = pytest.mark.skipif(not has_mlxvs, reason="mlxvs (siann[graph]) with an Apple GPU not available")
+needs_gpu = pytest.mark.skipif(not siann.gpu_available(), reason="no GPU")
 
 
 def clustered(n, d, seed, integer=False):
@@ -60,15 +62,18 @@ def test_saved_and_loaded_with_its_graph(built, tmp_path):
     _x, q, index, _ = built
     index.save(tmp_path / "g.siann")
     again = siann.Index.load(tmp_path / "g.siann")
-    assert again._ivf.graph is not None and again._ivf.graph.itopk == index._ivf.graph.itopk
-    np.testing.assert_array_equal(again._ivf.search(q, 10, again.nprobe, "gpu-graph"),
-                                  index._ivf.search(q, 10, index.nprobe, "gpu-graph"))
+    g, h = again._ivf.graph, index._ivf.graph
+    assert g is not None and (g.itopk, g.itopk_mlxvs) == (h.itopk, h.itopk_mlxvs)
+    assert "calibrated here" not in str(again.plan)
+    for path in ("gpu-graph", "gpu-mlxvs-graph"):
+        np.testing.assert_array_equal(again._ivf.search(q, 10, again.nprobe, path),
+                                      index._ivf.search(q, 10, index.nprobe, path))
 
 
 @needs_mlxvs
 def test_a_file_with_a_graph_searches_it_on_the_cpu_without_mlxvs(built, tmp_path, monkeypatch):
-    """As on a Linux machine: the graph built on the Mac's GPU, saved, loaded without mlxvs, searched by siann's
-    own CPU code at the CPU width calibrated when it was built."""
+    """As on a Linux machine without a GPU: the graph built on the Mac's GPU, saved, loaded without mlxvs, searched
+    by siann's own CPU code at the CPU width calibrated when it was built."""
     _, q, index, truth = built
     index.save(tmp_path / "g.siann")
     monkeypatch.setattr(_graph, "mlxvs_version", lambda: None)
@@ -100,8 +105,11 @@ def test_siann_builds_its_own_graph_without_mlxvs(metric, tmp_path, monkeypatch)
     index = siann.Index(x, metric, recall=0.9, kind="graph", calibration_queries=q[:200])
     g = index._ivf.graph
     assert g is not None and g.builder == "siann" and "by siann" in str(index.plan)
-    assert "searched on the CPU" in str(index.plan) or not siann.gpu_available() or all(
-        not index._ivf_path(b, None).startswith("gpu-graph") for b in (1, 100, 5000))
+    assert not g.both                                                  # siann's own search only on the GPU
+    if siann.gpu_available():
+        assert g.gpu_search == "siann" and "siann's Metal search width" in str(index.plan)
+        truth = siann.Index(x, metric).search(q[200:], 10, device="cpu").indices
+        assert recall(index.search(q[200:], 10, device="gpu").indices, truth) >= 0.85
     truth = siann.Index(x, metric).search(q[200:], 10, device="cpu").indices
     assert recall(index.search(q[200:], 10).indices, truth) >= 0.85
     index.save(tmp_path / "s.siann")
@@ -134,21 +142,21 @@ def test_cosine_and_inner_product(metric):
     x, q = clustered(20_000, 16, 5), clustered(400, 16, 6)
     index = siann.Index(x, metric, recall=0.9, kind="graph", calibration_queries=q[:200])
     truth = siann.Index(x, metric).search(q[200:], 10, device="cpu").indices
-    found = index._ivf.search(np.ascontiguousarray(q[200:] / np.linalg.norm(q[200:], axis=1, keepdims=True))
-                              if metric == "cosine" else q[200:], 10, index.nprobe, "gpu-graph")
-    assert recall(found, truth) >= 0.8
+    qq = np.ascontiguousarray(q[200:] / np.linalg.norm(q[200:], axis=1, keepdims=True)) if metric == "cosine" else q[200:]
+    for path in ("gpu-graph", "gpu-mlxvs-graph"):                     # siann's search, and mlxvs's
+        assert recall(index._ivf.search(qq, 10, index.nprobe, path), truth) >= 0.8
 
 
 @pytest.mark.parametrize("metric", ["l1", "linf"])
-def test_l1_and_linf_graphs_are_siann_s_own_on_the_cpu(metric):
+def test_l1_and_linf_graphs_are_siann_s_own(metric):
     x, q = clustered(20_000, 16, 5), clustered(400, 16, 6)
     index = siann.Index(x, metric, recall=0.9, kind="graph", calibration_queries=q[:200])
     g = index._ivf.graph
-    assert g is not None and g.builder == "siann" and not g.on_gpu          # mlxvs has neither metric
-    assert all(not index._ivf_path(b, None).startswith("gpu-graph") for b in (1, 100, 5000))
+    assert g is not None and g.builder == "siann" and not g.both           # mlxvs has neither metric
+    assert g.on_gpu == siann.gpu_available()                               # siann's own search on the GPU
     truth = siann.Index(x, metric).search(q[200:], 10, device="cpu").indices
-    found = index._ivf.search(q[200:], 10, index.nprobe, "cpu-graph")
-    assert recall(found, truth) >= 0.85
+    for path in ("cpu-graph",) + (("gpu-graph",) if g.on_gpu else ()):
+        assert recall(index._ivf.search(q[200:], 10, index.nprobe, path), truth) >= 0.85
 
 
 def test_kind_graph_refused_where_it_cannot_run(monkeypatch):
@@ -159,3 +167,66 @@ def test_kind_graph_refused_where_it_cannot_run(monkeypatch):
     assert index._ivf.graph is None
     with pytest.raises(ValueError, match="needs a recall target"):
         siann.Index(x, "l2", kind="graph")
+
+
+def test_plugin_choices_are_checked(monkeypatch):
+    x = clustered(3_000, 8, 7)
+    with pytest.raises(ValueError, match="graph_search must be"):
+        siann.Index(x, "l2", recall=0.9, graph_search="cuda")
+    with pytest.raises(ValueError, match="graph_builder must be"):
+        siann.Index(x, "l2", recall=0.9, graph_builder="faiss")
+    monkeypatch.setattr(_graph, "mlxvs_version", lambda: None)
+    with pytest.raises(RuntimeError, match="graph_builder='mlxvs', but mlxvs is not installed"):
+        siann.Index(x, "l2", recall=0.9, graph_builder="mlxvs")
+
+
+@needs_mlxvs
+def test_mlxvs_refused_where_it_cannot_run():
+    x = clustered(3_000, 8, 7)
+    with pytest.raises(RuntimeError, match="mlxvs has no l1"):
+        siann.Index(x, "l1", recall=0.9, graph_search="mlxvs")
+    with pytest.raises(RuntimeError, match="mlxvs runs on MLX"):
+        siann.Index(x, "l2", recall=0.9, gpu="torch", graph_search="mlxvs")
+
+
+@needs_mlxvs
+def test_auto_searches_with_both_each_calibrated(built):
+    _, q, index, truth = built
+    g = index._ivf.graph
+    assert g.both and g.itopk and g.itopk_mlxvs and g.builder.startswith("mlxvs")
+    text = str(index.plan)
+    assert "siann's Metal search width" in text and "mlxvs's search width" in text
+    for path in ("gpu-graph", "gpu-mlxvs-graph"):
+        assert recall(index._ivf.search(q, 10, index.nprobe, path), truth) >= 0.85
+
+
+@needs_mlxvs
+def test_each_plugin_chosen_explicitly(tmp_path):
+    x, q = clustered(20_000, 16, 5), clustered(400, 16, 6)
+    truth = siann.Index(x, "l2").search(q[200:], 10, device="cpu").indices
+    index = siann.Index(x, "l2", recall=0.9, kind="graph", calibration_queries=q[:200], graph_builder="siann",
+                        graph_search="mlxvs")
+    g = index._ivf.graph
+    assert g.builder == "siann" and g.gpu_search == "mlxvs" and not g.both and g.itopk_mlxvs is None
+    assert "mlxvs's search width" in str(index.plan) and "Metal" not in str(index.plan)
+    assert recall(index.search(q[200:], 10, device="gpu").indices, truth) >= 0.85
+    index.save(tmp_path / "p.siann")
+    again = siann.Index.load(tmp_path / "p.siann")
+    assert (again._graph_builder, again._graph_search) == ("siann", "mlxvs")
+    assert again._ivf.graph.gpu_search == "mlxvs" and again._ivf.graph.itopk == g.itopk
+    other = siann.Index(x, "l2", recall=0.9, kind="graph", calibration_queries=q[:200], graph_builder="mlxvs",
+                        graph_search="siann")
+    assert other._ivf.graph.builder.startswith("mlxvs") and other._ivf.graph.gpu_search == "siann"
+    assert not other._ivf.graph.both
+
+
+@needs_mlxvs
+def test_a_file_choosing_mlxvs_loads_without_it(tmp_path, monkeypatch):
+    x, q = clustered(10_000, 16, 5), clustered(300, 16, 6)
+    siann.Index(x, "l2", recall=0.9, kind="graph", calibration_queries=q, graph_search="mlxvs").save(
+        tmp_path / "m.siann")
+    monkeypatch.setattr(_graph, "mlxvs_version", lambda: None)
+    again = siann.Index.load(tmp_path / "m.siann")
+    text = str(again.plan)
+    assert again._graph_search == "auto" and "graph_search='mlxvs' as saved, but mlxvs is not installed" in text
+    assert again._ivf.graph.gpu_search == "siann" and "GPU search width calibrated here" in text

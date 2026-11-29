@@ -1,0 +1,10 @@
+sift: 1,000,000 x 128, 10,000 queries, l2, rows as uint8; mlxvs 0.16.1; siann's kernel, 16 slots per kept candidate
+  mlxvs's graph built in 4.5 s
+
+  recall@10 and queries per second                           batch 100   batch 1,000  batch 10,000
+    siann's Metal search, width 32     recall 0.938       184,833     1,198,394     2,618,973
+    mlxvs's search, itopk 32           recall 0.932       209,802       702,899     1,087,099
+    siann's Metal search, width 64     recall 0.979       126,743       717,330     1,186,856
+    mlxvs's search, itopk 64           recall 0.978       133,871       429,520       591,270
+    siann's Metal search, width 128    recall 0.994        94,962       294,588       373,793
+    mlxvs's search, itopk 128          recall 0.994        82,777       228,658       272,731

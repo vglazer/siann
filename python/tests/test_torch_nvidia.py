@@ -137,10 +137,10 @@ def graph_index():
 def test_graph_searches_on_the_gpu(graph_index):
     index, xb, xq = graph_index
     g = index._ivf.graph
-    assert g.gpu_search == "triton" and g.itopk is not None
-    assert index._ivf_path(64, None) == "gpu-graph" and index._ivf_path(1, "gpu") == "gpu-graph"
+    assert g.gpu_search == "siann" and g.gpu_label == "siann's Triton search" and g.itopk is not None
+    assert index._ivf_path(64, "gpu") == "gpu-graph" and index._ivf_path(1, "gpu") == "gpu-graph"
     plan = str(index.plan)
-    assert "on the GPU, search width" in plan
+    assert "on the GPU, siann's Triton search width" in plan
     truth = siann.Index(xb, "l2").search(xq, 10).indices
     found = index.search(xq, 10, device="gpu").indices
     assert np.mean([len(set(f) & set(t)) / 10 for f, t in zip(found, truth, strict=True)]) >= 0.85
@@ -150,6 +150,6 @@ def test_graph_saved_and_loaded_keeps_its_gpu_width(graph_index, tmp_path):
     index, _, xq = graph_index
     index.save(tmp_path / "g.npz")
     back = siann.Index.load(tmp_path / "g.npz", remeasure=False)
-    assert back._ivf.graph.gpu_search == "triton" and back._ivf.graph.itopk == index._ivf.graph.itopk
+    assert back._ivf.graph.gpu_search == "siann" and back._ivf.graph.itopk == index._ivf.graph.itopk
     assert "calibrated here" not in str(back.plan)
     assert np.array_equal(back.search(xq[:6], 10, device="gpu").indices, index.search(xq[:6], 10, device="gpu").indices)

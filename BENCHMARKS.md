@@ -937,6 +937,39 @@ on all 16 threads of an M3 Max (`graph_build_*.txt`, `cuvs_cagra_t4.txt`):
 - **GloVe is hard for graphs at this degree:** neither builder's graph reaches 0.95 by ef 256, and an
   index over GloVe routes to its IVF instead.
 
+### Graph search on Apple's GPU
+
+*Reproduce with `metal_graph.py --dataset sift|music100|glove` (and `--dataset sift --spread`, `--slots 2`,
+`--slots 16`).*
+
+siann's own GPU graph search (Metal, on MLX) against mlxvs 0.16.1's, on the same graph (mlxvs's build) and the
+same rows (bytes for SIFT, float16 otherwise), at the same widths, on an M3 Max; each of 10,000 queries
+searched once, both on the GPU (`metal_graph_*.txt`). siann's queries per second as a multiple of mlxvs's:
+
+| Dataset | Width | Recall, siann / mlxvs | Batches of 100 | Batches of 1,000 | Batches of 10,000 |
+| --- | ---: | --- | ---: | ---: | ---: |
+| SIFT1M | 32 | 0.937 / 0.932 | 0.85x | **1.61x** | **2.20x** |
+| | 64 | 0.979 / 0.979 | 1.03x | **2.05x** | **2.45x** |
+| | 128 | 0.994 / 0.994 | **1.10x** | **1.97x** | **2.34x** |
+| Music-100 | 32 | 0.921 / 0.906 | 0.65x | **1.46x** | **2.11x** |
+| | 64 | 0.952 / 0.950 | 0.74x | **1.69x** | **2.27x** |
+| | 128 | 0.979 / 0.975 | 0.83x | **1.61x** | **2.26x** |
+| GloVe-100 | 32 | 0.656 / 0.599 | 0.58x | **1.21x** | **1.43x** |
+| | 64 | 0.755 / 0.728 | 0.58x | **1.25x** | **1.34x** |
+| | 128 | 0.830 / 0.820 | 0.59x | **1.13x** | **1.41x** |
+
+- **From 1,000 queries per call siann's search leads, 1.1-2.5 times,** at the same or higher recall: its
+  recall at a width is mlxvs's or above (on GloVe 0.01-0.06 above), so at matched recall its lead is larger.
+- **In batches of 100 mlxvs's leads on Music-100 and GloVe, 1.2-1.7 times.** siann runs one simdgroup of 32
+  threads per query, which 100 queries leave mostly idle on a 40-core GPU. Where mlxvs is installed, siann
+  times both searches and routes each batch size to the faster.
+- **What made it fast:** each lane computing its own candidate's whole distance, rather than the 32 lanes
+  sharing each candidate's coordinates and summing across them, is 1.7-3.4 times faster
+  (`metal_graph_sift_spread.txt`); a table of the computed vectors with 4 slots per kept candidate, in
+  threadgroup memory, is 1.05-1.33 times faster than 2 slots, and 1.2-1.7 times faster than 16 at widths 64
+  and 128 in batches of 10,000 (0.92 times at width 32): threadgroup memory per query sets how many queries
+  share a GPU core (`metal_graph_sift_slots*.txt`).
+
 ### The graph through siann.Index
 
 *Reproduce with `graph_index.py --dataset sift|music100|dbpedia` (on the Mac); on Linux,

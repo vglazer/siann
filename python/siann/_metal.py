@@ -245,3 +245,177 @@ def list_scan(x_type: str) -> Kernel:
     }
     }
 """)
+
+
+# How each metric combines the 32 lanes' partial distances of one vector (graph_search's spread form), as a
+# Metal header.
+LANES = {
+    "l1": "inline float lanes(float a) { return metal::simd_sum(a); }\n",
+    "l2": "inline float lanes(float a) { return metal::simd_sum(a); }\n",
+    "linf": "inline float lanes(float a) { return metal::simd_max(a); }\n",
+    "ip": "inline float lanes(float a) { return metal::simd_sum(a); }\n",
+}
+
+# The distances of the 32 candidates the lanes hold (c, -1 for none) to the query, spread: one candidate at a
+# time, its coordinates spread over the lanes (lane t reads t, t + 32, ...) and summed across them. The reads are
+# adjacent, but each candidate waits on a reduction: on an M3 Max 0.29-0.57x _GRAPH_DIST's speed on SIFT1M
+# (benchmarks/metal_graph.py --spread).
+_GRAPH_DIST_SPREAD = """
+        float cd = INFINITY;
+        for (uint j = 0; j < 32; ++j) {
+            int cj = simd_shuffle(c, j);
+            if (cj < 0) continue;                                  // the same for every lane
+            float a = 0.0f;
+            for (uint r = 0; r < QR; ++r) {
+                uint d = tid + r * 32;
+                if (d < D) a = combine(a, qr[r], float(x[uint(cj) * D + d]));
+            }
+            a = lanes(a);
+            if (tid == j) cd = a + 0.0f;                          // -0.0 as +0.0: equal distances tie
+        }
+"""
+
+# The lanes' candidates (cd, c; c < 0 for none, never one already kept) merged into the kept set, which stays
+# sorted by (distance, index). Those no nearer than the worst kept are dropped; the rest are sorted across the
+# lanes (bitonic, by shuffles) and staged in threadgroup memory; a candidate's place is the kept entries before
+# it (a binary search) plus its rank, a kept entry's is its own plus the candidates before it (a binary search
+# of the staged ones); those past W drop out.
+_GRAPH_MERGE = """
+        {
+        float wd = kd[cur][W - 1];
+        int wi = ki[cur][W - 1];
+        bool ok = c >= 0 && (cd < wd || (cd == wd && c < wi));
+        uint nok = simd_sum(ok ? 1u : 0u);
+        if (nok > 0) {
+        float sd = ok ? cd : INFINITY;
+        int si = ok ? c : 0x7FFFFF00 + int(tid);                  // unique keys: the sort has no ties
+        for (uint size = 2; size <= 32; size <<= 1) {
+            for (uint stride = size / 2; stride > 0; stride >>= 1) {
+                float od = simd_shuffle_xor(sd, stride);
+                int oi = simd_shuffle_xor(si, stride);
+                bool other_less = od < sd || (od == sd && oi < si);
+                bool up = (tid & size) == 0, lower = (tid & stride) == 0;
+                if (lower == up ? other_less : !other_less) { sd = od; si = oi; }
+            }
+        }
+        cs_d[tid] = sd;
+        cs_i[tid] = si;
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+        uint nxt = 1 - cur;
+        if (tid < nok) {
+            uint lo = 0, hi = W;
+            while (lo < hi) {
+                uint m = (lo + hi) / 2;
+                if (kd[cur][m] < sd || (kd[cur][m] == sd && ki[cur][m] < si)) lo = m + 1; else hi = m;
+            }
+            if (lo + tid < W) { kd[nxt][lo + tid] = sd; ki[nxt][lo + tid] = si; kf[nxt][lo + tid] = 0; }
+        }
+        for (uint i = tid; i < W; i += 32) {
+            float di = kd[cur][i];
+            int ii = ki[cur][i];
+            uint lo = 0, hi = nok;
+            while (lo < hi) {
+                uint m = (lo + hi) / 2;
+                if (cs_d[m] < di || (cs_d[m] == di && cs_i[m] < ii)) lo = m + 1; else hi = m;
+            }
+            if (i + lo < W) { kd[nxt][i + lo] = di; ki[nxt][i + lo] = ii; kf[nxt][i + lo] = kf[cur][i]; }
+        }
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+        cur = nxt;
+        }
+        }
+"""
+
+# Whether the lanes' candidates were computed before (dropped then) or are new (recorded now): an open-addressing
+# table of indices in threadgroup memory (HS slots, -1 for empty), filled by atomic compare-and-swap, so that
+# lanes holding the same index record it once. A vector computed before is either kept or can never get in again
+# (once the kept set is full its worst only improves), so dropping it changes nothing. The table is cleared and
+# refilled with the kept indices when three quarters full.
+_GRAPH_SEEN = """
+        if (seen + 32 > HS / 4 * 3) {
+            for (uint h = tid; h < HS; h += 32) atomic_store_explicit(&hs[h], -1, memory_order_relaxed);
+            simdgroup_barrier(mem_flags::mem_threadgroup);
+            for (uint i = tid; i < W; i += 32) {
+                int v = ki[cur][i];
+                if (kd[cur][i] < INFINITY) {
+                    uint h = (uint(v) * 2654435761u) & (HS - 1);
+                    while (true) {
+                        int e = -1;
+                        if (atomic_compare_exchange_weak_explicit(&hs[h], &e, v, memory_order_relaxed,
+                                                                  memory_order_relaxed) || e == v) break;
+                        if (e != -1) h = (h + 1) & (HS - 1);
+                    }
+                }
+            }
+            simdgroup_barrier(mem_flags::mem_threadgroup);
+            seen = W;
+        }
+        if (c >= 0) {
+            uint h = (uint(c) * 2654435761u) & (HS - 1);
+            while (true) {
+                int e = -1;
+                if (atomic_compare_exchange_weak_explicit(&hs[h], &e, c, memory_order_relaxed, memory_order_relaxed)) break;
+                if (e == c) { c = -1; break; }                      // computed before, or by another lane now
+                if (e != -1) h = (h + 1) & (HS - 1);
+            }
+        }
+        seen += simd_sum(c >= 0 ? 1u : 0u);
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+"""
+
+
+# The distances of the 32 candidates the lanes hold (c, -1 for none) to the query: each lane computes its own
+# candidate's over every coordinate (the query in threadgroup memory), with no reduction across lanes.
+_GRAPH_DIST = """
+        float cd = INFINITY;
+        if (c >= 0) {
+            float a = 0.0f;
+            for (uint d = 0; d < D; ++d) a = combine(a, qs[d], float(x[uint(c) * D + d]));
+            cd = a + 0.0f;
+        }
+"""
+
+
+def graph_search(x_type: str, spread: bool = False) -> Kernel:
+    """CAGRA-graph search, siann's beam search (as siann.triton_graph's): one simdgroup of 32 threads per query
+    (threadgroup l), its best W candidates kept sorted in threadgroup memory (WMAX at most), the first not yet
+    expanded expanded at each step: its 32 links (one per lane) less those computed before (_GRAPH_SEEN), their
+    distances, merged in. It starts from the W ``entries`` (spread through the base; -1 past them) and stops
+    when every kept candidate has been expanded, or after ITERS steps. Writes each query's K nearest found
+    (-1 where fewer). ``spread``: the distances by _GRAPH_DIST_SPREAD (for the benchmarks)."""
+    return Kernel("graph_beam", [("q", "float"), ("x", x_type), ("links", "int"), ("entries", "int")],
+                  [("out", "int")], ("Q", "W", "ITERS"), "group", """
+    if (l >= Q) return;
+    const uint QR = (D + 31) / 32;
+    threadgroup float kd[2][WMAX];
+    threadgroup int ki[2][WMAX];
+    threadgroup uchar kf[2][WMAX];
+    threadgroup float cs_d[32];
+    threadgroup int cs_i[32];
+    threadgroup atomic_int hs[HS];
+    uint cur = 0, seen = 0;
+    float qr[QR];                                                 // spread: the query's coordinates by lane
+    for (uint r = 0; r < QR; ++r) { uint d = tid + r * 32; qr[r] = d < D ? q[l * D + d] : 0.0f; }
+    threadgroup float qs[D];
+    for (uint d = tid; d < D; d += 32) qs[d] = q[l * D + d];
+    for (uint i = tid; i < W; i += 32) { kd[0][i] = INFINITY; ki[0][i] = 0x7FFFFFFF; kf[0][i] = 1; }
+    for (uint h = tid; h < HS; h += 32) atomic_store_explicit(&hs[h], -1, memory_order_relaxed);
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint e0 = 0; e0 < W; e0 += 32) {                         // the entries, 32 at a time
+        int c = e0 + tid < W ? entries[e0 + tid] : -1;
+""" + _GRAPH_SEEN + (_GRAPH_DIST_SPREAD if spread else _GRAPH_DIST) + _GRAPH_MERGE + """
+    }
+    for (uint it = 0; it < ITERS; ++it) {
+        uint first = W;
+        for (uint i = tid; i < W; i += 32) if (kf[cur][i] == 0 && kd[cur][i] < INFINITY) { first = i; break; }
+        first = simd_min(first);
+        if (first >= W) break;                                    // every kept candidate expanded
+        int parent = ki[cur][first];
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+        if (tid == 0) kf[cur][first] = 1;
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+        int c = links[uint(parent) * 32 + tid];
+""" + _GRAPH_SEEN + (_GRAPH_DIST_SPREAD if spread else _GRAPH_DIST) + _GRAPH_MERGE + """
+    }
+    for (uint a = tid; a < K; a += 32) out[l * K + a] = kd[cur][a] < INFINITY ? ki[cur][a] : -1;
+""")
