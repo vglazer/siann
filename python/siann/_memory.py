@@ -17,15 +17,8 @@ CACHE_SHARE = 2           # MLX's buffer cache: at most twice the budget
 @functools.cache
 def working_set(backend: str) -> int | None:
     """The GPU's recommended working set in bytes, as its backend reports it, or None where it does not."""
-    try:
-        if backend == "torch":
-            import torch
-            return int(torch.mps.recommended_max_memory())
-        import mlx.core as mx
-        info = mx.device_info() if hasattr(mx, "device_info") else mx.metal.device_info()
-        return int(info["max_recommended_working_set_size"])
-    except Exception:  # noqa: BLE001 (no GPU, or a backend without the call: no limit known)
-        return None
+    from . import _backends
+    return _backends.get(backend).working_set()
 
 
 def budget(backend: str) -> int:

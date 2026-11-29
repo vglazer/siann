@@ -78,3 +78,29 @@ jobs:
       - name: Tests
         # fail on text I/O that relies on the platform's default encoding (cp1252 on Windows)
         run: uv run python -X warn_default_encoding -m pytest -v -W error::EncodingWarning
+
+  triton:
+    name: Triton (NVIDIA's code path, through its interpreter)
+    # no NVIDIA GPU on GitHub's runners: PyTorch's CPU device stands in, the Triton kernels run on it through
+    # Triton's interpreter, and siann's gpu="torch" takes that device (SIANN_TORCH_DEVICE)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            crates/siann
+            crates/siann-py
+      - uses: astral-sh/setup-uv@v10.3.3
+      - name: Build the package
+        run: uv sync --group dev
+      - name: PyTorch (CPU) and Triton
+        run: |
+          uv pip install --index-url https://download.pytorch.org/whl/cpu torch==2.15.0
+          uv pip install triton==3.9.0
+      - name: Tests
+        env:
+          SIANN_TORCH_DEVICE: cpu
+          TRITON_INTERPRET: "1"
+        run: uv run --no-sync python -X warn_default_encoding -m pytest -v -W error::EncodingWarning python/tests/test_backends.py python/tests/test_torch_nvidia.py

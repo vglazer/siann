@@ -1,0 +1,123 @@
+"""siann's exact search on an NVIDIA GPU (gpu="torch": cuBLAS through torch.matmul for L2, cosine and inner
+product, siann's Triton kernel for L1 and L-infinity) against FAISS's GPU brute force (GpuIndexFlat, the base
+kept on the GPU), on Gaussian vectors. First the check: siann's neighbors on the GPU equal its CPU's, every
+metric. Then queries per second, each library pinned to the GPU, at each batch size: a warm-up call, then
+distinct batches of queries for at least MIN_TIMED seconds; FAISS timed after siann (its OpenMP threads set to
+sleep when idle). And the share of FAISS's neighbors siann also finds (ties may differ).
+
+    python nvidia_exact.py --budget 200         # on an NVIDIA GPU (Kaggle, Colab)
+"""
+import os
+
+os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
+
+import argparse
+import time
+
+import siann
+from siann import _backends
+
+import numpy as np
+
+K = 10
+MIN_TIMED = 0.5          # seconds of timed calls per measurement, at least
+
+
+class Deadline:
+    """A limit on the whole run: each step checks it first, and once past, says what it skipped."""
+
+    def __init__(self, seconds):
+        self.end = time.perf_counter() + seconds
+
+    def over(self, what):
+        if time.perf_counter() < self.end:
+            return False
+        print(f"  out of time: {what} skipped", flush=True)
+        return True
+
+
+def rate(call, q, b):
+    """Queries per second: a warm-up call, then distinct batches of b for at least MIN_TIMED seconds."""
+    call(q[:b])
+    done, start, s = 0, time.perf_counter(), b
+    while time.perf_counter() - start < MIN_TIMED or done == 0:
+        if s + b > len(q):
+            s = b
+        call(q[s:s + b])
+        s, done = s + b, done + b
+    return done / (time.perf_counter() - start)
+
+
+def main() -> None:
+    p = argparse.ArgumentParser()
+    p.add_argument("--n", type=int, default=200_000)
+    p.add_argument("--d", type=int, default=128)
+    p.add_argument("--batches", default="100,1000")
+    p.add_argument("--budget", type=float, default=200)
+    a = p.parse_args()
+    deadline = Deadline(a.budget)
+    batches = [int(b) for b in a.batches.split(",")]
+    rng = np.random.default_rng(0)
+    xb = rng.standard_normal((a.n, a.d), dtype=np.float32)
+    xq = rng.standard_normal((max(batches) * 6, a.d), dtype=np.float32)
+    backend = _backends.get("torch")
+    import torch
+    name = torch.cuda.get_device_name() if torch.cuda.is_available() else backend.device()
+    print(f"siann {siann.__version__}, {backend.label} on {name}; {a.n:,} Gaussian vectors, {a.d} dimensions, "
+          f"k = {K}", flush=True)
+
+    indexes = {}
+    print("\n  the check: siann's neighbors on the GPU against its CPU's, 200 queries", flush=True)
+    for metric in siann.METRICS:
+        if deadline.over(f"the check from {metric}"):
+            return
+        index = siann.Index(xb, metric, gpu="torch")
+        t = time.perf_counter()
+        gpu = index.search(xq[:200], K, device="gpu").indices
+        cpu = index.search(xq[:200], K, device="cpu").indices
+        same = np.mean([np.array_equal(g, c) for g, c in zip(gpu, cpu, strict=True)])
+        print(f"    {metric:7s} identical on {same:.0%} of queries ({time.perf_counter() - t:.1f} s)", flush=True)
+        indexes[metric] = index
+
+    print("\n  queries per second, on the GPU", flush=True)
+    print(f"    {'metric':7s} {'batch':>6s} {'siann':>10s}", flush=True)
+    ours = {}
+    for metric, index in indexes.items():
+        for b in batches:
+            if deadline.over(f"siann's timing from {metric}, batch {b}"):
+                break
+            ours[metric, b] = rate(lambda q, index=index: index.search(q, K, device="gpu"), xq, b)
+            print(f"    {metric:7s} {b:>6,} {ours[metric, b]:>10,.0f}", flush=True)
+
+    try:
+        import faiss
+    except ImportError as e:
+        print(f"\n  FAISS not installed ({e}): its rows skipped", flush=True)
+        return
+    res = faiss.StandardGpuResources()
+    metrics = {"l2": faiss.METRIC_L2, "ip": faiss.METRIC_INNER_PRODUCT, "cosine": faiss.METRIC_INNER_PRODUCT,
+               "l1": faiss.METRIC_L1, "linf": faiss.METRIC_Linf}
+    print(f"\n  against FAISS {faiss.__version__}'s GPU brute force (GpuIndexFlat): queries per second, and the "
+          "share of its neighbors siann finds", flush=True)
+    print(f"    {'metric':7s} {'batch':>6s} {'siann':>10s} {'FAISS':>10s} {'ratio':>7s} {'shared':>7s}", flush=True)
+    unit = lambda v: v / np.linalg.norm(v, axis=1, keepdims=True)
+    for metric, fm in metrics.items():
+        if deadline.over(f"FAISS from {metric}"):
+            return
+        base, queries = (unit(xb), unit(xq)) if metric == "cosine" else (xb, xq)
+        flat = faiss.GpuIndexFlat(res, a.d, fm)
+        flat.add(np.ascontiguousarray(base))
+        theirs = flat.search(np.ascontiguousarray(queries[:200]), K)[1]
+        mine = indexes[metric].search(xq[:200], K, device="gpu").indices
+        shared = np.mean([len(set(m) & set(t)) / K for m, t in zip(mine, theirs, strict=True)])
+        for b in batches:
+            if (metric, b) not in ours or deadline.over(f"FAISS {metric}, batch {b}"):
+                continue
+            r = rate(lambda q, flat=flat: flat.search(q, K), np.ascontiguousarray(queries), b)
+            print(f"    {metric:7s} {b:>6,} {ours[metric, b]:>10,.0f} {r:>10,.0f} {ours[metric, b] / r:>6.2f}x "
+                  f"{shared:>7.4f}", flush=True)
+        del flat
+
+
+if __name__ == "__main__":
+    main()

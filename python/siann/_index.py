@@ -15,6 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import _backends
 from ._ivf import DEFAULT_ROUTES, NEVER
 
 METRICS = ("l2", "l1", "linf", "cosine", "ip")
@@ -56,33 +57,21 @@ class Plan:
 
 
 GPUS = ("auto", "mlx", "torch")
-GPU_NAMES = {"mlx": "MLX", "torch": "PyTorch (MPS)"}
 
 
-@functools.cache
 def _mlx_gpu() -> bool:
     """Whether MLX finds a GPU (checked once per process)."""
-    try:
-        import mlx.core as mx
-        return bool(mx.metal.is_available())
-    except Exception:  # noqa: BLE001 (any failure to load or query MLX means no usable GPU)
-        return False
+    return _backends.get("mlx").available()
 
 
-@functools.cache
 def _torch_gpu() -> bool:
-    """Whether PyTorch is installed and finds an Apple GPU through its MPS backend (checked once)."""
-    try:
-        import torch
-        return bool(torch.backends.mps.is_available())
-    except Exception:  # noqa: BLE001 (any failure to load or query PyTorch means no usable GPU)
-        return False
+    """Whether PyTorch is installed and finds a GPU (checked once)."""
+    return _backends.get("torch").available()
 
 
 def _default_gpu() -> str | None:
-    """The GPU backend ``gpu="auto"`` takes: MLX where it finds a GPU, otherwise PyTorch's MPS backend,
-    otherwise none. PyTorch is only imported when MLX finds no GPU."""
-    return "mlx" if _mlx_gpu() else ("torch" if _torch_gpu() else None)
+    """The GPU backend ``gpu="auto"`` takes (siann._backends.default)."""
+    return _backends.default()
 
 
 def _gpu_available() -> bool:
@@ -96,9 +85,8 @@ def _resolve_gpu(gpu: str) -> str | None:
         raise ValueError(f"gpu must be one of {', '.join(map(repr, GPUS))}, not {gpu!r}")
     if gpu == "auto":
         return _default_gpu()
-    if not (_mlx_gpu() if gpu == "mlx" else _torch_gpu()):
-        raise RuntimeError(f"gpu={gpu!r}, but {GPU_NAMES[gpu]} finds no GPU"
-                           + (" (is PyTorch installed? pip install siann[torch])" if gpu == "torch" else ""))
+    if not _backends.get(gpu).available():
+        raise RuntimeError(f"gpu={gpu!r}, but {_backends.get(gpu).missing()}")
     return gpu
 
 
@@ -147,29 +135,13 @@ _COPY_LOCK = threading.Lock()   # a device's copy of the vectors is made once, b
 
 
 def _exact_gpu(x: np.ndarray, layouts: dict, q: np.ndarray, k: int, metric: str, backend: str = "mlx") -> np.ndarray:
-    """Exact search of x on the GPU, through ``backend`` ("mlx" or "torch"); x's copy there is made on first
-    use and kept in ``layouts``."""
-    if backend == "torch":
-        import torch
-
-        from .torch_kernels import torch_knn
-        with _COPY_LOCK:
-            if "gpu" not in layouts:
-                xt = torch.from_numpy(x).to("mps")
-                layouts["gpu"] = (xt, (xt * xt).sum(1) if metric == "l2" else None)
-        xt, norms = layouts["gpu"]
-        return torch_knn(xt, norms, q, k, metric, tile=_exact_tile(len(x), backend))
-    import mlx.core as mx
-
-    from ._memory import cap_mlx_cache
-    from .exact import mlx_knn
+    """Exact search of x on the GPU, through ``backend`` (siann._backends); x's copy there is made on first use
+    and kept in ``layouts``."""
+    b = _backends.get(backend)
     with _COPY_LOCK:
         if "gpu" not in layouts:
-            cap_mlx_cache()
-            a = mx.array(x)
-            mx.eval(a)
-            layouts["gpu"] = a
-    return np.asarray(mlx_knn(layouts["gpu"], q, k, metric, tile=_exact_tile(len(x), backend)), dtype=np.int64)
+            layouts["gpu"] = b.copy(x, metric)
+    return b.exact(layouts["gpu"], q, k, metric, _exact_tile(len(x), backend))
 
 
 EXACT_TILE = 256          # queries per exact GPU call, fewer for large collections
@@ -250,8 +222,9 @@ class Index:
     available, each search goes to the GPU or the CPU by its batch size, from ``profile``'s threshold for the
     metric; otherwise the CPU), "gpu" or "cpu". ``profile`` is a ``siann.Profile`` (from ``siann.tune``),
     by default the one set by ``siann.use_profile`` or siann's own; it is fixed when the index is built.
-    ``gpu`` is the GPU backend: "auto" (MLX where it finds a GPU, otherwise PyTorch's MPS backend), "mlx" or
-    "torch". Each device's copy of the vectors is built the first time a search needs it; an index too
+    ``gpu`` is the GPU backend: "auto" (MLX where it finds a GPU, otherwise PyTorch), "mlx" or "torch"
+    (PyTorch on Apple's GPU, or on an NVIDIA GPU, where exact search runs on the GPU and the IVF and the graph on
+    the CPU). Each device's copy of the vectors is built the first time a search needs it; an index too
     large for the GPU's memory stays on the CPU. ``index.plan`` says what was chosen and why.
 
     ``xb`` may be empty, of shape (0, d), for an index grown by ``add``: added vectors are searched exactly,
@@ -394,7 +367,7 @@ class Index:
             self._refresh_plan()
             return None
         from ._ivf import CALIBRATION_K
-        dev = "cpu" if self._build_device() == "cpu" else "gpu"
+        dev = "gpu" if self._build_device() != "cpu" and self._gpu_has_ivf() else "cpu"
         q, ids, k1, source = self._calibration_sample(self._cal_given)
         self._cal_q, self._cal_ids = q, ids
         self._nprobe, reached, _, _ = self._calibrate(self._ivf, q, ids, k1, self.recall, dev)
@@ -425,8 +398,10 @@ class Index:
                         else "a BLAS matrix multiply through NumPy and siann's Rust top-k")
             reasons.append(f"on the CPU: {cpu_path}")
         if self._gpu is not None:
-            reasons.append(f"GPU backend: {GPU_NAMES[self._gpu]}"
-                           + (f" (gpu={self._gpu_arg!r} given)" if self._gpu_arg != "auto" else ""))
+            reasons.append(f"GPU backend: {_backends.get(self._gpu).label}"
+                           + (f" (gpu={self._gpu_arg!r} given)" if self._gpu_arg != "auto" else "")
+                           + ("" if self._gpu_has_ivf() or self._ivf is None else
+                              "; exact search on the GPU, the IVF and the graph on the CPU (no GPU IVF on it)"))
         if self._gpu is not None and not self._too_big and self._device != "cpu":
             from ._memory import budget, gb, working_set
             ws = working_set(self._gpu)
@@ -493,7 +468,7 @@ class Index:
                      + (" (about 4 sqrt(n))" if not nlist or nlist == default_nlist(n) else "")
                      + f", built in {ivf.build_seconds:.1f} s (siann's k-means, 10 iterations)")
         lines.append(self._storage_line(st, build_device))
-        dev = "cpu" if build_device == "cpu" else "gpu"
+        dev = "gpu" if build_device != "cpu" and self._gpu_has_ivf() else "cpu"   # where the IVF is timed
         q, ids, k1, source = self._calibration_sample(calibration_queries)
         nprobe, reached, exact_seconds, ivf_seconds = self._calibrate(ivf, q, ids, k1, recall, dev)
         lines.append(f"calibrated: nprobe {nprobe} reaches recall@{CALIBRATION_K} {reached:.3f} (target {recall}) "
@@ -543,7 +518,7 @@ class Index:
         from ._graph import Graph, why_not
         if kind not in ("auto", "graph"):
             return []
-        on_gpu = self._gpu if not self._too_big and self._device != "cpu" else None
+        on_gpu = self._gpu if not self._too_big and self._device != "cpu" and self._gpu_has_ivf() else None
         reason = why_not(self._ivf.metric)
         if reason:
             if kind == "graph":
@@ -560,6 +535,11 @@ class Index:
                                    f"the target {self.recall}")
             return [f"no graph index: its widest search reached recall@10 {worst:.3f}, below the target"]
         return [self._graph_line(g, reached_gpu, reached_cpu)]
+
+    def _gpu_has_ivf(self) -> bool:
+        """Whether the GPU backend has the GPU IVF (siann._backends): PyTorch on CUDA searches exactly on the GPU,
+        and the IVF (and graph) on the CPU."""
+        return self._gpu is not None and _backends.get(self._gpu).has_ivf
 
     def _build_device(self) -> str:
         """Where building runs (k-means, list assignment): "gpu" (MLX), "torch" or "cpu"."""
@@ -634,7 +614,7 @@ class Index:
     def _route(self) -> str:
         """Sets the IVF's routes, from the profile or measured on the calibration sample; returns the plan's line."""
         from ._ivf import ROUTE_BATCHES, describe_routes, measure_routes
-        on_gpu = self._gpu is not None and self._device != "cpu"
+        on_gpu = self._gpu is not None and self._device != "cpu" and self._gpu_has_ivf()
         if self._profile.ivf:
             self._routes = dict(self._profile.ivf)
             return f"routing from the profile: {describe_routes(self._routes, on_gpu)}"
@@ -800,7 +780,7 @@ class Index:
             if str(r.get("single", "")).endswith("exact"):
                 r.pop("single")
         graph = self._ivf.graph
-        gpu_ok = self._gpu is not None and not self._too_big
+        gpu_ok = self._gpu is not None and not self._too_big and self._gpu_has_ivf()
         on = device or (self._device if self._device != "auto" else None)
         if r.get("table"):                                   # the measured table: the first path this search may use
             from ._ivf import table_entry
@@ -1111,7 +1091,7 @@ class Index:
             self._storage = "float32"                  # an added vector is not bytes: the lists become float
         storage = "uint8" if self._storage == "uint8" else "float"
         build_dev = self._build_device()
-        dev = "cpu" if build_dev == "cpu" else "gpu"
+        dev = "gpu" if build_dev != "cpu" and self._gpu_has_ivf() else "cpu"    # where the IVF is timed
         built = lists_from_assign(self._ivf.built.centroids, assign.astype(np.int64))
         sizes = built.sizes()
         imbalance = float(sizes.max() / sizes.mean())
@@ -1144,7 +1124,7 @@ class Index:
         graph_reached = None
         if old_graph is not None:
             from ._graph import Graph
-            on_gpu = self._gpu if dev == "gpu" else None
+            on_gpu = self._gpu if dev == "gpu" and self._gpu_has_ivf() else None
             if reason or had_dead or bytes_lost or b is None or not old_graph.extendable:
                 # rows gone or moved, or no mlxvs to link new ones in: a new graph (siann's builder without mlxvs)
                 g = Graph(self._x, self._ivf.metric, self._storage, ivf=self._ivf, gpu=on_gpu)

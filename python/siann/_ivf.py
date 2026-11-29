@@ -67,15 +67,9 @@ class IVF:
         return self._gpu
 
     def _make_gpu(self):
-        if self.gpu_backend == "torch":
-            from .ivf_torch import TorchIVF
-            lists = "uint8" if self.storage == "uint8" else "float16"      # as on MLX
-            return TorchIVF(self.x, self.built.centroids, self.metric, built=self.built, lists=lists)
-        from ._memory import cap_mlx_cache
-        from .ivf_gpu import GpuIVF
-        cap_mlx_cache()
+        from . import _backends
         lists = "uint8" if self.storage == "uint8" else "float16"      # float16 for GPU batches
-        return GpuIVF(self.x, self.nlist, self.metric, lists, built=self.built)
+        return _backends.get(self.gpu_backend).ivf(self.x, self.built, self.metric, lists)
 
     def cpu(self):
         if self._cpu is None:
@@ -452,13 +446,10 @@ def clear_gpu_cache(backend: str | None) -> None:
     """Empties the GPU backend's buffer cache. Timing a GPU path just after another left the cache full of
     other sizes ran up to 2x slower at some batch sizes (exact search after the IVF's scans, on GloVe-100)."""
     import contextlib
+
+    from . import _backends
     with contextlib.suppress(Exception):                # no GPU backend loaded: nothing to clear
-        if backend == "torch":
-            import torch
-            torch.mps.empty_cache()
-        else:
-            import mlx.core as mx
-            mx.clear_cache()
+        _backends.get(backend).clear_cache()
 
 
 def describe_routes(routes: dict, gpu: bool) -> str:

@@ -38,28 +38,13 @@ def assign_metric(metric: str) -> str:
 def nearest(x: np.ndarray, c: np.ndarray, metric: str, device: str = "auto", tile: int = 4096) -> np.ndarray:
     """Each row of x's nearest row of c by ``metric`` (int64), exactly: ``device`` "gpu" (MLX), "torch"
     (PyTorch's MPS backend), "cpu", or "auto" (the GPU backend siann finds, otherwise the CPU)."""
-    from ._index import _default_gpu
+    from . import _backends
     if device == "auto":
-        device = {"mlx": "gpu", "torch": "torch"}.get(_default_gpu(), "cpu")
-    if device == "torch":
-        import torch
-
-        from .torch_kernels import torch_knn
-        ct = torch.from_numpy(np.ascontiguousarray(c, dtype=np.float32)).to("mps")
-        norms = (ct * ct).sum(1) if metric == "l2" else None
-        return np.concatenate([torch_knn(ct, norms, x[s:s + tile], 1, metric, tile=tile)[:, 0] for s in range(0, len(x), tile)])
-    if device == "gpu":
-        import mlx.core as mx
-
-        from .exact import knn
-        cm = mx.array(c)
-        cn = mx.sum(cm * cm, axis=1) if metric == "l2" else None
-        out = []
-        for s in range(0, len(x), tile):
-            r = knn(mx.array(x[s:s + tile]), cm, cn, 1, metric)
-            mx.eval(r)
-            out.append(np.array(r)[:, 0])
-        return np.concatenate(out).astype(np.int64)
+        name = _backends.default()
+        device = _backends.get(name).build_device if name else "cpu"
+    by_device = {b.build_device: b for b in _backends.BACKENDS.values()}
+    if device in by_device:
+        return by_device[device].nearest(x, c, metric, tile)
     if metric in ("l1", "linf"):
         from ._cpu import FlatIndex
         return np.asarray(FlatIndex(c, c.shape[1], metric).search(x, 1), dtype=np.int64)
