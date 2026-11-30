@@ -1386,7 +1386,7 @@ at 10 and 100 (0.62-0.94); on the M3 Max it leads at every batch size on SIFT an
 step](#the-coarse-step)). These vectors suit a graph more than SIFT does: HNSW leads siann's IVF up to 2.8x
 below 1,000 queries.
 
-**NumPy's OpenBLAS.** On Linux NumPy's BLAS is OpenBLAS, whose threads spin after each call, slowing the
+**NumPy's OpenBLAS.** These runs multiplied through NumPy's BLAS, on Linux OpenBLAS, whose threads spin after each call, slowing the
 Rust code that follows on the same cores. With `OPENBLAS_THREAD_TIMEOUT=4` they sleep at once; siann's
 queries per second with it, as a multiple of OpenBLAS's default (28), the same build on the same runner:
 
@@ -1398,7 +1398,7 @@ queries per second with it, as a multiple of OpenBLAS's default (28), the same b
 
 L1 makes no BLAS calls, so its row shows the passes' spread. With the short timeout the IVF's routing took
 the BLAS coarse step from 32 queries on x86-64 and, in this pass, from 128 on ARM, hence ARM's flat batch of
-100 ([TUNING](TUNING.md#numpys-blas-on-linux-and-windows) says how to set it).
+100.
 
 **x86-64-v3.** The x86-64 wheels are compiled for x86-64-v3 (AVX2 and FMA). Built for any x86-64 processor
 instead (`x86_cpu_linux_x86_64_baseline.txt`), siann runs L1 1.46-1.75x and L-infinity 1.85-2.04x slower

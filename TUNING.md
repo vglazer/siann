@@ -122,34 +122,15 @@ faster from 8 (1,606 against 1,276). A threshold moves only where the other devi
 faster, so the default keeps both metrics on the GPU; on smaller collections the CPU wins more batch
 sizes by a clear margin, and tuning finds them.
 
-## NumPy's BLAS on Linux and Windows
+## BLAS
 
-On Linux and Windows, NumPy's BLAS is OpenBLAS, whose threads keep spinning for a while after each call.
-siann's CPU searches by L2, cosine and inner product run a BLAS multiply and then Rust code on the same
-cores, so spinning threads slow the Rust code down: exact search and an IVF batch whose coarse step goes
-through BLAS ([On Linux](BENCHMARKS.md#on-linux)). OpenBLAS's `OPENBLAS_THREAD_TIMEOUT` puts its threads
-to sleep sooner, but it is read only once, when NumPy loads. siann sets it to 4 (the shortest wait) unless
-it is already set, which takes effect only when siann is imported before NumPy:
-
-```python
-import siann            # first: OpenBLAS loads with the short timeout
-import numpy as np
-```
-
-Where NumPy came first, importing siann warns (a `RuntimeWarning`) and `index.plan` says so. Setting the
-variable before Python starts works whatever the order (`export OPENBLAS_THREAD_TIMEOUT=4`). It matters:
-on 4 Linux CPUs, Music-100 at recall 0.95 (queries per second; `benchmarks/openblas_modes.py`):
-
-| | Batches of 10 | Batches of 100 | Exact search on the CPU, batches of 1,000 |
-| --- | --- | --- | --- |
-| NumPy imported first: OpenBLAS's threads spin | 21,033 | 39,553 | 1,199 |
-| siann imported first (or the variable set) | 40,543 | 91,078 | 1,576 |
-
-Limiting OpenBLAS to one thread instead (`threadpoolctl`, or the function OpenBLAS exports) leaves no thread to
-spin, and recovers most of the approximate search (36,345 and 61,805), but halves exact search on the CPU (513),
-whose multiply then runs on one core. Other code in the same process that calls OpenBLAS many
-times in a row may run slightly slower with it, as its threads wake for each call. On a Mac, NumPy uses
-Apple's Accelerate, which does not spin, and none of this applies.
+siann's CPU searches by L2, cosine and inner product multiply through a BLAS (a library of matrix routines) that
+siann's Rust code calls itself: Apple's Accelerate on macOS, and on Linux and Windows an OpenBLAS built into
+siann's wheels, single-threaded and called from siann's own threads, so that no second thread pool competes with
+them. NumPy's BLAS plays no part, so the order in which NumPy and siann are imported makes no difference, and no
+environment variable is needed. A program that itself runs NumPy's OpenBLAS between searches leaves its threads
+spinning for a moment after each call, which slows the CPU work that follows; `OPENBLAS_THREAD_TIMEOUT=4`, set
+before Python starts, puts them to sleep sooner.
 
 ## How to tune
 

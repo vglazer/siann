@@ -51,14 +51,12 @@ and graphs). Wheels (built packages) cover Linux on x86-64 and ARM, macOS on App
 the x86-64 ones need a processor with AVX2 (Intel from 2013, AMD from 2015), and
 `pip install --no-binary siann siann` builds from source elsewhere, with a [Rust](https://rustup.rs) toolchain.
 
-**Import siann before NumPy.** On Linux and Windows, siann sets up NumPy's BLAS as it loads, which can make
-some CPU searches twice as fast; it warns if NumPy came first ([TUNING](TUNING.md#numpys-blas-on-linux-and-windows)).
-
 ## Python
 
 ```python
-import siann                 # before NumPy: on Linux and Windows it sets NumPy's BLAS up first
 import numpy as np
+
+import siann
 
 xb = np.random.default_rng(0).standard_normal((100_000, 128), dtype=np.float32)
 xq = np.random.default_rng(1).standard_normal((1_000, 128), dtype=np.float32)

@@ -5,15 +5,21 @@ tiles multiplied by it from Rust (siann._cpu.exact_blas). SIFT1M (or its first -
 size, each query searched once (distinct queries in each call, calls until --seconds have passed or every query is
 used); both checked to find the same neighbors up to ties.
 
-Run as siann's docs say to (siann imported before NumPy), and on Linux also with NumPy imported first, as most
-programs do, which leaves OpenBLAS's threads spinning after each call:
+Run as is (NumPy's OpenBLAS threads set to sleep after each call, OPENBLAS_THREAD_TIMEOUT=4, unless NumPy was
+loaded already), and on Linux also with NumPy imported first, which leaves them spinning after each call:
 
     uv run --group bench python cpu_blas.py
     uv run --group bench python -c "import numpy, runpy; runpy.run_path('cpu_blas.py', run_name='__main__')"
 """
 import argparse
+import os
 import platform
+import sys
 import time
+
+NUMPY_FIRST = "numpy" in sys.modules
+if not NUMPY_FIRST:
+    os.environ.setdefault("OPENBLAS_THREAD_TIMEOUT", "4")       # read once, when NumPy's OpenBLAS loads
 
 import siann
 from siann._cpu import FlatIndex, blas_available, exact_blas, sq_norms
@@ -40,8 +46,9 @@ def main() -> None:
     a.add_argument("--batches", type=int, nargs="+", default=[1, 10, 100, 1000])
     a.add_argument("--seconds", type=float, default=2.0)
     args = a.parse_args()
-    from siann import _build
-    numpy_first, spins = _build.NUMPY_LOADED_FIRST, _build.openblas_spins()
+    numpy_first = NUMPY_FIRST
+    blas = str(np.show_config(mode="dicts")["Build Dependencies"]["blas"]["name"]).lower()
+    spins = "openblas" in blas and os.environ.get("OPENBLAS_THREAD_TIMEOUT") is None
     xb, xq = load("sift", 10_000)
     xb = np.ascontiguousarray(xb[:args.n], dtype=np.float32)
     xq = np.ascontiguousarray(xq, dtype=np.float32)

@@ -149,8 +149,8 @@ parentheses, their output is in [benchmarks/results/](benchmarks/results/), and 
 cover three more (`f32::max`, the global thread pool, timing devices in alternation).
 
 - **A matrix multiply in pure Rust instead of BLAS** (`faer_gemm/`, `numpy_gemm.py`): BLAS is 1.2-5.0 times
-  faster on the Mac and 1.1-10.4 times on Linux; `OPENBLAS_THREAD_TIMEOUT` removes the thread contention
-  Rust would have avoided ([A matrix multiply in Rust](BENCHMARKS.md#a-matrix-multiply-in-rust)).
+  faster on the Mac and 1.1-10.4 times on Linux, so siann calls a BLAS from Rust: Accelerate on macOS, a
+  single-threaded OpenBLAS built into siann elsewhere ([A matrix multiply in Rust](BENCHMARKS.md#a-matrix-multiply-in-rust)).
 - **LSH for dense vectors** (`lsh_l1.py`): with Cauchy projections (the standard LSH for L1) on SIFT1M,
   recall 0.72 takes re-ranking a tenth of the database, which exact search on the GPU does faster. Real
   data has too little contrast: a neighbor and a point twice as far collide with nearly the same

@@ -45,7 +45,7 @@ measurements on real datasets.
     code("""
 import time
 
-import siann  # before NumPy: on Linux and Windows siann sets NumPy's BLAS up first
+import siann
 
 import matplotlib.pyplot as plt
 import numpy as np
