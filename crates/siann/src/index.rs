@@ -73,12 +73,20 @@ pub enum Method {
     Ivf { nprobe: Option<usize> },
     /// The graph, `ef` candidates wide (the calibrated width where None).
     Graph { ef: Option<usize> },
+    /// One path, whatever the batch's size: `width` the IVF's nprobe or the graph's ef (the calibrated one
+    /// where None; exact search takes none). `Index::paths` lists an index's paths.
+    Path {
+        path: SearchPath,
+        width: Option<usize>,
+    },
 }
 
-/// The CPU paths of the Python package's routes ("cpu-exact", "cpu-graph", "cpu-query" and "cpu-query-blas",
-/// "cpu-split", "cpu-list").
+/// A search path on the CPU, as the Python package names them in `index.paths` and takes them in
+/// `search(path=...)`: exact search ("cpu-exact"), the graph ("cpu-graph"), and the IVF's scans, which find the
+/// same neighbors by different loops: query-major ("cpu-query"), query-major with each query's lists found
+/// through BLAS ("cpu-query-blas"), a single query split over 4 threads ("cpu-split"), list-major ("cpu-list").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Route {
+pub enum SearchPath {
     Exact,
     Graph,
     Query,
@@ -87,15 +95,28 @@ enum Route {
     List,
 }
 
-impl Route {
-    fn parse(path: &str) -> Result<Route, Error> {
+impl SearchPath {
+    /// The path's name, as the Python package gives it ("cpu-list" and so on).
+    pub fn name(self) -> &'static str {
+        match self {
+            SearchPath::Exact => "cpu-exact",
+            SearchPath::Graph => "cpu-graph",
+            SearchPath::Query => "cpu-query",
+            SearchPath::QueryBlas => "cpu-query-blas",
+            SearchPath::Split => "cpu-split",
+            SearchPath::List => "cpu-list",
+        }
+    }
+
+    /// The path a name names ("cpu-exact", "cpu-graph", "cpu-query", "cpu-query-blas", "cpu-split", "cpu-list").
+    pub fn parse(path: &str) -> Result<SearchPath, Error> {
         Ok(match path {
-            "cpu-exact" => Route::Exact,
-            "cpu-graph" => Route::Graph,
-            "cpu-query" => Route::Query,
-            "cpu-query-blas" => Route::QueryBlas,
-            "cpu-split" => Route::Split,
-            "cpu-list" => Route::List,
+            "cpu-exact" => SearchPath::Exact,
+            "cpu-graph" => SearchPath::Graph,
+            "cpu-query" => SearchPath::Query,
+            "cpu-query-blas" => SearchPath::QueryBlas,
+            "cpu-split" => SearchPath::Split,
+            "cpu-list" => SearchPath::List,
             other => return Err(Error(format!("{other} is not a CPU path"))),
         })
     }
@@ -335,6 +356,24 @@ impl Index {
             .and_then(|a| a.graph.as_ref().map(|g| g.1))
     }
 
+    /// The paths this index can search by (`Method::Path`): exact search, and the IVF's scans and the graph
+    /// where it has them, in the order the Python package's `index.paths` lists them.
+    pub fn paths(&self) -> Vec<SearchPath> {
+        let mut out = vec![SearchPath::Exact];
+        if let Some(a) = &self.approx {
+            out.extend([
+                SearchPath::Split,
+                SearchPath::Query,
+                SearchPath::QueryBlas,
+                SearchPath::List,
+            ]);
+            if a.graph.is_some() {
+                out.push(SearchPath::Graph);
+            }
+        }
+        out
+    }
+
     /// Each query's k nearest; `queries` holds them row by row (a multiple of `dim()` values). The path is the
     /// one the index routes the batch's size to on the CPU.
     pub fn search(&self, queries: &[f32], k: usize) -> Result<Neighbors, Error> {
@@ -381,7 +420,7 @@ impl Index {
             queries.to_vec()
         };
         let (path, width) = self.path(nq, method)?;
-        let blas_coarse = matches!(path, Route::QueryBlas | Route::List);
+        let blas_coarse = matches!(path, SearchPath::QueryBlas | SearchPath::List);
         let rows = self.rows_on(&q, kk, path, width, blas_coarse)?;
         self.finish(&q, &rows, kk, k)
     }
@@ -403,10 +442,10 @@ impl Index {
         if self.d == 0 || !queries.len().is_multiple_of(self.d) || k == 0 || k > self.n {
             return Err("queries must hold rows of d values, and 0 < k <= len()".into());
         }
-        let route = Route::parse(path)?;
+        let route = SearchPath::parse(path)?;
         let blas_coarse = match coarse {
-            "auto" => matches!(route, Route::QueryBlas | Route::List),
-            "blas" => route != Route::Split,
+            "auto" => matches!(route, SearchPath::QueryBlas | SearchPath::List),
+            "blas" => route != SearchPath::Split,
             "rust" => false,
             other => {
                 return Err(Error(format!(
@@ -421,14 +460,14 @@ impl Index {
         &self,
         q: &[f32],
         k: usize,
-        route: Route,
+        route: SearchPath,
         width: usize,
         blas_coarse: bool,
     ) -> Result<Vec<i64>, Error> {
         let nq = q.len() / self.d;
         let found: Vec<u32> = match route {
-            Route::Exact => self.exact(q, nq, k)?,
-            Route::Graph => {
+            SearchPath::Exact => self.exact(q, nq, k)?,
+            SearchPath::Graph => {
                 let (g, _) = self
                     .approx
                     .as_ref()
@@ -436,12 +475,12 @@ impl Index {
                     .ok_or("the index has no graph")?;
                 g.search(q, k, width.max(k))?
             }
-            Route::Query | Route::QueryBlas | Route::Split | Route::List => {
+            SearchPath::Query | SearchPath::QueryBlas | SearchPath::Split | SearchPath::List => {
                 let a = self.approx.as_ref().ok_or("the index has no IVF")?;
                 let nprobe = width.max(1);
-                let split = if route == Route::Split { 4 } else { 1 };
+                let split = if route == SearchPath::Split { 4 } else { 1 };
                 let scan = |qs: &[f32], p: Option<Mat<'_, f32>>| -> Result<Vec<u32>, Error> {
-                    Ok(if route == Route::List {
+                    Ok(if route == SearchPath::List {
                         a.ivf.search_list_major(qs, k, nprobe, p)?
                     } else {
                         a.ivf.search(
@@ -587,33 +626,56 @@ impl Index {
     }
 
     /// The path and width (nprobe or ef) a batch of `batch` queries takes by `method`.
-    fn path(&self, batch: usize, method: Method) -> Result<(Route, usize), Error> {
+    fn path(&self, batch: usize, method: Method) -> Result<(SearchPath, usize), Error> {
         let Some(a) = &self.approx else {
             return match method {
-                Method::Auto | Method::Exact => Ok((Route::Exact, 0)),
+                Method::Auto | Method::Exact => Ok((SearchPath::Exact, 0)),
+                Method::Path { path, width } => self.given(path, width),
                 _ => Err("an exact index has no IVF or graph".into()),
             };
         };
         let ef = a.graph.as_ref().map_or(0, |g| g.1);
         match method {
-            Method::Exact => Ok((Route::Exact, 0)),
+            Method::Exact => Ok((SearchPath::Exact, 0)),
             Method::Graph { ef: given } => {
                 if a.graph.is_none() {
                     return Err("the index has no graph".into());
                 }
-                Ok((Route::Graph, given.unwrap_or(ef)))
+                Ok((SearchPath::Graph, given.unwrap_or(ef)))
             }
             Method::Ivf { nprobe } => Ok((self.routed(a, batch, true), nprobe.unwrap_or(a.nprobe))),
             Method::Auto => {
                 let r = self.routed(a, batch, false);
-                Ok((r, if r == Route::Graph { ef } else { a.nprobe }))
+                Ok((r, if r == SearchPath::Graph { ef } else { a.nprobe }))
             }
+            Method::Path { path, width } => self.given(path, width),
+        }
+    }
+
+    /// The path given by `Method::Path`, checked against the index's paths, with its width (the calibrated one
+    /// where None).
+    fn given(&self, path: SearchPath, width: Option<usize>) -> Result<(SearchPath, usize), Error> {
+        if !self.paths().contains(&path) {
+            return Err(Error(format!(
+                "{} is not one of this index's paths",
+                path.name()
+            )));
+        }
+        let a = self.approx.as_ref();
+        match path {
+            SearchPath::Exact if width.is_some() => Err("exact search takes no width".into()),
+            SearchPath::Exact => Ok((SearchPath::Exact, 0)),
+            SearchPath::Graph => Ok((
+                path,
+                width.unwrap_or_else(|| a.and_then(|a| a.graph.as_ref()).map_or(0, |g| g.1)),
+            )),
+            _ => Ok((path, width.unwrap_or_else(|| a.map_or(0, |a| a.nprobe)))),
         }
     }
 
     /// The CPU path the Python package's search on the CPU takes (siann::routes::Routes::path, held to the CPU);
     /// ``ivf_only``: the IVF's paths only (exact search and the graph left out).
-    fn routed(&self, a: &Approx, batch: usize, ivf_only: bool) -> Route {
+    fn routed(&self, a: &Approx, batch: usize, ivf_only: bool) -> SearchPath {
         let can = Can {
             device: Some("cpu"),
             approximate: ivf_only,
@@ -622,6 +684,6 @@ impl Index {
             graph_gpu: false,
             plugin_graph: false,
         };
-        Route::parse(&a.routes.path(batch as u64, &can)).unwrap_or(Route::Query)
+        SearchPath::parse(&a.routes.path(batch as u64, &can)).unwrap_or(SearchPath::Query)
     }
 }

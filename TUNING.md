@@ -81,7 +81,9 @@ has: exact search ("cpu-exact", "gpu-exact"), the IVF's scans ("cpu-split", "cpu
 "cpu-list", "gpu-query", "gpu-list") and the graph's ("cpu-graph", "gpu-graph", and "gpu-plugin-graph" where a
 plug-in also searches it). The IVF's scans find the same neighbors (the GPU's float16 lists aside), so the
 choice among them changes only the speed; the graph and the IVF are each calibrated to the target on their own
-and find different ones.
+and find different ones. `nprobe=` and `ef=` override the calibrated widths, the IVF's and the graph's, and keep
+the search on that method. The Rust crate takes the same CPU paths and widths (`siann::Method::Path`,
+`Index::paths`).
 
 To fix the routes instead (the IVF's alone: a profile's thresholds take no graph or exact routes), give a
 profile thresholds of its own: `siann.tune(xb, xq, recall=0.95)`

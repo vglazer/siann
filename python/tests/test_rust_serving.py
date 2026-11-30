@@ -103,3 +103,26 @@ def test_the_file_rust_writes_is_numpys_npz(tmp_path):
     assert {"meta", "x", "centroids", "assign", "graph", "calibration_queries"} <= set(z.files)
     assert z["x"].dtype == np.uint8 and np.array_equal(z["x"], x.astype(np.uint8))
     assert np.array_equal(z["graph"], index._ivf.graph.links()) and z["assign"].dtype == np.int32
+
+
+@pytest.mark.parametrize("metric", ["l2", "ip", "l1"])
+def test_every_path_and_width_as_python_overrides_them(metric, tmp_path):
+    """siann::Method::Path and Index::paths against search(path=..., nprobe=..., ef=...): the same CPU paths,
+    and each path, at its calibrated width and at another, the same neighbors and scores."""
+    x, q = data(6000, 16, 7), data(300, 16, 8)
+    index = siann.Index(x, metric, recall=0.9, kind="graph", calibration_queries=q[:200], device="cpu",
+                        graph_builder="siann", graph_search="siann")
+    index.save(tmp_path / "p.siann")
+    served = Core.load(tmp_path / "p.siann")
+    assert tuple(served.paths()) == tuple(p for p in index.paths if p.startswith("cpu-"))
+    for path in served.paths():
+        widths = [None] if path == "cpu-exact" else [None, 5, 60]
+        for w in widths:
+            given = {} if w is None else ({"ef": w} if path == "cpu-graph" else {"nprobe": w})
+            for b in (1, 64):
+                want = index.search(q[:b], 10, path=path, **given)
+                ids, scores = served.search(q[:b], 10, path, w)
+                assert np.array_equal(ids, want.indices), (path, w, b)
+                np.testing.assert_array_equal(scores, want.scores)
+    with pytest.raises(ValueError, match="takes no width"):
+        served.search(q[:5], 10, "cpu-exact", 3)

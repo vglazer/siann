@@ -141,19 +141,21 @@ class IVF:
             self._coarse = np.ascontiguousarray(self.built.centroids, dtype=np.float32)
         return self._coarse
 
-    def search(self, q: np.ndarray, k: int, nprobe: int, path: str, coarse: str = "auto") -> np.ndarray:
+    def search(self, q: np.ndarray, k: int, nprobe: int, path: str, coarse: str = "auto",
+               width: int | None = None) -> np.ndarray:
         """The k nearest by one path: "gpu-query", "gpu-list", "cpu-query", "cpu-query-blas" (its coarse
         step through BLAS), "cpu-list" or "cpu-split" (one query at a time, spread over 4 threads); -1 where
         fewer than k were found. ``coarse`` ("auto", "blas" or "rust") overrides how the CPU's batch paths
-        find each query's lists ("auto": as the path says; the list-major scan through BLAS).
+        find each query's lists ("auto": as the path says; the list-major scan through BLAS). ``width``: a graph
+        path's search width (its calibrated one where None).
         All return the same neighbors."""
         nprobe = min(nprobe, self.nlist)
         if path == "gpu-graph":
-            return self.graph.search(q, k)
+            return self.graph.search(q, k, width)
         if path == "gpu-plugin-graph":
-            return self.graph.search(q, k, using=self.graph.plugin)
+            return self.graph.search(q, k, width, using=self.graph.plugin)
         if path == "cpu-graph":
-            return self.graph.search_cpu(q, k)
+            return self.graph.search_cpu(q, k, width)
         if path in ("gpu-query", "gpu-list"):
             g = self.gpu()
             scan = g.search if path == "gpu-query" else getattr(g, "search_list_major", g.search)

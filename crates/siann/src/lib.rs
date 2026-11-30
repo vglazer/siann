@@ -47,7 +47,7 @@ pub mod routes;
 #[cfg(test)]
 mod tests;
 
-pub use index::{Error, Index, Method, Neighbors};
+pub use index::{Error, Index, Method, Neighbors, SearchPath};
 
 /// An error, as a message: the bindings raise it as Python's `ValueError`.
 #[doc(hidden)]

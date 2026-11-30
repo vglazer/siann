@@ -87,3 +87,34 @@ def test_gpu_paths(data):
     assert (ivf[1] == ivf[0]).mean() > 0.99         # the GPU's lists in float16, the CPU's in float32: near-ties
     graph = index.search(q[150:], 10, path="gpu-graph").indices
     assert np.mean([len(set(a) & set(b)) / 10 for a, b in zip(graph, truth)]) >= 0.85
+
+
+def test_ef_widens_the_graph_search(data, graph_index):
+    x, q = data
+    rng = np.random.default_rng(1)            # Gaussian vectors: hard enough that the width matters
+    xg, qg = rng.standard_normal((20_000, 32), dtype=np.float32), rng.standard_normal((300, 32), dtype=np.float32)
+    index = siann.Index(xg, "l2", recall=0.9, kind="graph", device="cpu", graph_builder="siann",
+                        graph_search="siann", calibration_queries=qg[:150])
+    truth = siann.Index(xg, "l2").search(qg[150:], 10, device="cpu").indices
+    rec = lambda f: np.mean([len(set(a) & set(b)) / 10 for a, b in zip(f, truth)])
+    narrow, wide = (index.search(qg[150:], 10, ef=e).indices for e in (10, 200))
+    assert rec(narrow) < 0.8 and rec(wide) >= 0.99
+    assert (index.search(qg[150:], 10, ef=200, path="cpu-graph").indices == wide).all()
+    with pytest.raises(ValueError, match="ef applies to the graph's paths"):
+        graph_index.search(q[:5], 10, ef=50, path="cpu-list")
+    with pytest.raises(ValueError, match="give one"):
+        graph_index.search(q[:5], 10, ef=50, nprobe=4)
+    with pytest.raises(ValueError, match="has no graph"):
+        siann.Index(x, "l2").search(q[:5], 10, ef=50)
+
+
+def test_nprobe_keeps_the_search_on_the_ivf(data, graph_index):
+    """nprobe is the IVF's width: given, a batch takes one of the IVF's scans even where routing would take
+    the graph, so probing every list is exact search."""
+    x, q = data
+    truth = siann.Index(x, "l2").search(q[150:], 10, device="cpu").indices
+    nlist = graph_index._ivf.nlist
+    for b in (1, 10, 100):
+        found = np.concatenate([graph_index.search(q[150 + s:150 + s + b], 10, nprobe=nlist).indices
+                                for s in range(0, 150 - b + 1, b)])
+        assert (found == truth[:len(found)]).mean() > 0.99, b

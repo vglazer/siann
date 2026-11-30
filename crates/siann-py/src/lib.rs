@@ -746,8 +746,14 @@ impl Core {
         ))
     }
 
+    /// The CPU paths the index can search by (siann::Index::paths), by name.
+    fn paths(&self) -> PyResult<Vec<&'static str>> {
+        Ok(self.get()?.paths().into_iter().map(|p| p.name()).collect())
+    }
+
     /// Each query's k nearest as a Rust service searches (siann::Index::search_with): (ids, scores). `method` is
-    /// "auto", "exact", "ivf" or "graph"; `width` the IVF's nprobe or the graph's ef (the calibrated one where None).
+    /// "auto", "exact", "ivf", "graph" or a CPU path (siann::Method::Path: "cpu-list" and so on); `width` the IVF's
+    /// nprobe or the graph's ef (the calibrated one where None).
     #[pyo3(signature = (xq, k, method = "auto", width = None))]
     fn search<'py>(
         &self,
@@ -762,9 +768,13 @@ impl Core {
             "exact" => siann::Method::Exact,
             "ivf" => siann::Method::Ivf { nprobe: width },
             "graph" => siann::Method::Graph { ef: width },
+            path if path.starts_with("cpu-") => siann::Method::Path {
+                path: siann::SearchPath::parse(path).map_err(core_error)?,
+                width,
+            },
             _ => {
                 return Err(PyValueError::new_err(
-                    "method is 'auto', 'exact', 'ivf' or 'graph'",
+                    "method is 'auto', 'exact', 'ivf', 'graph' or a CPU path such as 'cpu-list'",
                 ));
             }
         };

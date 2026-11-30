@@ -847,17 +847,18 @@ class Index:
         self._finish_plan(reasons, device, gpu)
         return self
 
-    def _ivf_path(self, batch: int, device: str | None, approximate: bool = False) -> str:
+    def _ivf_path(self, batch: int, device: str | None, approximate: bool = False, ivf_only: bool = False) -> str:
         """The path a batch takes: by the device (given, or chosen by the profile) and the batch size; exact
-        search where measured faster ("cpu-exact", "gpu-exact"), unless ``approximate``. Decided in Rust
-        (siann::routes::Routes::path), as the crate's serving API takes it."""
+        search where measured faster ("cpu-exact", "gpu-exact"), unless ``approximate``; the IVF's scans alone
+        where ``ivf_only`` (an nprobe given). Decided in Rust (siann::routes::Routes::path), as the crate's serving
+        API takes it."""
         cached = self.__dict__.get("_routes_rs")
         if cached is None or cached[0] is not self._routes:
             from ._cpu import Routes
             cached = (self._routes, Routes(json.dumps(self._routes)))
             self._routes_rs = cached
-        graph = self._ivf.graph
-        return cached[1].path(batch, device or (self._device if self._device != "auto" else None), approximate,
+        graph = None if ivf_only else self._ivf.graph
+        return cached[1].path(batch, device or (self._device if self._device != "auto" else None), approximate or ivf_only,
                               self._gpu is not None and not self._too_big, graph is not None,
                               graph is not None and graph.on_gpu, graph is not None and graph.both)
 
@@ -899,16 +900,18 @@ class Index:
         return f"siann.Index({self.n:,} vectors, {self.d} dimensions, metric={self.metric!r}, device={self._device!r})"
 
     def search(self, xq, k: int = 10, *, device: str | None = None, nprobe: int | None = None,
-               path: str | None = None) -> SearchResult:
+               ef: int | None = None, path: str | None = None) -> SearchResult:
         """The k nearest base vectors to each query in ``xq`` (m, d), or to a single query (d,),
         returned as a batch of one. ``device`` ("gpu" or "cpu") overrides the index's device; ``nprobe``
-        overrides the calibrated number of lists an IVF search probes; ``path`` overrides the path routing
+        overrides the calibrated number of lists an IVF search probes (the search then takes one of the IVF's
+        scans), and ``ef`` the calibrated width of a graph search (the search then takes the graph, on the device
+        the batch routes to); ``path`` overrides the path routing
         chooses for the batch: one of ``index.paths``, such as "cpu-graph" (the graph on the CPU) or "gpu-list"
         (the IVF on the GPU, list-major), each searching at its calibrated width. Searches may run from several
         threads at once, and alongside changes: each searches the index as it was when it began."""
         with self._lock:
             view = self._snapshot()
-        return view._search(xq, k, device, nprobe, path)
+        return view._search(xq, k, device, nprobe, path, ef)
 
     @property
     def paths(self) -> tuple[str, ...]:
@@ -937,7 +940,8 @@ class Index:
         view.__dict__.update(self.__dict__)
         return view
 
-    def _search(self, xq, k: int, device: str | None, nprobe: int | None, path: str | None = None) -> SearchResult:
+    def _search(self, xq, k: int, device: str | None, nprobe: int | None, path: str | None = None,
+                ef: int | None = None) -> SearchResult:
         q = np.asarray(xq)
         if q.ndim == 1:
             q = q[None, :]
@@ -950,6 +954,15 @@ class Index:
             raise ValueError(f"nprobe must be a positive integer, not {nprobe!r}")
         if device not in (None, "gpu", "cpu"):
             raise ValueError(f"device must be 'gpu' or 'cpu', not {device!r}")
+        if ef is not None:
+            if not isinstance(ef, (int, np.integer)) or ef < 1:
+                raise ValueError(f"ef must be a positive integer, not {ef!r}")
+            if nprobe is not None:
+                raise ValueError("nprobe is the IVF's width and ef the graph's: give one")
+            if path is not None and not path.endswith("graph"):
+                raise ValueError(f"ef applies to the graph's paths, not {path!r}")
+            if self._ivf is None or self._ivf.graph is None:
+                raise ValueError("ef is a graph search's width, and this index has no graph")
         if path is not None:
             if path not in self.paths:
                 raise ValueError(f"path {path!r} is not one of this index's paths: {', '.join(self.paths)}")
@@ -961,8 +974,12 @@ class Index:
             device = path.split("-")[0]
             if self._ivf is None:          # an exact index: the device decides
                 path = None
+        elif ef is not None:                       # the graph, on the device the batch routes to
+            dev = self._ivf_path(len(q), device).split("-")[0]
+            path = f"{dev}-graph" if f"{dev}-graph" in self.paths else "cpu-graph"
         else:
-            path = self._ivf_path(len(q), device, approximate=nprobe is not None) if self._ivf is not None else None
+            path = (self._ivf_path(len(q), device, approximate=nprobe is not None, ivf_only=nprobe is not None)
+                    if self._ivf is not None else None)
         dev = device or (path.split("-")[0] if path else self.route(len(q)))
         if dev not in ("gpu", "cpu"):
             raise ValueError(f"device must be 'gpu' or 'cpu', not {dev!r}")
@@ -976,10 +993,10 @@ class Index:
         if len(q) == 0 or kk == 0:
             idx, sc = np.empty((len(q), kk), dtype=np.int64), np.empty((len(q), kk), dtype=np.float32)
         elif self._buf is not None or self._dead is not None:
-            idx, sc = self._search_changed(q, kk, path, dev, nprobe)
+            idx, sc = self._search_changed(q, kk, path, dev, nprobe, ef)
         else:
             if self._ivf is not None and not path.endswith("exact"):
-                idx = self._ivf.search(q, kk, int(nprobe or self._nprobe), path)
+                idx = self._ivf.search(q, kk, int(nprobe or self._nprobe), path, width=ef)
             else:
                 idx = (self._search_gpu if dev == "gpu" else self._search_cpu)(q, kk)
             # finished by the core, as a Rust service's search is: best first by the exact scores, ties by row,
@@ -996,7 +1013,7 @@ class Index:
     def _worst(self) -> float:
         return -np.inf if self.metric in ("cosine", "ip") else np.inf
 
-    def _search_changed(self, q: np.ndarray, kk: int, path, dev: str, nprobe):
+    def _search_changed(self, q: np.ndarray, kk: int, path, dev: str, nprobe, ef=None):
         """Search with added vectors in the buffer or removed ones masked: the main vectors (FETCH_EXTRA more
         than k, the masked dropped), the buffer exactly, the two merged by score in Rust; queries that lost more
         than FETCH_EXTRA to masked rows are searched again, fetching as many more as are masked."""
@@ -1008,7 +1025,7 @@ class Index:
             if nm - nd <= 0:
                 return np.full((len(qq), 0), -1, dtype=np.int64)
             if self._ivf is not None and not path.endswith("exact"):
-                return self._ivf.search(qq, fetch, int(nprobe or self._nprobe), path)
+                return self._ivf.search(qq, fetch, int(nprobe or self._nprobe), path, width=ef)
             return (self._search_gpu if dev == "gpu" else self._search_cpu)(qq, fetch)
 
         buf = self._buf
