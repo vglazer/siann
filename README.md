@@ -114,18 +114,18 @@ println!("{:?} {:?}", &found.ids[..10], &found.scores[..10]);
 GPU searches stay within a memory budget, and an index too large for the GPU stays on the CPU
 ([IMPLEMENTATION](IMPLEMENTATION.md) explains each choice).
 
-## Backends and FAISS
+## Backends
 
 siann's own code runs on every device through its backends ([BACKENDS](BACKENDS.md)): Rust on the CPU, MLX or
 PyTorch on Apple's GPU, PyTorch with Triton on NVIDIA GPUs, the same methods and the same results on each.
-[FAISS](https://github.com/facebookresearch/faiss) (Meta), the standard for similarity search, is the baseline
-below; siann does not call it.
 
 ## How it compares
 
-Queries per second of siann divided by FAISS's on the same machine, above 1 where siann is faster: exact search
-returning the same neighbors, approximate search at matched recall. [BENCHMARKS](BENCHMARKS.md) has every
-measurement, siann's and FAISS's paths, and the scripts that reproduce them.
+[FAISS](https://github.com/facebookresearch/faiss) (Meta), the standard for similarity search, is the benchmark to
+beat, on the CPU and on the GPU; siann does not call it. Queries per second of siann divided by FAISS's on the same
+machine, above 1 where siann is faster: exact search returning the same neighbors, approximate search at matched
+recall. [BENCHMARKS](BENCHMARKS.md) has every measurement, siann's and FAISS's paths, and the scripts that
+reproduce them.
 
 **On a Mac** (an Apple M3 Max, FAISS 1.16):
 
