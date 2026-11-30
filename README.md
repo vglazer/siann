@@ -126,18 +126,16 @@ reproduce them.
 
 | Search | Single queries | Batches of 100 | Batches of 9,000-10,000 |
 | --- | --- | --- | --- |
-| Exact, L2, cosine and inner product | | **2.7-2.9x** | L2 and cosine **5.6-6.0x**, inner product **3.5x** |
-| Exact, L1 and L-infinity (batches of 1,000) | | | L1 **18.5-25x**, L-infinity **49x** |
-| SIFT1M, recall 0.95 | **1.30x** | 0.91x | **5.77x** |
-| SIFT1M, recall 0.99 | **1.64x** | **1.20x** | **6.59x** |
-| Music-100, recall 0.95 | **1.29x** | **1.10x** | **4.85x** |
-| Music-100, recall 0.99 | **3.59x** | **2.34x** | **4.74x** |
+| Exact, L2, cosine and inner product | | **2.7-2.9x** (GPU) | L2 and cosine **5.6-6.0x**, inner product **3.5x** (GPU) |
+| Exact, L1 and L-infinity (batches of 1,000) | | | L1 **18.5-25x**, L-infinity **49x** (GPU) |
+| SIFT1M, recall 0.95 | **1.30x** (CPU graph) | 0.91x (CPU graph) | **5.77x** (GPU graph) |
+| SIFT1M, recall 0.99 | **1.64x** (CPU graph) | **1.20x** (CPU graph) | **6.59x** (GPU graph) |
+| Music-100, recall 0.95 | **1.29x** (CPU IVF) | **1.10x** (CPU graph) | **4.85x** (GPU graph) |
+| Music-100, recall 0.99 | **3.59x** (CPU IVF) | **2.34x** (CPU graph) | **4.74x** (GPU IVF) |
 
-Exact search is siann's on the GPU against FAISS's faster flat index (its CPU, or its GPU through Metal).
-Approximate search is siann's fastest path, against FAISS's HNSW (a graph index) on the CPU, its fastest variant
-(byte vectors on SIFT): single queries and batches of 100 on the CPU (the graph; Music-100's single queries the
-IVF, split over 4 threads), large batches on the GPU (the graph; Music-100 at 0.99 the IVF). FAISS's GPU IVF is
-no faster than its HNSW at matched recall in any case measured.
+In brackets, the device and method siann searched by. FAISS's side: for exact search its faster flat index (its
+CPU, or its GPU through Metal); for approximate search its HNSW (a graph index) on the CPU, its fastest variant
+(byte vectors on SIFT), its GPU IVF being no faster at matched recall in any case measured.
 
 **On an NVIDIA GPU** (a Tesla T4, FAISS 1.14, both on the GPU; 200,000 vectors of 128 dimensions):
 
