@@ -898,14 +898,37 @@ class Index:
     def __repr__(self) -> str:
         return f"siann.Index({self.n:,} vectors, {self.d} dimensions, metric={self.metric!r}, device={self._device!r})"
 
-    def search(self, xq, k: int = 10, *, device: str | None = None, nprobe: int | None = None) -> SearchResult:
+    def search(self, xq, k: int = 10, *, device: str | None = None, nprobe: int | None = None,
+               path: str | None = None) -> SearchResult:
         """The k nearest base vectors to each query in ``xq`` (m, d), or to a single query (d,),
         returned as a batch of one. ``device`` ("gpu" or "cpu") overrides the index's device; ``nprobe``
-        overrides the calibrated number of lists an IVF search probes. Searches may run from several threads
-        at once, and alongside changes: each searches the index as it was when it began."""
+        overrides the calibrated number of lists an IVF search probes; ``path`` overrides the path routing
+        chooses for the batch: one of ``index.paths``, such as "cpu-graph" (the graph on the CPU) or "gpu-list"
+        (the IVF on the GPU, list-major), each searching at its calibrated width. Searches may run from several
+        threads at once, and alongside changes: each searches the index as it was when it began."""
         with self._lock:
             view = self._snapshot()
-        return view._search(xq, k, device, nprobe)
+        return view._search(xq, k, device, nprobe, path)
+
+    @property
+    def paths(self) -> tuple[str, ...]:
+        """The paths this index can search by, each a device and a method, for ``search(path=...)``:
+        "cpu-exact" and "gpu-exact" (exact search); for an IVF "cpu-split" (single queries split over 4
+        threads), "cpu-query" (query-major), "cpu-query-blas" (query-major, the lists found through BLAS),
+        "cpu-list" (list-major), "gpu-query" and "gpu-list"; for a graph "cpu-graph", "gpu-graph" and, where a
+        plug-in also searches it, "gpu-plugin-graph". ``index.plan`` says which routing chooses for each batch."""
+        gpu = self._gpu is not None and not self._too_big
+        out = ["cpu-exact"] + (["gpu-exact"] if gpu else [])
+        if self._ivf is not None:
+            out += ["cpu-split", "cpu-query", "cpu-query-blas", "cpu-list"] + (["gpu-query", "gpu-list"] if gpu else [])
+            graph = self._ivf.graph
+            if graph is not None:
+                out.append("cpu-graph")
+                if gpu and graph.on_gpu:
+                    out.append("gpu-graph")
+                if gpu and graph.both:
+                    out.append("gpu-plugin-graph")
+        return tuple(out)
 
     def _snapshot(self) -> Index:
         """A shallow copy: the index's state at this moment. Changes replace the arrays and objects they change
@@ -914,7 +937,7 @@ class Index:
         view.__dict__.update(self.__dict__)
         return view
 
-    def _search(self, xq, k: int, device: str | None, nprobe: int | None) -> SearchResult:
+    def _search(self, xq, k: int, device: str | None, nprobe: int | None, path: str | None = None) -> SearchResult:
         q = np.asarray(xq)
         if q.ndim == 1:
             q = q[None, :]
@@ -927,7 +950,19 @@ class Index:
             raise ValueError(f"nprobe must be a positive integer, not {nprobe!r}")
         if device not in (None, "gpu", "cpu"):
             raise ValueError(f"device must be 'gpu' or 'cpu', not {device!r}")
-        path = self._ivf_path(len(q), device, approximate=nprobe is not None) if self._ivf is not None else None
+        if path is not None:
+            if path not in self.paths:
+                raise ValueError(f"path {path!r} is not one of this index's paths: {', '.join(self.paths)}")
+            if device is not None and device != path.split("-")[0]:
+                raise ValueError(f"device={device!r} contradicts path={path!r}")
+            if nprobe is not None and path not in ("cpu-split", "cpu-query", "cpu-query-blas", "cpu-list",
+                                                   "gpu-query", "gpu-list"):
+                raise ValueError(f"nprobe applies to the IVF's paths, not {path!r}")
+            device = path.split("-")[0]
+            if self._ivf is None:          # an exact index: the device decides
+                path = None
+        else:
+            path = self._ivf_path(len(q), device, approximate=nprobe is not None) if self._ivf is not None else None
         dev = device or (path.split("-")[0] if path else self.route(len(q)))
         if dev not in ("gpu", "cpu"):
             raise ValueError(f"device must be 'gpu' or 'cpu', not {dev!r}")

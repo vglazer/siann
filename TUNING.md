@@ -75,6 +75,14 @@ runs at 0.77 times the speed of the default on real queries. Passing `calibratio
 An index loaded on another machine re-measures its routes on the same saved sample
 ([IMPLEMENTATION](IMPLEMENTATION.md#saving-and-loading)).
 
+To choose the path of one search yourself, pass `path=`: `index.search(xq, 10, path="cpu-graph")` searches
+the graph on the CPU whatever the batch size, at its calibrated width. `index.paths` lists the paths an index
+has: exact search ("cpu-exact", "gpu-exact"), the IVF's scans ("cpu-split", "cpu-query", "cpu-query-blas",
+"cpu-list", "gpu-query", "gpu-list") and the graph's ("cpu-graph", "gpu-graph", and "gpu-plugin-graph" where a
+plug-in also searches it). The IVF's scans find the same neighbors (the GPU's float16 lists aside), so the
+choice among them changes only the speed; the graph and the IVF are each calibrated to the target on their own
+and find different ones.
+
 To fix the routes instead (the IVF's alone: a profile's thresholds take no graph or exact routes), give a
 profile thresholds of its own: `siann.tune(xb, xq, recall=0.95)`
 measures them on your data, or set them by hand:
