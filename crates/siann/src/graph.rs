@@ -20,6 +20,10 @@ const LANES: usize = 16;
 const SMALL_BATCH: usize = 64;
 /// Entry vectors every search starts from: the one nearest the mean, and the rest spread evenly through the rows.
 const ENTRIES: usize = 256;
+/// Rows a node's neighbors span, at most, for the search to touch every cache line of each before computing
+/// distances: within a first-level data cache (32-128 KB on current processors). Above it (1,536-dimension
+/// float32 rows at 32 links), touching only each row's first line is 1.45 times faster.
+const TOUCH_ALL_BYTES: usize = 32 * 1024;
 /// The most links per vector a graph may have (CAGRA's are 32 or 64).
 pub const MAX_DEGREE: usize = 128;
 
@@ -78,17 +82,39 @@ const GROUP_LANES: usize = 8;
 /// memory overlap (a search reads rows scattered through memory, and is limited by fetching them).
 #[inline]
 fn rows_dist<M: Metric, T: Elem>(q: &[f32], xs: [&[T]; GROUP]) -> [f32; GROUP] {
-    let mut acc = [[0.0f32; GROUP_LANES]; GROUP];
-    let (q8, q_rest) = q.as_chunks::<GROUP_LANES>();
-    let rows = xs.map(|x| x.as_chunks::<GROUP_LANES>());
-    for (c, qs) in q8.iter().enumerate() {
-        for (g, (r, _)) in rows.iter().enumerate() {
-            let xs = &r[c];
-            for l in 0..GROUP_LANES {
-                acc[g][l] = M::combine(acc[g][l], qs[l], T::lane(xs[l]));
-            }
+    // each row's sums a local array of their own, which the compiler keeps in vector registers (sums indexed in
+    // one shared array stayed in memory, a lane at a time: 1.75 times slower at 1,536 dimensions)
+    #[inline(always)]
+    fn step<M: Metric, T: Elem>(
+        acc: &mut [f32; GROUP_LANES],
+        qs: &[f32; GROUP_LANES],
+        xs: &[T; GROUP_LANES],
+    ) {
+        for l in 0..GROUP_LANES {
+            acc[l] = M::combine(acc[l], qs[l], T::lane(xs[l]));
         }
     }
+    let (q8, q_rest) = q.as_chunks::<GROUP_LANES>();
+    let rows = xs.map(|x| x.as_chunks::<GROUP_LANES>());
+    let (mut a0, mut a1, mut a2, mut a3) = (
+        [0.0f32; GROUP_LANES],
+        [0.0f32; GROUP_LANES],
+        [0.0f32; GROUP_LANES],
+        [0.0f32; GROUP_LANES],
+    );
+    for ((((qs, x0), x1), x2), x3) in q8
+        .iter()
+        .zip(rows[0].0)
+        .zip(rows[1].0)
+        .zip(rows[2].0)
+        .zip(rows[3].0)
+    {
+        step::<M, T>(&mut a0, qs, x0);
+        step::<M, T>(&mut a1, qs, x1);
+        step::<M, T>(&mut a2, qs, x2);
+        step::<M, T>(&mut a3, qs, x3);
+    }
+    let mut acc = [a0, a1, a2, a3];
     let mut out = [0.0f32; GROUP];
     for (g, (_, rest)) in rows.iter().enumerate() {
         for (l, (&a, &b)) in q_rest.iter().zip(rest.iter()).enumerate() {
@@ -285,10 +311,17 @@ impl Graph {
                         m += 1;
                     }
                 }
-                // Touch each neighbor's row, a value per cache line, before computing any distance: ordinary
-                // loads, so that the rows' fetches from memory all start now and overlap (a safe stand-in for
-                // a prefetch instruction).
-                let step = (64 / std::mem::size_of::<T>()).max(1);
+                // Touch each neighbor's row before computing any distance: ordinary loads, so that the rows'
+                // fetches from memory all start now and overlap (a safe stand-in for a prefetch instruction).
+                // Where a node's neighbors fit in the first-level cache, every cache line of each row; where
+                // they do not, the touched lines would be evicted before they are used, so only each row's
+                // first line, the processor's own prefetcher streaming the rest.
+                let line = (64 / std::mem::size_of::<T>()).max(1);
+                let step = if self.degree * d * std::mem::size_of::<T>() <= TOUCH_ALL_BYTES {
+                    line
+                } else {
+                    d.max(1)
+                };
                 let mut touched = 0.0f32;
                 for &nb in &ids[..m] {
                     let row = &rows[nb as usize * d..(nb as usize + 1) * d];
