@@ -45,15 +45,9 @@ def nearest(x: np.ndarray, c: np.ndarray, metric: str, device: str = "auto", til
     by_device = {b.build_device: b for b in _backends.BACKENDS.values()}
     if device in by_device:
         return by_device[device].nearest(x, c, metric, tile)
-    if metric in ("l1", "linf"):
-        from ._cpu import FlatIndex
-        return np.asarray(FlatIndex(c, c.shape[1], metric).search(x, 1), dtype=np.int64)
-    from ._cpu import sq_norms
-    from .blas_l2 import default_tiles, siann_l2
-    c = np.ascontiguousarray(c, dtype=np.float32)
-    norms = sq_norms(c) if metric == "l2" else np.zeros(len(c), dtype=np.float32)
-    qtile, block = default_tiles(len(x))
-    return siann_l2(c, norms, x, 1, qtile, min(block, len(c)))[:, 0]
+    from ._cpu import Core
+    core = Core(np.ascontiguousarray(c, dtype=np.float32), metric)     # exact search in Rust, BLAS where linked
+    return core.rows(np.ascontiguousarray(x, dtype=np.float32), 1, "cpu-exact")[:, 0]
 
 
 def lists_from_assign(centroids: np.ndarray, assign: np.ndarray) -> Lists:

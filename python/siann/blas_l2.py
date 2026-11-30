@@ -1,7 +1,7 @@
-"""Exact L2 (and inner product) on the CPU without FAISS: a BLAS matrix multiply (NumPy's `@`, which on
-a Mac is Apple's Accelerate) for the products q.x, and siann's Rust top-k (`L2TopK`), which ranks by
-|x|^2 - 2 q.x and keeps each query's best k across blocks of the base. With zero norms it ranks by
--q.x, inner product.
+"""Exact L2 (and inner product) on the CPU through NumPy's BLAS (NumPy's `@`) for the products q.x, and siann's
+Rust top-k (`L2TopK`), which ranks by |x|^2 - 2 q.x and keeps each query's best k across blocks of the base (with
+zero norms, by -q.x: inner product). siann itself searches through the BLAS its Rust code links
+(siann::products::exact_blas); this is NumPy's, kept for the benchmarks and checks that compare the two.
 """
 import numpy as np
 

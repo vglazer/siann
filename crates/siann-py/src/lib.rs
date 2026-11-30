@@ -703,8 +703,8 @@ impl Core {
         })
     }
 
-    /// The candidate rows (nq, k) int64 of one CPU path (siann::Index::rows).
-    #[pyo3(signature = (xq, k, path, width = 0, products = None))]
+    /// The candidate rows (nq, k) int64 of one CPU path (siann::Index::rows); `coarse` "auto", "blas" or "rust".
+    #[pyo3(signature = (xq, k, path, width = 0, coarse = "auto"))]
     fn rows<'py>(
         &self,
         py: Python<'py>,
@@ -712,16 +712,12 @@ impl Core {
         k: usize,
         path: &str,
         width: usize,
-        products: Option<PyReadonlyArray2<'_, f32>>,
+        coarse: &str,
     ) -> PyResult<Bound<'py, PyArray2<i64>>> {
         let q = mat(&xq, "xq must be C-contiguous")?;
-        let p = match &products {
-            Some(a) => Some(mat(a, "products must be C-contiguous")?.data),
-            None => None,
-        };
         let rows = py.detach(|| {
             self.get()?
-                .rows(q.data, k, path, width, p)
+                .rows(q.data, k, path, width, coarse)
                 .map_err(core_error)
         })?;
         PyArray1::from_vec(py, rows).reshape([q.rows, k])

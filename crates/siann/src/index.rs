@@ -47,6 +47,8 @@ impl From<&str> for Error {
 
 /// The index file's format, as `siann.Index.save` writes it.
 const FORMAT: &str = "siann-index";
+/// Queries per coarse-step multiply through the BLAS: products of at most 2,048 x nlist floats.
+const COARSE_CHUNK: usize = 2048;
 /// The latest format version this crate reads.
 const FORMAT_VERSION: u64 = 3;
 
@@ -80,6 +82,7 @@ enum Route {
     Exact,
     Graph,
     Query,
+    QueryBlas,
     Split,
     List,
 }
@@ -89,7 +92,8 @@ impl Route {
         Ok(match path {
             "cpu-exact" => Route::Exact,
             "cpu-graph" => Route::Graph,
-            "cpu-query" | "cpu-query-blas" => Route::Query,
+            "cpu-query" => Route::Query,
+            "cpu-query-blas" => Route::QueryBlas,
             "cpu-split" => Route::Split,
             "cpu-list" => Route::List,
             other => return Err(Error(format!("{other} is not a CPU path"))),
@@ -100,6 +104,7 @@ impl Route {
 /// The IVF and its graph, where the index has them.
 struct Approx {
     ivf: Ivf,
+    centroids: Vec<f32>,
     metric: Kind,
     bytes: bool,
     nprobe: usize,
@@ -184,6 +189,7 @@ impl Index {
         )?;
         self.approx = Some(Approx {
             ivf,
+            centroids: centroids.to_vec(),
             metric,
             bytes,
             nprobe,
@@ -375,27 +381,40 @@ impl Index {
             queries.to_vec()
         };
         let (path, width) = self.path(nq, method)?;
-        let rows = self.rows_on(&q, kk, path, width, None)?;
+        let blas_coarse = matches!(path, Route::QueryBlas | Route::List);
+        let rows = self.rows_on(&q, kk, path, width, blas_coarse)?;
         self.finish(&q, &rows, kk, k)
     }
 
     /// The candidate rows of each query's k nearest (k at most `len()`) by one CPU path ("cpu-exact", "cpu-graph",
     /// "cpu-query", "cpu-query-blas", "cpu-split", "cpu-list"), `width` the IVF's nprobe or the graph's ef: row
     /// numbers, nq x k, -1 where fewer were found, nearest first by the path's own distances. `queries` are as the
-    /// index ranks them (normalized already for cosine). `products`, for the IVF's coarse step, are the queries'
-    /// products with the centroids (nq x nlist, as a BLAS multiply gives them).
+    /// index ranks them (normalized already for cosine). `coarse` is how the IVF's batch paths find each query's
+    /// lists: "auto" (as the path says: "cpu-query-blas" and "cpu-list" through the BLAS, for L2 and inner product,
+    /// where one is linked), "blas" or "rust" (siann's own coarse step).
     pub fn rows(
         &self,
         queries: &[f32],
         k: usize,
         path: &str,
         width: usize,
-        products: Option<&[f32]>,
+        coarse: &str,
     ) -> Result<Vec<i64>, Error> {
         if self.d == 0 || !queries.len().is_multiple_of(self.d) || k == 0 || k > self.n {
             return Err("queries must hold rows of d values, and 0 < k <= len()".into());
         }
-        self.rows_on(queries, k, Route::parse(path)?, width, products)
+        let route = Route::parse(path)?;
+        let blas_coarse = match coarse {
+            "auto" => matches!(route, Route::QueryBlas | Route::List),
+            "blas" => route != Route::Split,
+            "rust" => false,
+            other => {
+                return Err(Error(format!(
+                    "coarse must be 'auto', 'blas' or 'rust', not {other}"
+                )));
+            }
+        };
+        self.rows_on(queries, k, route, width, blas_coarse)
     }
 
     fn rows_on(
@@ -404,7 +423,7 @@ impl Index {
         k: usize,
         route: Route,
         width: usize,
-        products: Option<&[f32]>,
+        blas_coarse: bool,
     ) -> Result<Vec<i64>, Error> {
         let nq = q.len() / self.d;
         let found: Vec<u32> = match route {
@@ -417,36 +436,49 @@ impl Index {
                     .ok_or("the index has no graph")?;
                 g.search(q, k, width.max(k))?
             }
-            Route::Query | Route::Split | Route::List => {
+            Route::Query | Route::QueryBlas | Route::Split | Route::List => {
                 let a = self.approx.as_ref().ok_or("the index has no IVF")?;
-                let p = match products {
-                    Some(p) => {
-                        if p.len() % nq.max(1) != 0 {
-                            return Err("products must be (nq, nlist)".into());
-                        }
-                        Some(Mat {
-                            data: p,
-                            rows: nq,
-                            cols: p.len() / nq.max(1),
-                        })
-                    }
-                    None => None,
+                let nprobe = width.max(1);
+                let split = if route == Route::Split { 4 } else { 1 };
+                let scan = |qs: &[f32], p: Option<Mat<'_, f32>>| -> Result<Vec<u32>, Error> {
+                    Ok(if route == Route::List {
+                        a.ivf.search_list_major(qs, k, nprobe, p)?
+                    } else {
+                        a.ivf.search(
+                            qs,
+                            k,
+                            nprobe,
+                            Options {
+                                split,
+                                gprobe: 0,
+                                threads: 0,
+                            },
+                            p,
+                        )?
+                    })
                 };
-                if route == Route::List {
-                    a.ivf.search_list_major(q, k, width.max(1), p)?
+                if blas_coarse && blas::available() && matches!(a.metric, Kind::L2 | Kind::Ip) {
+                    // the coarse step's products through the BLAS, COARSE_CHUNK queries at a time (each query's
+                    // lists depend on it alone), ranked in Rust as its own coarse step ranks distances
+                    let nlist = a.centroids.len() / self.d;
+                    let mut out = Vec::with_capacity(nq * k);
+                    let mut p = vec![0.0f32; COARSE_CHUNK.min(nq) * nlist];
+                    for qs in q.chunks(COARSE_CHUNK * self.d) {
+                        let rows = qs.len() / self.d;
+                        let buf = &mut p[..rows * nlist];
+                        blas::products(qs, &a.centroids, self.d, buf)?;
+                        out.extend(scan(
+                            qs,
+                            Some(Mat {
+                                data: buf,
+                                rows,
+                                cols: nlist,
+                            }),
+                        )?);
+                    }
+                    out
                 } else {
-                    let split = if route == Route::Split { 4 } else { 1 };
-                    a.ivf.search(
-                        q,
-                        k,
-                        width.max(1),
-                        Options {
-                            split,
-                            gprobe: 0,
-                            threads: 0,
-                        },
-                        p,
-                    )?
+                    scan(q, None)?
                 }
             }
         };

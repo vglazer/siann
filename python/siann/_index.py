@@ -160,37 +160,14 @@ def _exact_tile(n: int, backend: str) -> int:
     return int(max(1, min(_backends.get(backend).max_tile, budget(backend) // (EXACT_BYTES * max(n, 1)))))
 
 
-def _exact_cpu(x: np.ndarray, layouts: dict, q: np.ndarray, k: int, metric: str) -> np.ndarray:
-    """Exact search of x on the CPU: siann's Rust kernel for L1 and L-infinity; for L2 and inner product, where
-    siann's Rust code links a BLAS (Accelerate, on macOS), the same Rust code the crate serves with (the BLAS from
-    siann._cpu.blas_from() queries, the kernel below), and elsewhere NumPy's BLAS with Rust's ranking."""
-    from ._cpu import blas_available, blas_from
-    if metric in ("l2", "ip") and blas_available():
-        if len(q) >= blas_from():
-            from ._cpu import exact_blas, sq_norms
-            with _COPY_LOCK:
-                if "norms" not in layouts:
-                    layouts["norms"] = np.ascontiguousarray(
-                        sq_norms(x) if metric == "l2" else np.zeros(len(x)), dtype=np.float32)
-            return exact_blas(x, layouts["norms"], np.ascontiguousarray(q, dtype=np.float32), k)
-        metric_kernel = True
-    else:
-        metric_kernel = metric in ("l1", "linf")
-    if metric_kernel:
-        from ._cpu import FlatIndex
-        with _COPY_LOCK:
-            if "cpu" not in layouts:
-                layouts["cpu"] = FlatIndex(x, x.shape[1], metric)
-        flat = layouts["cpu"].search(q, k)
-        return np.asarray(flat, dtype=np.int64).reshape(len(q), k)
-    from .blas_l2 import default_tiles, siann_l2
+def _exact_core(x: np.ndarray, layouts: dict, metric: str):
+    """A core (siann._cpu.Core) over x alone, for exact search on the CPU; made on first use and kept in
+    ``layouts``."""
     with _COPY_LOCK:
-        if "norms" not in layouts:
-            from ._cpu import sq_norms
-            norms = sq_norms(x) if metric == "l2" else np.zeros(len(x), dtype=np.float32)
-            layouts["norms"] = np.ascontiguousarray(norms, dtype=np.float32)
-    qtile, block = default_tiles(len(q))
-    return np.asarray(siann_l2(x, layouts["norms"], q, k, qtile, block), dtype=np.int64)
+        if "core" not in layouts:
+            from ._cpu import Core
+            layouts["core"] = Core(np.ascontiguousarray(x, dtype=np.float32), metric)
+    return layouts["core"]
 
 
 def _normalized(a: np.ndarray, name: str) -> np.ndarray:
@@ -1008,7 +985,7 @@ class Index:
         if buf is not None:
             # on the CPU whatever the main search's device: for buffers of 1,000-10,000 vectors, faster than
             # the GPU at nearly every batch size measured (`add_remove.py`)
-            brows = _exact_cpu(buf["x"], self._buf_layouts, q, min(kk, len(buf["x"])), self._kernel_metric)
+            brows = _exact_core(buf["x"], self._buf_layouts, self.metric).rows(q, min(kk, len(buf["x"])), "cpu-exact")
 
         def merged(qq, rows, br):
             extra = {} if buf is None else {"xb": buf["x"], "brows": np.ascontiguousarray(br), "bids": buf["ids"]}
@@ -1242,12 +1219,9 @@ class Index:
         return _exact_gpu(self._x, self._layouts, q, k, self._kernel_metric, self._gpu or "mlx")
 
     def _search_cpu(self, q: np.ndarray, k: int) -> np.ndarray:
-        """Exact search on the CPU: through the core (siann's Rust kernel; for L2 and inner product the BLAS it
-        calls, where it links one), else for L2 and inner product NumPy's BLAS with Rust's ranking."""
-        from ._cpu import blas_available
-        if self._kernel_metric in ("l1", "linf") or blas_available():
-            return self._core().rows(np.ascontiguousarray(q, dtype=np.float32), int(k), "cpu-exact")
-        return _exact_cpu(self._x, self._layouts, q, k, self._kernel_metric)
+        """Exact search on the CPU, through the core: siann's Rust kernel, and for L2 and inner product the BLAS
+        siann's Rust code links (Accelerate on macOS, its own OpenBLAS in the Linux and Windows wheels)."""
+        return self._core().rows(np.ascontiguousarray(q, dtype=np.float32), int(k), "cpu-exact")
 
     def _core(self):
         """siann's CPU core (siann._cpu.Core): the IVF's where the index has one, else one over the vectors alone,

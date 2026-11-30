@@ -86,7 +86,10 @@ def main() -> None:
           f"compacting {_index.DEAD_MAX + 1} removed: {compact:.2f} s")
     print(f"\n{index.plan}")
 
-    from siann._index import _exact_cpu, _exact_gpu
+    from siann._index import _exact_core, _exact_gpu
+
+    def _exact_cpu(bx, layouts, qq, k, metric):
+        return _exact_core(bx, layouts, metric).rows(qq, k, "cpu-exact")
     print("\n  searching a buffer exactly, microseconds per call, CPU / GPU, by batch size:")
     for nb in (1_000, 2_500, 10_000):
         bx, cells = np.ascontiguousarray(extra[:nb]), []

@@ -18,7 +18,6 @@ CALIBRATION_K = 10
 # depends on the machine: on 4 threads it pays from about 32 queries, on 16 hardly at all (BENCHMARKS,
 # "The coarse step"). For L1 and L-infinity each query finds its lists in Rust.
 FEW_ON_CPU = 32          # adding fewer vectors finds their lists on the CPU: faster than a GPU call for a few
-BLAS_CHUNK = 2048        # queries per matrix multiply: products of at most 2,048 x nlist floats
 # A GPU search's working memory grows with its batch: the coarse step's distances to every centroid, and the
 # list-major scan's candidates, 16 lanes of k per probed list. So a batch is searched in equal chunks sized to
 # keep that within siann._memory's budget per call; each query's result depends on it alone.
@@ -166,18 +165,8 @@ class IVF:
             per_query = nprobe * max(1, n // self.nlist) * d             # the probed lists' coordinates
             return np.concatenate(paced((self.gpu_backend, path, self.metric), len(q), per_query, step,
                                         lambda a, b: np.asarray(scan(q[a:b], k, nprobe), dtype=np.int64)))
-        core = self.core("ivf")
-        q = np.ascontiguousarray(q, dtype=np.float32)
-        blas = path != "cpu-split" and self.metric in ("l2", "ip") and (
-            coarse == "blas" or (coarse == "auto" and path in ("cpu-query-blas", "cpu-list")))
-        if blas:
-            # the coarse step's products by BLAS, BLAS_CHUNK queries at a time (each query's result
-            # depends on it alone), ranked in Rust as its own coarse step ranks distances
-            c = self.centroids()
-            return np.concatenate([core.rows(q[s:s + BLAS_CHUNK], k, path, nprobe,
-                                             np.ascontiguousarray(q[s:s + BLAS_CHUNK] @ c.T, dtype=np.float32))
-                                   for s in range(0, len(q), BLAS_CHUNK)])
-        return core.rows(q, k, "cpu-query" if path == "cpu-query-blas" else path, nprobe)
+        # the coarse step through the BLAS siann's Rust code links, where the path says so (siann::Index::rows)
+        return self.core("ivf").rows(np.ascontiguousarray(q, dtype=np.float32), k, path, nprobe, coarse)
 
 
 def gpu_chunk(k: int, nprobe: int, nlist: int, budget: int) -> int:
