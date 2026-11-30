@@ -10,19 +10,28 @@
 
 use rayon::prelude::*;
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::Result;
 
 /// Per thread: `stamp[x]` is 1 + the vector whose candidates `rank[x]` currently describes (0: none), so that
-/// nothing is cleared between vectors.
+/// nothing is cleared between vectors; `build` the `optimize` call the stamps belong to. A thread clears its
+/// stamps when it first works on a new call: left from an earlier graph of as many vectors, a stamp equal to
+/// this vector's would count another graph's candidates as detours (the graph then depended on which thread
+/// had taken which vector before).
 struct Marks {
+    build: u64,
     stamp: Vec<u32>,
     rank: Vec<u16>,
 }
 
 thread_local! {
-    static MARKS: RefCell<Marks> = const { RefCell::new(Marks { stamp: Vec::new(), rank: Vec::new() }) };
+    static MARKS: RefCell<Marks> =
+        const { RefCell::new(Marks { build: 0, stamp: Vec::new(), rank: Vec::new() }) };
 }
+
+/// Each `optimize` call's number, from 1.
+static BUILDS: AtomicU64 = AtomicU64::new(1);
 
 /// The graph's links, (n, `degree`) rows: from `knn` (n, `k`) rows, each a vector's candidates nearest first
 /// (-1 for none; a vector's own row and repeats are skipped). Each row of the result is the `degree / 2` links
@@ -56,6 +65,7 @@ pub fn optimize(knn: &[i64], n: usize, k: usize, degree: usize) -> Result<Vec<i6
         .collect();
 
     // each vector's candidates reordered by detours, the best `degree` kept
+    let build = BUILDS.fetch_add(1, Ordering::Relaxed);
     let pruned: Vec<Vec<u32>> = (0..n)
         .into_par_iter()
         .map(|u| {
@@ -64,7 +74,10 @@ pub fn optimize(knn: &[i64], n: usize, k: usize, degree: usize) -> Result<Vec<i6
                 if m.stamp.len() < n {
                     m.stamp = vec![0; n];
                     m.rank = vec![0; n];
+                } else if m.build != build {
+                    m.stamp.fill(0);
                 }
+                m.build = build;
                 let list = &cand[u];
                 let tag = u as u32 + 1;
                 for (r, &x) in list.iter().enumerate() {
@@ -140,4 +153,43 @@ pub fn optimize(knn: &[i64], n: usize, k: usize, degree: usize) -> Result<Vec<i6
         }
     });
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::optimize;
+
+    /// A k-nearest-neighbor graph of random candidates (distinct, none a vector's own row), from `seed`.
+    fn random(n: usize, k: usize, seed: u64) -> Vec<i64> {
+        let mut state = seed;
+        let mut next = move || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 33) as usize
+        };
+        let mut out = Vec::with_capacity(n * k);
+        for u in 0..n {
+            let mut row: Vec<i64> = Vec::with_capacity(k);
+            while row.len() < k {
+                let v = next() % n;
+                if v != u && !row.contains(&(v as i64)) {
+                    row.push(v as i64);
+                }
+            }
+            out.extend(row);
+        }
+        out
+    }
+
+    #[test]
+    fn a_graph_does_not_depend_on_the_graphs_built_before_it() {
+        let (n, k, degree) = (3000, 32, 16);
+        let (a, b) = (random(n, k, 1), random(n, k, 2));
+        let alone = optimize(&a, n, k, degree).unwrap();
+        for _ in 0..5 {
+            optimize(&b, n, k, degree).unwrap(); // another graph of as many vectors, on the same threads
+            assert_eq!(optimize(&a, n, k, degree).unwrap(), alone);
+        }
+    }
 }
