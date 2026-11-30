@@ -13,7 +13,9 @@ name: Release
 #   GitHub (https://github.com/vglazer/siann/releases/new) with the tag `v` followed by that version, e.g.
 #   v0.1.0 (crates/siann/Cargo.toml must have the same version). Publishing the release publishes to PyPI,
 #   then to crates.io.
-# - To rehearse: run it by hand (Actions > Release > Run workflow), which publishes to TestPyPI. Each
+# - To check a release's build: run it by hand (Actions > Release > Run workflow) with publish "none": every
+#   wheel and the source distribution are built and smoke-tested, and nothing is published.
+# - To rehearse: run it by hand with publish "testpypi", which publishes to TestPyPI. Each
 #   rehearsal publishes its own development release, VERSION.devN with N the run number, since an index
 #   accepts each version only once. crates.io has no test registry: a rehearsal packages and builds the crate
 #   as crates.io would (cargo publish --dry-run) and uploads nothing.
@@ -26,8 +28,14 @@ name: Release
 on:
   release:
     types: [published]
-  # a rehearsal that publishes to TestPyPI
+  # by hand: the build checked (publish "none"), or a rehearsal that publishes to TestPyPI
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Where to publish: none (build and smoke-test only) or testpypi"
+        type: choice
+        options: [none, testpypi]
+        default: none
 
 permissions:
   contents: read
@@ -181,6 +189,7 @@ jobs:
 
   publish:
     name: Publish to ${{ github.event_name == 'release' && 'PyPI' || 'TestPyPI' }}
+    if: github.event_name == 'release' || inputs.publish == 'testpypi'
     needs: [wheels, sdist]
     runs-on: ubuntu-latest
     # must match the environment names in the trusted publisher settings on pypi.org and test.pypi.org
@@ -209,7 +218,7 @@ jobs:
   crate-rehearsal:
     name: Package the crate as crates.io would (cargo publish --dry-run)
     if: github.event_name == 'workflow_dispatch'
-    needs: [publish]
+    needs: [wheels, sdist]
     runs-on: ubuntu-latest
     defaults:
       run:
