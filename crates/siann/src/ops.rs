@@ -367,3 +367,22 @@ pub fn without_own(rows: Mat<'_, i64>, own: &[i64], k: usize) -> Result<Vec<i64>
     }
     Ok(out)
 }
+
+/// Whether each of `query` is one of `set` (NumPy's `np.isin(query, set)`), for the index's id bookkeeping.
+pub fn ids_in(query: &[i64], set: &[i64]) -> Vec<bool> {
+    let set: std::collections::HashSet<i64> = set.iter().copied().collect();
+    query.iter().map(|i| set.contains(i)).collect()
+}
+
+/// The distinct values of `ids`, sorted (NumPy's `np.unique`).
+pub fn unique_ids(ids: &[i64]) -> Vec<i64> {
+    let mut v = ids.to_vec();
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+/// Whether `ids` are exactly 0, 1, ..., len - 1: the rows' own numbers, so that the index keeps no ids.
+pub fn ids_are_rows(ids: &[i64]) -> bool {
+    ids.iter().enumerate().all(|(i, &v)| v == i as i64)
+}

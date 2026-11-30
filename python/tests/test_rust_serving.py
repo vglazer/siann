@@ -88,3 +88,18 @@ def test_methods_and_edges(tmp_path):
     (tmp_path / "bad.siann").write_bytes(b"not an index")
     with pytest.raises(ValueError, match="not a siann index file"):
         Core.load(tmp_path / "bad.siann")
+
+
+def test_the_file_rust_writes_is_numpys_npz(tmp_path):
+    """index.save writes through Rust (siann::npz::write): NumPy reads the file, every member's CRC checks, and its
+    arrays are the ones np.savez would write."""
+    import zipfile
+    x, q = data(5000, 16, 9, integer=True), data(100, 16, 10, integer=True)
+    index = siann.Index(x, "l2", recall=0.9, kind="graph", calibration_queries=q, device="cpu")
+    index.save(tmp_path / "r.siann")
+    with zipfile.ZipFile(tmp_path / "r.siann") as zf:
+        assert zf.testzip() is None
+    z = np.load(tmp_path / "r.siann")
+    assert {"meta", "x", "centroids", "assign", "graph", "calibration_queries"} <= set(z.files)
+    assert z["x"].dtype == np.uint8 and np.array_equal(z["x"], x.astype(np.uint8))
+    assert np.array_equal(z["graph"], index._ivf.graph.links()) and z["assign"].dtype == np.int32

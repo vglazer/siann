@@ -758,8 +758,10 @@ class Index:
                 arrays["graph"] = graph.links()
         elif self._cal_given is not None:
             arrays["calibration_queries"] = self._cal_given
-        with open(path, "wb") as f:
-            np.savez(f, **arrays)
+        # written by Rust (siann::npz::write), as np.savez would write it, so that the format has one definition
+        from ._cpu import write_npz
+        write_npz(Path(path), [(name, a.dtype.str, list(a.shape), np.ascontiguousarray(a).reshape(-1).view(np.uint8))
+                               for name, a in arrays.items()])
 
     @classmethod
     def load(cls, path, *, device: str = "auto", gpu: str = "auto", profile=None,
@@ -1048,11 +1050,12 @@ class Index:
             new = np.asarray(ids)
             if new.ndim != 1 or len(new) != len(a) or not np.issubdtype(new.dtype, np.integer):
                 raise ValueError(f"ids must be {len(a)} integers, one per vector")
-            new = new.astype(np.int64)
-            if len(np.unique(new)) != len(new):
+            new = np.ascontiguousarray(new, dtype=np.int64)
+            from ._cpu import ids_in, unique_ids
+            if len(unique_ids(new)) != len(new):
                 raise ValueError("ids must be distinct")
             # every id so far is below _next_id, so only lower ids need checking against the index's
-            taken = new[np.isin(new, self._live_ids())] if len(new) and new.min() < self._next_id else new[:0]
+            taken = new[ids_in(new, self._live_ids())] if len(new) and new.min() < self._next_id else new[:0]
             if len(taken):
                 raise ValueError(f"ids already in the index: {', '.join(map(str, taken[:5]))}"
                                  + (", ..." if len(taken) > 5 else ""))
@@ -1090,23 +1093,25 @@ class Index:
 
     def _live_ids(self) -> np.ndarray:
         main = self._row_ids() if self._dead is None else self._row_ids()[~self._dead]
-        return main if self._buf is None else np.concatenate([main, self._buf["ids"]])
+        return np.ascontiguousarray(main if self._buf is None else np.concatenate([main, self._buf["ids"]]),
+                                    dtype=np.int64)
 
     @_changing
     def remove(self, ids) -> int:
         """Removes the vectors with these ids, and returns how many were removed. An id not in the index is
         refused, and nothing is removed then. Removed vectors are masked and never returned; past a few, the
         index is compacted."""
-        gone = np.unique(np.asarray(ids, dtype=np.int64).ravel())
-        missing = gone[~np.isin(gone, self._live_ids())]
+        from ._cpu import ids_in, unique_ids
+        gone = unique_ids(np.ascontiguousarray(np.asarray(ids, dtype=np.int64).ravel()))
+        missing = gone[~ids_in(gone, self._live_ids())]
         if len(missing):
             raise KeyError(f"not in the index: {', '.join(map(str, missing[:5]))}" + (", ..." if len(missing) > 5 else ""))
-        main = np.isin(self._row_ids(), gone)
+        main = ids_in(self._row_ids(), gone)
         if main.any():
             self._dead = main if self._dead is None else (self._dead | main)
             self._ndead = int(self._dead.sum())
         if self._buf is not None:
-            keep = ~np.isin(self._buf["ids"], gone)
+            keep = ~ids_in(np.ascontiguousarray(self._buf["ids"]), gone)
             b = self._buf
             self._buf = None if not keep.any() else {
                 "x": b["x"][keep], "ids": b["ids"][keep], "assign": None if b["assign"] is None else b["assign"][keep]}
@@ -1140,7 +1145,9 @@ class Index:
             if b is not None:
                 assign = np.concatenate([assign, b["assign"]])
         self._x = np.ascontiguousarray(x, dtype=np.float32)
-        self._ids = None if np.array_equal(ids, np.arange(len(ids))) else ids
+        from ._cpu import ids_are_rows
+        ids = np.ascontiguousarray(ids, dtype=np.int64)
+        self._ids = None if ids_are_rows(ids) else ids
         self._buf, self._buf_store, self._dead, self._ndead = None, None, None, 0
         self._layouts, self._buf_layouts = {}, {}
         self._merges += 1

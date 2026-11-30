@@ -808,6 +808,67 @@ impl Core {
     }
 }
 
+/// Writes an index file (a `.npz`, as `np.savez` writes one: siann::npz::write): `entries` are (name, NumPy element
+/// type, shape, the values' bytes as a contiguous uint8 array).
+#[pyfunction]
+fn write_npz(
+    py: Python<'_>,
+    path: std::path::PathBuf,
+    entries: Vec<(String, String, Vec<usize>, PyReadonlyArray1<'_, u8>)>,
+) -> PyResult<()> {
+    let data: Vec<&[u8]> = entries
+        .iter()
+        .map(|e| {
+            e.3.as_slice()
+                .map_err(|_| PyValueError::new_err("each array's bytes must be contiguous"))
+        })
+        .collect::<PyResult<_>>()?;
+    let list: Vec<siann::npz::Entry<'_>> = entries
+        .iter()
+        .zip(&data)
+        .map(|(e, d)| siann::npz::Entry {
+            name: &e.0,
+            descr: &e.1,
+            shape: &e.2,
+            data: d,
+        })
+        .collect();
+    py.detach(|| siann::npz::write(&path, &list))
+        .map_err(value_error)
+}
+
+/// Whether each id of `query` is one of `ids` (siann::ops::ids_in, NumPy's isin), for the id bookkeeping.
+#[pyfunction]
+fn ids_in<'py>(
+    py: Python<'py>,
+    query: PyReadonlyArray1<'_, i64>,
+    ids: PyReadonlyArray1<'_, i64>,
+) -> PyResult<Bound<'py, PyArray1<bool>>> {
+    let (q, s) = (
+        vector(&query, "query must be contiguous")?,
+        vector(&ids, "ids must be contiguous")?,
+    );
+    let out = py.detach(|| ops::ids_in(q, s));
+    Ok(PyArray1::from_vec(py, out))
+}
+
+/// The distinct ids, sorted (siann::ops::unique_ids).
+#[pyfunction]
+fn unique_ids<'py>(
+    py: Python<'py>,
+    ids: PyReadonlyArray1<'_, i64>,
+) -> PyResult<Bound<'py, PyArray1<i64>>> {
+    let v = vector(&ids, "ids must be contiguous")?;
+    let out = py.detach(|| ops::unique_ids(v));
+    Ok(PyArray1::from_vec(py, out))
+}
+
+/// Whether the ids are the rows' own numbers, 0 to n - 1 (siann::ops::ids_are_rows).
+#[pyfunction]
+fn ids_are_rows(ids: PyReadonlyArray1<'_, i64>) -> PyResult<bool> {
+    Ok(ops::ids_are_rows(vector(&ids, "ids must be contiguous")?))
+}
+
 /// The entry vectors of a GPU graph search: `width` rows spread evenly through n, -1 to `room` slots
 /// (siann::graph::spread_entries).
 #[pyfunction]
@@ -942,6 +1003,10 @@ impl Routes {
 fn _cpu(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Routes>()?;
     m.add_function(wrap_pyfunction!(graph_entries, m)?)?;
+    m.add_function(wrap_pyfunction!(write_npz, m)?)?;
+    m.add_function(wrap_pyfunction!(ids_in, m)?)?;
+    m.add_function(wrap_pyfunction!(unique_ids, m)?)?;
+    m.add_function(wrap_pyfunction!(ids_are_rows, m)?)?;
     m.add_function(wrap_pyfunction!(blas_available, m)?)?;
     m.add_function(wrap_pyfunction!(blas_from, m)?)?;
     m.add_function(wrap_pyfunction!(exact_blas, m)?)?;

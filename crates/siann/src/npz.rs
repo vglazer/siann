@@ -271,9 +271,179 @@ impl Array {
     }
 }
 
+/// The CRC-32 table (the zip format's: IEEE, reflected, polynomial 0xEDB88320).
+fn crc_table() -> &'static [u32; 256] {
+    static TABLE: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut t = [0u32; 256];
+        for (i, e) in t.iter_mut().enumerate() {
+            let mut c = i as u32;
+            for _ in 0..8 {
+                c = if c & 1 != 0 {
+                    0xEDB8_8320 ^ (c >> 1)
+                } else {
+                    c >> 1
+                };
+            }
+            *e = c;
+        }
+        t
+    })
+}
+
+/// A running CRC-32 (start from !0, finish with !) over more `data`.
+fn crc32_update(c: u32, data: &[u8]) -> u32 {
+    let t = crc_table();
+    data.iter().fold(c, |c, &b| {
+        t[((c ^ u32::from(b)) & 0xFF) as usize] ^ (c >> 8)
+    })
+}
+
+/// A `.npy` record's header (format 1.0) as NumPy writes one, padded with spaces to a multiple of 64 bytes.
+fn npy_header(descr: &str, shape: &[usize]) -> Vec<u8> {
+    let dims = match shape {
+        [] => "()".to_string(),
+        [n] => format!("({n},)"),
+        _ => format!(
+            "({})",
+            shape
+                .iter()
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    };
+    let mut head = format!("{{'descr': '{descr}', 'fortran_order': False, 'shape': {dims}, }}");
+    let pad = (64 - (10 + head.len() + 1) % 64) % 64;
+    head.push_str(&" ".repeat(pad));
+    head.push('\n');
+    let mut out = b"\x93NUMPY\x01\x00".to_vec();
+    out.extend_from_slice(&(head.len() as u16).to_le_bytes());
+    out.extend_from_slice(head.as_bytes());
+    out
+}
+
+/// One array for `write`: its name (without `.npy`), NumPy's element type ("<f4", "<i4", "<i8", "|u1"), its
+/// shape, and its values' bytes in C order.
+pub struct Entry<'a> {
+    pub name: &'a str,
+    pub descr: &'a str,
+    pub shape: &'a [usize],
+    pub data: &'a [u8],
+}
+
+/// Writes a `.npz` file as `np.savez` does (a zip of `.npy` records, stored, with zip64 sizes on every member), so
+/// that NumPy's `np.load` and [`Npz`] both read it.
+pub fn write(path: &Path, entries: &[Entry<'_>]) -> Result<()> {
+    use std::io::Write;
+    let ioe = |e: std::io::Error| format!("writing {}: {e}", path.display());
+    let mut f = std::io::BufWriter::new(File::create(path).map_err(ioe)?);
+    let (time, date) = (0u16, 0x21u16); // 1980-01-01, so that the same index writes the same bytes
+    let mut central = Vec::new();
+    let mut offset = 0u64;
+    for e in entries {
+        let width = match e.descr {
+            "<f4" | "<i4" | "<u4" => 4,
+            "<i8" | "<f8" => 8,
+            "|u1" | "|i1" | "|b1" => 1,
+            other => return Err(format!("{}: element type {other} is not written", e.name)),
+        };
+        if e.data.len() != e.shape.iter().product::<usize>() * width {
+            return Err(format!("{}: its bytes do not match its shape", e.name));
+        }
+        let head = npy_header(e.descr, e.shape);
+        let size = (head.len() + e.data.len()) as u64;
+        let crc = !crc32_update(crc32_update(!0, &head), e.data); // over the header and data, not joined
+        let name = format!("{}.npy", e.name);
+        let mut local = Vec::with_capacity(30 + name.len() + 20);
+        local.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        local.extend_from_slice(&45u16.to_le_bytes()); // version needed: zip64
+        local.extend_from_slice(&0u16.to_le_bytes()); // flags
+        local.extend_from_slice(&0u16.to_le_bytes()); // stored
+        local.extend_from_slice(&time.to_le_bytes());
+        local.extend_from_slice(&date.to_le_bytes());
+        local.extend_from_slice(&crc.to_le_bytes());
+        local.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes()); // sizes in the zip64 field
+        local.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+        local.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        local.extend_from_slice(&20u16.to_le_bytes());
+        local.extend_from_slice(name.as_bytes());
+        local.extend_from_slice(&0x0001u16.to_le_bytes());
+        local.extend_from_slice(&16u16.to_le_bytes());
+        local.extend_from_slice(&size.to_le_bytes());
+        local.extend_from_slice(&size.to_le_bytes());
+        f.write_all(&local).map_err(ioe)?;
+        f.write_all(&head).map_err(ioe)?;
+        f.write_all(e.data).map_err(ioe)?;
+        central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        central.extend_from_slice(&0x032Du16.to_le_bytes()); // made by: Unix, zip 4.5
+        central.extend_from_slice(&45u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&time.to_le_bytes());
+        central.extend_from_slice(&date.to_le_bytes());
+        central.extend_from_slice(&crc.to_le_bytes());
+        central.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+        central.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+        central.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        central.extend_from_slice(&28u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes()); // no comment
+        central.extend_from_slice(&0u16.to_le_bytes()); // disk
+        central.extend_from_slice(&0u16.to_le_bytes()); // internal attributes
+        central.extend_from_slice(&(0o100644u32 << 16).to_le_bytes()); // a regular file, rw-r--r--
+        central.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes()); // offset in the zip64 field
+        central.extend_from_slice(name.as_bytes());
+        central.extend_from_slice(&0x0001u16.to_le_bytes());
+        central.extend_from_slice(&24u16.to_le_bytes());
+        central.extend_from_slice(&size.to_le_bytes());
+        central.extend_from_slice(&size.to_le_bytes());
+        central.extend_from_slice(&offset.to_le_bytes());
+        offset += local.len() as u64 + size;
+    }
+    let count = entries.len() as u64;
+    let dir_at = offset;
+    f.write_all(&central).map_err(ioe)?;
+    let end64_at = dir_at + central.len() as u64;
+    let mut end = Vec::new();
+    end.extend_from_slice(&0x0606_4b50u32.to_le_bytes()); // the zip64 end record
+    end.extend_from_slice(&44u64.to_le_bytes());
+    end.extend_from_slice(&45u16.to_le_bytes());
+    end.extend_from_slice(&45u16.to_le_bytes());
+    end.extend_from_slice(&0u32.to_le_bytes());
+    end.extend_from_slice(&0u32.to_le_bytes());
+    end.extend_from_slice(&count.to_le_bytes());
+    end.extend_from_slice(&count.to_le_bytes());
+    end.extend_from_slice(&(central.len() as u64).to_le_bytes());
+    end.extend_from_slice(&dir_at.to_le_bytes());
+    end.extend_from_slice(&0x0706_4b50u32.to_le_bytes()); // its locator
+    end.extend_from_slice(&0u32.to_le_bytes());
+    end.extend_from_slice(&end64_at.to_le_bytes());
+    end.extend_from_slice(&1u32.to_le_bytes());
+    end.extend_from_slice(&0x0605_4b50u32.to_le_bytes()); // the end record, pointing to the zip64 one
+    end.extend_from_slice(&0u16.to_le_bytes());
+    end.extend_from_slice(&0u16.to_le_bytes());
+    end.extend_from_slice(&0xFFFFu16.to_le_bytes());
+    end.extend_from_slice(&0xFFFFu16.to_le_bytes());
+    end.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+    end.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+    end.extend_from_slice(&0u16.to_le_bytes());
+    f.write_all(&end).map_err(ioe)?;
+    f.flush().map_err(ioe)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::parse_header;
+    use super::{crc32_update, parse_header};
+
+    #[test]
+    fn crc32_of_a_known_string() {
+        assert_eq!(!crc32_update(!0, b"123456789"), 0xCBF4_3926);
+        assert_eq!(
+            !crc32_update(crc32_update(!0, b"1234"), b"56789"),
+            0xCBF4_3926
+        );
+    }
 
     #[test]
     fn headers() {

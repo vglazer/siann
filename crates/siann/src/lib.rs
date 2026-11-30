@@ -36,7 +36,8 @@ pub mod ivf;
 pub mod kernels;
 #[doc(hidden)]
 pub mod metric;
-mod npz;
+#[doc(hidden)]
+pub mod npz;
 #[doc(hidden)]
 pub mod ops;
 #[doc(hidden)]
