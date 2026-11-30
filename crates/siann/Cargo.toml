@@ -2,6 +2,7 @@
 name = "siann"
 version = "0.6.0"
 edition = "2024"
+rust-version = "1.88"
 # The engine of the siann Python package, which ships it inside its wheels, and the crate a Rust service uses to
 # search the indexes the package saves. Published with the package's releases (release.yml).
 description = "Serve nearest-neighbor indexes built by the siann Python package (exact, IVF, CAGRA graphs) from Rust, on the CPU, with the same results"
