@@ -126,10 +126,10 @@ reproduce them.
 
 | Search | Single queries | Batches of 100 | Batches of 9,000-10,000 |
 | --- | --- | --- | --- |
-| Exact, L2 and cosine | | **2.7-2.9x** (GPU) | **5.6-6.0x** (GPU) |
-| Exact, inner product | | **2.7x** (GPU) | **3.5x** (GPU) |
-| Exact, L1 (batches of 1,000) | | | **18.5-25x** (GPU) |
-| Exact, L-infinity (batches of 1,000) | | | **49x** (GPU) |
+| Exact, L2 and cosine | | **2.7-2.9x** (GPU exact) | **5.6-6.0x** (GPU exact) |
+| Exact, inner product | | **2.7x** (GPU exact) | **3.5x** (GPU exact) |
+| Exact, L1 (batches of 1,000) | | | **18.5-25x** (GPU exact) |
+| Exact, L-infinity (batches of 1,000) | | | **49x** (GPU exact) |
 | SIFT1M, recall 0.95 | **1.30x** (CPU graph) | 0.91x (CPU graph) | **5.77x** (GPU graph) |
 | SIFT1M, recall 0.99 | **1.64x** (CPU graph) | **1.20x** (CPU graph) | **6.59x** (GPU graph) |
 | Music-100, recall 0.95 | **1.29x** (CPU IVF) | **1.10x** (CPU graph) | **4.85x** (GPU graph) |
