@@ -852,11 +852,14 @@ class Index:
         search where measured faster ("cpu-exact", "gpu-exact"), unless ``approximate``; the IVF's scans alone
         where ``ivf_only`` (an nprobe given). Decided in Rust (siann::routes::Routes::path), as the crate's serving
         API takes it."""
-        cached = self.__dict__.get("_routes_rs")
+        # kept in a holder the index shares with its search snapshots (_snapshot), so that it is made once per
+        # routes, not once per search (a JSON round trip: about 10 us, as long as a small search)
+        holder = self.__dict__.setdefault("_routes_rs", [None, None])
+        cached = holder[0]
         if cached is None or cached[0] is not self._routes:
             from ._cpu import Routes
             cached = (self._routes, Routes(json.dumps(self._routes)))
-            self._routes_rs = cached
+            holder[0] = cached
         graph = None if ivf_only else self._ivf.graph
         return cached[1].path(batch, device or (self._device if self._device != "auto" else None), approximate or ivf_only,
                               self._gpu is not None and not self._too_big, graph is not None,
@@ -936,6 +939,7 @@ class Index:
     def _snapshot(self) -> Index:
         """A shallow copy: the index's state at this moment. Changes replace the arrays and objects they change
         rather than writing into them, so the copy stays as it was while searched."""
+        self.__dict__.setdefault("_routes_rs", [None, None])        # shared with the view (_ivf_path)
         view = object.__new__(Index)
         view.__dict__.update(self.__dict__)
         return view
@@ -987,6 +991,18 @@ class Index:
             raise RuntimeError("device='gpu', but no GPU is available")
         if dev == "gpu" and self._too_big:
             raise RuntimeError(f"device='gpu', but {self._too_big}")
+        cpu_path = path or "cpu-exact"
+        if dev == "cpu" and cpu_path.startswith("cpu-") and self._buf is None and self._dead is None and len(q) \
+                and self.n:
+            # the whole search in one call to the core, as a Rust service searches (siann::Index::search_with):
+            # cosine's normalizing, the path's rows, the finish (exact scores, best first, ids, padding)
+            if cpu_path == "cpu-exact":
+                core, width = self._core(), None
+            elif cpu_path == "cpu-graph":
+                core, width = self._ivf.core("graph"), int(ef or self._ivf.graph.ef or 64)
+            else:
+                core, width = self._ivf.core("ivf"), int(nprobe or self._nprobe)
+            return SearchResult(*core.search(q, int(k), cpu_path, width))
         if self.metric == "cosine":
             q = _normalized(q, "xq")
         kk = min(int(k), self.n)
