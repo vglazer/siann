@@ -91,18 +91,27 @@ def batched(fn, q, b=1000):
 def siann_unit(xb, metric, cal, test, target, rec):
     """siann's index at ``target``, each path's recall and queries per second at each batch size."""
     t = time.perf_counter()
-    index = siann.Index(xb, metric, recall=target, kind="graph", graph_builder="siann", graph_search="siann",
-                        calibration_queries=cal)
+    try:
+        index = siann.Index(xb, metric, recall=target, kind="graph", graph_builder="siann", graph_search="siann",
+                            calibration_queries=cal)
+        kind = "graph"
+    except RuntimeError as e:                    # the graph's widest search short of the target: the IVF alone
+        print(f"    {e}; the IVF alone", flush=True)
+        index = siann.Index(xb, metric, recall=target, kind="ivf", calibration_queries=cal)
+        kind = "ivf"
     built = time.perf_counter() - t
     assert "mlxvs" not in sys.modules, "mlxvs was imported"
     graph = index._ivf.graph
 
     def pinned(path):
         return lambda q: index.search(q, K, path=path).indices
-    out = {"built": built, "nprobe": index.nprobe, "ef": graph.ef, "itopk": graph.itopk, "rows": []}
+    out = {"built": built, "kind": kind, "nprobe": index.nprobe, "ef": graph and graph.ef,
+           "itopk": graph and graph.itopk, "rows": []}
     recalls = {}
     for b, paths in PATHS.items():
         for path, label in paths:
+            if path not in index.paths:
+                continue
             fn = pinned(path)
             if path not in recalls:
                 recalls[path] = rec(batched(fn, test))
@@ -189,8 +198,9 @@ def main() -> None:
 
     for key, unit in saved.items():
         s = unit["siann"]
-        print(f"\ntarget {key}: siann built in {s['built']:.1f} s (nprobe {s['nprobe']}, CPU graph ef {s['ef']}, "
-              f"GPU graph width {s['itopk']}); queries per second")
+        graph = (f"CPU graph ef {s['ef']}, GPU graph width {s['itopk']}" if s.get("kind", "graph") == "graph"
+                 else "no graph: its widest search fell short of the target")
+        print(f"\ntarget {key}: siann built in {s['built']:.1f} s (nprobe {s['nprobe']}, {graph}); queries per second")
         for b in PATHS:
             best = max((r for r in s["rows"] if r["batch"] == b), key=lambda r: r["qps"])
             fbest = max((r for r in unit["faiss"] if r["batch"] == b), key=lambda r: r["qps"])
