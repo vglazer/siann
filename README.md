@@ -124,20 +124,21 @@ reproduce them.
 
 **On a Mac** (an Apple M3 Max, FAISS 1.16):
 
-| Search | Single queries | Batches of 100 | Batches of 9,000-10,000 |
+| Search | 1 query | 100 queries | Large batches |
 | --- | --- | --- | --- |
-| Exact, L2 and cosine | | **2.7-2.9x** (GPU exact) | **5.6-6.0x** (GPU exact) |
-| Exact, inner product | | **2.7x** (GPU exact) | **3.5x** (GPU exact) |
-| Exact, L1 (batches of 1,000) | | | **18.5-25x** (GPU exact) |
-| Exact, L-infinity (batches of 1,000) | | | **49x** (GPU exact) |
+| GPU exact, L2 and cosine | | **2.7-2.9x** | **5.6-6.0x** |
+| GPU exact, inner product | | **2.7x** | **3.5x** |
+| GPU exact, L1 | | | **18.5-25x** |
+| GPU exact, L-infinity | | | **49x** |
 | SIFT1M, recall 0.95 | **1.30x** (CPU graph) | 0.91x (CPU graph) | **5.77x** (GPU graph) |
 | SIFT1M, recall 0.99 | **1.64x** (CPU graph) | **1.20x** (CPU graph) | **6.59x** (GPU graph) |
 | Music-100, recall 0.95 | **1.29x** (CPU IVF) | **1.10x** (CPU graph) | **4.85x** (GPU graph) |
 | Music-100, recall 0.99 | **3.59x** (CPU IVF) | **2.34x** (CPU graph) | **4.74x** (GPU IVF) |
 
-In brackets, the device and method siann searched by. FAISS's side: for exact search its faster flat index (its
-CPU, or its GPU through Metal); for approximate search its HNSW (a graph index) on the CPU, its fastest variant
-(byte vectors on SIFT), its GPU IVF being no faster at matched recall in any case measured.
+In brackets, the device and method siann searched by. Large batches: 9,000 queries for approximate search, 10,000
+for exact L2, cosine and inner product, 1,000 for L1 and L-infinity. FAISS's side: for exact search its faster flat
+index (its CPU, or its GPU through Metal); for approximate search its HNSW (a graph index) on the CPU, its fastest
+variant (byte vectors on SIFT), its GPU IVF being no faster at matched recall in any case measured.
 
 **On an NVIDIA GPU** (a Tesla T4, FAISS 1.14, both on the GPU; 200,000 vectors of 128 dimensions):
 
