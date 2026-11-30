@@ -220,7 +220,8 @@ so the gain matters most without a GPU and on smaller collections.
 
 ### A matrix multiply in Rust
 
-*Reproduce with `numpy_gemm.py` and `faer_gemm/` (`cargo run --release`); `gemm_*.txt`.*
+*Reproduce with `numpy_gemm.py` and `faer_gemm/` (`cargo run --release`), `gemm_*.txt`; `cpu_blas.py` (on Linux
+with siann built with the openblas feature: `SIANN_OPENBLAS_DIR` naming a static OpenBLAS), `cpu_blas_*.txt`.*
 
 Exact L2 and inner product on the CPU rest on a matrix multiply, a tile of m queries against blocks of the
 base, which siann leaves to NumPy's BLAS. faer, a matrix multiply in safe Rust on every core, on the same
@@ -239,8 +240,9 @@ and small batches. `OPENBLAS_THREAD_TIMEOUT=4` leaves the multiply alone unchang
 code follows on the same cores ([On Linux](#on-linux)).
 
 Exact L2 search through each, SIFT1M, k = 10, queries per second, each query searched once (`cpu_blas.py`;
-`cpu_blas_*.txt`): siann's Rust kernel, the products by NumPy's BLAS ranked in Rust, and, on the Mac, the same
-tiles multiplied by Accelerate called from Rust (what siann runs there from 10 queries):
+`cpu_blas_*.txt`): siann's Rust kernel, the products by NumPy's BLAS ranked in Rust, and the BLAS siann's Rust
+code calls (what siann runs): Accelerate on the Mac (from 10 queries), the static single-threaded OpenBLAS on
+Linux (`cpu_blas_linux_openblas*.txt`, a build with the openblas feature):
 
 | Machine | Path | 1 | 10 | 100 | 1,000 |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -250,10 +252,14 @@ tiles multiplied by Accelerate called from Rust (what siann runs there from 10 q
 | Linux, 4 ARM CPUs | siann's Rust kernel | 115 | 386 | 367 | 459 |
 | | NumPy's BLAS (OpenBLAS) | **196** | **505** | **1,105** | **1,303** |
 | | the same, NumPy imported before siann | 196 | 463 | 929 | 1,018 |
+| | OpenBLAS from Rust | **215** | **706** | **1,227** | 1,300 |
+| | the same, NumPy imported before siann | 213 | 702 | 1,228 | 1,299 |
 
 BLAS leads 2.5-3.2 times from 100 queries; Accelerate from Rust runs as fast as through NumPy, and on the Mac
-siann's kernel leads at one query. With NumPy imported first, OpenBLAS's spinning threads cost the BLAS path
-8-22% on Linux (`OPENBLAS_THREAD_TIMEOUT` below).
+siann's kernel leads at one query. On Linux OpenBLAS from Rust is 1.1-1.4 times NumPy's path up to 100 queries
+and level at 1,000. With NumPy imported first, NumPy's OpenBLAS threads spin after each call and cost its path
+8-22% (`OPENBLAS_THREAD_TIMEOUT` below); OpenBLAS from Rust, single-threaded inside siann's threads, is
+unaffected.
 
 ### FAISS's BLAS threshold
 

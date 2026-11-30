@@ -127,11 +127,12 @@ TestPyPI, with the version `VERSION.devN`, N the run number, since an index acce
   Python (reads NumPy's arrays, releases the GIL while the engine runs, raises its errors as `ValueError`).
   So the engine is tested by `cargo test` alone, on every platform (`src/tests.rs`, against brute force), and
   the compiler keeps Python types out of it.
-- **Safe Rust only.** siann's code has no `unsafe` (code the compiler cannot check for memory safety),
-  and every case so far has a safe alternative: NumPy for BLAS calls, a comparison and select for a
-  maximum, a buffer for float16, plain loops over contiguous bytes for integer arithmetic. Calling
-  Accelerate from Rust would be `unsafe`, so NumPy makes the call and Rust ranks the products, reading
-  NumPy's arrays in place through rust-numpy (the PyO3 project's NumPy bindings).
+- **Safe Rust, but for the BLAS calls.** siann's code has no `unsafe` (code the compiler cannot check for
+  memory safety) outside `crates/siann/src/blas.rs`, which calls the BLAS (Accelerate, OpenBLAS) through its C
+  interface: every call behind a function that checks the shapes, each with a `// SAFETY:` comment, tested
+  against exact search; `#![deny(unsafe_code)]` keeps the rest of the crate safe. Elsewhere every case has had
+  a safe alternative: a comparison and select for a maximum, a buffer for float16, plain loops over contiguous
+  bytes for integer arithmetic.
 - **Check the assembly, not just the timing.** The compiler turns plain loops into NEON instructions
   (Apple's vector instructions), and its choice of which loop to vectorize decides the speed. That choice
   is easy to see in the emitted instructions (`fabd.4s`, `udot`) and easy to miss in a timing alone.

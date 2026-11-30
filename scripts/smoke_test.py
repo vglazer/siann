@@ -1,11 +1,12 @@
 """Checks an installed siann (a built wheel) on the CPU: exact search by every metric against NumPy, an
 IVF reaching its recall target, a graph built by siann's own builder reaching it too, and a save and load that
-return the same neighbors. The release workflow
+return the same neighbors; with SIANN_EXPECT_BLAS=1, that siann's Rust code calls a BLAS. The release workflow
 runs it on each wheel, on the wheel's own platform; run it from anywhere but the repository's python/
 folder, so that the installed package is the one imported.
 
     python scripts/smoke_test.py
 """
+import os
 import tempfile
 from pathlib import Path
 
@@ -27,6 +28,9 @@ def brute_force(x: np.ndarray, q: np.ndarray, metric: str, k: int) -> np.ndarray
 
 
 def main() -> None:
+    if os.environ.get("SIANN_EXPECT_BLAS") == "1":              # the release's wheels: the BLAS linked into siann
+        from siann._cpu import blas_available
+        assert blas_available(), "this wheel's Rust code calls no BLAS"
     rng = np.random.default_rng(0)
     x = rng.standard_normal((3_000, 16), dtype=np.float32)
     q = rng.standard_normal((20, 16), dtype=np.float32)

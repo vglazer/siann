@@ -1,7 +1,7 @@
-"""Exact L2 search on the CPU, the two ways siann computes it: siann's own Rust kernel (siann._cpu.FlatIndex, what the
-serving crate runs), the products through NumPy's BLAS ranked by Rust (siann.blas_l2.siann_l2, what the Python
-package runs for L2 and inner product), and, where siann's Rust code links a BLAS (Accelerate on macOS), the same
-tiles multiplied by it from Rust (siann._cpu.exact_blas). SIFT1M (or its first --n vectors), k = 10, queries per second at each batch
+"""Exact L2 search on the CPU: siann's own Rust kernel (siann._cpu.FlatIndex, what a build without a BLAS runs),
+the products through NumPy's BLAS ranked by Rust (siann.blas_l2.siann_l2), and, where siann's Rust code links a BLAS
+(Accelerate on macOS, OpenBLAS with the openblas feature), the same tiles multiplied by it from Rust
+(siann._cpu.exact_blas, what siann runs). SIFT1M (or its first --n vectors), k = 10, queries per second at each batch
 size, each query searched once (distinct queries in each call, calls until --seconds have passed or every query is
 used); both checked to find the same neighbors up to ties.
 

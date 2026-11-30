@@ -146,20 +146,30 @@ pub fn exact_blas(x: &[f32], norms: &[f32], d: usize, q: &[f32], k: usize) -> Re
         let qs = &q[s * d..(s + qtile).min(nq) * d];
         let rows = qs.len() / d;
         let starts: Vec<usize> = (0..n).step_by(block).collect();
+        // each of rayon's jobs keeps one products buffer and one best-k per query across the blocks it takes
+        let fresh = || {
+            (
+                Vec::<f32>::new(),
+                (0..rows).map(|_| TopK::new(k)).collect::<Vec<TopK>>(),
+            )
+        };
         let tops = starts
             .par_iter()
-            .map(|&b| -> Result<Vec<TopK>> {
-                let e = (b + block).min(n);
-                let mut p = vec![0.0f32; rows * (e - b)];
-                crate::blas::products(qs, &x[b * d..e * d], d, &mut p)?;
-                let mut tops: Vec<TopK> = (0..rows).map(|_| TopK::new(k)).collect();
-                for (top, row) in tops.iter_mut().zip(p.chunks(e - b)) {
-                    for (j, (&pv, &nv)) in row.iter().zip(&norms[b..e]).enumerate() {
-                        top.push(nv - 2.0 * pv, (b + j) as u32);
+            .try_fold(
+                fresh,
+                |(mut p, mut tops), &b| -> Result<(Vec<f32>, Vec<TopK>)> {
+                    let e = (b + block).min(n);
+                    p.resize(rows * (e - b), 0.0);
+                    crate::blas::products(qs, &x[b * d..e * d], d, &mut p)?;
+                    for (top, row) in tops.iter_mut().zip(p.chunks(e - b)) {
+                        for (j, (&pv, &nv)) in row.iter().zip(&norms[b..e]).enumerate() {
+                            top.push(nv - 2.0 * pv, (b + j) as u32);
+                        }
                     }
-                }
-                Ok(tops)
-            })
+                    Ok((p, tops))
+                },
+            )
+            .map(|r| r.map(|(_, tops)| tops))
             .try_reduce(
                 || (0..rows).map(|_| TopK::new(k)).collect(),
                 |mut a, b| {

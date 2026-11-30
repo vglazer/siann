@@ -63,7 +63,7 @@ flowchart TB
     exact --> ebatch{"GPU, and a batch<br/>above the profile's threshold?"}
     ebatch -- yes --> ge["GPU kernels<br/>L2, cosine, inner product: matrix multiply + two-stage top-k<br/>L1, L-infinity: tiled kernel + top-k"]
     ebatch -- no --> metric{"metric?"}
-    metric -- "L2, cosine, inner product" --> cb["BLAS (Accelerate from Rust on a Mac) + Rust top-k"]
+    metric -- "L2, cosine, inner product" --> cb["BLAS from Rust (Accelerate on a Mac, OpenBLAS elsewhere) + Rust top-k"]
     metric -- "L1, L-infinity" --> cr["Rust blocked kernel"]
     approx --> paths["the table's path for the batch size:<br/>the graph on the CPU (Rust) or the GPU (siann's Metal or Triton search, mlxvs's),<br/>the IVF's CPU or GPU scans, or exact search"]
 ```
@@ -466,16 +466,20 @@ partition all of it.
 ### On the CPU
 
 On the CPU siann runs a small Rust extension, exposed to Python through PyO3 (the bridge that lets Python
-call Rust), plus a BLAS matrix multiply: on a Mac Apple's Accelerate (it runs matrix multiplies on the chip's
-matrix units), called from the Rust code itself, the same code the Rust crate serves with; elsewhere NumPy's.
+call Rust), plus a BLAS matrix multiply called from the Rust code itself, the same code the Rust crate serves
+with: on a Mac Apple's Accelerate (it runs matrix multiplies on the chip's matrix units); on Linux and Windows
+OpenBLAS, built into the wheels as a static library.
 
 - **L2 through BLAS, in cache-sized tiles.** A BLAS multiply computes the products of a tile of queries with a
   block of the base, and a Rust top-k ranks them by |x|² - 2 q·x, keeping each query's best k across blocks.
-  On a Mac the Rust code calls Accelerate's `cblas_sgemm` itself (`crates/siann/src/blas.rs`, the crate's only
-  `unsafe` code: the calls, behind functions that check every shape) from 10 queries per call, and its own
-  kernel below, where it is faster (1.25 times at one query on SIFT1M); from Rust Accelerate runs as fast as
-  through NumPy (`cpu_blas_mac.txt`). Elsewhere NumPy's `@` computes them, and the Rust top-k reads its arrays
-  in place (through rust-numpy, without copying). Products of 4-8 million
+  The Rust code calls the BLAS's `cblas_sgemm` itself (`crates/siann/src/blas.rs`, the crate's only `unsafe`
+  code: the calls, behind functions that check every shape). On a Mac it does so from 10 queries per call, and
+  runs its own kernel below, where that is faster (1.25 times at one query on SIFT1M); Accelerate threads each
+  call itself, and runs as fast from Rust as through NumPy (`cpu_blas_mac.txt`). OpenBLAS is built
+  single-threaded: siann's own threads (rayon's) each multiply the tile by a share of the base's blocks and keep
+  their best k, merged at the end, so no second thread pool competes with siann's, and a single query goes
+  through `cblas_sgemv` (a matrix-vector product). On 4 Linux ARM CPUs it runs 1.1-1.4 times NumPy's BLAS path
+  up to 100 queries and level at 1,000 (`cpu_blas_linux_openblas.txt`). Products of 4-8 million
   values (16-32 MB) are fast; smaller ones pay per-call overhead and larger ones fall out of cache. The
   default takes up to 512 queries and about 4 million values per product. FAISS's exact L2 is the same
   Accelerate multiply, and its own blocks (4,096 queries by 1,024 vectors) fall in the same window, so
@@ -560,7 +564,7 @@ flowchart TB
 
     subgraph cpu["CPU"]
         rust["siann._cpu, Rust through PyO3<br/>FlatIndex: exact L1, L2, L-infinity<br/>IvfIndex: float32, float16, uint8 lists; split queries<br/>GraphIndex: graph search; optimize_graph: graph build<br/>L2TopK: ranks BLAS products"]
-        blas["NumPy matrix multiply<br/>Accelerate BLAS: exact L2"]
+        blas["BLAS called from Rust<br/>Accelerate (macOS), OpenBLAS (Linux, Windows):<br/>exact L2 and inner product, the IVF's coarse step"]
     end
 
     user --> idx
@@ -594,7 +598,7 @@ flowchart TB
 | `python/siann/triton_kernels.py` | Exact search on NVIDIA GPUs: the Triton selection and L1/L-infinity kernels |
 | `python/siann/triton_graph.py` | Graph search on NVIDIA GPUs: the Triton beam search |
 | `python/siann/ivf_triton.py` | The IVF on NVIDIA GPUs: the Triton scan |
-| `python/siann/_build.py` | Checks run before the Rust extension loads: the processor's features, OpenBLAS's threads |
+| `python/siann/_build.py` | The check run before the Rust extension loads: the processor's features |
 | `python/siann/kmeans.py`, `ivf_build.py` | siann's k-means and the IVF's lists, built once for every backend |
 | `python/siann/_metal.py` | The Metal kernels' text, shared by both GPU backends: the two-stage top-k, the tiled L1 and L-infinity kernel, the IVF scans |
 | `python/siann/knn_kernels.py`, `exact.py` | Exact search on MLX: the kernels compiled from `_metal`, fused L2, the top-k, a tile of queries at a time |

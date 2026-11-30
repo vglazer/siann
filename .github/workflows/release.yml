@@ -4,7 +4,9 @@ name: Release
 # plus a source distribution, smoke-tests each wheel on its own platform, then publishes them with PyPI's
 # trusted publishing (no stored tokens), and after them the siann crate (crates/siann: the serving API and the
 # engine the wheels ship) with crates.io's. The x86-64 wheels require AVX2 and FMA (x86-64-v3); the source
-# distribution builds for the machine it is installed on. Each wheel is abi3: built against Python's stable interface, so one
+# distribution builds for the machine it is installed on. The Linux and Windows wheels link a static,
+# single-threaded OpenBLAS (scripts/build_openblas.sh and .ps1, cached per version and platform), which siann's
+# Rust code calls for exact search and the IVF's coarse step (the openblas feature); macOS's use Accelerate. Each wheel is abi3: built against Python's stable interface, so one
 # wheel per platform serves Python 3.12 and later.
 #
 # - To release: set the version in crates/siann-py/Cargo.toml, commit and push, then create a release on
@@ -29,6 +31,9 @@ on:
 
 permissions:
   contents: read
+
+env:
+  OPENBLAS_VERSION: "0.3.34"
 
 jobs:
   check-version:
@@ -66,10 +71,11 @@ jobs:
           # x86-64 wheels target x86-64-v3 (AVX2 and FMA: Intel from Haswell, AMD from Excavator), which
           # makes L1 and L-infinity search 1.5-2.4x faster (x86_bench.yml measures it); siann._build
           # refuses to load them on older processors, with a message saying to build from source
-          - { os: ubuntu-latest, target: x86_64, v3: true }
-          - { os: ubuntu-24.04-arm, target: aarch64 }
+          # the Linux and Windows wheels link OpenBLAS, with kernels for these processors chosen at run time
+          - { os: ubuntu-latest, target: x86_64, v3: true, openblas: HASWELL, list: "HASWELL SKYLAKEX ZEN" }
+          - { os: ubuntu-24.04-arm, target: aarch64, openblas: ARMV8, list: "ARMV8 NEOVERSEN1 NEOVERSEV1 NEOVERSEN2" }
           - { os: macos-latest, target: aarch64 }
-          - { os: windows-latest, target: x64, v3: true }
+          - { os: windows-latest, target: x64, v3: true, openblas: HASWELL }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -87,13 +93,30 @@ jobs:
           sed -i.bak 's/^X86_FEATURES: tuple\[str, \.\.\.\] = ()$/X86_FEATURES: tuple[str, ...] = ("AVX2", "FMA3")/' python/siann/_build.py
           grep -q '^X86_FEATURES: tuple\[str, ...\] = ("AVX2", "FMA3")$' python/siann/_build.py
           rm python/siann/_build.py.bak
+      - name: Restore OpenBLAS
+        if: matrix.openblas
+        uses: actions/cache@v6
+        with:
+          path: openblas-lib
+          key: openblas-${{ env.OPENBLAS_VERSION }}-${{ runner.os }}-${{ matrix.target }}-${{ hashFiles('scripts/build_openblas.*') }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - name: Build OpenBLAS (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: scripts/build_openblas.ps1 -Dir openblas-lib -Version $env:OPENBLAS_VERSION
       - uses: PyO3/maturin-action@v1
         env:
           RUSTFLAGS: ${{ matrix.v3 && '-C target-cpu=x86-64-v3' || '' }}
+          SIANN_OPENBLAS_DIR: ${{ github.workspace }}/openblas-lib
         with:
           target: ${{ matrix.target }}
           manylinux: auto
-          args: --release --out dist
+          # on Linux the wheel is built inside a manylinux container, which mounts the workspace at the same path;
+          # OpenBLAS is built there too, so that it needs no newer C library than the wheel
+          docker-options: -e SIANN_OPENBLAS_DIR=${{ github.workspace }}/openblas-lib -e OPENBLAS_VERSION
+          before-script-linux: scripts/build_openblas.sh "$SIANN_OPENBLAS_DIR" "$OPENBLAS_VERSION" ${{ matrix.openblas }} "${{ matrix.list }}"
+          args: --release --out dist ${{ matrix.openblas && '--features openblas' || '' }}
       - name: Check that the x86-64 wheel uses AVX
         # proves the x86-64-v3 target reached the build (Windows has no objdump on the runner)
         if: matrix.v3 && runner.os != 'Windows'
@@ -109,6 +132,8 @@ jobs:
         run: ls dist/*-cp312-abi3-*.whl
       - name: Smoke-test the wheel on Python 3.12
         shell: bash
+        env:
+          SIANN_EXPECT_BLAS: "1"         # every wheel's Rust code calls a BLAS: Accelerate on macOS, OpenBLAS elsewhere
         run: |
           python -m pip install dist/*.whl
           python scripts/smoke_test.py
@@ -117,6 +142,8 @@ jobs:
           python-version: "3.14"
       - name: Smoke-test the wheel on Python 3.14
         shell: bash
+        env:
+          SIANN_EXPECT_BLAS: "1"
         run: |
           python -m pip install dist/*.whl
           python scripts/smoke_test.py

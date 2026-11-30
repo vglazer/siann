@@ -24,11 +24,11 @@ the same neighbors.
   picks the method and, for each batch size, the device, from timings on your data and machine; `index.plan`
   says what it chose, and every choice can be overridden. The target holds on average for queries like the
   calibration sample: pass representative `calibration_queries=` and check recall where it matters.
-- **Few dependencies.** NumPy, MLX and PyTorch, and nothing else: no FAISS, no CUDA toolkit or compiler, no BLAS
-  library of its own. siann's GPU kernels are compiled as it runs, by MLX and PyTorch's MPS backend on Apple's
+- **Few dependencies.** NumPy, MLX and PyTorch, and nothing else: no FAISS, no CUDA toolkit or compiler.
+  siann's GPU kernels are compiled as it runs, by MLX and PyTorch's MPS backend on Apple's
   GPU and by Triton (which comes with PyTorch's CUDA builds) on NVIDIA's; on the CPU it is Rust inside its
-  wheels, with a BLAS for matrix multiplies (on a Mac Apple's Accelerate, part of macOS, called from the Rust
-  code; elsewhere NumPy's). MLX installs with siann on Apple silicon; PyTorch is needed
+  wheels, with a BLAS (a library of matrix routines) that the Rust code calls for matrix multiplies: on a Mac
+  Apple's Accelerate, part of macOS; on Linux and Windows a single-threaded OpenBLAS built into the wheels. MLX installs with siann on Apple silicon; PyTorch is needed
   only for NVIDIA GPUs. cuVS and mlxvs are optional plug-ins, used where they are installed and measured
   faster. The Rust crate needs only rayon and serde_json.
 
