@@ -122,6 +122,10 @@ class Graph:
         self.dtype = "uint8" if storage == "uint8" else "float16"
         self.itopk = self.ef = None                    # the GPU's and the CPU's calibrated search widths
         self.itopk_plugin = None                       # the plug-in's, where both search on the GPU
+        self.short: set[str] = set()                   # GPU searches whose widest falls short of the recall target
+        # what the CPU's search reads: the rows as float32, or float16 copies (half the memory per distance); bytes
+        # where the IVF stores bytes, whatever this says
+        self.cpu_rows = "float32"
         self.plugin = plugin_for(gpu)
         self._cuvs = None                              # cuVS's index (siann._cuvs.Cagra), built or from the links
         self._links = None if links is None else np.ascontiguousarray(links, dtype=np.int32)
@@ -154,12 +158,12 @@ class Graph:
     @property
     def siann_gpu(self) -> bool:
         """Whether siann's own search runs on the GPU here: any GPU backend, any metric."""
-        return self.gpu is not None and self.searcher in ("auto", "siann")
+        return self.gpu is not None and self.searcher in ("auto", "siann") and "siann" not in self.short
 
     @property
     def plugin_gpu(self) -> bool:
         """Whether the plug-in's search runs on the GPU here."""
-        return (self.plugin is not None and self.searcher in ("auto", self.plugin)
+        return (self.plugin is not None and self.searcher in ("auto", self.plugin) and self.plugin not in self.short
                 and plugin_missing(self.plugin, self.metric, self.gpu) is None)
 
     @property
@@ -220,6 +224,8 @@ class Graph:
                     if self.storage == "uint8":
                         self._cpu = GraphIndex(self.x, links, d, self.metric,
                                                np.ascontiguousarray(self.x.astype(np.uint8)), "uint8")
+                    elif self.cpu_rows == "float16":
+                        self._cpu = GraphIndex(self.x, links, d, self.metric, None, "float16")
                     else:
                         self._cpu = GraphIndex(self.x, links, d, self.metric)
         return self._cpu
@@ -293,8 +299,8 @@ class Graph:
         width = itopk or (self.itopk_plugin if using != "siann" and self.both else self.itopk) or 64
         width = max(int(width), k)
         if using == "siann":
-            from .graph_metal import MAX_WIDTH
-            return self._search_siann(q, k, min(width, MAX_WIDTH) if not triton_search(self.gpu) else width)
+            from .graph_metal import max_width
+            return self._search_siann(q, k, min(width, max_width(q.shape[1])) if not triton_search(self.gpu) else width)
         if using == "cuvs":
             return self._search_cuvs(q, k, width)
         import mlx.core as mx

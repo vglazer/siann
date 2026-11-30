@@ -126,3 +126,49 @@ def test_every_path_and_width_as_python_overrides_them(metric, tmp_path):
                 np.testing.assert_array_equal(scores, want.scores)
     with pytest.raises(ValueError, match="takes no width"):
         served.search(q[:5], 10, "cpu-exact", 3)
+
+
+@pytest.mark.parametrize("metric", ["l2", "ip", "l1"])
+def test_float16_graph_rows(metric, tmp_path):
+    """The CPU graph search over float16 copies of the rows: the same neighbors and scores from Python and the
+    crate (the file says which rows it searches), at least about the float32 rows' recall."""
+    x, q = data(6000, 16, 9), data(300, 16, 10)
+    index = siann.Index(x, metric, recall=0.9, kind="graph", calibration_queries=q[:200], device="cpu",
+                        graph_builder="siann", graph_search="siann")
+    full = index.search(q[200:], 10, path="cpu-graph").indices
+    index._ivf.graph.cpu_rows = "float16"
+    half = index.search(q[200:], 10, path="cpu-graph")
+    assert (half.indices == full).mean() > 0.95
+    index.save(tmp_path / "h.siann")
+    served = Core.load(tmp_path / "h.siann")
+    for b in (1, 64):
+        ids, scores = served.search(q[200:200 + b], 10, "cpu-graph")
+        assert np.array_equal(ids, half.indices[:b]) and np.array_equal(scores, half.scores[:b])
+    again = siann.Index.load(tmp_path / "h.siann", device="cpu")
+    assert again._ivf.graph.cpu_rows == "float16"
+    assert np.array_equal(again.search(q[200:], 10, path="cpu-graph").indices, half.indices)
+
+
+def test_float16_rows_need_float16_range():
+    from siann._cpu import GraphIndex
+    x = data(500, 8, 11) * 1e5                       # past 65,504
+    links = np.zeros((500, 32), dtype=np.int64) - 1
+    with pytest.raises(ValueError, match="float16's range"):
+        GraphIndex(x, links, 8, "l2", None, "float16")
+
+
+def test_float16_graph_rows_by_default_from_256_dimensions(tmp_path):
+    x, q = data(4000, 300, 12), data(200, 300, 13)
+    index = siann.Index(x, "l2", recall=0.9, kind="graph", calibration_queries=q[:100], device="cpu",
+                        graph_builder="siann", graph_search="siann")
+    assert index._ivf.graph.cpu_rows == "float16" and "over float16 copies of the rows" in str(index.plan)
+    index.save(tmp_path / "d.siann")
+    ids, scores = Core.load(tmp_path / "d.siann").search(q[100:], 10, "cpu-graph")
+    want = index.search(q[100:], 10, path="cpu-graph")
+    assert np.array_equal(ids, want.indices) and np.array_equal(scores, want.scores)
+    big = siann.Index(x * 1e5, "l2", recall=0.9, kind="graph", calibration_queries=q[:100] * 1e5, device="cpu",
+                      graph_builder="siann", graph_search="siann")
+    assert big._ivf.graph.cpu_rows == "float32"                       # past float16's range
+    narrow = siann.Index(x[:, :100], "l2", recall=0.9, kind="graph", calibration_queries=q[:100, :100],
+                         device="cpu", graph_builder="siann", graph_search="siann")
+    assert narrow._ivf.graph.cpu_rows == "float32"

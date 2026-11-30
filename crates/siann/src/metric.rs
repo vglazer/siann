@@ -5,6 +5,8 @@ use super::Result;
 
 /// How a metric builds a distance one coordinate at a time. L2 distances are squared.
 pub trait Metric {
+    /// The metric, as chosen at run time (for kernels written per metric, such as `half::rows_dist`).
+    const KIND: Kind;
     /// Whether the integer path for byte lists applies: true for the distances; not for the inner
     /// product, whose values are negative.
     const INTEGER: bool = true;
@@ -28,6 +30,7 @@ pub struct Linf;
 pub struct Ip;
 
 impl Metric for L1 {
+    const KIND: Kind = Kind::L1;
     #[inline(always)]
     fn combine(acc: f32, a: f32, b: f32) -> f32 {
         acc + (a - b).abs()
@@ -46,6 +49,7 @@ impl Metric for L1 {
 }
 
 impl Metric for L2 {
+    const KIND: Kind = Kind::L2;
     #[inline(always)]
     fn combine(acc: f32, a: f32, b: f32) -> f32 {
         let e = a - b;
@@ -78,6 +82,7 @@ pub fn larger(x: f32, y: f32) -> f32 {
 }
 
 impl Metric for Linf {
+    const KIND: Kind = Kind::Linf;
     #[inline(always)]
     fn combine(acc: f32, a: f32, b: f32) -> f32 {
         larger(acc, (a - b).abs())
@@ -99,6 +104,7 @@ impl Metric for Linf {
 }
 
 impl Metric for Ip {
+    const KIND: Kind = Kind::Ip;
     const INTEGER: bool = false;
     #[inline(always)]
     fn combine(acc: f32, a: f32, b: f32) -> f32 {

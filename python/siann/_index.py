@@ -112,6 +112,21 @@ def _is_sparse(x) -> bool:
         return hasattr(x, "tocsr") and hasattr(x, "nnz")
 
 
+# from this many dimensions the CPU's graph search reads float16 copies of the rows: half the memory each distance
+# reads, converted by the processor's own instruction (siann::half). Single queries / batches of 100 against float32
+# rows, M3 Max: DBpedia (1,536) 1.16x / 1.55x; GloVe-100 1.10x / 1.20x; Music-100 1.02x / 0.91x; recall within 0.0005.
+HALF_GRAPH_ROWS_FROM = 256
+
+
+def _graph_rows_choice(x: np.ndarray, storage: str) -> str:
+    """What the CPU's graph search reads: float16 copies of the rows from HALF_GRAPH_ROWS_FROM dimensions, where
+    every coordinate is within float16's range; else float32 (bytes, where the lists are bytes, whatever this
+    says)."""
+    if storage == "uint8" or x.shape[1] < HALF_GRAPH_ROWS_FROM or not len(x):
+        return "float32"
+    return "float16" if float(np.abs(x).max()) <= 65504.0 else "float32"
+
+
 def _as_matrix(x, name: str) -> np.ndarray:
     if type(x) is np.ndarray and x.dtype == np.float32 and x.ndim == 2 and x.flags.c_contiguous:
         if not np.isfinite(x).all():               # the common case, checked without conversions
@@ -524,7 +539,8 @@ class Index:
             widths = {g.gpu_search: g.itopk, **({g.plugin: g.itopk_plugin} if g.both else {})}
             gpu = "on the GPU, " + ", ".join(f"{g.search_label(s)} width {widths[s]} reaches recall@10 {r:.3f}"
                                              for s, r in reached_gpu.items()) + "; "
-        return (f"graph index: CAGRA ({DEGREE} links per vector), {made}; {gpu}on the CPU, ef {g.ef} reaches "
+        rows = ", over float16 copies of the rows" if g.cpu_rows == "float16" and self._storage != "uint8" else ""
+        return (f"graph index: CAGRA ({DEGREE} links per vector), {made}; {gpu}on the CPU{rows}, ef {g.ef} reaches "
                 f"{reached_cpu:.3f} (target {self.recall}, on the same sample)")
 
     def _calibrate_graph(self, g, k1: int, dev: str):
@@ -558,16 +574,33 @@ class Index:
             return [reason] if self._ivf.metric in ("l2", "ip") else []
         g = Graph(self._x, self._ivf.metric, self._storage, ivf=self._ivf, gpu=on_gpu, rows=self._graph_rows(),
                   builder=self._graph_builder, searcher=self._graph_search)
+        g.cpu_rows = _graph_rows_choice(self._x, self._storage)
         self._ivf.graph = g
         reached_gpu, reached_cpu = self._calibrate_graph(g, k1, dev)
-        worst = min([reached_cpu, *(reached_gpu or {}).values()])
-        if worst < self.recall:
+        if reached_cpu < self.recall:
             self._ivf.graph = None
             if kind == "graph":
-                raise RuntimeError(f"kind='graph', but the graph's widest search reached recall {worst:.3f}, below "
-                                   f"the target {self.recall}")
-            return [f"no graph index: its widest search reached recall@10 {worst:.3f}, below the target"]
-        return [self._graph_line(g, reached_gpu, reached_cpu)]
+                raise RuntimeError(f"kind='graph', but the graph's widest search reached recall {reached_cpu:.3f}, "
+                                   f"below the target {self.recall}")
+            return [f"no graph index: its widest search reached recall@10 {reached_cpu:.3f}, below the target"]
+        lines = self._leave_out_short(g, reached_gpu)
+        return [self._graph_line(g, {s: r for s, r in (reached_gpu or {}).items() if s not in g.short}, reached_cpu),
+                *lines]
+
+    def _leave_out_short(self, g, reached_gpu) -> list[str]:
+        """Leaves out the graph's GPU searches whose widest search fell short of the target (siann's Metal search
+        is held to a width threadgroup memory allows: 512 at 1,536 dimensions), keeping the others and the CPU's;
+        returns the plan's lines on them."""
+        short = {s: r for s, r in (reached_gpu or {}).items() if r < self.recall}
+        if not short:
+            return []
+        widths = {g.gpu_search: g.itopk, **({g.plugin: g.itopk_plugin} if g.both else {})}
+        labels = {s: g.search_label(s) for s in short}
+        g.short |= set(short)
+        g.itopk = widths.get(g.gpu_search) if g.on_gpu else None
+        g.itopk_plugin = widths.get(g.plugin) if g.both else None
+        return [f"the graph's GPU search left out ({labels[s]}): its widest search reached recall@10 {r:.3f}, "
+                f"below the target" for s, r in short.items()]
 
     def _gpu_usable(self) -> bool:
         """Whether searches may run on the GPU: there is one, the index fits it and device="cpu" was not given."""
@@ -714,7 +747,8 @@ class Index:
             meta["graph"] = {"itopk": graph.itopk, "ef": graph.ef, "degree": DEGREE,
                              "builder": graph.builder or f"mlxvs {mlxvs_version()}", "plugin": graph.plugin,
                              "gpu_search": graph.gpu_search if graph.itopk is not None else None,
-                             "itopk_plugin": graph.itopk_plugin}
+                             "itopk_plugin": graph.itopk_plugin, "short": sorted(graph.short),
+                             "rows": graph.cpu_rows}
         bytes_ok = self._storage == "uint8"                 # every coordinate an integer 0-255: stored as bytes
         arrays = {"meta": np.frombuffer(json.dumps(meta).encode("utf-8"), dtype=np.uint8),
                   "x": self._x.astype(np.uint8) if bytes_ok else self._x}
@@ -802,6 +836,8 @@ class Index:
                 on_gpu = self._gpu if gpu and self._gpu_usable() else None
                 g = Graph(self._x, meta["ivf_metric"], self._storage, links=data["graph"], gpu=on_gpu,
                           rows=self._graph_rows(), builder=self._graph_builder, searcher=self._graph_search)
+                g.short = set(meta["graph"].get("short", ()))
+                g.cpu_rows = meta["graph"].get("rows", "float32")
                 saved_by = {"triton": "siann", None: None}.get(meta["graph"].get("gpu_search"),
                                                               meta["graph"].get("gpu_search"))
                 if "gpu_search" not in meta["graph"] and meta["graph"].get("itopk") is not None:
@@ -830,8 +866,11 @@ class Index:
                             g.itopk = w
                         else:
                             g.itopk_plugin = w
-                        reasons.append(f"the graph's GPU search width calibrated here ({g.search_label(using)}): {w} reaches "
-                                       f"recall@{CALIBRATION_K} {reached:.3f}")
+                        if reached < self.recall:
+                            reasons += self._leave_out_short(g, {using: reached})
+                        else:
+                            reasons.append(f"the graph's GPU search width calibrated here ({g.search_label(using)}): "
+                                           f"{w} reaches recall@{CALIBRATION_K} {reached:.3f}")
                         redo = True                         # a new path: routing measured again
             if redo:
                 reasons.append(self._route().replace("routing measured", "routing re-measured on this machine", 1))
@@ -1248,6 +1287,7 @@ class Index:
                           rows=self._graph_rows(), builder=self._graph_builder, searcher=self._graph_search)
             else:
                 g = old_graph.extended(self._x, b["x"])                # new rows linked in, after the others
+            g.cpu_rows = _graph_rows_choice(self._x, self._storage)
             self._ivf.graph = g
             graph_reached = self._calibrate_graph(g, k1, dev)
         self._last_merge = f"{why}; nprobe recalibrated"

@@ -12,6 +12,7 @@ from ._metal import COMBINE, LANES, graph_search
 
 METAL_TYPE = {"float32": "float", "float16": "half", "uint8": "uchar"}
 MAX_WIDTH = 1024         # threadgroup memory: 18 bytes per kept candidate, double-buffered
+THREADGROUP_BYTES = 32768  # the threadgroup memory a kernel may use on Apple's GPUs
 
 
 # the table of computed indices: slots per kept candidate. Threadgroup memory per query sets how many queries
@@ -20,10 +21,38 @@ MAX_WIDTH = 1024         # threadgroup memory: 18 bytes per kept candidate, doub
 HS_PER_SLOT = 4
 
 
-def hs(w: int) -> int:
-    """Slots in the kernel's table of computed indices: HS_PER_SLOT per kept candidate, within what threadgroup
-    memory leaves beside the kept set."""
-    return min(HS_PER_SLOT * w, 4096 if w <= 512 else 2048)
+def _room(w: int, d: int) -> int:
+    """Threadgroup memory left for the table of computed indices beside the kept set (18 bytes per slot of the
+    kept set's room ``w``), the 32 candidates being merged and the query (``d`` floats)."""
+    return THREADGROUP_BYTES - 18 * w - 256 - 4 * d
+
+
+def hs(w: int, d: int) -> int:
+    """Slots in the kernel's table of computed indices (a power of two): HS_PER_SLOT per kept candidate, up to
+    4,096 (2,048 above a width of 512), within the threadgroup memory the kept set and the query leave. A smaller
+    table is cleared more often, so more distances are computed again; the neighbors found are the same."""
+    cap = min(HS_PER_SLOT * w, 4096 if w <= 512 else 2048, max(_room(w, d), 0) // 4)
+    return 1 << (cap.bit_length() - 1) if cap > 0 else 0
+
+
+def min_hs(w: int) -> int:
+    """The fewest slots the table needs at the kept set's room ``w``: cleared when three quarters full, it is
+    refilled with the kept candidates, so three quarters of it must hold them and a step's 32 new ones (with
+    fewer, it would be full after a refill and a lane could probe it forever)."""
+    h = 32
+    while h * 3 // 4 < w + 32:
+        h *= 2
+    return h
+
+
+def max_width(d: int) -> int:
+    """The widest search the kernel can run at ``d`` dimensions: MAX_WIDTH, or the widest power of two whose
+    kept set, query and table (at least ``min_hs`` slots) fit in threadgroup memory (1,024 up to 1,472
+    dimensions, 512 up to 4,800; 0 where not even 32 fit)."""
+    w = MAX_WIDTH
+    while w >= 32 and hs(w, d) < min_hs(w):
+        w //= 2
+    return w if w >= 32 else 0
 
 
 def wmax(width: int) -> int:
@@ -38,11 +67,11 @@ def entries(n: int, width: int) -> np.ndarray:
     return graph_entries(n, width, wmax(width))
 
 
-def _check(width: int, k: int, degree: int) -> None:
+def _check(width: int, k: int, degree: int, d: int) -> None:
     if degree != 32:
         raise ValueError(f"siann's Metal graph search takes 32 links per vector, not {degree}")
-    if not k <= width <= MAX_WIDTH:
-        raise ValueError(f"the search width must be from k ({k}) to {MAX_WIDTH}, not {width}")
+    if not k <= width <= max_width(d):
+        raise ValueError(f"the search width must be from k ({k}) to {max_width(d)} at {d} dimensions, not {width}")
 
 
 @functools.cache
@@ -59,14 +88,14 @@ def mlx_search(x, links, ent, q: np.ndarray, k: int, width: int, metric: str, sp
     import mlx.core as mx
 
     from .knn_kernels import sz
-    _check(width, k, links.shape[1])
     nq, d = q.shape
+    _check(width, k, links.shape[1], d)
     if nq == 0:
         return np.empty((0, k), dtype=np.int64)
     w = wmax(width)
     out = _mlx_kernel(metric, spread)(inputs=[mx.array(np.ascontiguousarray(q, dtype=np.float32)), x, links, ent,
                                       sz(nq, width, 10 * w)],
-                              template=[("D", d), ("K", k), ("WMAX", w), ("HS", hs(w))], grid=(32 * nq, 1, 1),
+                              template=[("D", d), ("K", k), ("WMAX", w), ("HS", hs(w, d))], grid=(32 * nq, 1, 1),
                               threadgroup=(32, 1, 1), output_shapes=[(nq * k,)], output_dtypes=[mx.int32])[0]
     mx.eval(out)
     return np.asarray(out, dtype=np.int64).reshape(nq, k)
@@ -77,14 +106,14 @@ def torch_search(x, links, ent, q: np.ndarray, k: int, width: int, metric: str, 
     import torch
 
     from . import torch_kernels as tk
-    _check(width, k, links.shape[1])
     nq, d = q.shape
+    _check(width, k, links.shape[1], d)
     if nq == 0:
         return np.empty((0, k), dtype=np.int64)
     w = wmax(width)
     out = torch.empty(nq * k, dtype=torch.int32, device="mps")
     lib = tk._lib(COMBINE[metric] + LANES[metric] + graph_search(METAL_TYPE[x_type]).torch_source(), D=d, K=k, WMAX=w,
-                 HS=hs(w))
+                 HS=hs(w, d))
     lib.graph_beam(torch.from_numpy(np.ascontiguousarray(q, dtype=np.float32)).to("mps"), x, links, ent,
                    tk.sz(nq, width, 10 * w), out, threads=[32 * nq], group_size=[32])
     return out.cpu().numpy().astype(np.int64).reshape(nq, k)

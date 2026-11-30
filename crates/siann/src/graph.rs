@@ -27,11 +27,23 @@ const TOUCH_ALL_BYTES: usize = 32 * 1024;
 /// The most links per vector a graph may have (CAGRA's are 32 or 64).
 pub const MAX_DEGREE: usize = 128;
 
-/// The vectors as the graph's search reads them: rows of f32 (shared, as the serving index's own copy is), or of
-/// bytes (SIFT's integer coordinates).
+/// The vectors as the graph's search reads them: rows of f32 (shared, as the serving index's own copy is), of
+/// float16 bits (half the memory a search reads; `elem::narrow_half`), or of bytes (SIFT's integer coordinates).
 pub enum Rows {
     F32(std::sync::Arc<[f32]>),
+    F16(Vec<u16>),
     U8(Vec<u8>),
+}
+
+impl Rows {
+    /// x's rows as float16, or None where a coordinate is past float16's range (its largest finite value is
+    /// 65,504), which the search could not widen back.
+    pub fn half(x: &[f32]) -> Option<Rows> {
+        let h: Vec<u16> = x.iter().map(|&v| super::elem::narrow_half(v)).collect();
+        h.iter()
+            .all(|&b| b & 0x7c00 != 0x7c00)
+            .then_some(Rows::F16(h))
+    }
 }
 
 /// A distance and a vector, ordered by distance then id (so that ties do not depend on the search's order).
@@ -130,6 +142,36 @@ fn rows_dist<M: Metric, T: Elem>(q: &[f32], xs: [&[T]; GROUP]) -> [f32; GROUP] {
 }
 
 thread_local! {
+    /// Per thread: `GROUP` rows widened to f32, for storages the distance loop cannot widen in registers.
+    static WIDE: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
+}
+
+/// `rows_dist` for any storage: rows that widen in registers (f32, bytes) directly; float16 rows converted and
+/// summed in one pass by the processor's conversion instruction (`half::rows_dist`), or, without one, widened to
+/// f32 first, a row at a time (inside the distance loop the compiler loaded the halves one at a time: single
+/// queries over float16 rows at 0.38 times float32's speed on DBpedia; widened first, 0.59 times). Every way sums
+/// in the same order, so the distances are the same.
+#[inline]
+fn group_dist<M: Metric, T: Elem>(q: &[f32], xs: [&[T]; GROUP]) -> [f32; GROUP] {
+    if T::DIRECT {
+        return rows_dist::<M, T>(q, xs);
+    }
+    if let Some(d) = T::fused_rows_dist::<M>(q, xs) {
+        return d;
+    }
+    WIDE.with(|w| {
+        let mut w = w.borrow_mut();
+        let d = q.len();
+        w.resize(GROUP * d, 0.0);
+        for (out, x) in w.chunks_exact_mut(d.max(1)).zip(xs) {
+            T::widen_into(x, out);
+        }
+        let r = |g: usize| &w[g * d..(g + 1) * d];
+        rows_dist::<M, f32>(q, [r(0), r(1), r(2), r(3)])
+    })
+}
+
+thread_local! {
     /// Per thread: the epoch of the current query, and each vector's epoch when last visited, a byte (a quarter
     /// of the memory a search writes into at scattered places), cleared every 255 queries.
     static VISITED: RefCell<(u8, Vec<u8>)> = const { RefCell::new((0, Vec::new())) };
@@ -174,6 +216,12 @@ impl Graph {
                 return Err("rows must have the shape of x".into());
             }
             Rows::U8(v) if v.len() != x.len() => return Err("rows must have the shape of x".into()),
+            Rows::F16(v) if v.len() != x.len() => {
+                return Err("rows must have the shape of x".into());
+            }
+            Rows::F16(v) if v.iter().any(|&b| b & 0x7c00 == 0x7c00) => {
+                return Err("float16 rows must be finite".into());
+            }
             Rows::U8(v) if v.iter().zip(x).any(|(&b, &f)| f32::from(b) != f) => {
                 return Err("byte rows need x's coordinates to be integers from 0 to 255".into());
             }
@@ -224,6 +272,7 @@ impl Graph {
             with_metric!(self.metric, M => match &self.rows {
                 Rows::F32(r) => self.one::<M, f32>(r, q, k, ef, o),
                 Rows::U8(r) => self.one::<M, u8>(r, q, k, ef, o),
+                Rows::F16(r) => self.one::<M, u16>(r, q, k, ef, o),
             })
         };
         let batch = |out: &mut [u32]| {
@@ -254,7 +303,7 @@ impl Graph {
             let x = &rows[i as usize * d..(i as usize + 1) * d];
             match &q8 {
                 Some(q8) => T::int_dist::<M>(q8, x) as f32,
-                None => rows_dist::<M, T>(q, [x; GROUP])[0], // summed as the grouped rows are
+                None => group_dist::<M, T>(q, [x; GROUP])[0], // summed as the grouped rows are
             }
         };
         VISITED.with(|v| {
@@ -278,7 +327,7 @@ impl Graph {
                     .chunks(GROUP)
                     .flat_map(|g| {
                         let pick = |j: usize| row(g[j.min(g.len() - 1)]);
-                        rows_dist::<M, T>(q, [pick(0), pick(1), pick(2), pick(3)])
+                        group_dist::<M, T>(q, [pick(0), pick(1), pick(2), pick(3)])
                             .into_iter()
                             .take(g.len())
                     })
@@ -334,7 +383,7 @@ impl Graph {
                 if q8.is_none() {
                     let row = |i: u32| &rows[i as usize * d..(i as usize + 1) * d];
                     while j + GROUP <= m {
-                        let g = rows_dist::<M, T>(
+                        let g = group_dist::<M, T>(
                             q,
                             [
                                 row(ids[j]),
@@ -406,4 +455,54 @@ pub fn spread_entries(n: usize, width: usize, room: usize) -> Result<Vec<i32>> {
     rows.dedup();
     out[..rows.len()].copy_from_slice(&rows);
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GROUP, rows_dist};
+    use crate::elem::widen_half;
+    use crate::metric::{Ip, L1, L2, Linf, Metric};
+
+    /// Random finite float16 values (bits), from `seed`.
+    fn halves(n: usize, seed: u64) -> Vec<u16> {
+        let mut state = seed;
+        let mut out = Vec::with_capacity(n);
+        while out.len() < n {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let h = (state >> 48) as u16;
+            if h & 0x7c00 != 0x7c00 {
+                out.push(h);
+            }
+        }
+        out
+    }
+
+    fn check<M: Metric>() {
+        for d in [1, 5, 8, 13, 64, 100, 128, 1536] {
+            let q: Vec<f32> = halves(d, 7).into_iter().map(widen_half).collect();
+            let rows: Vec<Vec<u16>> = (0..GROUP as u64).map(|g| halves(d, 11 + g)).collect();
+            let wide: Vec<Vec<f32>> = rows
+                .iter()
+                .map(|r| r.iter().map(|&h| widen_half(h)).collect())
+                .collect();
+            let want = rows_dist::<M, f32>(&q, [&wide[0], &wide[1], &wide[2], &wide[3]]);
+            if let Some(got) =
+                crate::half::rows_dist::<M>(&q, [&rows[0], &rows[1], &rows[2], &rows[3]])
+            {
+                for (g, w) in got.iter().zip(&want) {
+                    assert_eq!(g.to_bits(), w.to_bits(), "d {d}: {g} against {w}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fused_float16_distances_are_the_f32_distances_over_the_rows_widened() {
+        check::<L2>();
+        check::<Ip>();
+        check::<L1>();
+        check::<Linf>();
+    }
 }

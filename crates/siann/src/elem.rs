@@ -34,6 +34,18 @@ pub trait Elem: Copy + Send + Sync {
     fn int_dist<M: Metric>(_q: &[u8], _x: &[Self]) -> u32 {
         unreachable!("integer distances are only for byte lists")
     }
+    /// `src` as f32 into `dst` (the same length), in one flat pass: `lane` of each, or a conversion instruction
+    /// where the storage has one (float16: `half::widen`).
+    fn widen_into(src: &[Self], dst: &mut [f32]) {
+        for (o, &v) in dst.iter_mut().zip(src) {
+            *o = Self::lane(v);
+        }
+    }
+    /// Four rows' distances to `q` converted and summed in one pass, where the storage has a kernel for it
+    /// (float16: `half::rows_dist`); None otherwise.
+    fn fused_rows_dist<M: Metric>(_q: &[f32], _xs: [&[Self]; 4]) -> Option<[f32; 4]> {
+        None
+    }
 }
 
 impl Elem for f32 {
@@ -100,6 +112,44 @@ pub fn widen_half(h: u16) -> f32 {
     f32::from_bits(((h & 0x8000) << 16) | ((h & 0x7fff) << 13)) * HALF_SCALE
 }
 
+/// An f32 as the nearest float16 (its bits), ties to even, as NumPy's `astype(np.float16)` rounds: above
+/// float16's largest finite value (65,504) it is infinity, below its smallest subnormal half it is zero.
+#[inline]
+pub fn narrow_half(v: f32) -> u16 {
+    let b = v.to_bits();
+    let sign = ((b >> 16) & 0x8000) as u16;
+    let exp = ((b >> 23) & 0xff) as i32;
+    let man = b & 0x007f_ffff;
+    if exp == 0xff {
+        return sign | 0x7c00 | if man != 0 { 0x0200 } else { 0 }; // infinity, or a NaN
+    }
+    let e = exp - 112; // float16's biased exponent
+    if e >= 31 {
+        return sign | 0x7c00;
+    }
+    if e <= 0 {
+        // subnormal (or zero): the mantissa, its leading bit restored, in units of 2^-24
+        let shift = (14 - e) as u32;
+        if shift > 24 {
+            return sign;
+        }
+        let m = man | 0x0080_0000;
+        let mut h = m >> shift;
+        let rem = m & ((1 << shift) - 1);
+        let half = 1 << (shift - 1);
+        if rem > half || (rem == half && h & 1 == 1) {
+            h += 1;
+        }
+        return sign | h as u16;
+    }
+    let mut h = ((e as u32) << 10) | (man >> 13);
+    let rem = man & 0x1fff;
+    if rem > 0x1000 || (rem == 0x1000 && h & 1 == 1) {
+        h += 1; // a carry into the exponent is the next binade, or infinity: both right
+    }
+    sign | h as u16
+}
+
 impl Elem for u16 {
     /// Zero: float16 has no padding value that widens to infinity here, so list scans skip padding
     /// slots by their missing ids instead.
@@ -117,5 +167,11 @@ impl Elem for u16 {
     #[inline(always)]
     fn lane(x: u16) -> f32 {
         widen_half(x)
+    }
+    fn widen_into(src: &[u16], dst: &mut [f32]) {
+        super::half::widen(src, dst);
+    }
+    fn fused_rows_dist<M: Metric>(q: &[f32], xs: [&[u16]; 4]) -> Option<[f32; 4]> {
+        super::half::rows_dist::<M>(q, xs)
     }
 }

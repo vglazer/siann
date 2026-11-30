@@ -17,7 +17,7 @@
 //! L-infinity; the similarity for cosine and inner product). The same code is the Python package's CPU engine;
 //! its other modules are internal.
 
-#![deny(unsafe_code)] // allowed only in `blas`, the calls into the platform's BLAS
+#![deny(unsafe_code)] // allowed only in `blas` (the calls into the platform's BLAS) and `half` (float16 widening)
 
 #[doc(hidden)]
 pub mod blas;
@@ -29,6 +29,8 @@ pub mod flat;
 pub mod graph;
 #[doc(hidden)]
 pub mod graph_build;
+#[doc(hidden)]
+pub mod half;
 mod index;
 #[doc(hidden)]
 pub mod ivf;

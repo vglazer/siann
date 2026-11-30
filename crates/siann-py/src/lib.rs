@@ -259,10 +259,13 @@ impl GraphIndex {
         let x = read(py, xb, d)?;
         let rows = match (storage, stored) {
             ("float32", None) => Rows::F32(x.clone().into()),
+            ("float16", None) => Rows::half(&x).ok_or_else(|| {
+                PyValueError::new_err("float16 rows need every coordinate within float16's range")
+            })?,
             ("uint8", Some(buf)) => Rows::U8(PyBuffer::<u8>::get(buf)?.to_vec(py)?),
             _ => {
                 return Err(PyValueError::new_err(
-                    "storage is 'float32' (no stored), or 'uint8' with stored",
+                    "storage is 'float32' or 'float16' (no stored), or 'uint8' with stored",
                 ));
             }
         };
@@ -688,17 +691,20 @@ impl Core {
         })
     }
 
-    /// Adds the graph (siann::Index::set_graph): links (n, degree) int64.
+    /// Adds the graph (siann::Index::set_graph): links (n, degree) int64; its CPU search reads float16 copies of
+    /// the rows where `half`.
+    #[pyo3(signature = (links, ef, half = false))]
     fn set_graph(
         &self,
         py: Python<'_>,
         links: PyReadonlyArray2<'_, i64>,
         ef: usize,
+        half: bool,
     ) -> PyResult<()> {
         let l = mat(&links, "links must be C-contiguous")?;
         py.detach(|| {
             self.get_mut()?
-                .set_graph(l.data, l.cols, ef)
+                .set_graph(l.data, l.cols, ef, half)
                 .map_err(core_error)
         })
     }
@@ -889,6 +895,19 @@ fn graph_entries<'py>(
 }
 
 /// Whether siann's Rust code calls a BLAS (Accelerate, on macOS) for exact L2 and inner product.
+/// Each f32 as the nearest float16's bits (siann::elem::narrow_half), for checking against NumPy.
+#[pyfunction]
+fn half_bits<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'_, f32>,
+) -> PyResult<Bound<'py, PyArray1<u16>>> {
+    let v = vector(&x, "x must be contiguous")?;
+    Ok(PyArray1::from_vec(
+        py,
+        v.iter().map(|&f| siann::elem::narrow_half(f)).collect(),
+    ))
+}
+
 #[pyfunction]
 fn blas_available() -> bool {
     siann::blas::available()
@@ -1014,6 +1033,7 @@ fn _cpu(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(unique_ids, m)?)?;
     m.add_function(wrap_pyfunction!(ids_are_rows, m)?)?;
     m.add_function(wrap_pyfunction!(blas_available, m)?)?;
+    m.add_function(wrap_pyfunction!(half_bits, m)?)?;
     m.add_function(wrap_pyfunction!(blas_from, m)?)?;
     m.add_function(wrap_pyfunction!(exact_blas, m)?)?;
     m.add_function(wrap_pyfunction!(routes_from_rates, m)?)?;

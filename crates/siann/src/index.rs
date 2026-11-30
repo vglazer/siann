@@ -220,8 +220,15 @@ impl Index {
         Ok(())
     }
 
-    /// Adds the graph to the IVF: `links` (n x `degree`, rows or -1), searched `ef` candidates wide by default.
-    pub fn set_graph(&mut self, links: &[i64], degree: usize, ef: usize) -> Result<(), Error> {
+    /// Adds the graph to the IVF: `links` (n x `degree`, rows or -1), searched `ef` candidates wide by default;
+    /// its search reads float16 copies of the rows where `half` (bytes where the IVF stores bytes, else f32).
+    pub fn set_graph(
+        &mut self,
+        links: &[i64],
+        degree: usize,
+        ef: usize,
+        half: bool,
+    ) -> Result<(), Error> {
         let x = Arc::clone(&self.x);
         let d = self.d;
         let a = self
@@ -230,6 +237,8 @@ impl Index {
             .ok_or("a graph needs the IVF first (set_ivf)")?;
         let rows = if a.bytes {
             Rows::U8(x.iter().map(|&v| v as u8).collect())
+        } else if half {
+            Rows::half(&x).ok_or("float16 rows need every coordinate within float16's range")?
         } else {
             Rows::F32(Arc::clone(&x))
         };
@@ -298,7 +307,8 @@ impl Index {
                     .get("ef")
                     .and_then(Value::as_u64)
                     .ok_or("the graph has no calibrated ef")? as usize;
-                index.set_graph(&links, degree, ef)?;
+                let half = g.get("rows").and_then(Value::as_str) == Some("float16");
+                index.set_graph(&links, degree, ef, half)?;
             }
             index.set_routes(meta.get("routes").unwrap_or(&Value::Null));
         }
