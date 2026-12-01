@@ -21,6 +21,7 @@ search, where the same sample of queries calibrates the index and times its rout
 | Exact search, the IVF or the graph, CPU or GPU, which scan, by batch size | the same sample, every path timed at 1 to 4,096 queries per batch | pass `calibration_queries=`; `kind="exact"`, `"ivf"` or `"graph"` to choose the method; a profile's `ivf` thresholds to fix the routes |
 | Exact search: CPU or GPU | siann's default profile, from an Apple M3 Max and about a million vectors | `siann.tune(xb)` on your data and machine |
 | When an index that changes re-clusters | its lists' balance and size at each merge of added vectors | `index.recluster()`, when you choose |
+| Whether an index that changes keeps a graph | kept, and rebuilt at each merge (10,000 added vectors or 1% of the index): about 11-17 s per million vectors on an M3 Max | `kind="ivf"` for a collection that changes often: its merges only rebuild lists |
 
 Everything here is optional: `siann.Index(xb, metric)` and `siann.Index(xb, metric, recall=0.95)` need
 nothing more. `index.plan` reports each choice, and what it was measured on.
