@@ -53,7 +53,7 @@ class GpuIVF:
         ``assign`` is the metric that puts each vector in its list and ``probe`` the one that picks a
         query's lists (the coarse step); both default to ``metric``, which the scan always uses, except
         that for inner product the lists are assigned by L2 (by inner product, centroids pointing
-        towards long vectors attract much of the data: BENCHMARKS.md, "Inner product"). ``built`` is a
+        towards long vectors attract much of the data: benchmarks/ip_lists.py). ``built`` is a
         ``siann.ivf_build.Lists`` to take the lists from (the same lists for every backend);
         otherwise they are built here, from ``centroids`` if given."""
         if lists == "uint8" and not np.array_equal(xb.astype(np.uint8).astype(np.float32), xb):
@@ -74,7 +74,7 @@ class GpuIVF:
                select: str = "auto", merge: str = "kernel") -> np.ndarray:
         """The query-major scan: `threads` threads per query walk its lists (128 is fastest at every
         measured nprobe). `select` chooses each query's probes (probe_lists); "auto" is argpartition,
-        fastest for this scan at every nprobe (BENCHMARKS.md, "Where a GPU call's time goes")."""
+        fastest for this scan at every nprobe (benchmarks/gpu_select_ab.py)."""
         select = "argpartition" if select == "auto" else select
         q = mx.array(xq)
         dist = coarse_dist(q, self.centroids, self.cnorms, self.probe_metric)

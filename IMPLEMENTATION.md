@@ -29,8 +29,6 @@ wanted. siann takes the recall target and measures the rest:
 The choices interact, which is why they are measured together rather than set from rules of thumb: where
 the CPU and the GPU cross depends on how many lists a query scans, and that depends on the data and the
 target, and a graph can win in a band of batch sizes and lose above and below it ([TUNING](TUNING.md#approximate-search-where-each-batch-runs) has the crossovers measured).
-[Approximate search through siann.Index](BENCHMARKS.md#approximate-search-through-siannindex) measures what
-the choices gain.
 
 Other libraries leave these choices to you: [FAISS](https://github.com/facebookresearch/faiss) (Meta's similarity-search library) and [mlxvs](https://github.com/mikepapadim/mlxvs)
 (NVIDIA's cuVS methods on MLX) offer a family of indexes and their parameters,
@@ -111,8 +109,8 @@ An index can be searched from several threads at once, and changed while it is s
 begins by taking a snapshot of the index, its vectors, lists, buffer and mask as they are at that moment,
 and searches that: changes replace the arrays they change rather than writing into them, and take a lock,
 so a snapshot never mixes two states. Searches do not hold the lock while they run, so concurrent searches
-proceed in parallel: on the CPU, 4 threads answer 1.6-1.9 times as many queries as one (BENCHMARKS,
-[Threads](BENCHMARKS.md#threads)). Changes run one at a time, and a search that began before a change
+proceed in parallel: on the CPU, 4 threads answer 1.6-1.9 times as many queries as one
+(`benchmarks/threads.py`). Changes run one at a time, and a search that began before a change
 returns results from before it. Each device's copy of the vectors is built once, by the first search that
 needs it.
 
@@ -143,7 +141,7 @@ smaller:
   `index.plan` says so.
 
 What the index holds grows with it, not with the batch: the vectors, each device's copy, and during a
-merge, copies of the vectors as the lists are rebuilt (BENCHMARKS, [Memory](BENCHMARKS.md#memory)).
+merge, copies of the vectors as the lists are rebuilt (`benchmarks/memory.py`, `gpu_chunks.py`).
 
 ### Saving and loading
 
@@ -199,7 +197,7 @@ flowchart LR
   with and the calibration queries. `index.plan` says what changed, when the index last merged and
   re-clustered, and why.
 
-The measurements behind these choices are in BENCHMARKS, [Changing an index](BENCHMARKS.md#changing-an-index).
+The measurements behind these choices come from `benchmarks/drift.py`, `add_remove.py` and `grow.py`.
 
 ## Distances
 
@@ -294,7 +292,7 @@ multiply of the queries against the centroids, whose products Rust ranks as it r
 finding the same lists. The list-major scan always does it this way (1.06-2.0 times faster from 10 queries). For the
 query-major scan it depends on the machine: with 4 threads it pays from about 32 queries (up to 1.6 times
 faster), with 16 it does not, as each query's own coarse step is already spread over 16 cores. So it is a
-route each index measures (BENCHMARKS, [The coarse step](BENCHMARKS.md#the-coarse-step)).
+route each index measures (`benchmarks/coarse_step.py`, `coarse_blas.py`).
 
 ```mermaid
 flowchart LR
@@ -557,7 +555,7 @@ included, mlxvs's on Apple's GPU and FAISS's GPU brute force on NVIDIA's. How mu
 - **FAISS's HNSW on vectors of very uneven length.** On raw GloVe (lengths 0.04 to 18.7) no IVF reaches high
   recall, and FAISS's HNSW with inner product is the approximate method; siann's exact search on the GPU,
   4-18 times FAISS's exact search, is the choice where recall must be 1.0
-  ([Inner product](BENCHMARKS.md#inner-product)).
+  (`benchmarks/backends.py --metrics ip`, `ip_lists.py`).
 - **mlxvs's CAGRA search in GPU batches of about 100,** 1.2-1.7 times siann's own on Music-100 and GloVe at the
   same width: siann's runs one simdgroup per query, which 100 queries leave mostly idle. From 1,000 queries
   siann's leads 1.1-2.5 times ([Graph search on Apple's GPU](BENCHMARKS.md#graph-search-on-apples-gpu)); where

@@ -70,7 +70,7 @@ calls it "angular").
 The same GloVe vectors without the normalization, for inner product. Their lengths run from 0.04 to
 18.7, so ranking by inner product differs from ranking by cosine: long vectors dominate every query's
 results. That makes it a hard case for maximum inner product search, where an IVF's lists, assigned
-by inner product, become badly unbalanced (see [BENCHMARKS](BENCHMARKS.md#inner-product)).
+by inner product, become badly unbalanced (`benchmarks/ip_lists.py`).
 
 ## Music-100 (`music100`)
 
@@ -86,8 +86,7 @@ states no license.
   Queries run from 0.0001 to 5.0 (median 0.69). A query's length scales every inner product it takes
   by the same amount, so it does not change its ranking.
 - **An IVF's lists, assigned by inner product, are unbalanced** (22% empty), though less than raw
-  GloVe's; assigned by L2 they balance, and siann's IVF reaches recall 0.98 (see
-  [BENCHMARKS](BENCHMARKS.md#inner-product)).
+  GloVe's; assigned by L2 they balance, and siann's IVF reaches recall 0.98 (`benchmarks/ip_lists.py`).
 - **Not integers,** so uint8 lists do not apply; no zero-length vectors.
 - **100 dimensions,** as GloVe: not a multiple of the kernels' 16-dimension tiles or of the 8 FAISS's
   compressed indexes need.
@@ -106,8 +105,8 @@ cosine, typical of the vectors retrieval systems search. The source is the Huggi
   loader normalizes anyway, as for GloVe.
 - **1,536 dimensions,** twelve times SIFT's: the base takes 6.1 GB as float32, and exact search is
   dominated by its matrix multiply.
-- **Measured on a 100,000-vector subset** in these docs (see
-  [BENCHMARKS](BENCHMARKS.md#high-dimensional-text-embeddings)).
+- **Measured on all of it** in these docs ([Against FAISS on a Mac, by
+  path](BENCHMARKS.md#against-faiss-on-a-mac-by-path)), and on a 100,000-vector subset for some design choices.
 
 ## Gaussian vectors
 

@@ -4,7 +4,7 @@ CPU IVF (Rust) all take their lists from here, so they hold the same lists, near
 
 Lists are assigned by the search metric, except for inner product, whose lists are assigned by L2: by
 inner product, centroids pointing towards long vectors attract much of the data and the lists fall out
-of balance (BENCHMARKS.md, "Inner product"). Queries probe by the search metric.
+of balance (benchmarks/ip_lists.py). Queries probe by the search metric.
 """
 from __future__ import annotations
 

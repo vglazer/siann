@@ -46,8 +46,7 @@ operations build a graph, which runs when a result is needed (`mx.eval`). Custom
 is Apple's GPU programming language) are written as source strings through `mx.fast.metal_kernel`. Sizes
 compiled in as template arguments make each new value compile a new kernel, so siann compiles in only the
 sizes that set an array's length in registers or threadgroup memory (the dimension, k, threads per query)
-and reads the rest, such as the batch size, from a small buffer at run time ([What a new batch size
-costs](BENCHMARKS.md#what-a-new-batch-size-costs)).
+and reads the rest, such as the batch size, from a small buffer at run time (`benchmarks/compile_cost.py`).
 
 - **The fastest matrix multiply of the three:** 6.7 ms for 256 x 1M x 128, against PyTorch's 14.2 ms;
   fused with the norms through `mx.addmm`, 6.9 ms. This is why MLX leads on L2.
@@ -82,7 +81,7 @@ kernels run on it with the Metal code unchanged (`siann.torch_kernels`, `siann.i
 - **The same kernel runs at the same speed as in MLX:** L1 0.082 against 0.081 s; the top-k kernel 3.8
   against 4.2 ms per tile. A custom kernel's speed belongs to the kernel, not the framework.
 - **The GPU IVF too** returns the same neighbors as MLX's, from the same float32, float16 or byte lists,
-  and runs level with it on batches of 10,000 ([PyTorch against MLX](BENCHMARKS.md#pytorch-against-mlx)).
+  and runs level with it on batches of 10,000 (`benchmarks/torch_select_ab.py`).
   PyTorch's fixed cost of about 0.2 ms per call makes it 0.84-0.97 times MLX's speed on batches of 100
   and 0.50-0.88 times on single queries.
 - **The matrix multiply is about half MLX's speed,** and is the whole L2 gap (0.10 against 0.046 s).

@@ -15,8 +15,8 @@ CALIBRATION_K = 10
 # multiply of the batch against the centroids, whose products Rust ranks as its own coarse step ranks
 # distances, with the same results. The list-major scan always takes it; the query-major one takes it as
 # the path "cpu-query-blas", from the batch size routing measures it faster (route cpu_blas_from), as that
-# depends on the machine: on 4 threads it pays from about 32 queries, on 16 hardly at all (BENCHMARKS,
-# "The coarse step"). For L1 and L-infinity each query finds its lists in Rust.
+# depends on the machine: on 4 threads it pays from about 32 queries, on 16 hardly at all
+# (benchmarks/coarse_blas.py). For L1 and L-infinity each query finds its lists in Rust.
 FEW_ON_CPU = 32          # adding fewer vectors finds their lists on the CPU: faster than a GPU call for a few
 # A GPU search's working memory grows with its batch: the coarse step's distances to every centroid, and the
 # list-major scan's candidates, 16 lanes of k per probed list. So a batch is searched in equal chunks sized to

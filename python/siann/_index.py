@@ -31,7 +31,7 @@ METRICS = ("l2", "l1", "linf", "cosine", "ip")
 DISTANCES = ("l2", "l1", "linf")          # smaller is nearer; cosine and ip are similarities
 FORMAT = "siann-index"
 FORMAT_VERSION = 3                        # files of a later version are refused; 2 adds ids, 3 a graph
-# Changing an index (BENCHMARKS, DESIGN): added vectors wait in a buffer, searched exactly, until it holds
+# Changing an index (benchmarks/drift.py, add_remove.py, grow.py): added vectors wait in a buffer, searched exactly, until it holds
 # BUFFER_SHARE of the index or BUFFER_MIN vectors, whichever is more; removed vectors are masked until DEAD_MAX
 # are: a search fetches FETCH_EXTRA more and drops them, and searches again, fetching as many more as are
 # masked, only the queries left short; an IVF is re-clustered when its largest list against the mean has

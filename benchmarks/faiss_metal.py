@@ -84,7 +84,7 @@ def main() -> None:
     stage = {"sift-exact": "exact", "sift-ivf": "ivf"}.get(a.stage, a.stage)
     metric = a.metric or (DEFAULT_METRIC[a.dataset] if stage in ("exact", "ivf") else "l2")
     faiss.omp_set_num_threads(os.cpu_count())
-    # FAISS 1.16's default sends L2 below 128 dimensions down a slow path (BENCHMARKS, "FAISS's BLAS threshold")
+    # FAISS 1.16's default sends L2 below 128 dimensions down a slow path (BENCHMARKS, "FAISS at its best")
     faiss.cvar.distance_compute_blas_threshold = 20
     print(f"FAISS {faiss.__version__}, stage {stage}, metric {metric}, {a.chunk} queries per call", flush=True)
     report("start")

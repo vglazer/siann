@@ -31,7 +31,7 @@ nothing more. `index.plan` reports each choice, and what it was measured on.
 queries. Without `calibration_queries=`, the sample is the index's own vectors (each one's own match left
 out), and the target holds for queries like them. Real queries often differ, in either direction, and then
 calibrating on them pays (a million vectors, target 0.95, recall measured on 9,000 other queries;
-[BENCHMARKS](BENCHMARKS.md#approximate-search-through-siannindex)):
+`benchmarks/index_recall.py`):
 
 | Dataset | Calibrated on its own vectors | Calibrated on 1,000 queries |
 | --- | --- | --- |
