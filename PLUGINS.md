@@ -1,0 +1,83 @@
+# Plug-ins
+
+*Part of the [siann documentation](README.md#documentation).*
+
+siann builds and searches its graphs itself, on every device, for every metric. A plug-in is another library's
+implementation of the same graphs, CAGRA, which siann can use beside its own: [mlxvs](https://github.com/mikepapadim/mlxvs)
+on Apple's GPU and [cuVS](https://github.com/rapidsai/cuvs) (NVIDIA's) on NVIDIA GPUs. Neither is required, and
+neither changes what siann can do; installed, each can build graphs faster, and its search joins siann's as one
+more path, measured and routed like the others.
+
+| Plug-in | Runs on | Install | Builds graphs | Searches graphs | Metrics |
+| --- | --- | --- | --- | --- | --- |
+| mlxvs | Apple's GPU, through MLX | `pip install siann[mlxvs]` | 2.4-3.3 times faster than siann's builder | on the GPU, faster than siann's own in batches of about 100 on some data | L2, cosine, inner product |
+| cuVS | NVIDIA GPUs, through PyTorch (`backend="torch"`) | `pip install cuvs-cu12 cupy-cuda12x --extra-index-url=https://pypi.nvidia.com` (or the CUDA 13 packages) | as fast as siann's at first, 0.9 s once warm in the same process (200,000 vectors on a T4) | on the GPU, faster than siann's own in large batches at high recall | L2, cosine, inner product |
+
+## What siann does with a plug-in
+
+By default (`graph_builder="auto"`, `graph_search="auto"`), with a plug-in installed for the index's GPU backend
+and metric:
+
+1. **The plug-in builds the graph.** The graph is a CAGRA graph like siann's own: 32 links per vector.
+2. **Both GPU searches are calibrated** to the recall target, each finding its own width (siann's graphs often
+   need a narrower search than the plug-ins' for the same recall).
+3. **Both are timed by batch size** with every other path, and each batch size goes to the fastest. The plan says
+   who built the graph and which search serves which batch sizes.
+
+A plug-in that cannot run there (another backend, L1 or L-infinity, no GPU) is left aside and siann's own code
+builds and searches, the plan saying why.
+
+## Choosing explicitly
+
+`graph_builder=` and `graph_search=` take `"auto"`, `"siann"`, `"mlxvs"` or `"cuvs"`, together or apart:
+
+```python
+siann.Index(xb, "l2", recall=0.95, graph_builder="mlxvs", graph_search="siann")   # mlxvs builds, siann searches
+siann.Index(xb, "l2", recall=0.95, backend="torch", graph_builder="cuvs")         # cuVS builds; both searches timed
+siann.Index(xb, "l2", recall=0.95, graph_builder="siann", graph_search="siann")   # siann alone, plug-ins installed
+```
+
+A plug-in is chosen even where it is slower: to compare it with siann's own, to keep a pipeline's graphs as the
+plug-in builds them, or to search them as it does. One chosen where it cannot run is refused with the reason.
+
+## A plug-in's graph, searched anywhere
+
+A graph a plug-in built is saved in siann's own index file, its links beside the vectors, the IVF and the
+calibration, so it travels as any siann index does:
+
+- **On any CPU,** by siann's Rust search: in Python on Linux, macOS or Windows, or in a Rust service through the
+  [siann crate](crates/siann/README.md), which loads the same file and finds the same neighbors as Python's CPU
+  search (tested on graphs mlxvs built).
+- **On any GPU,** by siann's own search: Metal on Apple's GPU, Triton on NVIDIA's. A width not yet calibrated for
+  that search, such as siann's on a graph cuVS built, is calibrated when the index loads.
+- **Where the plug-in runs,** by its own search again, where installed.
+
+So a graph built once on a fast GPU, by cuVS on an NVIDIA GPU or by mlxvs on a Mac, can be served from a Rust
+service on any CPU, at the recall it was calibrated to. The other direction works too: cuVS searches siann's own
+graphs (siann hands them to it through `cagra.from_graph`).
+
+## mlxvs
+
+mlxvs runs NVIDIA cuVS's methods on MLX, on Apple silicon. On an M3 Max:
+
+- **Builds** take 4.5 s for SIFT1M against siann's 10.9 s, 5.0 against 16.3 for Music-100 and 6.5 against 16.8 for
+  GloVe. The graphs are close: siann's needs a search 3-9% wider for recall 0.95 ([Building
+  graphs](BENCHMARKS.md#building-graphs)).
+- **Search,** on the same graph at the same width: mlxvs's is 1.2-1.7 times siann's own in batches of 100 on
+  Music-100 and GloVe, where siann's runs one group of 32 threads per query and leaves most of the GPU idle; from
+  1,000 queries siann's leads 1.1-2.5 times ([Graph search on Apple's GPU](BENCHMARKS.md#graph-search-on-apples-gpu)).
+  With mlxvs installed, batches of about 100 go to its search.
+- **Adding vectors** extends an mlxvs-built graph through mlxvs without a rebuild; without it, a merge rebuilds
+  the graph with siann's builder.
+
+## cuVS
+
+cuVS is NVIDIA's GPU library for vector search; CAGRA is its graph index. siann uses it through PyTorch's CUDA
+build. On a Tesla T4, 200,000 SIFT vectors ([cuVS as a plug-in on NVIDIA GPUs](BENCHMARKS.md#cuvs-as-a-plug-in-on-nvidia-gpus)):
+
+- **Builds** take 4.3 s, as siann's do (4.3-4.8 s), and 0.9 s once cuVS is warm in the same process.
+- **Search:** siann's Triton search is 1.6-2.4 times cuVS's in batches of 100; in batches of 1,000 the two are
+  level at recall 0.95, and cuVS's is 1.20-1.28 times siann's at 0.99. With cuVS installed, the largest batches go
+  to its search.
+- siann searches with cuVS's `single_cta` algorithm: its `auto` choice depends on the batch size, and a width
+  calibrated through it did not hold at another size.

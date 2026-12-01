@@ -8,6 +8,7 @@ nav:
   - Home: README.md
   - Implementation: IMPLEMENTATION.md
   - Backends: BACKENDS.md
+  - Plug-ins: PLUGINS.md
   - Datasets: DATASETS.md
   - Benchmarks: BENCHMARKS.md
   - Tuning: TUNING.md

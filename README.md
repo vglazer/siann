@@ -174,6 +174,7 @@ against FAISS's GPU IVF (`GpuIndexIVFFlat`) with as many lists, at the recall si
 | [TUNING](TUNING.md) | What siann measures, on what, and how to measure it on your own queries, data and hardware |
 | [BENCHMARKS](BENCHMARKS.md) | Every measurement, with the scripts that reproduce them |
 | [BACKENDS](BACKENDS.md) | MLX and PyTorch, the frameworks `backend=` chooses for GPU work (on Apple's GPU and NVIDIA's): what each offers, and their pitfalls |
+| [PLUGINS](PLUGINS.md) | Optional libraries siann can build and search its graphs with, and how their graphs travel |
 | [DATASETS](DATASETS.md) | SIFT1M, GloVe-100, Music-100, DBpedia OpenAI and Gaussian vectors |
 | [CHANGELOG](CHANGELOG.md) | What each release changed |
 | [DEVELOPMENT](DEVELOPMENT.md) | Building, testing and releasing |

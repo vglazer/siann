@@ -310,7 +310,7 @@ if siann.gpu_available():
 """),
     md(f"""
 siann needs no other library for graphs. Optional plug-ins can build them faster on a GPU
-([BACKENDS]({GH}BACKENDS.md)); `graph_builder=` and `graph_search=` choose who builds and who searches.
+([PLUGINS]({GH}PLUGINS.md)); `graph_builder=` and `graph_search=` choose who builds and who searches.
 """),
 
     # 5. Where searches run

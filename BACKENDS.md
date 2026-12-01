@@ -5,8 +5,7 @@
 A backend is the framework siann's GPU work runs through, the one `backend=` chooses: MLX or PyTorch's MPS backend
 on Apple's GPU, PyTorch with Triton on NVIDIA GPUs. The CPU always runs siann's own Rust code
 ([IMPLEMENTATION](IMPLEMENTATION.md#on-the-cpu)). siann runs the same kernels and methods on each backend and
-checks every result against exact search. This page describes what each backend offers and its pitfalls, and the
-optional plug-ins; [BENCHMARKS](BENCHMARKS.md) has the full measurements. The comparisons run through
+checks every result against exact search. This page describes what each backend offers and its pitfalls; [BENCHMARKS](BENCHMARKS.md) has the full measurements. The comparisons run through
 `benchmarks/backends.py`, which starts each backend in its own process.
 
 ## Summary
@@ -27,16 +26,8 @@ each supports them, and of the speed of its built-in matrix multiply.
 ## Backends and plug-ins
 
 A backend is how siann's own GPU code reaches a GPU: the sections below. A plug-in is another library's
-implementation, which siann can use in place of its own; siann is complete without any. Each GPU backend has
-one, for CAGRA graphs (L2, cosine and inner product): [mlxvs](https://github.com/mikepapadim/mlxvs) on MLX
-(cuVS's methods on the Mac; `pip install siann[mlxvs]`), and [cuVS](https://github.com/rapidsai/cuvs) on
-PyTorch on NVIDIA GPUs (`pip install cuvs-cu12 cupy-cuda12x --extra-index-url=https://pypi.nvidia.com`, or the
-CUDA 13 packages). Each builds graphs faster than siann's builder and searches them on the GPU. By default
-(`graph_builder="auto"`, `graph_search="auto"`) siann builds with the plug-in where it is installed, and
-calibrates and times both GPU searches, routing each batch size to the faster; the plan says which. `"siann"`,
-`"mlxvs"` or `"cuvs"` chooses one, even where it is slower (to compare them, or to keep the graphs of a pipeline
-built on the plug-in). siann searches cuVS's own graphs (siann._cuvs reads cuVS's CAGRA files), and cuVS siann's. A plug-in chosen where it cannot run is refused with the reason; a saved index that
-chose one loads on any machine, with siann's own code where the plug-in cannot run, the plan saying so.
+implementation, mlxvs on MLX and cuVS on NVIDIA GPUs, which siann can use beside its own for graphs; siann is
+complete without any ([PLUGINS](PLUGINS.md)).
 
 ## MLX
 

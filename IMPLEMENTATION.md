@@ -21,7 +21,7 @@ siann takes the recall target and measures the rest:
 | How many lists a query scans (nprobe), how wide a graph search runs | the least that reaches the target on a sample of queries |
 | Exact search, the IVF or the graph, on the CPU or the GPU, and which scan, by batch size | every path timed on 1 to 4,096 queries when the index is built: a table of the fastest at each size |
 | How the vectors are stored | the data: bytes where lossless; float16 for GPU batches and, from 256 dimensions, for the CPU's graph search |
-| Who builds and searches the graph | siann itself, or an optional plug-in where installed and measured faster ([BACKENDS](BACKENDS.md#backends-and-plug-ins)) |
+| Who builds and searches the graph | siann itself, or an optional plug-in where installed and measured faster ([PLUGINS](PLUGINS.md)) |
 
 The choices interact, which is why they are measured together rather than set from rules of thumb: where the CPU
 and the GPU cross depends on how many lists a query scans, which depends on the data and the target, and a graph

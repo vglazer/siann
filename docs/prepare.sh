@@ -6,7 +6,7 @@ set -e
 cd "$(dirname "$0")/.."
 rm -rf docs/src
 mkdir -p docs/src
-cp README.md IMPLEMENTATION.md BACKENDS.md DATASETS.md BENCHMARKS.md TUNING.md DEVELOPMENT.md CHANGELOG.md docs/src/
+cp README.md IMPLEMENTATION.md BACKENDS.md PLUGINS.md DATASETS.md BENCHMARKS.md TUNING.md DEVELOPMENT.md CHANGELOG.md docs/src/
 cp docs/api.md docs/src/API.md     # the API reference: mkdocstrings directives, read on the site only
 # Links to the benchmark folders point at GitHub, which shows them; the docs site has only the pages.
 perl -pi -e 's#\]\(benchmarks/(results/)?\)#](https://github.com/vglazer/siann/tree/main/benchmarks/$1)#g' docs/src/*.md

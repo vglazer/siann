@@ -5,6 +5,7 @@ metric, every kind (exact, the IVF, the graph), byte storage, and the index's ow
 vectors than k, and the errors."""
 import siann
 from siann._cpu import Core
+from siann._graph import mlxvs_version
 
 import numpy as np
 import pytest
@@ -172,3 +173,18 @@ def test_float16_graph_rows_by_default_from_256_dimensions(tmp_path):
     narrow = siann.Index(x[:, :100], "l2", recall=0.9, kind="graph", calibration_queries=q[:100, :100],
                          device="cpu", graph_builder="siann", graph_search="siann")
     assert narrow._ivf.graph.cpu_rows == "float32"
+
+
+@pytest.mark.skipif(mlxvs_version() is None or not siann.gpu_available(), reason="mlxvs with an Apple GPU")
+@pytest.mark.parametrize("metric", ["l2", "ip"])
+def test_a_graph_mlxvs_built_is_served_by_the_crate(metric, tmp_path):
+    """A plug-in's graph lives in siann's own file: the crate loads it and searches it as Python's CPU search does."""
+    x, q = data(6000, 16, 14), data(300, 16, 15)
+    index = siann.Index(x, metric, recall=0.9, kind="graph", calibration_queries=q[:200], graph_builder="mlxvs")
+    assert index._ivf.graph.builder.startswith("mlxvs")
+    index.save(tmp_path / "m.siann")
+    served = Core.load(tmp_path / "m.siann")
+    for b in (1, 64):
+        ids, scores = served.search(q[200:200 + b], 10, "cpu-graph")
+        want = index.search(q[200:200 + b], 10, path="cpu-graph")
+        assert np.array_equal(ids, want.indices) and np.array_equal(scores, want.scores)
