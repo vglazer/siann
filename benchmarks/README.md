@@ -24,7 +24,8 @@ The README's "Which to use" table and BENCHMARKS.md's main sections.
 | `fp16_lists.py` | float16 and uint8 lists against float32, and against FAISS's compressed IVF and HNSW | Approximate search: batches; List storage |
 | `faiss_metal.py` | FAISS's Metal GPU path (exact search, IVF-Flat), in stages from tiny to SIFT1M; exact-search calls kept to 1,000 queries | FAISS's Metal path on the GPU |
 | `x86_cpu.py` | siann's CPU path against FAISS on synthetic vectors, on any machine; run on GitHub's Linux runners (x86-64 and ARM) by the `x86_bench.yml` workflow, with a baseline x86-64 build alongside the published AVX2 one | On Linux |
-| `mlxvs_compare.py` | siann's GPU paths against mlxvs (exact search, IVF-Flat, CAGRA) | Against mlxvs on the GPU; High-dimensional text embeddings |
+| `mac_faiss.py` | siann alone against FAISS's HNSW on a Mac, every path pinned, recall 0.95 and 0.99 | How it compares; Against FAISS on a Mac, by path |
+| `mlxvs_compare.py` | siann's GPU paths beside mlxvs's (exact search, IVF-Flat, CAGRA) | FAISS's Metal path on the GPU (siann's exact rates); High-dimensional text embeddings |
 | `index_recall.py` | `siann.Index(recall=)` on the full datasets: recall on the real queries, what it chose, speed by batch size; `--gpu torch` on PyTorch | Approximate search through siann.Index |
 | `graph_faiss.py` | A CAGRA graph built on the GPU, searched by FAISS's HNSW code, against FAISS's own HNSW | A graph built on the GPU, searched on the CPU |
 | `nvidia_cuvs.py` | cuVS as siann's plug-in on an NVIDIA GPU: cuVS's and siann's graphs, searched by cuVS and by siann's Triton search, each pinned; cuVS's search algorithms; run by `colab/nvidia_cuvs.ipynb` | cuVS as a plug-in on NVIDIA GPUs |

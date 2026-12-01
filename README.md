@@ -79,7 +79,7 @@ from `siann.tune` ([TUNING](TUNING.md)).
 ## Rust
 
 Serve a saved index from a Rust service with the [`siann`](https://crates.io/crates/siann) crate, which needs
-Rust 1.85 or later. Add it with `cargo add siann`; its API is documented on [docs.rs](https://docs.rs/siann). It
+Rust 1.88 or later. Add it with `cargo add siann`; its API is documented on [docs.rs](https://docs.rs/siann). It
 loads the file `index.save` wrote and searches it on the CPU, with the same neighbors and scores as the Python
 package's search on the CPU: each batch on the path the index routes its size to, at the calibrated widths.
 Building stays in Python, on whatever hardware builds fastest.
@@ -122,6 +122,10 @@ beat, on the CPU and on the GPU; siann does not call it. Queries per second of s
 machine, above 1 where siann is faster: exact search returning the same neighbors, approximate search at matched
 recall. [BENCHMARKS](BENCHMARKS.md) has every measurement, siann's and FAISS's paths, and the scripts that
 reproduce them.
+
+The Mac numbers are from a dedicated Apple M3 Max; the NVIDIA numbers from a Tesla T4 rented on Kaggle. On Linux
+and Windows siann is tested on every commit; BENCHMARKS has Linux measurements too, from GitHub's shared 4-CPU
+runners, which are noisier.
 
 **On a Mac** (an Apple M3 Max, FAISS 1.16):
 

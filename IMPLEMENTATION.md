@@ -22,7 +22,7 @@ wanted. siann takes the recall target and measures the rest:
 | --- | --- |
 | How many lists a query scans (nprobe), how wide a graph search runs | the least that reaches the target on a sample of queries |
 | Exact search, the IVF or the graph, on the CPU or the GPU, and which scan, by batch size | every path timed on 1 to 4,096 queries when the index is built: a table of the fastest at each size |
-| How the lists are stored | the data: bytes where lossless, float16 for GPU batches |
+| How the vectors are stored | the data: bytes where lossless; float16 for GPU batches and, from 256 dimensions, for the CPU's graph search |
 | Who builds the graph | the GPU backend's plug-in where it is installed (mlxvs on MLX, cuVS on NVIDIA GPUs; L2, cosine and inner product), siann's own builder elsewhere; `graph_builder=` chooses |
 | Who searches the graph on the GPU | siann's own search, and the plug-in's too where it is installed, each calibrated to the target and timed by batch size; `graph_search=` chooses |
 
@@ -351,9 +351,20 @@ recall, and a narrower one than cuVS's; mlxvs builds them 2.4-3.3 times faster o
 **Searching on the CPU.** A best-first search (siann's Rust, any machine) keeps the `ef` nearest found so
 far, as HNSW searches its bottom layer, starting from 256 entry vectors spread through the collection (the
 one nearest the mean, and the rest evenly through the rows), since nothing guarantees that a CAGRA graph's
-clusters are linked to each other. It reads each candidate's row, one value per cache line, before computing
-the distances of a vector's neighbors, four rows at a time, a safe stand-in for prefetching; a query's visited
-vectors are marked in a per-thread array of epochs, so nothing is cleared between queries. A single query
+clusters are linked to each other. Before computing the distances of a vector's neighbors, four rows at a
+time, it reads their rows, a safe stand-in for prefetching: every cache line of each where the neighbors' rows
+fit in a first-level cache (32 KB), only each row's first line where they do not, the processor's own prefetcher
+streaming the rest (touching every line of 1,536-dimension rows evicted them before use: 1.45 times slower). The
+four rows' running sums are a local array each, which the compiler keeps in vector registers (one shared,
+indexed array stayed in memory, a float at a time: 1.75 times slower at 1,536 dimensions). From 256
+dimensions the search reads float16 copies of the rows (where every coordinate fits float16), half the memory
+per distance, converted by the processor's own instruction inside the distance loop (`siann::half`: `fcvtl`
+on ARM, F16C on x86-64), the arithmetic in the same order as for float32, so the distances are those of the
+rows widened, bit for bit; every search's finish scores its results from the float32 vectors, so only which
+candidates it finds can differ, within 0.0005 of recall. Against float32 rows at the same width: DBpedia
+(1,536 dimensions) 1.16 times on single queries and 1.55 times in batches of 100; at 100 dimensions mixed
+(GloVe 1.10 and 1.20 times, Music-100 1.02 and 0.91), hence the threshold. A query's visited vectors are
+marked in a per-thread array of epochs, so nothing is cleared between queries. A single query
 runs on the calling thread; small batches on a thread pool sized to the batch. `ef` is calibrated to the
 target like nprobe.
 
@@ -366,7 +377,11 @@ each lane takes one link and computes its whole distance, and the merge is paral
 across the lanes by shuffles, then each new and kept candidate's place found by a binary search). A table of the
 vectors computed so far, in threadgroup memory, filled by atomic compare-and-swap and refilled from the kept set
 when three quarters full, skips repeats: a vector computed before is either kept or can never get in again, since
-once the kept set is full its worst only improves, so skipping it changes nothing. The Triton kernel keeps its
+once the kept set is full its worst only improves, so skipping it changes nothing. The table must hold the kept
+set and a step's 32 new candidates within its three-quarter mark, and the kept set, the table and the query
+share Apple's 32 KB of threadgroup memory, so the widest search depends on the dimension (1,024 up to 1,472
+dimensions, 512 up to 4,800). A GPU search whose widest falls short of the target is left out, the plan saying
+so, and the CPU's search keeps the graph (on DBpedia at recall 0.99). The Triton kernel keeps its
 candidates unsorted in registers and checks repeats against the kept set alone. Where the GPU backend's plug-in
 is installed (mlxvs, cuVS), its own CAGRA search (L2, cosine and inner product) is calibrated and timed as another
 path; cuVS is given siann's graphs through `cagra.from_graph` and searched with its `single_cta` algorithm.
@@ -468,12 +483,22 @@ partition all of it.
 On the CPU siann runs a small Rust extension, exposed to Python through PyO3 (the bridge that lets Python
 call Rust), plus a BLAS matrix multiply called from the Rust code itself, the same code the Rust crate serves
 with: on a Mac Apple's Accelerate (it runs matrix multiplies on the chip's matrix units); on Linux and Windows
-OpenBLAS, built into the wheels as a static library.
+OpenBLAS, built into the wheels as a static library. Every CPU search runs in Rust, from the path to the
+finish (`siann::Index::search_with`, one call from Python), so Python and a Rust service run the same code and
+find the same neighbors at the same speed.
+
+Why the BLAS is in the Rust code rather than NumPy's: BLAS multiplies 2.5-3.2 times faster than siann's own
+kernel from 100 queries, so the Rust crate needs one to serve as fast as Python; NumPy's OpenBLAS runs a thread
+pool of its own whose threads keep spinning after each call and slowed the Rust code that followed by up to 2
+times, which only importing siann before NumPy or setting an environment variable avoided, while a
+single-threaded OpenBLAS called from siann's own threads leaves nothing to compete with them. The cost: the
+Linux and Windows wheels grow from 0.7-0.84 MB to 2.0-2.6 MB, the BLAS calls are `unsafe` Rust (confined to one
+module), and the release workflow builds OpenBLAS (cached).
 
 - **L2 through BLAS, in cache-sized tiles.** A BLAS multiply computes the products of a tile of queries with a
   block of the base, and a Rust top-k ranks them by |x|² - 2 q·x, keeping each query's best k across blocks.
-  The Rust code calls the BLAS's `cblas_sgemm` itself (`crates/siann/src/blas.rs`, the crate's only `unsafe`
-  code: the calls, behind functions that check every shape). On a Mac it does so from 10 queries per call, and
+  The Rust code calls the BLAS's `cblas_sgemm` itself (`crates/siann/src/blas.rs`, with `half.rs` the crate's
+  only `unsafe` code: the calls, behind functions that check every shape). On a Mac it does so from 10 queries per call, and
   runs its own kernel below, where that is faster (1.25 times at one query on SIFT1M); Accelerate threads each
   call itself, and runs as fast from Rust as through NumPy (`cpu_blas_mac.txt`). OpenBLAS is built
   single-threaded: siann's own threads (rayon's) each multiply the tile by a share of the base's blocks and keep
@@ -524,7 +549,7 @@ included, mlxvs's on Apple's GPU and FAISS's GPU brute force on NVIDIA's. How mu
 
 - **FAISS's HNSW for batches of about 100,** by a little: siann's own graph on the CPU runs within 2-7% of it
   on SIFT and Music-100, while siann leads at single queries (1.32 times on SIFT, 1.05 times on Music-100,
-  answered by the IVF), and on 4 Linux CPUs siann leads at single SIFT queries and trails at some sizes on both ([The graph through siann.Index](BENCHMARKS.md#the-graph-through-siannindex)). On GloVe-like data a graph must walk much further
+  answered by the IVF), and on 4 Linux CPUs siann leads at single SIFT queries and trails at some sizes on both ([The graph on Linux CPUs](BENCHMARKS.md#the-graph-on-linux-cpus)). On GloVe-like data a graph must walk much further
   for the same recall, and siann's IVF leads at every batch size.
 - **High-dimensional single queries.** At 1,536 dimensions FAISS's HNSW answers single queries 2.8 times as
   fast as siann, which sends them to the graph on the GPU, the path its build measured fastest there: a GPU

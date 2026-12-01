@@ -1,19 +1,19 @@
-AMD EPYC 7763 64-Core Processor, 4 threads, Linux; siann 0.1.0, FAISS 1.16.0
+AMD EPYC 7763 64-Core Processor, 4 threads, Linux; siann 0.6.0, FAISS 1.16.0
 200,000 x 128 clustered vectors, 1,000 queries, k = 10; queries per second by batch size
 
 exact search, siann / FAISS (ratio); siann's neighbors against FAISS's
   metric                         1                        10                       100                     1,000   agree
-  l2               360 / 98 (3.69)          856 / 514 (1.67)      2,165 / 1,922 (1.13)      2,608 / 2,449 (1.07)   1.0000
-  ip              384 / 132 (2.91)          827 / 620 (1.33)      2,156 / 2,253 (0.96)      2,614 / 2,874 (0.91)   1.0000
-  l1              308 / 164 (1.87)          972 / 449 (2.17)        1,304 / 516 (2.53)        1,400 / 524 (2.67)   1.0000
-  linf            326 / 17 (19.74)        1,180 / 40 (29.14)        1,310 / 44 (29.96)        1,475 / 44 (33.75)   1.0000
+  l2               380 / 89 (4.28)          883 / 498 (1.77)      2,266 / 1,863 (1.22)      2,449 / 2,431 (1.01)   1.0000
+  ip              311 / 125 (2.49)          900 / 594 (1.52)      2,299 / 2,197 (1.05)      2,440 / 2,876 (0.85)   1.0000
+  l1              311 / 152 (2.05)        1,119 / 371 (3.02)        1,280 / 483 (2.65)        1,397 / 481 (2.90)   1.0000
+  linf            310 / 17 (18.77)        1,162 / 41 (28.22)        1,295 / 44 (29.69)        1,463 / 43 (34.13)   1.0000
 
 approximate search, L2: siann.Index(recall=0.95) calibrated on 1,000 separate queries
-  siann IVF (1,789 lists, nprobe 9, built in 11.9 s): recall 0.961
-  routing measured in 2.1 s: single queries split over 4 threads, batches on the CPU (coarse step through BLAS from 32; list-major from 512)
+  siann IVF (1,789 lists, nprobe 9, built in 14.6 s): recall 0.962
+  routing measured in 2.6 s: queries per search 1: the CPU, query-major (coarse step through BLAS); 2-31: the CPU, query-major; 32-511: the CPU, query-major (coarse step through BLAS); 512 and up: the CPU, list-major
            1        10       100     1,000
-       8,313    24,835    47,331    68,630
-  FAISS IVF-Flat (1,789 lists) built in 6.7 s
-  FAISS IVF-Flat, nprobe at 10 (recall 0.972): 1: 2,330 (siann 3.57x), 10: 26,433 (siann 0.94x), 100: 51,495 (siann 0.92x), 1,000: 55,566 (siann 1.24x)
-  FAISS HNSW (M 32) built in 6.1 s
-  FAISS HNSW, efSearch at 12 (recall 0.968): 1: 21,453 (siann 0.39x), 10: 52,712 (siann 0.47x), 100: 62,788 (siann 0.75x), 1,000: 63,761 (siann 1.08x)
+       9,336    21,591    33,336    49,147
+  FAISS IVF-Flat (1,789 lists) built in 6.6 s
+  FAISS IVF-Flat, nprobe at 10 (recall 0.972): 1: 2,301 (siann 4.06x), 10: 25,810 (siann 0.84x), 100: 48,126 (siann 0.69x), 1,000: 53,951 (siann 0.91x)
+  FAISS HNSW (M 32) built in 6.7 s
+  FAISS HNSW, efSearch at 12 (recall 0.968): 1: 19,714 (siann 0.47x), 10: 49,287 (siann 0.44x), 100: 53,523 (siann 0.62x), 1,000: 60,870 (siann 0.81x)

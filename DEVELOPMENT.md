@@ -127,15 +127,21 @@ TestPyPI, with the version `VERSION.devN`, N the run number, since an index acce
   Python (reads NumPy's arrays, releases the GIL while the engine runs, raises its errors as `ValueError`).
   So the engine is tested by `cargo test` alone, on every platform (`src/tests.rs`, against brute force), and
   the compiler keeps Python types out of it.
-- **Safe Rust, but for the BLAS calls.** siann's code has no `unsafe` (code the compiler cannot check for
-  memory safety) outside `crates/siann/src/blas.rs`, which calls the BLAS (Accelerate, OpenBLAS) through its C
-  interface: every call behind a function that checks the shapes, each with a `// SAFETY:` comment, tested
-  against exact search; `#![deny(unsafe_code)]` keeps the rest of the crate safe. Elsewhere every case has had
-  a safe alternative: a comparison and select for a maximum, a buffer for float16, plain loops over contiguous
-  bytes for integer arithmetic.
+- **Safe Rust, but for two modules.** siann's code has no `unsafe` (code the compiler cannot check for memory
+  safety) outside `crates/siann/src/blas.rs`, which calls the BLAS (Accelerate, OpenBLAS) through its C interface,
+  and `crates/siann/src/half.rs`, which converts float16 with the processor's own instruction (`fcvtl` on ARM,
+  F16C on x86-64): every use behind a function that checks the shapes and lengths, each with a `// SAFETY:`
+  comment, tested against the safe code it replaces (exact search; the bit arithmetic, on every finite float16);
+  `#![deny(unsafe_code)]` keeps the rest of the crate safe. `unsafe` enters only where a measured gain decides a
+  comparison and no safe form reaches it. Elsewhere every case has had a safe alternative: a comparison and select
+  for a maximum, plain loops over contiguous bytes for integer arithmetic.
 - **Check the assembly, not just the timing.** The compiler turns plain loops into NEON instructions
   (Apple's vector instructions), and its choice of which loop to vectorize decides the speed. That choice
-  is easy to see in the emitted instructions (`fabd.4s`, `udot`) and easy to miss in a timing alone.
+  is easy to see in the emitted instructions (`fabd.4s`, `udot`) and easy to miss in a timing alone. The graph
+  search's distances kept four rows' running sums in one indexed array, which the compiler left in memory and
+  computed a float at a time (`fsub s0`, not `fsub.4s`); a local array per row runs 1.75 times faster at 1,536
+  dimensions. Small refactors of such a loop (moving its step into a helper) changed what was vectorized, so
+  recheck the assembly after touching it (`cargo rustc --release --lib -- --emit asm`).
 - **Choose the layout for the arithmetic.** Floating-point sums may not be reordered, so the blocked
   layout (8 vectors per block, dimension by dimension) gives one running distance per lane. Integer sums
   may be reordered, so the integer path reads each vector's bytes contiguously.
@@ -152,6 +158,15 @@ cover three more (`f32::max`, the global thread pool, timing devices in alternat
 - **A matrix multiply in pure Rust instead of BLAS** (`faer_gemm/`, `numpy_gemm.py`): BLAS is 1.2-5.0 times
   faster on the Mac and 1.1-10.4 times on Linux, so siann calls a BLAS from Rust: Accelerate on macOS, a
   single-threaded OpenBLAS built into siann elsewhere ([A matrix multiply in Rust](BENCHMARKS.md#a-matrix-multiply-in-rust)).
+- **NumPy's BLAS, called from Python** (`cpu_blas.py`): as fast as siann's own call on a Mac, but on Linux and
+  Windows NumPy's OpenBLAS threads spin after each call, costing the Rust code that follows 8-22% (up to 2 times
+  on small IVF batches), unless siann was imported first; and a Rust service would have no BLAS at all, so the
+  crate would search 2.5-3.2 times slower than Python. A system OpenBLAS loaded at run time would bring its own
+  thread pool back, and a dependency the wheels do not control.
+- **float16 graph rows without the conversion instruction:** widened in the distance loop, the compiler loaded
+  the halves one at a time and single queries on DBpedia (1,536 dimensions) ran at 0.38 times float32's speed;
+  widened first, a row at a time, 0.59 times; converted in the loop by the instruction, 1.16 times
+  ([IMPLEMENTATION](IMPLEMENTATION.md#graph-approximate-search)).
 - **LSH for dense vectors** (`lsh_l1.py`): with Cauchy projections (the standard LSH for L1) on SIFT1M,
   recall 0.72 takes re-ranking a tenth of the database, which exact search on the GPU does faster. Real
   data has too little contrast: a neighbor and a point twice as far collide with nearly the same

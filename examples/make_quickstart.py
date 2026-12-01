@@ -242,11 +242,24 @@ real queries, or call `index.calibrate(queries)` later
     md("""
 ## 4. Graphs
 
-**A graph index** links each vector to some of its near neighbors (here 32) and searches by walking the
-links from a few entry vectors: a query touches far fewer vectors than an IVF scans. siann's graphs are
-CAGRA graphs, and siann builds them itself on any machine, for every metric. With a recall target, siann
-builds a graph alongside the IVF, calibrates its search width to the target, and uses it for the batch sizes
-where it is faster.
+**A graph index** links each vector to some of its near neighbors. A search starts at a few vectors and keeps
+stepping to whichever linked vector is nearer the query, holding on to the best few it has seen (the search's
+*width*): wider finds more true neighbors and takes longer, as more lists do for the IVF. A query touches far
+fewer vectors than an IVF scans. Two kinds of graph are common:
+
+- **HNSW** (FAISS's graph index, used on the CPU) works like a road map with highways and local streets. Its top
+  level holds a few vectors with long links, so a search crosses the whole collection in a few steps; each level
+  below holds more vectors with shorter links, and the bottom one holds them all. A search starts at the top,
+  gets near the query quickly, then moves down a level at a time, refining as it goes.
+- **CAGRA** (the graph siann builds) has one level. Every vector has exactly 32 links, chosen to point in
+  different directions, so that the graph does not tangle in clusters, and each link gets a return link, so
+  that no vector is hard to reach. A search starts from many vectors at once instead of descending. Because
+  every vector has the same number of links, a GPU can search thousands of queries at once, all running the
+  same steps; on the CPU it searches as fast as HNSW does.
+
+siann builds CAGRA graphs itself on any machine, for every metric. With a recall target, siann builds a graph
+alongside the IVF, calibrates its search width to the target, and uses it for the batch sizes where it is
+faster. `search(..., ef=)` sets the graph's width for one search, as `nprobe=` sets the IVF's.
 
 A graph fails on data made of tight clusters far apart, like this notebook's: each cluster links only to
 itself, and a search reaches only the clusters it starts in. siann measures that when it builds the graph,
@@ -295,12 +308,9 @@ if siann.gpu_available():
     print(next(line.strip() for line in str(l1.plan).splitlines() if "graph index" in line))
     print(f"graph on the GPU: recall@10 {recall(l1.search(g_rest, 10, device='gpu').indices, l1_truth):.3f}")
 """),
-    md("""
-[mlxvs](https://github.com/mikepapadim/mlxvs) on the Mac and [cuVS](https://github.com/rapidsai/cuvs) on NVIDIA
-GPUs are optional plug-ins: installed (`pip install siann[graph]` for mlxvs), they build L2, cosine and
-inner-product graphs faster on the GPU, and their search is calibrated and timed beside siann's, each batch size
-going to the faster. `graph_builder=` and `graph_search=` (`"auto"`, `"siann"`, `"mlxvs"` or `"cuvs"`) choose
-explicitly, even where slower: `siann.Index(xb, "l2", recall=0.95, graph_builder="mlxvs", graph_search="siann")`.
+    md(f"""
+siann needs no other library for graphs. Optional plug-ins can build them faster on a GPU
+([BACKENDS]({GH}BACKENDS.md)); `graph_builder=` and `graph_search=` choose who builds and who searches.
 """),
 
     # 5. Where searches run
@@ -314,10 +324,15 @@ fastest for its size. The plan's routing line gives the result:
 """),
     code("""
 print(next(line.strip() for line in str(approx.plan).splitlines() if line.lstrip().startswith("routing")))
+print(l1.paths)
+for p in ("cpu-graph", "cpu-list"):
+    print(f"{p}: recall@10 {recall(l1.search(g_rest, 10, path=p).indices, l1_truth):.3f}, "
+          f"{rate_on(lambda q, p=p: l1.search(q, 10, path=p), g_rest):,.0f} queries per second in batches of 100")
 """),
     md("""
 `device="cpu"` or `device="gpu"` overrides it, for an index or for one search; both return the same
-neighbors. Below, exact search on each device by batch size, for every metric. L1 and L-infinity have no
+neighbors. `path=` goes further and chooses the device and the method for one search, whatever the batch size:
+`index.paths` lists them. Below, exact search on each device by batch size, for every metric. L1 and L-infinity have no
 matrix-multiply form, so the GPU's lead is largest there.
 """),
     code("""
