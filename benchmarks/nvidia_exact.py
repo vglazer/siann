@@ -93,7 +93,7 @@ def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--n", type=int, default=200_000)
     p.add_argument("--d", type=int, default=128)
-    p.add_argument("--batches", default="100,1000")
+    p.add_argument("--batches", default="1,100,1000")
     p.add_argument("--budget", type=float, default=200)
     a = p.parse_args()
     deadline = Deadline(a.budget)

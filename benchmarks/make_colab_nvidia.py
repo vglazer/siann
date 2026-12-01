@@ -72,7 +72,7 @@ Run on Kaggle (Settings, Accelerator, GPU T4) or Colab (Runtime, Change runtime 
 on, then Run all: it finishes within 5 minutes. It installs siann (its latest wheel, with the main branch's
 Python files) and FAISS's GPU package, checks that siann's neighbors on the GPU equal its CPU's for every metric, and
 times siann's exact search on the GPU (`backend="torch"`: cuBLAS for L2, cosine and inner product, siann's Triton
-kernel for L1 and L-infinity) against FAISS's GPU brute force, at batches of 100 and 1,000 on 200,000 Gaussian
+kernel for L1 and L-infinity) against FAISS's GPU brute force, at single queries and batches of 100 and 1,000 on 200,000 Gaussian
 vectors. Copy the output of the last step back.
 """)
     s.shell("Which GPU", 0, "nvidia-smi --query-gpu=name,memory.total --format=csv")

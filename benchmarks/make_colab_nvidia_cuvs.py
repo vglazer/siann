@@ -79,7 +79,7 @@ GPU T4), where cuVS is installed if that takes under 2 minutes; with the interne
 within 5 minutes. It installs siann (its latest wheel, with the main branch's Python files), checks cuVS building
 and searching graphs through `siann.Index` (`graph_builder="cuvs"`, `graph_search="cuvs"`) on small data, then
 downloads SIFT (about 170 MB) and times cuVS's search and siann's Triton search, each calibrated to recall targets
-0.95 and 0.99, on cuVS's graph and on siann's, with cuVS's search options, at batches of 100 and 1,000. Copy the
+0.95 and 0.99, on cuVS's graph and on siann's, with cuVS's search options, at single queries and batches of 100 and 1,000. Copy the
 output of the last step back.
 """)
     s.shell("Which GPU", 0, "nvidia-smi --query-gpu=name,memory.total --format=csv")

@@ -53,7 +53,7 @@ def main() -> None:
     a.add_argument("--calibration", type=int, default=1000)
     a.add_argument("--budget", type=float, default=200)
     a.add_argument("--targets", type=float, nargs="+", default=[0.95, 0.99])
-    a.add_argument("--batches", type=int, nargs="+", default=[100, 1000])
+    a.add_argument("--batches", type=int, nargs="+", default=[1, 100, 1000])
     args = a.parse_args()
     deadline = Deadline(args.budget)
     from siann._cuvs import cuvs_version

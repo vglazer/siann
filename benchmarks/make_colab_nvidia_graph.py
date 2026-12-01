@@ -26,7 +26,7 @@ Python files) and FAISS's GPU package, downloads SIFT (about 170 MB), and builds
 (`backend="torch"`, `kind="graph"`) over its first 200,000 vectors at recall targets 0.95 and 0.99: the graph built on
 the GPU, its search widths calibrated, searched by siann's Triton kernel on the GPU and by siann's Rust code on the
 CPU, each device pinned, against FAISS's GPU IVF at the recall siann reached and both libraries' GPU brute force,
-at batches of 100 and 1,000. Copy the output of the last step back.
+at single queries and batches of 100 and 1,000. Copy the output of the last step back.
 """)
     s.shell("Which GPU", 0, "nvidia-smi --query-gpu=name,memory.total --format=csv")
     s.code("Install siann and FAISS", 2, INSTALL + 'pip("h5py")\n')

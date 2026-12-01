@@ -26,7 +26,7 @@ on, then Run all: it finishes within 5 minutes. It installs siann (its latest wh
 Python files) and FAISS's GPU package, checks siann's two GPU scans of the IVF (its Triton kernel, and PyTorch's
 built-in operations) against its CPU IVF on small data, then downloads SIFT (about 170 MB) and times them on the
 lists `siann.Index` builds over its first 200,000 vectors at recall targets 0.95 and 0.99, against siann's IVF on
-the CPU and FAISS's GPU IVF at the same recall, at batches of 100 and 1,000; last, the graph build's step (each
+the CPU and FAISS's GPU IVF at the same recall, at single queries and batches of 100 and 1,000; last, the graph build's step (each
 vector's 64 nearest) by the IVF against exact search. Copy the output of the last step back.
 """)
     s.shell("Which GPU", 0, "nvidia-smi --query-gpu=name,memory.total --format=csv")
