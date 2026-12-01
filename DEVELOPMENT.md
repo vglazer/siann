@@ -2,7 +2,8 @@
 
 *Part of the [siann documentation](README.md#documentation).*
 
-[IMPLEMENTATION](IMPLEMENTATION.md#code-layout) describes how the code is organized.
+[Code layout](#code-layout), at the end, describes how the code is organized; [IMPLEMENTATION](IMPLEMENTATION.md)
+how it works.
 
 ## Setup
 
@@ -80,3 +81,74 @@ packages from this workflow without a stored token.
 
 To rehearse, run the workflow by hand (Actions, Release, Run workflow): it does the same, but publishes to
 TestPyPI, with the version `VERSION.devN`, N the run number, since an index accepts each version only once.
+
+## Code layout
+
+```mermaid
+flowchart TB
+    user(["Python: NumPy vectors and queries"])
+
+    subgraph api["siann.Index"]
+        idx["_index.py: the API, the plan, exact routing"]
+        ivfp["_ivf.py: the IVF, calibration, measured routing"]
+        graphp["_graph.py, _graph_build.py: the graph"]
+        prof["_profile.py: profiles, siann.tune"]
+    end
+
+    subgraph gpu["GPU backend: MLX (or PyTorch, the same kernels)"]
+        kern["_metal.py, knn_kernels.py, graph_metal.py<br/>custom Metal kernels:<br/>tiled L1 and L-infinity, two-stage top-k, graph search"]
+        ivfg["ivf_gpu.py<br/>IVF: query-major and list-major scans"]
+    end
+
+    subgraph cpu["CPU"]
+        rust["siann._cpu, Rust through PyO3<br/>FlatIndex: exact L1, L2, L-infinity<br/>IvfIndex: float32, float16, uint8 lists; split queries<br/>GraphIndex: graph search; optimize_graph: graph build<br/>L2TopK: ranks BLAS products"]
+        blas["BLAS called from Rust<br/>Accelerate (macOS), OpenBLAS (Linux, Windows):<br/>exact L2 and inner product, the IVF's coarse step"]
+    end
+
+    user --> idx
+    idx --> ivfp
+    ivfp --> graphp
+    graphp --> rust
+    graphp --> kern
+    graphp -- "build, GPU search" --> mlxvs(["mlxvs (optional plug-in)"])
+    idx --> prof
+    idx --> kern
+    idx --> rust
+    idx --> blas
+    ivfp --> ivfg
+    ivfp --> rust
+    ivfg --> kern
+    blas -- "products, read in place" --> rust
+```
+
+| File | What it holds |
+| --- | --- |
+| `python/siann/_index.py` | `siann.Index`: building, searching, the plan, exact routing |
+| `python/siann/_ivf.py` | The IVF behind `Index(recall=)`: calibration, the timed choice against exact search, measured routing |
+| `python/siann/_graph.py`, `_graph_build.py` | The graph index: built by siann's own builder or mlxvs, searched on the CPU, and on the GPU by siann's own search or mlxvs's |
+| `crates/siann/src/index.rs`, `npz.rs` | The crate's serving API: an index file read (its zip of NumPy arrays and JSON metadata) and searched on the CPU by the Python package's CPU paths |
+| `python/siann/_cuvs.py` | cuVS as a plug-in: its CAGRA build and search, and its CAGRA file format, read and written |
+| `python/siann/graph_metal.py` | Graph search on Apple's GPU: siann's Metal beam search (in `_metal.py`), on MLX and PyTorch MPS |
+| `python/siann/_profile.py` | `siann.Profile`, `siann.tune`, the default profile |
+| `python/siann/_memory.py` | The GPU memory budget, MLX's cache cap and whether an index fits on the GPU |
+| `python/siann/_pace.py` | GPU calls sized by time: at most half a second each, by the rate measured |
+| `python/siann/_backends.py` | The GPU backends (MLX, PyTorch on MPS or CUDA) behind the same operations |
+| `python/siann/triton_kernels.py` | Exact search on NVIDIA GPUs: the Triton selection and L1/L-infinity kernels |
+| `python/siann/triton_graph.py` | Graph search on NVIDIA GPUs: the Triton beam search |
+| `python/siann/ivf_triton.py` | The IVF on NVIDIA GPUs: the Triton scan |
+| `python/siann/_build.py` | The check run before the Rust extension loads: the processor's features |
+| `python/siann/kmeans.py`, `ivf_build.py` | siann's k-means and the IVF's lists, built once for every backend |
+| `python/siann/_metal.py` | The Metal kernels' text, shared by both GPU backends: the two-stage top-k, the tiled L1 and L-infinity kernel, the IVF scans |
+| `python/siann/knn_kernels.py`, `exact.py` | Exact search on MLX: the kernels compiled from `_metal`, fused L2, the top-k, a tile of queries at a time |
+| `python/siann/ivf_gpu.py` | The GPU IVF: query-major and list-major scans, float16 and uint8 lists |
+| `python/siann/blas_l2.py` | Exact L2 through NumPy's BLAS and `L2TopK`, for the benchmarks that compare it with the BLAS siann calls |
+| `python/siann/torch_kernels.py`, `ivf_torch.py` | The same kernels on PyTorch MPS |
+| `crates/siann/` | The engine, a Rust crate with no Python types: the metrics (`metric.rs`), list storage (`elem.rs`), the blocked layout, distance loops and top-k (`kernels.rs`), exact search (`flat.rs`), the IVF (`ivf.rs`), the graph's search (`graph.rs`) and build (`graph_build.rs`), ranking BLAS products (`products.rs`), and scoring, ranking, merging and bookkeeping (`ops.rs`); its only `unsafe` code in `blas.rs` (the BLAS calls) and `half.rs` (float16 conversion by the processor's instruction); tested by `cargo test` (`tests.rs`) |
+| `crates/siann-py/` | The Python bindings, `siann._cpu`: `FlatIndex`, `IvfIndex`, `GraphIndex`, `L2TopK` and the functions, over the engine |
+| `benchmarks/check_kernels.py` | Every kernel and index against NumPy's exact search |
+| `benchmarks/` | The benchmarks against FAISS, their raw output in `results/` |
+
+There is no Rust core between Python and the GPU: a GPU backend goes from Python to Metal directly. The
+Python package lives in `python/siann/`, and maturin (the tool that builds Rust extensions for Python)
+compiles the Rust crate into it as `siann._cpu`; `pyproject.toml` at the top of the repository ties the
+two together. FAISS appears only in the benchmarks.
