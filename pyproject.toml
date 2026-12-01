@@ -9,6 +9,22 @@ readme = "README.md"
 license = "MIT"
 authors = [{ name = "Victor Glazer" }]
 requires-python = ">=3.12"
+keywords = ["nearest-neighbor", "vector-search", "ann", "knn", "cagra", "ivf", "gpu", "metal", "triton"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+    "Topic :: Database",
+]
 # MLX, siann's default GPU backend, runs only on Apple silicon; elsewhere the CPU, or PyTorch's GPUs where installed
 dependencies = ["numpy>=2.5.5", "mlx>=0.32.4; sys_platform == 'darwin' and platform_machine == 'arm64'"]
 dynamic = ["version"]

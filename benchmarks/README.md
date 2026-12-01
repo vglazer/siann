@@ -6,8 +6,9 @@ These scripts produce every measurement in [BENCHMARKS.md](../BENCHMARKS.md), an
 after `uv sync --group bench` (from the top of the repository), as `uv run --group bench python <script>`;
 `--help` lists each one's options. The datasets go in `../data` ([DATASETS.md](../DATASETS.md)).
 
-Times are for an Apple M3 Max, where every number was measured. Runs on the full datasets take from a few
-minutes to about an hour; the options to run on fewer vectors (`--base`) or queries (`--queries`) are in
+Times are for an Apple M3 Max, where the Mac numbers were measured; the NVIDIA numbers come from the notebooks in
+[colab/](colab/), run on a T4 on Kaggle or Colab, and the Linux numbers from `x86_cpu.py` on GitHub's runners
+(`x86_bench.yml`). Runs on the full datasets take from a few minutes to about an hour; the options to run on fewer vectors (`--base`) or queries (`--queries`) are in
 each script's `--help`.
 
 ## Comparisons behind the recommendations
@@ -92,6 +93,9 @@ Each backs an entry in [DEVELOPMENT.md](../DEVELOPMENT.md#what-does-not-pay)'s "
 | `ivf_gpu.py` | `--check`: the GPU IVF against NumPy (run by `check_kernels.py`); without it, recall and speed by nprobe |
 | `prepare_dbpedia.py` | Builds the DBpedia OpenAI dataset as ann-benchmarks does |
 | `dataset_stats.py` | The facts DATASETS.md states about each dataset |
+| `choice_bench.py` | How close siann's own choices (method, device, scan, by batch size) come to the best path found by trying them all, at recall targets 0.90, 0.95 and 0.99; checkpointed (about 1.5-2 hours for all four datasets) |
+| `cuvs_import.py`, `mlxvs_import.py` | IVF-Flat indexes built by cuVS and by mlxvs, read into siann's file format, loaded and searched |
+| `make_colab_*.py` | Write the notebooks in `colab/` (each finishing within 5 minutes with Run All), embedding the scripts they run so that the two cannot drift apart; `colab_cells.py` holds their shared cells |
 | `datasets.py` | Loads the datasets (shared) |
 | `exact.py` | FAISS's exact search and the MLX exact path, shared by the comparisons |
 | `timing.py` | Throughput measurement shared by the IVF comparisons |

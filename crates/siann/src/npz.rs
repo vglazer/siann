@@ -333,7 +333,7 @@ pub struct Entry<'a> {
 }
 
 /// Writes a `.npz` file as `np.savez` does (a zip of `.npy` records, stored, with zip64 sizes on every member), so
-/// that NumPy's `np.load` and [`Npz`] both read it.
+/// that NumPy's `np.load` and `Npz` both read it.
 pub fn write(path: &Path, entries: &[Entry<'_>]) -> Result<()> {
     use std::io::Write;
     let ioe = |e: std::io::Error| format!("writing {}: {e}", path.display());

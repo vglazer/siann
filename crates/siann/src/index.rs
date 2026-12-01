@@ -23,6 +23,7 @@ use super::{Mat, ops};
 
 /// An error loading or searching an index.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Error(String);
 
 impl std::fmt::Display for Error {
@@ -55,6 +56,7 @@ const FORMAT_VERSION: u64 = 3;
 /// Each query's k nearest: `ids` and `scores`, row-major (`queries * k`), best first; -1 and the metric's
 /// worst score (infinity for a distance, minus infinity for a similarity) where fewer than k were found.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct Neighbors {
     pub ids: Vec<i64>,
     pub scores: Vec<f32>,
@@ -63,6 +65,7 @@ pub struct Neighbors {
 
 /// How a search runs: as the index routes its batch size on the CPU (`Auto`), or by one method.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Method {
     /// The path the index measured fastest on the CPU for the batch's size, as the Python package takes it.
     Auto,
@@ -86,6 +89,7 @@ pub enum Method {
 /// same neighbors by different loops: query-major ("cpu-query"), query-major with each query's lists found
 /// through BLAS ("cpu-query-blas"), a single query split over 4 threads ("cpu-split"), list-major ("cpu-list").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SearchPath {
     Exact,
     Graph,
@@ -155,6 +159,7 @@ fn field<'a>(v: &'a Value, key: &str) -> Result<&'a Value, Error> {
 impl Index {
     /// An exact index over `x` (rows of `d`; normalized already for cosine), searched by `metric` ("l2", "l1",
     /// "linf", "cosine" or "ip"), its rows known by `ids` (one each; their row numbers where None).
+    #[doc(hidden)] // the Python package's: it builds the index from its parts; not part of the crate's API
     pub fn new(x: Vec<f32>, d: usize, metric: &str, ids: Option<Vec<i64>>) -> Result<Index, Error> {
         if d == 0 || !x.len().is_multiple_of(d) {
             return Err("x must hold rows of d values".into());
@@ -180,6 +185,7 @@ impl Index {
 
     /// Adds the IVF: its `centroids` (rows of d), each row's list (`assign`), searched by `ivf_metric` (cosine as
     /// "l2" on unit vectors), its lists stored as bytes where `bytes`; probing `nprobe` lists by default.
+    #[doc(hidden)] // the Python package's: it builds the index from its parts; not part of the crate's API
     pub fn set_ivf(
         &mut self,
         centroids: &[f32],
@@ -222,6 +228,7 @@ impl Index {
 
     /// Adds the graph to the IVF: `links` (n x `degree`, rows or -1), searched `ef` candidates wide by default;
     /// its search reads float16 copies of the rows where `half` (bytes where the IVF stores bytes, else f32).
+    #[doc(hidden)] // the Python package's: it builds the index from its parts; not part of the crate's API
     pub fn set_graph(
         &mut self,
         links: &[i64],
@@ -247,6 +254,7 @@ impl Index {
     }
 
     /// Sets the routes (the JSON the index file keeps), for [`Index::search`]'s own choice of path.
+    #[doc(hidden)] // the Python package's: it builds the index from its parts; not part of the crate's API
     pub fn set_routes(&mut self, routes: &Value) {
         if let Some(a) = self.approx.as_mut() {
             a.routes = Routes::parse(routes);
@@ -441,6 +449,7 @@ impl Index {
     /// index ranks them (normalized already for cosine). `coarse` is how the IVF's batch paths find each query's
     /// lists: "auto" (as the path says: "cpu-query-blas" and "cpu-list" through the BLAS, for L2 and inner product,
     /// where one is linked), "blas" or "rust" (siann's own coarse step).
+    #[doc(hidden)] // the Python package's: it builds the index from its parts; not part of the crate's API
     pub fn rows(
         &self,
         queries: &[f32],
@@ -546,6 +555,7 @@ impl Index {
     /// Finishes a search: each query's candidate `rows` (nq x `kk`, -1 for none; any path's, the GPU's included)
     /// ranked by their exact scores, ties by row, mapped to the index's ids, and padded to k with -1 and the
     /// metric's worst score. `queries` as the index ranks them (normalized already for cosine).
+    #[doc(hidden)] // the Python package's: it builds the index from its parts; not part of the crate's API
     pub fn finish(
         &self,
         queries: &[f32],
