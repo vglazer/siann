@@ -27,7 +27,7 @@ comparison, and [IMPLEMENTATION](IMPLEMENTATION.md) explains where the speed com
   Repeated runs of the same configuration differ by up to 15%, so smaller differences are noise.
 - **FAISS at its best:** its flat L2 needs `faiss.cvar.distance_compute_blas_threshold = 20` (see
   "FAISS's BLAS threshold"), and its compressed indexes need dimensions in multiples of 8 (see "List
-  storage"); every comparison sets both. FAISS's Metal GPU path has a section of its own, its exact
+  storage"); every comparison sets both ("FAISS at its best" has the rest). FAISS's Metal GPU path has a section of its own, its exact
   search run in calls of at most 1,000 queries ("FAISS's Metal path on the GPU").
 - **FAISS is the baseline,** on the CPU and the GPU, on the Mac and on NVIDIA GPUs. siann's optional plug-ins
   (mlxvs on the Mac, cuVS on NVIDIA GPUs) appear only as siann with and without them ("mlxvs as a plug-in on
@@ -42,6 +42,40 @@ comparison, and [IMPLEMENTATION](IMPLEMENTATION.md) explains where the speed com
 | Linux | on every commit (x86-64 and ARM) | GitHub's shared 4-CPU runners (an AMD EPYC 7763 and an ARM processor), and a Docker container on the M3 Max (4 CPUs) | that siann works and how it compares on a small machine; noisy (passes differ by up to about 30%), and nothing about scaling to a large server |
 | Windows | on every commit (tests, wheels) | not benchmarked | |
 | AMD GPUs | not tested | not measured | should work through PyTorch's ROCm builds and Triton's AMD backend |
+
+## FAISS at its best
+
+Meta's similarity-search library ([facebookresearch/faiss](https://github.com/facebookresearch/faiss)), the
+benchmark siann is measured against. On the CPU the comparisons use its flat index for exact search, IVF-Flat and
+IVF with scalar quantization, and HNSW (a graph index, its strongest CPU method for approximate search), plain and
+compressed.
+
+- **Its exact L2 is BLAS plus a top-k,** with Accelerate on a Mac, the same BLAS NumPy calls; siann's own
+  BLAS path is faster mainly by choosing the tile sizes for the cache
+  ([Exact search on the CPU](#exact-search-on-the-cpu)).
+- **Set `faiss.cvar.distance_compute_blas_threshold = 20`** for exact L2 below 128 dimensions.
+  FAISS 1.16 defaults it to 128,000, so with fewer queries it skips BLAS and runs 4-7 times slower
+  (GloVe-100: 2.90 s against 0.42 s).
+- **Keep its Metal GPU path's exact-search calls small.** FAISS 1.16's Mac builds include a Metal
+  backend (flat and IVF indexes), whose GPU memory is counted outside the process: a call of 10,000
+  queries against a million vectors needs more than 40 GB and can freeze the machine
+  ([BENCHMARKS](#faisss-metal-path-on-the-gpu)). Its IVF index on the GPU is an opaque
+  `faiss.Index`: set nprobe with `SearchParametersIVF`.
+- **HNSW handles L1 well,** and is the method to beat for single queries and small batches.
+- **Pad to a multiple of 8 dimensions for its compressed indexes.** Its scalar quantizer
+  (`IndexIVFScalarQuantizer`, `IndexHNSWSQ`) has a fast SIMD path only for such dimensions: at 100
+  (GloVe), float16 search is 6.5 times slower than at 104, and slower than float32. Zero columns leave
+  L2 distances unchanged.
+- **Its compressed indexes are strong.** `QT_8bit_direct` (bytes) and `QT_fp16` lists, not by residual,
+  hold exactly the vectors siann's compressed lists do, and compression speeds up its HNSW 1.6-2.3
+  times on SIFT. For bytes, FAISS also **rounds the query to integers** and computes in integer
+  arithmetic: exact for integer queries like SIFT's, approximate for others.
+- **Its IVF can split one query over threads** (`parallel_mode = 1`), but it pays about 100
+  microseconds to wake the threads, as any split on a shared pool does.
+- **Its inner product (`IndexFlatIP`) is faster than its L2** (0.29 against 0.46 s for 1,000 queries
+  on GloVe), having no norms to add.
+- **Its L-infinity (`METRIC_Linf`) is slow:** three times its own L1 time for exact search (0.97
+  against 0.33 s on 200,000 Gaussian vectors).
 
 ## How it compares
 

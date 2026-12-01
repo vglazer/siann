@@ -13,12 +13,12 @@ process.
 
 | Backend | Runs on | Custom kernels | Exact search, 1M x 128, 1,000 queries (L2 / L1) |
 | --- | --- | --- | ---: |
-| FAISS 1.16 | CPU | no (it is a library of indexes) | 0.39 s / 1.8 s |
 | MLX 0.32 | GPU (Metal), CPU | yes: `mx.fast.metal_kernel` | 0.046 s / 0.081 s with siann's kernels |
 | PyTorch 2.15, MPS backend | GPU (Metal), CPU | yes: `torch.mps.compile_shader` | 0.10 s / 0.082 s with siann's kernels |
 | PyTorch, CUDA | NVIDIA GPUs | yes: Triton | on a T4, 200,000 x 128: 0.021 s / 0.066 s with siann's kernels |
 | siann's Rust code | CPU | (it is the kernel) | L1: 0.47 s |
 
+For reference, FAISS 1.16 on the CPU, the benchmark siann is measured against, takes 0.39 s / 1.8 s.
 With only each framework's built-in operations, every GPU backend is slower than FAISS on the CPU:
 0.25-0.6 times its speed, the frameworks within 1.6 times of each other. **The GPU's advantage
 comes entirely from custom kernels,** so a comparison of backends is mostly a comparison of how well
@@ -130,51 +130,19 @@ AMD's data-center GPUs run 64-thread wavefronts. cuVS, the NVIDIA plug-in, does 
 - **Tested without a GPU:** the same code runs on PyTorch's CPU device through Triton's interpreter
   (`SIANN_TORCH_DEVICE=cpu TRITON_INTERPRET=1`), which is how CI checks it against NumPy.
 
-## FAISS
-
-Meta's similarity-search library ([facebookresearch/faiss](https://github.com/facebookresearch/faiss)), the standard to beat. siann compares against its CPU indexes: the
-flat index for exact search, IVF-Flat and IVF with scalar quantization, and HNSW (a graph index, its
-strongest CPU method for approximate search), plain and compressed.
-
-- **Its exact L2 is BLAS plus a top-k,** with Accelerate on a Mac, the same BLAS NumPy calls; siann's own
-  BLAS path is faster mainly by choosing the tile sizes for the cache
-  ([Exact search on the CPU](BENCHMARKS.md#exact-search-on-the-cpu)).
-- **Set `faiss.cvar.distance_compute_blas_threshold = 20`** for exact L2 below 128 dimensions.
-  FAISS 1.16 defaults it to 128,000, so with fewer queries it skips BLAS and runs 4-7 times slower
-  (GloVe-100: 2.90 s against 0.42 s).
-- **Keep its Metal GPU path's exact-search calls small.** FAISS 1.16's Mac builds include a Metal
-  backend (flat and IVF indexes), whose GPU memory is counted outside the process: a call of 10,000
-  queries against a million vectors needs more than 40 GB and can freeze the machine
-  ([BENCHMARKS](BENCHMARKS.md#faisss-metal-path-on-the-gpu)). Its IVF index on the GPU is an opaque
-  `faiss.Index`: set nprobe with `SearchParametersIVF`.
-- **HNSW handles L1 well,** and is the method to beat for single queries and small batches.
-- **Pad to a multiple of 8 dimensions for its compressed indexes.** Its scalar quantizer
-  (`IndexIVFScalarQuantizer`, `IndexHNSWSQ`) has a fast SIMD path only for such dimensions: at 100
-  (GloVe), float16 search is 6.5 times slower than at 104, and slower than float32. Zero columns leave
-  L2 distances unchanged.
-- **Its compressed indexes are strong.** `QT_8bit_direct` (bytes) and `QT_fp16` lists, not by residual,
-  hold exactly the vectors siann's compressed lists do, and compression speeds up its HNSW 1.6-2.3
-  times on SIFT. For bytes, FAISS also **rounds the query to integers** and computes in integer
-  arithmetic: exact for integer queries like SIFT's, approximate for others.
-- **Its IVF can split one query over threads** (`parallel_mode = 1`), but it pays about 100
-  microseconds to wake the threads, as any split on a shared pool does.
-- **Its inner product (`IndexFlatIP`) is faster than its L2** (0.29 against 0.46 s for 1,000 queries
-  on GloVe), having no norms to add.
-- **Its L-infinity (`METRIC_Linf`) is slow:** three times its own L1 time for exact search (0.97
-  against 0.33 s on 200,000 Gaussian vectors).
-
 ## siann's Rust CPU code
 
-Safe Rust in two crates: the engine (`crates/siann`, plain Rust, threaded with rayon, Rust's
+Rust in two crates: the engine (`crates/siann`, plain Rust, threaded with rayon, Rust's
 data-parallelism library) and its Python bindings (`crates/siann-py`, through PyO3, the bridge that lets
 Python call Rust), built into the package as `siann._cpu`. The engine has exact search and an IVF for L1,
 L2, L-infinity and inner product, with the blocked layout described in
 [IMPLEMENTATION](IMPLEMENTATION.md#on-the-cpu), IVF lists stored as float32, float16 or uint8, and
-`L2TopK`, which ranks NumPy's BLAS products for exact L2. It exists for the cases where FAISS and the
-frameworks' CPU backends fall short: exact L1 and L-infinity, and IVF for single queries.
+exact L2 and inner product through a BLAS it calls itself (Accelerate on macOS, a single-threaded OpenBLAS built
+into the Linux and Windows wheels). Every CPU search runs in it, from the path to the final ranking, and the same
+crate serves indexes from Rust.
 
-The code relies on the compiler to turn plain loops into NEON instructions, without `unsafe` (which
-explicit NEON intrinsics would need); the rules that keep it fast are in
-[DEVELOPMENT](DEVELOPMENT.md#rules-for-changing-the-code). Rust has no stable float16 type (it exists
-only in nightly builds), so float16 lists are stored as their 16-bit patterns and widened in safe code
-(see [IMPLEMENTATION](IMPLEMENTATION.md#on-the-cpu), "float16 lists").
+The code relies on the compiler to turn plain loops into vector instructions; its only `unsafe` code is in
+two small modules, the BLAS calls (`blas.rs`) and float16 conversion with the processor's own instruction
+(`half.rs`), each behind checks; the rules that keep it fast and safe are in
+[DEVELOPMENT](DEVELOPMENT.md#rules-for-changing-the-code). Rust has no stable float16 type, so float16 values are
+stored as their 16-bit patterns ([IMPLEMENTATION](IMPLEMENTATION.md#on-the-cpu), "float16 lists").
