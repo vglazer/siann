@@ -16,7 +16,7 @@ import numpy as np
 
 
 class Backend:
-    """One GPU backend. Subclasses fill in each operation; ``name`` is the ``gpu=`` value that selects it."""
+    """One GPU backend. Subclasses fill in each operation; ``name`` is the ``backend=`` value that selects it."""
 
     name = ""
     build_device = ""            # what siann.ivf_build calls this backend's device ("gpu" for MLX, "torch")

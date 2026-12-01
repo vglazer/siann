@@ -66,7 +66,7 @@ index = siann.Index(x, "l2", recall=0.9, kind="ivf", backend="torch")
 index.search(x[:100], 10, device="gpu")
 index.add(x[:50] + 0.1)
 index.remove([3])
-assert "GPU backend: PyTorch" in str(index.plan)
+assert "backend: PyTorch" in str(index.plan)
 assert "mlx" not in sys.modules and "mlx.core" not in sys.modules
 """
     subprocess.run([sys.executable, "-c", code], check=True)

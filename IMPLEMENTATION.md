@@ -55,8 +55,8 @@ flowchart TB
     build(["siann.Index(xb, metric, recall=?)"]) --> target{"recall<br/>target?"}
     target -- no --> exact["exact search"]
     target -- yes --> ivf["IVF: siann's k-means lists,<br/>nprobe calibrated to the target"]
-    ivf --> graph["graph: 32 links per vector,<br/>search widths calibrated to the target"]
-    graph --> table["every path timed at 1 to 4,096 queries:<br/>a table of the fastest at each batch size"]
+    ivf --> cagra["graph: 32 links per vector,<br/>search widths calibrated to the target"]
+    cagra --> table["every path timed at 1 to 4,096 queries:<br/>a table of the fastest at each batch size"]
     table --> everywhere{"exact search the fastest<br/>at every size?"}
     everywhere -- yes --> exact
     everywhere -- no --> approx["the table routes each search"]

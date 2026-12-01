@@ -1,5 +1,5 @@
 """siann.Index: nearest-neighbor search over dense vectors, exact or to a recall target (an IVF calibrated to
-it), on the GPU (through siann's GPU backend) or the CPU (siann's Rust kernels, and BLAS through NumPy), routed
+it), on the GPU (through siann's GPU backend) or the CPU (siann's Rust code, with a BLAS it calls), routed
 by batch size; vectors added and removed; saved and loaded; natural scores; and a plan that says what was
 chosen and why."""
 from __future__ import annotations
@@ -450,11 +450,13 @@ class Index:
         else:
             reasons.append("no GPU found: every search on the CPU")
         if self._ivf is None:
-            cpu_path = ("siann's Rust kernel" if self._kernel_metric in ("l1", "linf")
-                        else "a BLAS matrix multiply through NumPy and siann's Rust top-k")
+            from ._cpu import blas_available
+            blas = "Accelerate" if platform.system() == "Darwin" else "OpenBLAS"
+            cpu_path = ("siann's Rust kernel" if self._kernel_metric in ("l1", "linf") or not blas_available()
+                        else f"siann's Rust code, its products by a BLAS matrix multiply ({blas})")
             reasons.append(f"on the CPU: {cpu_path}")
         if self._gpu is not None:
-            reasons.append(f"GPU backend: {_backends.get(self._gpu).label}"
+            reasons.append(f"backend: {_backends.get(self._gpu).label}"
                            + (f" (backend={self._gpu_arg!r} given)" if self._gpu_arg != "auto" else ""))
         if self._gpu is not None and not self._too_big and self._device != "cpu":
             from ._memory import budget, gb, working_set
