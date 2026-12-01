@@ -19,7 +19,10 @@ FILES = sorted(Path(f).name for f in subprocess.run(
     encoding="utf-8").stdout.split())
 
 INSTALL = f'''
-# siann's latest wheel, then the main branch's Python files over it; FAISS's GPU package for this CUDA
+# siann: a release candidate on TestPyPI where SIANN_TEST names one (such as "1.0.0.dev57"), otherwise its latest
+# release on PyPI with the main branch's Python files laid over it
+SIANN_TEST = ""
+# then FAISS's GPU package for this CUDA
 import importlib.util
 import json
 import subprocess
@@ -36,13 +39,20 @@ def pip(*args):
     return r.returncode == 0
 
 
-pip("--upgrade", "siann")
-sha = json.load(urllib.request.urlopen("https://api.github.com/repos/vglazer/siann/commits/main"))["sha"]
-dest = Path(importlib.util.find_spec("siann").submodule_search_locations[0])
-for name in {FILES!r}:
-    urllib.request.urlretrieve(f"https://raw.githubusercontent.com/vglazer/siann/{{sha}}/python/siann/{{name}}",
-                               dest / name)
-print(f"siann's Python files from main at {{sha[:7]}} laid over its latest release in {{dest}}", flush=True)
+if SIANN_TEST:                     # the release candidate, whole: its wheel from TestPyPI, the rest from PyPI
+    pip("--index-url", "https://test.pypi.org/simple/", "--extra-index-url", "https://pypi.org/simple/",
+        f"siann=={{SIANN_TEST}}")
+else:
+    pip("--upgrade", "siann")
+    sha = json.load(urllib.request.urlopen("https://api.github.com/repos/vglazer/siann/commits/main"))["sha"]
+    dest = Path(importlib.util.find_spec("siann").submodule_search_locations[0])
+    for name in {FILES!r}:
+        urllib.request.urlretrieve(f"https://raw.githubusercontent.com/vglazer/siann/{{sha}}/python/siann/{{name}}",
+                                   dest / name)
+    print(f"siann's Python files from main at {{sha[:7]}} laid over its latest release in {{dest}}", flush=True)
+import siann
+
+print("siann", siann.__version__, flush=True)
 import torch
 
 cuda = torch.version.cuda.split(".")[0]

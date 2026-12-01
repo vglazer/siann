@@ -15,7 +15,10 @@ from make_colab_nvidia import FILES
 HERE = Path(__file__).parent
 
 INSTALL = f'''
-# siann's latest wheel, then the main branch's Python files over it; cuVS only where missing, within 2 minutes
+# siann: a release candidate on TestPyPI where SIANN_TEST names one (such as "1.0.0.dev57"), otherwise its latest
+# release on PyPI with the main branch's Python files laid over it
+SIANN_TEST = ""
+# then cuVS, only where missing, within 2 minutes
 import importlib.util
 import json
 import subprocess
@@ -40,13 +43,21 @@ def works(stmt):
     return subprocess.run([sys.executable, "-c", stmt], check=False, capture_output=True).returncode == 0
 
 
-pip("--upgrade", "siann", "h5py")
-sha = json.load(urllib.request.urlopen("https://api.github.com/repos/vglazer/siann/commits/main"))["sha"]
-dest = Path(importlib.util.find_spec("siann").submodule_search_locations[0])
-for name in {FILES!r}:
-    urllib.request.urlretrieve(f"https://raw.githubusercontent.com/vglazer/siann/{{sha}}/python/siann/{{name}}",
-                               dest / name)
-print(f"siann's Python files from main at {{sha[:7]}} laid over its latest release in {{dest}}", flush=True)
+pip("h5py")
+if SIANN_TEST:                     # the release candidate, whole: its wheel from TestPyPI, the rest from PyPI
+    pip("--index-url", "https://test.pypi.org/simple/", "--extra-index-url", "https://pypi.org/simple/",
+        f"siann=={{SIANN_TEST}}")
+else:
+    pip("--upgrade", "siann")
+    sha = json.load(urllib.request.urlopen("https://api.github.com/repos/vglazer/siann/commits/main"))["sha"]
+    dest = Path(importlib.util.find_spec("siann").submodule_search_locations[0])
+    for name in {FILES!r}:
+        urllib.request.urlretrieve(f"https://raw.githubusercontent.com/vglazer/siann/{{sha}}/python/siann/{{name}}",
+                                   dest / name)
+    print(f"siann's Python files from main at {{sha[:7]}} laid over its latest release in {{dest}}", flush=True)
+import siann
+
+print("siann", siann.__version__, flush=True)
 import torch
 
 cuda = torch.version.cuda.split(".")[0]
