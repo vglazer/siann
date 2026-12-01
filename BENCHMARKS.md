@@ -51,12 +51,17 @@ recall.
 | SIFT1M, recall 0.99 | **1.64x** (CPU graph) | **1.20x** (CPU graph) | **6.59x** (GPU graph) |
 | Music-100, recall 0.95 | **1.29x** (CPU IVF) | **1.10x** (CPU graph) | **4.85x** (GPU graph) |
 | Music-100, recall 0.99 | **3.59x** (CPU IVF) | **2.34x** (CPU graph) | **4.74x** (GPU IVF) |
+| GloVe, recall 0.95 | **4.73x** (CPU IVF) | **3.61x** (GPU IVF) | **7.58x** (GPU IVF) |
+| GloVe, recall 0.99 | **2.14x†** (CPU IVF) | **2.53x†** (GPU IVF) | **3.41x†** (GPU IVF) |
+| DBpedia, recall 0.95 | 0.96x (CPU graph) | **1.63x** (GPU graph) | **2.00x** (GPU IVF) |
+| DBpedia, recall 0.99 | **1.73x** (CPU graph) | **1.65x** (CPU graph) | **2.26x** (GPU IVF) |
 
 In brackets, the device and method siann searched by. Large batches: 9,000 queries for approximate search, 10,000
 for exact L2, cosine and inner product, 1,000 for L1 and L-infinity. FAISS's side: for exact search its faster flat
 index (its CPU, or its GPU through Metal); for approximate search its HNSW (a graph index) on the CPU, its fastest
-variant (byte vectors on SIFT), its GPU IVF being no faster at matched recall in any case measured ("FAISS's Metal
-path on the GPU").
+variant (byte vectors on SIFT, float16 on DBpedia), its GPU IVF being no faster at matched recall in any case
+measured ("FAISS's Metal path on the GPU"). † FAISS's HNSW reaches at most 0.959 on GloVe (efSearch 1,024), siann
+0.989-0.990: there siann is faster at higher recall.
 Every path, siann's and FAISS's, at each batch size: [Against FAISS on a Mac, by path](#against-faiss-on-a-mac-by-path).
 
 **On an NVIDIA GPU** (a Tesla T4, FAISS 1.14, both on the GPU; 200,000 vectors of 128 dimensions):
@@ -87,14 +92,16 @@ What decides it:
 
 ## Against FAISS on a Mac, by path
 
-*Reproduce with `mac_faiss.py --dataset sift|music100`.*
+*Reproduce with `mac_faiss.py --dataset sift|music100|glove|dbpedia`.*
 
 `siann.Index(xb, metric, recall=target, kind="graph", graph_builder="siann", graph_search="siann",
-calibration_queries=...)` on an M3 Max, calibrated on 1,000 of the dataset's queries and tested on the other
-9,000, each path pinned (`search(path=...)`), each query searched once; against FAISS 1.16's HNSW (M = 32,
-float32 and its compressed storage: bytes on SIFT, float16 elsewhere) at the smallest efSearch whose recall
-reaches the lowest siann's paths reached (`mac_faiss_*.txt`). Queries per second of the fastest path on each
-side, its recall, and the ratio:
+calibration_queries=...)` on an M3 Max (`kind="ivf"` where the graph's widest search falls short of the target:
+GloVe at 0.99), calibrated on 1,000 of the dataset's queries and tested on the other 9,000, each path pinned
+(`search(path=...)`), each query searched once; against FAISS 1.16's HNSW (M = 32, float32 and its compressed
+storage: bytes on SIFT, float16 elsewhere) at the smallest efSearch up to 1,024 whose recall reaches the lowest
+siann's paths reached (`mac_faiss_*.txt`). Queries per second of the fastest path on each side, its recall, and
+the ratio:
+
 
 **SIFT1M (L2):**
 
@@ -118,10 +125,37 @@ side, its recall, and the ratio:
 | 0.99 | 100 | graph, CPU | 49,043 (0.992) | 20,944 (float32, ef 447, 0.991) | 2.34x |
 | 0.99 | 9,000 | IVF, GPU, list-major | 115,981 (0.991) | 24,455 (float32, ef 447, 0.991) | 4.74x |
 
-- **Single queries and batches of 100 belong to the CPU,** through the graph (on Music-100's single queries the
-  IVF split over 4 threads is faster); siann's recall there is at or above FAISS's.
-- **Large batches belong to the GPU,** 4.7-6.6 times FAISS's HNSW.
-- **FAISS leads only in SIFT's batches of 100 at recall 0.95** (0.91x), where its byte-vector HNSW is fastest.
+**GloVe (cosine):**
+
+| Target | Batch | siann's fastest path | siann | FAISS HNSW | siann / FAISS |
+| --- | --- | --- | ---: | ---: | ---: |
+| 0.95 | 1 | IVF, CPU, split over 4 threads | 2,561 (0.947) | 541 (float32, ef 753, 0.947) | 4.73x |
+| 0.95 | 100 | IVF, GPU, list-major | 21,381 (0.947) | 5,920 (float32, ef 753, 0.947) | 3.61x |
+| 0.95 | 9,000 | IVF, GPU, list-major | 48,408 (0.947) | 6,388 (float32, ef 753, 0.947) | 7.58x |
+| 0.99 | 1 | IVF, CPU, split over 4 threads | 810 (0.990) | 378 (float32, ef 1024, 0.959) | 2.14x |
+| 0.99 | 100 | IVF, GPU, list-major | 10,399 (0.989) | 4,111 (float32, ef 1024, 0.959) | 2.53x |
+| 0.99 | 9,000 | IVF, GPU, list-major | 15,025 (0.989) | 4,410 (float32, ef 1024, 0.959) | 3.41x |
+
+**DBpedia (cosine, 1,536 dimensions):**
+
+| Target | Batch | siann's fastest path | siann | FAISS HNSW | siann / FAISS |
+| --- | --- | --- | ---: | ---: | ---: |
+| 0.95 | 1 | graph, CPU | 2,887 (0.952) | 3,021 (float16, ef 62, 0.948) | 0.96x |
+| 0.95 | 100 | graph, GPU | 17,737 (0.951) | 10,881 (float16, ef 62, 0.948) | 1.63x |
+| 0.95 | 9,000 | IVF, GPU, list-major | 22,580 (0.948) | 11,315 (float16, ef 62, 0.948) | 2.00x |
+| 0.99 | 1 | graph, CPU | 679 (0.989) | 393 (float16, ef 692, 0.989) | 1.73x |
+| 0.99 | 100 | graph, CPU | 2,717 (0.989) | 1,645 (float16, ef 692, 0.989) | 1.65x |
+| 0.99 | 9,000 | IVF, GPU, list-major | 3,785 (0.989) | 1,673 (float16, ef 692, 0.989) | 2.26x |
+
+- **Single queries and small batches belong to the CPU,** through the graph, or the IVF split over 4 threads
+  where its lists are few (Music-100, GloVe); large batches to the GPU, through the graph or the IVF's list-major
+  scan; siann's recall is at or above FAISS's in every row.
+- **FAISS leads in two cells:** SIFT's batches of 100 at recall 0.95 (0.91x), where its byte-vector HNSW is
+  fastest, and DBpedia's single queries at 0.95 (0.96x), against its float16 HNSW (siann's CPU graph reads float16
+  rows too from 256 dimensions).
+- **GloVe at 0.99:** FAISS's HNSW reaches at most 0.959 at efSearch 1,024; siann's IVF 0.989-0.990.
+- **DBpedia at 0.99:** siann's GPU graph search, held to width 512 at 1,536 dimensions by threadgroup memory,
+  falls short and is left out; the CPU graph and the GPU IVF serve.
 
 ## Exact search on the GPU
 
