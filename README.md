@@ -5,9 +5,9 @@
 [![crates.io](https://img.shields.io/crates/v/siann?label=crates.io)](https://crates.io/crates/siann)
 [![Documentation](https://img.shields.io/readthedocs/siann/latest)](https://siann.readthedocs.io)
 
-**Fast nearest-neighbor search on any CPU and on Apple and NVIDIA GPUs, with few dependencies.** Do your
-research on a Mac, build graphs on an NVIDIA GPU, and serve them from a Rust service on any CPU: the same index,
-the same neighbors.
+**Fast nearest-neighbor search on any CPU and on Apple and NVIDIA GPUs, with few dependencies. It measures your
+data and machine, chooses how to search, and says why.** Do your research on a Mac, build graphs on an NVIDIA GPU,
+and serve them from a Rust service on any CPU: the same index, the same neighbors.
 
 - **Fast.** Against FAISS on the same hardware: exact search on a Mac's GPU 2.7-6.0 times as fast for L2 and
   cosine, 18-25 times for L1; approximate search on a Mac, at the same recall, single queries 1.3-4.7 times FAISS's
@@ -31,6 +31,10 @@ the same neighbors.
   wheels, with a BLAS (a library of matrix routines) that the Rust code calls for matrix multiplies: on a Mac
   Apple's Accelerate, part of macOS; on Linux and Windows a single-threaded OpenBLAS built into the wheels. MLX installs with siann on Apple silicon; PyTorch is needed
   only for NVIDIA GPUs. The Rust crate needs only rayon and serde_json.
+
+**Scope.** siann searches dense vectors in memory on one machine, up to tens of millions of vectors. It has no
+compressed indexes and no filtering by metadata; for collections far larger than memory, or filtered search, FAISS
+or a vector database fits better.
 
 Start with the [quickstart notebook](https://github.com/vglazer/siann/blob/main/examples/quickstart.ipynb).
 
@@ -111,8 +115,9 @@ println!("{:?} {:?}", &found.ids[..10], &found.scores[..10]);
   recall 0.95. A graph built on one machine is searched on another at the width calibrated for it. A graph that
   cannot reach the target is declined.
 - **As the index changes,** it merges added vectors, recalibrates, re-clusters, and switches methods once
-  another is faster; it can start empty, keep your own ids, and be searched from several threads while it
-  changes.
+  another is faster (a graph index rebuilds its graph at each merge, so for a collection that changes often
+  `kind="ivf"` keeps merges cheap); it can start empty, keep your own ids, and be searched from several threads
+  while it changes.
 
 GPU searches stay within a memory budget, and an index too large for the GPU stays on the CPU
 ([IMPLEMENTATION](IMPLEMENTATION.md) explains each choice).
