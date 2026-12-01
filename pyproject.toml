@@ -37,7 +37,8 @@ Repository = "https://github.com/vglazer/siann"
 [project.optional-dependencies]
 torch = ["torch>=2.15.0"]
 # mlxvs, an optional plug-in on Apple silicon: faster graph builds on the GPU, and its search timed beside siann's
-graph = ["mlxvs>=0.16.1; sys_platform == 'darwin' and platform_machine == 'arm64'"]
+# (siann builds and searches graphs itself without it)
+mlxvs = ["mlxvs>=0.16.1; sys_platform == 'darwin' and platform_machine == 'arm64'"]
 
 [dependency-groups]
 # the tests in python/tests

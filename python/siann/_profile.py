@@ -8,8 +8,17 @@ import platform
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
+
+from ._renamed import renamed_gpu
+
+if TYPE_CHECKING:
+    import os
+    from collections.abc import Sequence
+
+    from numpy.typing import ArrayLike
 
 BATCHES = (1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024)
 IVF_BATCHES = (1, 4, 16, 64, 256, 1024, 4096)
@@ -93,13 +102,13 @@ class Profile:
                    tuple((m, d, int(b), float(r)) for m, d, b, r in data.get("rates", [])), data.get("meta", {}),
                    data.get("ivf"))
 
-    def save(self, path) -> None:
+    def save(self, path: str | os.PathLike[str]) -> None:
         """Writes the profile to ``path`` as JSON, to reuse it with ``Profile.load`` (on the same machine: its
         thresholds were measured on this one)."""
         Path(path).write_text(json.dumps(self.to_dict(), indent=1), encoding="utf-8")
 
     @classmethod
-    def load(cls, path) -> Profile:
+    def load(cls, path: str | os.PathLike[str]) -> Profile:
         """A profile written by ``profile.save(path)``."""
         return cls.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
 
@@ -159,15 +168,17 @@ def _tune_ivf(xb, xq, given_xq: bool, metric: str, recall: float, k: int, gpu: s
     from ._index import Index
     from ._ivf import measure_routes
     index = Index(xb, metric, recall=recall, kind="ivf", calibration_queries=xq[:1000] if given_xq else None,
-                  profile=Profile({metric: 1}, "tuning"), gpu=gpu)
+                  profile=Profile({metric: 1}, "tuning"), backend=gpu)
     routes, rates = measure_routes(index._ivf, xq, index.nprobe, index._gpu is not None, k,
                                    rounds=2 if index._gpu == "torch" else 1)
     thresholds = dict(routes, recall=recall, nprobe=index.nprobe, metric=metric)
     return thresholds, [("ivf", p, b, r) for (p, b), r in rates.items()]
 
 
-def tune(xb, xq=None, metrics=None, batches=BATCHES, k: int = 10, budget: float = 60.0,
-         seed: int = 0, recall: float | None = None, gpu: str = "auto") -> Profile:
+@renamed_gpu
+def tune(xb: ArrayLike, xq: ArrayLike | None = None, metrics: Sequence[str] | None = None,
+         batches: Sequence[int] = BATCHES, k: int = 10, budget: float = 60.0,
+         seed: int = 0, recall: float | None = None, backend: str = "auto") -> Profile:
     """Measures where exact search is faster, on the CPU or the GPU, for this data on this machine.
 
     ``xb`` is the user's base vectors (all of them: the crossover depends on the collection's size);
@@ -176,10 +187,11 @@ def tune(xb, xq=None, metrics=None, batches=BATCHES, k: int = 10, budget: float 
     compiles the GPU kernels for that shape), within about ``budget`` seconds in all. A threshold moves
     from siann's default only where the other device was at least 10% faster, about the timings' spread. With ``recall``,
     approximate search's thresholds are measured too: an IVF over ``xb`` (by the first metric) calibrated to
-    that recall, on ``xq`` if given, its paths timed at batch sizes from 1 to 4,096. ``gpu`` chooses the GPU
-    backend timed, as for ``siann.Index``. Returns a Profile;
+    that recall, on ``xq`` if given, its paths timed at batch sizes from 1 to 4,096. ``backend`` chooses the
+    GPU framework timed, as for ``siann.Index``. Returns a Profile;
     pass it to ``siann.Index(..., profile=p)`` or ``siann.use_profile(p)``.
     """
+    gpu = backend
     from ._index import METRICS, Index, _resolve_gpu
     metrics = tuple(metrics) if metrics is not None else METRICS
     for m in metrics:
@@ -207,7 +219,7 @@ def tune(xb, xq=None, metrics=None, batches=BATCHES, k: int = 10, budget: float 
     rates, cpu_below = [], {}
     per_metric = budget / (len(metrics) + (2 if recall else 0))
     for m in metrics:
-        index = Index(xb, m, profile=Profile({m: 1}, "tuning"), gpu=gpu)
+        index = Index(xb, m, profile=Profile({m: 1}, "tuning"), backend=gpu)
         stop = min(deadline, time.perf_counter() + per_metric)
         on_cpu, on_gpu = {}, {}
         for b in batches:

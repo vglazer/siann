@@ -469,9 +469,9 @@ print("same neighbors:", (loaded.search(rest, 10).indices == approx.search(rest,
 ## 8. More options
 
 - **PyTorch instead of MLX.** siann's GPU kernels run on MLX or on PyTorch's MPS backend: the same Metal
-  code, the same neighbors. `gpu="torch"` runs every GPU step through PyTorch, without importing MLX, for
+  code, the same neighbors. `backend="torch"` runs every GPU step through PyTorch, without importing MLX, for
   programs that already use it (`pip install siann[torch]`). On a machine with an NVIDIA GPU, the same
-  `gpu="torch"` runs exact search, the IVF and graph search there, through siann's Triton kernels.
+  `backend="torch"` runs exact search, the IVF and graph search there, through siann's Triton kernels.
 - **Memory.** On Apple silicon the GPU's memory is the machine's. siann splits each GPU search to stay within
   a budget (4 GB, or a quarter of what the GPU can use on smaller machines), which never changes the results,
   and keeps an index too large for the GPU on the CPU. The plan's memory line says which.
@@ -483,7 +483,7 @@ print("same neighbors:", (loaded.search(rest, 10).indices == approx.search(rest,
 import scipy.sparse
 
 try:
-    on_torch = siann.Index(xb, "l2", gpu="torch")
+    on_torch = siann.Index(xb, "l2", backend="torch")
     found = on_torch.search(xq[:100], 10, device="gpu").indices
     print("PyTorch's GPU and the CPU agree:", (found == on_torch.search(xq[:100], 10, device="cpu").indices).all())
 except RuntimeError as e:

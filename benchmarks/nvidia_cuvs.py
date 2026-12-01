@@ -1,4 +1,4 @@
-"""NVIDIA cuVS as siann's plug-in on an NVIDIA GPU (gpu="torch"): graph_builder= and graph_search= "cuvs" through
+"""NVIDIA cuVS as siann's plug-in on an NVIDIA GPU (backend="torch"): graph_builder= and graph_search= "cuvs" through
 siann.Index, beside siann's own builder and Triton search.
 
 First the check, on small Gaussian data, for L2, inner product and cosine: cuVS building and searching the graph
@@ -36,7 +36,7 @@ def check() -> None:
     for metric in ("l2", "ip", "cosine"):
         truth = siann.Index(xb, metric).search(xq[100:], K).indices
         for builder in ("cuvs", "siann"):
-            index = siann.Index(xb, metric, gpu="torch", recall=0.9, kind="graph", calibration_queries=xq[:100],
+            index = siann.Index(xb, metric, backend="torch", recall=0.9, kind="graph", calibration_queries=xq[:100],
                                 graph_builder=builder, graph_search="cuvs")
             g = index._ivf.graph
             found = index.search(xq[100:], K, device="gpu").indices
@@ -67,7 +67,7 @@ def main() -> None:
     xb, xq = load_sift()
     xb, xq = np.ascontiguousarray(xb[:args.n]), np.ascontiguousarray(xq[:args.queries])
     cal, test = xq[:args.calibration], xq[args.calibration:]
-    truth = siann.Index(xb, "l2", gpu="torch").search(test, K, device="gpu").indices
+    truth = siann.Index(xb, "l2", backend="torch").search(test, K, device="gpu").indices
     head = "".join(f"{f'batch {b:,}':>13s}" for b in args.batches)
     out = [f"\n  SIFT's first {len(xb):,}: recall@10 and queries per second; {'':16s}{head}"]
 
@@ -85,7 +85,7 @@ def main() -> None:
             if deadline.over(f"the build at {target}, graph_builder={builder!r}"):
                 break
             t = time.perf_counter()
-            index = siann.Index(xb, "l2", gpu="torch", recall=target, kind="graph", calibration_queries=cal,
+            index = siann.Index(xb, "l2", backend="torch", recall=target, kind="graph", calibration_queries=cal,
                                 graph_builder=builder)
             g = index._ivf.graph
             print(f"\n  recall={target}, graph_builder={builder!r}: built in {time.perf_counter() - t:.1f} s, the graph "

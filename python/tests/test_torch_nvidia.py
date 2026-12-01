@@ -1,4 +1,4 @@
-"""siann.Index through PyTorch's NVIDIA path (gpu="torch" on CUDA): exact search on the GPU, every metric,
+"""siann.Index through PyTorch's NVIDIA path (backend="torch" on CUDA): exact search on the GPU, every metric,
 identical to the CPU's; fewer vectors than k; the IVF's Triton scan, finding the CPU IVF's neighbors, every
 metric, and an IVF index searched through it; a graph index searched on the GPU by siann's Triton kernel,
 calibrated, routed, saved and loaded. Runs where that path is active: on an NVIDIA GPU, or on PyTorch's CPU device
@@ -19,7 +19,7 @@ def test_exact_on_the_gpu_matches_the_cpu(metric):
     rng = np.random.default_rng(5)
     xb = rng.standard_normal((5000, 24), dtype=np.float32)
     xq = rng.standard_normal((70, 24), dtype=np.float32)
-    index = siann.Index(xb, metric, gpu="torch")
+    index = siann.Index(xb, metric, backend="torch")
     gpu, cpu = index.search(xq, 10, device="gpu"), index.search(xq, 10, device="cpu")
     assert np.array_equal(gpu.indices, cpu.indices)
     assert np.allclose(gpu.scores, cpu.scores, rtol=1e-5)
@@ -27,7 +27,7 @@ def test_exact_on_the_gpu_matches_the_cpu(metric):
 
 def test_fewer_than_k():
     rng = np.random.default_rng(6)
-    res = siann.Index(rng.standard_normal((3, 8), dtype=np.float32), "l1", gpu="torch").search(
+    res = siann.Index(rng.standard_normal((3, 8), dtype=np.float32), "l1", backend="torch").search(
         rng.standard_normal((2, 8), dtype=np.float32), 5, device="gpu")
     assert (res.indices[:, 3:] == -1).all() and sorted(res.indices[0, :3]) == [0, 1, 2]
 
@@ -61,7 +61,7 @@ def test_the_ivf_searches_on_the_gpu():
     xq = rng.standard_normal((30, 16), dtype=np.float32)
     with pytest.MonkeyPatch.context() as m:
         m.setattr(siann._ivf, "ROUTE_BATCHES", (1, 2, 4))
-        index = siann.Index(xb, "l2", gpu="torch", recall=0.9, calibration_queries=xq, kind="ivf")
+        index = siann.Index(xb, "l2", backend="torch", recall=0.9, calibration_queries=xq, kind="ivf")
     assert index._ivf_path(64, "gpu") == "gpu-query"
     assert "lists stored as float16 on the GPU" in str(index.plan)
     gpu, cpu = index.search(xq, 10, device="gpu").indices, index.search(xq, 10, device="cpu").indices
@@ -130,7 +130,7 @@ def graph_index():
     with pytest.MonkeyPatch.context() as m:
         m.setattr(siann._ivf, "ROUTE_BATCHES", (1, 2, 4))
         m.setattr(siann._graph_build, "fastest_path", lambda *a: "cpu-query")
-        index = siann.Index(xb, "l2", gpu="torch", recall=0.9, kind="graph", calibration_queries=xq)
+        index = siann.Index(xb, "l2", backend="torch", recall=0.9, kind="graph", calibration_queries=xq)
     return index, xb, xq
 
 

@@ -38,9 +38,9 @@ def main() -> None:
     t = time.perf_counter()
     if a.calibrate_on == "queries":
         cal, xq, truth = xq[:1000], xq[1000:], truth[1000:]
-        index = siann.Index(xb, metric, recall=a.recall, calibration_queries=cal, gpu=a.gpu)
+        index = siann.Index(xb, metric, recall=a.recall, calibration_queries=cal, backend=a.gpu)
     else:
-        index = siann.Index(xb, metric, recall=a.recall, gpu=a.gpu)
+        index = siann.Index(xb, metric, recall=a.recall, backend=a.gpu)
     print(f"{a.dataset}, {metric}: {len(xb):,} vectors, target {a.recall}; built in {time.perf_counter() - t:.1f} s\n"
           f"{index.plan}\n", flush=True)
     found = index.search(xq, K).indices

@@ -29,7 +29,7 @@ each supports them, and of the speed of its built-in matrix multiply.
 A backend is how siann's own code reaches a device: the sections below. A plug-in is another library's
 implementation, which siann can use in place of its own; siann is complete without any. Each GPU backend has
 one, for CAGRA graphs (L2, cosine and inner product): [mlxvs](https://github.com/mikepapadim/mlxvs) on MLX
-(cuVS's methods on the Mac; `pip install siann[graph]`), and [cuVS](https://github.com/rapidsai/cuvs) on
+(cuVS's methods on the Mac; `pip install siann[mlxvs]`), and [cuVS](https://github.com/rapidsai/cuvs) on
 PyTorch on NVIDIA GPUs (`pip install cuvs-cu12 cupy-cuda12x --extra-index-url=https://pypi.nvidia.com`, or the
 CUDA 13 packages). Each builds graphs faster than siann's builder and searches them on the GPU. By default
 (`graph_builder="auto"`, `graph_search="auto"`) siann builds with the plug-in where it is installed, and
@@ -76,8 +76,8 @@ costs](BENCHMARKS.md#what-a-new-batch-size-costs)).
 PyTorch's Metal backend, called MPS after Apple's Metal Performance Shaders ([pytorch.org](https://pytorch.org)).
 `torch.mps.compile_shader` (in PyTorch 2.15) compiles Metal source into callable kernels, so siann's
 kernels run on it with the Metal code unchanged (`siann.torch_kernels`, `siann.ivf_torch`).
-`siann.Index(..., gpu="torch")` uses it for every GPU step, building included, without importing MLX
-(`pip install siann[torch]`); `gpu="auto"` takes MLX where it finds a GPU, and PyTorch otherwise.
+`siann.Index(..., backend="torch")` uses it for every GPU step, building included, without importing MLX
+(`pip install siann[torch]`); `backend="auto"` takes MLX where it finds a GPU, and PyTorch otherwise.
 
 - **The same kernel runs at the same speed as in MLX:** L1 0.082 against 0.081 s; the top-k kernel 3.8
   against 4.2 ms per tile. A custom kernel's speed belongs to the kernel, not the framework.
@@ -100,7 +100,7 @@ kernels run on it with the Metal code unchanged (`siann.torch_kernels`, `siann.i
 ## PyTorch (CUDA)
 
 PyTorch on an NVIDIA GPU, with [Triton](https://triton-lang.org) (OpenAI's language for GPU kernels, written in
-Python, which PyTorch's CUDA builds include) for siann's kernels (`siann.triton_kernels`). `gpu="torch"` takes it
+Python, which PyTorch's CUDA builds include) for siann's kernels (`siann.triton_kernels`). `backend="torch"` takes it
 where PyTorch finds no Apple GPU and finds an NVIDIA one; nothing beyond PyTorch is installed. Exact search and
 graph search run on the GPU (the graph's by siann's Triton beam search, `siann.triton_graph`, its width calibrated
 to the recall target as on the Mac), and so does the IVF (`siann.ivf_triton`: one Triton scan for every batch
@@ -111,7 +111,7 @@ its graph search 1.3-3.0x ([The IVF on NVIDIA GPUs](BENCHMARKS.md#the-ivf-on-nvi
 GPUs](BENCHMARKS.md#graphs-on-nvidia-gpus)).
 
 **AMD GPUs** should work in principle: PyTorch's ROCm builds expose an AMD GPU through the same `torch.cuda`
-interface, and Triton has an AMD backend, so `gpu="torch"` would run the same kernels there. It is untested:
+interface, and Triton has an AMD backend, so `backend="torch"` would run the same kernels there. It is untested:
 siann has not run on AMD hardware, and the kernels' block sizes were tuned on NVIDIA's 32-thread warps, where
 AMD's data-center GPUs run 64-thread wavefronts. cuVS, the NVIDIA plug-in, does not run there.
 

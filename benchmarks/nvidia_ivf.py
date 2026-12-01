@@ -1,5 +1,5 @@
 """siann's IVF on an NVIDIA GPU (siann.ivf_triton): its Triton scan, and a scan in PyTorch's built-in operations
-(here: each query's probed lists gathered into one padded block, their distances, torch.topk), on the lists siann.Index builds (gpu="torch", kind="ivf", nprobe calibrated on 1,000 of SIFT's
+(here: each query's probed lists gathered into one padded block, their distances, torch.topk), on the lists siann.Index builds (backend="torch", kind="ivf", nprobe calibrated on 1,000 of SIFT's
 queries apart from the test queries), at recall targets 0.95 and 0.99, on SIFT's first --n vectors (lists as
 bytes, as siann stores SIFT). First the check, on small Gaussian data: both scans' neighbors are the CPU IVF's,
 every metric. Then recall@10 and queries per second at the calibrated nprobe: each scan, siann's IVF on the CPU,
@@ -118,7 +118,7 @@ def main() -> None:
     name = torch.cuda.get_device_name() if device == "cuda" else "PyTorch's CPU device"
     print(f"\n{name}: {'Gaussian' if args.gaussian else 'SIFT'}'s first {len(xb):,} vectors, {len(test):,} test "
           f"queries, {len(cal):,} for calibration ({time.perf_counter() - t0:.0f} s so far)", flush=True)
-    exact = siann.Index(xb, "l2", gpu="torch")
+    exact = siann.Index(xb, "l2", backend="torch")
     truth = exact.search(test, K, device="gpu").indices
     head = "".join(f"{f'batch {b:,}':>13s}" for b in args.batches)
     out = [f"\n  recall@10 and queries per second; {'':36s}{head}"]
@@ -138,7 +138,7 @@ def main() -> None:
         if deadline.over(f"the build at {target}"):
             break
         t = time.perf_counter()
-        index = siann.Index(xb, "l2", gpu="torch", recall=target, kind="ivf", calibration_queries=cal)
+        index = siann.Index(xb, "l2", backend="torch", recall=target, kind="ivf", calibration_queries=cal)
         nprobe = index.nprobe
         storage = "uint8" if index._storage == "uint8" else "float16"
         t1 = time.perf_counter()

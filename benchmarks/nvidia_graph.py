@@ -1,4 +1,4 @@
-"""siann's graph index on an NVIDIA GPU, through siann.Index (gpu="torch", kind="graph": the CAGRA graph built
+"""siann's graph index on an NVIDIA GPU, through siann.Index (backend="torch", kind="graph": the CAGRA graph built
 there, its search widths calibrated to the recall target on 1,000 queries apart from the test queries, the GPU's
 search by siann's Triton kernel), on SIFT's first --n vectors, at recall targets 0.95 and 0.99. For each: the
 build's time and plan, then recall@10 on the test queries and queries per second with the device pinned (the
@@ -119,7 +119,7 @@ def main() -> None:
     print(f"{name}: {'Gaussian' if args.gaussian else 'SIFT'}'s first {len(xb):,} vectors, {len(test):,} test "
           f"queries, {len(cal):,} for calibration; siann {siann.__version__} "
           f"({time.perf_counter() - t0:.0f} s so far)", flush=True)
-    exact = siann.Index(xb, "l2", gpu="torch")
+    exact = siann.Index(xb, "l2", backend="torch")
     truth = exact.search(test, K, device="gpu").indices
     head = "".join(f"{f'batch {b:,}':>13s}" for b in args.batches)
     out = [f"\n  recall@10 and queries per second; {'':36s}{head}"]
@@ -139,7 +139,7 @@ def main() -> None:
         if deadline.over(f"the build at {target}"):
             break
         t = time.perf_counter()
-        index = siann.Index(xb, "l2", gpu="torch", recall=target, kind="graph", calibration_queries=cal)
+        index = siann.Index(xb, "l2", backend="torch", recall=target, kind="graph", calibration_queries=cal)
         print(f"\n  siann.Index at recall={target}, kind='graph': built in {time.perf_counter() - t:.1f} s",
               flush=True)
         print("\n".join("    " + line for line in str(index.plan).splitlines()[1:]), flush=True)

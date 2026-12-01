@@ -807,7 +807,7 @@ the searches, MLX's cache held up to 4.4 GB, under its cap of 8 GB. A merge of 1
 million-vector IVF takes 1.4 GB more on the CPU path, and 2.1 GB plus 1.9 GB inside MLX on the GPU path:
 copies of the vectors as the lists are rebuilt, which grow with the index.
 
-On PyTorch's MPS backend (`gpu="torch"`), which reports no peak, the driver's allocation sampled during each
+On PyTorch's MPS backend (`backend="torch"`), which reports no peak, the driver's allocation sampled during each
 search rose by at most 1,429 MB (the IVF at 100,000 queries) and 1,008 MB for exact search, and stood at
 2.5 GB at most afterwards, its cached buffers included: bounded, without a cap.
 
@@ -848,7 +848,7 @@ so more threads add less than their number.
 ## mlxvs as a plug-in on the Mac
 
 [mlxvs](https://github.com/mikepapadim/mlxvs) runs NVIDIA cuVS's methods on MLX (L2, cosine and inner product).
-siann needs none of it; installed (`pip install siann[graph]`), it changes two things, each measured where it
+siann needs none of it; installed (`pip install siann[mlxvs]`), it changes two things, each measured where it
 is used:
 
 - **Graph builds are 2.4-3.3 times faster** on the GPU, the graphs close in quality: for recall 0.95 siann's
@@ -1156,7 +1156,7 @@ On batches of 10,000 the two run level up to nprobe 16, and PyTorch is up to 1.1
 batches of 100 PyTorch reaches 0.84-0.97x MLX's speed, and on single queries 0.50-0.88x, from its fixed
 cost of about 0.2 ms per call.
 
-**Through siann.Index** (`gpu="torch"` against `gpu="mlx"`, recall target 0.95; `index_recall_*_torch.txt`):
+**Through siann.Index** (`backend="torch"` against `backend="mlx"`, recall target 0.95; `index_recall_*_torch.txt`):
 the same neighbors on the same lists, and recall within 0.003 with each building its own. Queries per second,
 PyTorch / MLX (single queries go to the CPU on both):
 
@@ -1175,7 +1175,7 @@ Building takes longer: its k-means is slower, and its routes are measured twice
 *Reproduce with `benchmarks/colab/nvidia_exact.ipynb` (Kaggle or Colab, a T4; `nvidia_exact.py`, which it
 embeds).*
 
-`siann.Index(xb, metric, gpu="torch")` on CUDA, pinned to the GPU, against FAISS 1.14's GPU brute force
+`siann.Index(xb, metric, backend="torch")` on CUDA, pinned to the GPU, against FAISS 1.14's GPU brute force
 (`GpuIndexFlat`, the base kept on the GPU), on 200,000 Gaussian vectors of 128 dimensions, k = 10, on a Tesla
 T4 (Kaggle); queries per second, distinct queries in each call (`nvidia_exact_t4_tiles.txt`):
 
@@ -1209,7 +1209,7 @@ T4 (Kaggle); queries per second, distinct queries in each call (`nvidia_exact_t4
 *Reproduce with `benchmarks/colab/nvidia_ivf.ipynb` (Kaggle or Colab, a T4; `nvidia_ivf.py` and
 `nvidia_graph.py`, which it embeds).*
 
-siann's IVF on a Tesla T4 (Kaggle), on the lists `siann.Index(xb, "l2", gpu="torch", recall=target,
+siann's IVF on a Tesla T4 (Kaggle), on the lists `siann.Index(xb, "l2", backend="torch", recall=target,
 kind="ivf", calibration_queries=...)` builds over SIFT's first 200,000 vectors (1,789 lists, stored as bytes),
 nprobe calibrated on 1,000 of SIFT's queries and recall tested on the other 9,000; k = 10, queries per second,
 distinct queries in each call (`nvidia_ivf_t4.txt`). Two scans of the same lists: siann's Triton kernel (what
@@ -1244,7 +1244,7 @@ neighbors on every metric (checked on the T4).
 *Reproduce with `benchmarks/colab/nvidia_graph.ipynb` (Kaggle or Colab, a T4; `nvidia_graph.py`, which it
 embeds).*
 
-`siann.Index(xb, "l2", gpu="torch", recall=target, kind="graph", calibration_queries=...)` on a Tesla T4
+`siann.Index(xb, "l2", backend="torch", recall=target, kind="graph", calibration_queries=...)` on a Tesla T4
 (Kaggle), SIFT's first 200,000 vectors, calibrated on 1,000 of SIFT's queries and tested on the other 9,000;
 each device pinned (`device="gpu"`, `device="cpu"`), k = 10, queries per second, distinct queries in each call
 (`nvidia_graph_t4.txt`). FAISS 1.14's GPU IVF has as many lists (1,789) and the smallest nprobe reaching the
@@ -1278,7 +1278,7 @@ measured.
 *Reproduce with `benchmarks/colab/nvidia_cuvs.ipynb` (Kaggle or Colab, a T4; `nvidia_cuvs.py` and
 `nvidia_graph.py`, which it embeds).*
 
-`siann.Index(xb, "l2", gpu="torch", recall=target, kind="graph", calibration_queries=...)` on a Tesla T4
+`siann.Index(xb, "l2", backend="torch", recall=target, kind="graph", calibration_queries=...)` on a Tesla T4
 (Kaggle) with cuVS 26.06, SIFT's first 200,000 vectors, calibrated on 1,000 of SIFT's queries and tested on the
 other 9,000: the graph built by cuVS (`graph_builder="auto"`, cuVS installed) or by siann
 (`graph_builder="siann"`), each searched by siann's Triton search and by cuVS's (its `single_cta` algorithm, as

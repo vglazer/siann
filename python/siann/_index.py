@@ -12,11 +12,20 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
+if TYPE_CHECKING:
+    import os
+
+    from numpy.typing import ArrayLike
+
+    from ._profile import Profile
+
 from . import _backends
 from ._ivf import DEFAULT_ROUTES, NEVER
+from ._renamed import renamed_gpu
 
 METRICS = ("l2", "l1", "linf", "cosine", "ip")
 DISTANCES = ("l2", "l1", "linf")          # smaller is nearer; cosine and ip are similarities
@@ -70,7 +79,7 @@ def _torch_gpu() -> bool:
 
 
 def _default_gpu() -> str | None:
-    """The GPU backend ``gpu="auto"`` takes (siann._backends.default)."""
+    """The GPU backend ``backend="auto"`` takes (siann._backends.default)."""
     return _backends.default()
 
 
@@ -80,13 +89,13 @@ def _gpu_available() -> bool:
 
 
 def _resolve_gpu(gpu: str) -> str | None:
-    """The GPU backend for ``gpu=``: "auto" (``_default_gpu``), "mlx" or "torch" (refused if it finds no GPU)."""
+    """The GPU backend for ``backend=``: "auto" (``_default_gpu``), "mlx" or "torch" (refused if it finds no GPU)."""
     if gpu not in GPUS:
-        raise ValueError(f"gpu must be one of {', '.join(map(repr, GPUS))}, not {gpu!r}")
+        raise ValueError(f"backend must be one of {', '.join(map(repr, GPUS))}, not {gpu!r}")
     if gpu == "auto":
         return _default_gpu()
     if not _backends.get(gpu).available():
-        raise RuntimeError(f"gpu={gpu!r}, but {_backends.get(gpu).missing()}")
+        raise RuntimeError(f"backend={gpu!r}, but {_backends.get(gpu).missing()}")
     return gpu
 
 
@@ -232,8 +241,9 @@ class Index:
     available, each search goes to the GPU or the CPU by its batch size, from ``profile``'s threshold for the
     metric; otherwise the CPU), "gpu" or "cpu". ``profile`` is a ``siann.Profile`` (from ``siann.tune``),
     by default the one set by ``siann.use_profile`` or siann's own; it is fixed when the index is built.
-    ``gpu`` is the GPU backend: "auto" (MLX where it finds a GPU, otherwise PyTorch), "mlx" or "torch"
-    (PyTorch on Apple's GPU, or on an NVIDIA GPU). Each device's copy of the vectors is built the first time a search needs it; an index too
+    ``backend`` is the framework siann's GPU work runs through, whenever a search or a build uses the GPU: "auto"
+    (MLX where it finds a GPU, otherwise PyTorch), "mlx" or "torch" (PyTorch on Apple's GPU, or on an NVIDIA GPU);
+    the CPU always runs siann's Rust code. Each device's copy of the vectors is built the first time a search needs it; an index too
     large for the GPU's memory stays on the CPU. ``index.plan`` says what was chosen and why.
 
     Plug-ins: ``graph_builder`` and ``graph_search`` ("auto", "siann", "mlxvs" or "cuvs") choose what builds the
@@ -249,10 +259,12 @@ class Index:
     made again each time the index has doubled, while exact search stays the faster.
     """
 
-    def __init__(self, xb, metric: str = "l2", recall: float | None = None, *, device: str = "auto",
-                 gpu: str = "auto", profile=None, kind: str = "auto", nlist: int | None = None,
-                 storage: str = "auto", calibration_queries=None, graph_builder: str = "auto",
-                 graph_search: str = "auto"):
+    @renamed_gpu
+    def __init__(self, xb: ArrayLike, metric: str = "l2", recall: float | None = None, *, device: str = "auto",
+                 backend: str = "auto", profile: Profile | None = None, kind: str = "auto", nlist: int | None = None,
+                 storage: str = "auto", calibration_queries: ArrayLike | None = None, graph_builder: str = "auto",
+                 graph_search: str = "auto") -> None:
+        gpu = backend
         if metric not in METRICS:
             raise ValueError(f"metric must be one of {', '.join(METRICS)}, not {metric!r}")
         if recall is not None and not 0 < recall <= 1:
@@ -399,7 +411,7 @@ class Index:
         self._build_reasons = (head,) + tuple(lines)
 
     @_changing
-    def calibrate(self, queries) -> int | None:
+    def calibrate(self, queries: ArrayLike) -> int | None:
         """Calibrates on ``queries`` (m, d), representative queries (up to 1,000 used), kept for every later
         calibration. An IVF recalibrates nprobe for its recall target now, re-measures routing and returns the
         new nprobe; an exact index keeps them for its next choice between an IVF and exact search, and returns
@@ -443,7 +455,7 @@ class Index:
             reasons.append(f"on the CPU: {cpu_path}")
         if self._gpu is not None:
             reasons.append(f"GPU backend: {_backends.get(self._gpu).label}"
-                           + (f" (gpu={self._gpu_arg!r} given)" if self._gpu_arg != "auto" else ""))
+                           + (f" (backend={self._gpu_arg!r} given)" if self._gpu_arg != "auto" else ""))
         if self._gpu is not None and not self._too_big and self._device != "cpu":
             from ._memory import budget, gb, working_set
             ws = working_set(self._gpu)
@@ -722,7 +734,7 @@ class Index:
         return f"routing measured in {time.perf_counter() - t:.1f} s: {describe_routes(self._routes, on_gpu)}"
 
     @_changing
-    def save(self, path) -> None:
+    def save(self, path: str | os.PathLike[str]) -> None:
         """Writes the index to ``path`` (a NumPy ``.npz`` file, written at exactly that path): the base
         vectors, the IVF's centroids and lists, the calibration and its sample, the routes, the profile and
         the plan. ``siann.Index.load(path)`` reads it back on any machine. Added vectors still in the buffer
@@ -770,14 +782,16 @@ class Index:
                                for name, a in arrays.items()])
 
     @classmethod
-    def load(cls, path, *, device: str = "auto", gpu: str = "auto", profile=None,
-             remeasure: bool | None = None) -> Index:
+    @renamed_gpu
+    def load(cls, path: str | os.PathLike[str], *, device: str = "auto", backend: str = "auto",
+             profile: Profile | None = None, remeasure: bool | None = None) -> Index:
         """An index saved by ``index.save(path)``, returning the same neighbors on any machine: its lists,
         its calibrated nprobe (which depends only on the data) and its choice between the IVF and exact
         search are kept. Its routes and profile, which only decide where each search runs, depend on the
         machine: kept where the file was saved on this machine (as named by its processor), otherwise
         re-measured on the saved calibration sample, and the profile replaced by this process's
         (``siann.use_profile``, or siann's own). ``remeasure`` forces either; ``profile`` gives one."""
+        gpu = backend
         from ._ivf import IVF
         from ._profile import Profile, current_profile
         from .ivf_build import lists_from_assign
@@ -941,7 +955,7 @@ class Index:
     def __repr__(self) -> str:
         return f"siann.Index({self.n:,} vectors, {self.d} dimensions, metric={self.metric!r}, device={self._device!r})"
 
-    def search(self, xq, k: int = 10, *, device: str | None = None, nprobe: int | None = None,
+    def search(self, xq: ArrayLike, k: int = 10, *, device: str | None = None, nprobe: int | None = None,
                ef: int | None = None, path: str | None = None) -> SearchResult:
         """The k nearest base vectors to each query in ``xq`` (m, d), or to a single query (d,),
         returned as a batch of one. ``device`` ("gpu" or "cpu") overrides the index's device; ``nprobe``
@@ -1111,7 +1125,7 @@ class Index:
         return max(int(BUFFER_SHARE * len(self._x)), BUFFER_MIN)
 
     @_changing
-    def add(self, x, ids=None) -> np.ndarray:
+    def add(self, x: ArrayLike, ids: ArrayLike | None = None) -> np.ndarray:
         """Adds vectors ``x`` (m, d), or one (d,), and returns their ids: ``ids`` if given (int64, distinct,
         none already in the index), otherwise continuing from the largest so far. Searches return these ids.
         The vectors are searched exactly until enough of them are added, then merged into the index; an
@@ -1176,7 +1190,7 @@ class Index:
                                     dtype=np.int64)
 
     @_changing
-    def remove(self, ids) -> int:
+    def remove(self, ids: ArrayLike) -> int:
         """Removes the vectors with these ids, and returns how many were removed. An id not in the index is
         refused, and nothing is removed then. Removed vectors are masked and never returned; past a few, the
         index is compacted."""

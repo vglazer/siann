@@ -46,7 +46,7 @@ uv add siann            # or: pip install siann
 
 Python 3.12 or later. siann runs on the CPU on Linux, macOS and Windows, and on the GPU too on Macs with Apple
 silicon, where it installs [MLX](https://github.com/ml-explore/mlx), Apple's array framework; with
-[PyTorch](https://pytorch.org) installed, it also searches on an NVIDIA GPU (`gpu="torch"`: exact search, the IVF
+[PyTorch](https://pytorch.org) installed, it also searches on an NVIDIA GPU (`backend="torch"`: exact search, the IVF
 and graphs). Wheels (built packages) cover Linux on x86-64 and ARM, macOS on Apple silicon and Windows on x86-64;
 the x86-64 ones need a processor with AVX2 (Intel from 2013, AMD from 2015), and
 `pip install --no-binary siann siann` builds from source elsewhere, with a [Rust](https://rustup.rs) toolchain.
@@ -74,7 +74,7 @@ approx.save("approx.siann")                  # siann.Index.load("approx.siann"),
 Scores are each metric's natural value: the distance for L2 (not squared), L1 and L-infinity, the similarity for
 cosine and inner product. Every choice can be overridden: `kind="exact"`, `"ivf"` or `"graph"`, `device="cpu"` or
 `"gpu"`, for one search `nprobe=` (the IVF's depth), `ef=` (the graph's width) or `path=` (the device and method,
-one of `index.paths`), `gpu="torch"` for PyTorch instead of MLX (on Apple's GPU or an NVIDIA one), and a profile
+one of `index.paths`), `backend="torch"` for PyTorch instead of MLX (on Apple's GPU or an NVIDIA one), and a profile
 from `siann.tune` ([TUNING](TUNING.md)). The API is what `siann` exports, documented in the [API
 reference](https://siann.readthedocs.io); its modules are internal.
 
@@ -176,6 +176,7 @@ against FAISS's GPU IVF (`GpuIndexIVFFlat`) with as many lists, at the recall si
 | [BENCHMARKS](BENCHMARKS.md) | Every measurement, with the scripts that reproduce them |
 | [BACKENDS](BACKENDS.md) | MLX, PyTorch (on Apple's GPU and on NVIDIA's) and siann's Rust code, and FAISS as the baseline: what each offers, and their pitfalls |
 | [DATASETS](DATASETS.md) | SIFT1M, GloVe-100, Music-100, DBpedia OpenAI and Gaussian vectors |
+| [CHANGELOG](CHANGELOG.md) | What each release changed |
 | [DEVELOPMENT](DEVELOPMENT.md) | Building, testing, releasing, the rules for changing the code, and the ideas that do not pay |
 | [API reference](https://siann.readthedocs.io/en/latest/API/) | Every public class, method and function |
 

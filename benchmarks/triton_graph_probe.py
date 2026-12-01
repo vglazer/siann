@@ -135,7 +135,7 @@ def recall(found, truth) -> float:
 def build_graph(xb: np.ndarray, device: str) -> np.ndarray:
     """Each vector's 64 nearest by siann's exact search (on the GPU where there is one), pruned to DEG links by
     CAGRA's optimization (siann's Rust code)."""
-    index = siann.Index(xb, "l2", gpu="torch")
+    index = siann.Index(xb, "l2", backend="torch")
     knn = index.search(xb, 64, device="gpu" if device != "cpu" else "cpu").indices   # itself included: dropped
     return np.asarray(optimize_graph(np.ascontiguousarray(knn, dtype=np.int64), DEG), dtype=np.int64).reshape(-1, DEG)
 
@@ -237,7 +237,7 @@ def bench(n: int, budget: float, gaussian: bool = False, queries: int = 5000) ->
     links = build_graph(xb, device)
     print(f"  graph: each vector's 64 nearest on the GPU, pruned to {DEG} links: {time.perf_counter() - t:.1f} s",
           flush=True)
-    index = siann.Index(xb, "l2", gpu="torch")
+    index = siann.Index(xb, "l2", backend="torch")
     truth = index.search(xq, K, device="gpu").indices
     x, lt = torch.from_numpy(xb).to(device), torch.from_numpy(links.astype(np.int32)).to(device)
     print(f"\n  recall@10 and queries per second; {'':28s} batch 100   batch 1,000", flush=True)

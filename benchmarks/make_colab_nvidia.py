@@ -2,7 +2,7 @@
 run with Run All: siann's latest release installed from PyPI with the Python files of the repository's main
 branch laid over it (its wheel serves while the Rust engine is unchanged since that release; building siann
 there would take most of the 5 minutes), FAISS's GPU package installed, then nvidia_exact.py (embedded here, so that the notebook and the
-script cannot drift apart): siann's exact search through gpu="torch" on CUDA, checked against its CPU and timed
+script cannot drift apart): siann's exact search through backend="torch" on CUDA, checked against its CPU and timed
 against FAISS's GPU brute force.
 
     python make_colab_nvidia.py
@@ -61,7 +61,7 @@ def main() -> None:
 Run on Kaggle (Settings, Accelerator, GPU T4) or Colab (Runtime, Change runtime type, T4 GPU), with the internet
 on, then Run all: it finishes within 5 minutes. It installs siann (its latest wheel, with the main branch's
 Python files) and FAISS's GPU package, checks that siann's neighbors on the GPU equal its CPU's for every metric, and
-times siann's exact search on the GPU (`gpu="torch"`: cuBLAS for L2, cosine and inner product, siann's Triton
+times siann's exact search on the GPU (`backend="torch"`: cuBLAS for L2, cosine and inner product, siann's Triton
 kernel for L1 and L-infinity) against FAISS's GPU brute force, at batches of 100 and 1,000 on 200,000 Gaussian
 vectors. Copy the output of the last step back.
 """)

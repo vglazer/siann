@@ -223,6 +223,6 @@ def get(name: str | None) -> Backend:
 
 
 def default() -> str | None:
-    """The backend ``gpu="auto"`` takes: MLX where it finds a GPU, otherwise PyTorch, otherwise none. PyTorch is
+    """The backend ``backend="auto"`` takes: MLX where it finds a GPU, otherwise PyTorch, otherwise none. PyTorch is
     only imported when MLX finds no GPU."""
     return next((b.name for b in BACKENDS.values() if b.available()), None)

@@ -48,9 +48,9 @@ def mlxvs_missing(metric: str, gpu_backend: str | None) -> str | None:
     """Why mlxvs cannot build or search this index's graph, or None where it can: it needs MLX's GPU and one of
     its metrics (``metric`` is the graph's: L2, or inner product; cosine arrives as L2)."""
     if mlxvs_version() is None:
-        return "mlxvs is not installed, or finds no GPU (pip install siann[graph], on Apple silicon)"
+        return "mlxvs is not installed, or finds no GPU (pip install siann[mlxvs], on Apple silicon)"
     if gpu_backend != "mlx":
-        return "mlxvs runs on MLX" + ("" if gpu_backend is None else ", not on PyTorch") + " (gpu='mlx')"
+        return "mlxvs runs on MLX" + ("" if gpu_backend is None else ", not on PyTorch") + " (backend='mlx')"
     if metric not in METRICS:
         return f"mlxvs has no {metric} graph (L2, cosine and inner product only)"
     return None
@@ -64,7 +64,7 @@ def cuvs_missing(metric: str, gpu_backend: str | None) -> str | None:
         return ("cuVS is not installed, or finds no NVIDIA GPU (pip install cuvs-cu12 cupy-cuda12x "
                 "--extra-index-url=https://pypi.nvidia.com, or the -cu13 packages)")
     if not triton_search(gpu_backend):
-        return "cuVS runs on NVIDIA GPUs through PyTorch (gpu='torch')"
+        return "cuVS runs on NVIDIA GPUs through PyTorch (backend='torch')"
     if metric not in METRICS:
         return f"cuVS's CAGRA has no {metric} graph (L2, cosine and inner product only)"
     return None

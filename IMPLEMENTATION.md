@@ -327,7 +327,7 @@ vector, each list chosen from 64 near neighbors. siann builds and searches them 
 mlxvs, cuVS's methods on the Mac, is an optional plug-in: where it is installed it builds the graph, faster on the
 GPU, and its GPU search is timed beside siann's.
 
-**Building.** Where [mlxvs](https://github.com/mikepapadim/mlxvs) is installed (`pip install siann[graph]`,
+**Building.** Where [mlxvs](https://github.com/mikepapadim/mlxvs) is installed (`pip install siann[mlxvs]`,
 Apple silicon) and the metric is L2, cosine or inner product, mlxvs builds the graph on the GPU. Everywhere
 else siann's own builder does, on the CPU or the GPU, for any of siann's metrics:
 
@@ -403,10 +403,10 @@ elsewhere, and after removals or re-clustering, the graph is rebuilt.
 
 siann's GPU kernels on Apple silicon are Metal source, written once (`siann._metal`) and compiled by either GPU
 backend: MLX (`mx.fast.metal_kernel`, the faster there) or PyTorch's MPS backend (`torch.mps.compile_shader`),
-chosen by `siann.Index(..., gpu="mlx" | "torch")`. Each backend gives the code above it the same operations
+chosen by `siann.Index(..., backend="mlx" | "torch")`. Each backend gives the code above it the same operations
 (`siann._backends`): a device copy, exact search, each row's nearest centroid, the GPU IVF.
 
-On an NVIDIA GPU, `gpu="torch"` runs exact search through PyTorch (`siann.triton_kernels`): L2, cosine and
+On an NVIDIA GPU, `backend="torch"` runs exact search through PyTorch (`siann.triton_kernels`): L2, cosine and
 inner product as cuBLAS's matrix multiply of the bare product q.x, then a Triton selection kernel that reads
 the product a tile at a time, forms each distance (|x|^2 - 2 q.x, or -q.x) and keeps each query's best k in
 registers as 64-bit keys (the distance's bits, made to sort as the float does, then the index); L1 and

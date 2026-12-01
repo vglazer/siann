@@ -1,4 +1,4 @@
-"""siann's exact search on an NVIDIA GPU (gpu="torch": cuBLAS through torch.matmul for L2, cosine and inner
+"""siann's exact search on an NVIDIA GPU (backend="torch": cuBLAS through torch.matmul for L2, cosine and inner
 product, siann's Triton kernel for L1 and L-infinity) against FAISS's GPU brute force (GpuIndexFlat, the base
 kept on the GPU), on Gaussian vectors. First the check: siann's neighbors on the GPU equal its CPU's, every
 metric. Then queries per second, each library pinned to the GPU, at each batch size: a warm-up call, then
@@ -112,7 +112,7 @@ def main() -> None:
     for metric in siann.METRICS:
         if deadline.over(f"the check from {metric}"):
             return
-        index = siann.Index(xb, metric, gpu="torch")
+        index = siann.Index(xb, metric, backend="torch")
         t = time.perf_counter()
         gpu = index.search(xq[:200], K, device="gpu").indices
         cpu = index.search(xq[:200], K, device="cpu").indices

@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 has_mlxvs = _graph.mlxvs_version() is not None
-needs_mlxvs = pytest.mark.skipif(not has_mlxvs, reason="mlxvs (siann[graph]) with an Apple GPU not available")
+needs_mlxvs = pytest.mark.skipif(not has_mlxvs, reason="mlxvs (siann[mlxvs]) with an Apple GPU not available")
 needs_gpu = pytest.mark.skipif(not siann.gpu_available(), reason="no GPU")
 
 
@@ -186,7 +186,7 @@ def test_mlxvs_refused_where_it_cannot_run():
     with pytest.raises(RuntimeError, match="mlxvs has no l1"):
         siann.Index(x, "l1", recall=0.9, graph_search="mlxvs")
     with pytest.raises(RuntimeError, match="mlxvs runs on MLX"):
-        siann.Index(x, "l2", recall=0.9, gpu="torch", graph_search="mlxvs")
+        siann.Index(x, "l2", recall=0.9, backend="torch", graph_search="mlxvs")
 
 
 @needs_mlxvs

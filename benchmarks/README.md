@@ -32,7 +32,7 @@ The README's "Which to use" table and BENCHMARKS.md's main sections.
 | `nvidia_cuvs.py` | cuVS as siann's plug-in on an NVIDIA GPU: cuVS's and siann's graphs, searched by cuVS and by siann's Triton search, each pinned; cuVS's search algorithms; run by `colab/nvidia_cuvs.ipynb` | cuVS as a plug-in on NVIDIA GPUs |
 | `cpu_blas.py` | Exact L2 on the CPU: siann's Rust kernel, NumPy's BLAS with Rust's ranking, and the BLAS called from Rust; with siann or NumPy imported first | A matrix multiply in Rust |
 | `metal_graph.py` | siann's graph search on Apple's GPU against mlxvs's, on the same graph and rows, at the same widths; `--spread` and `--slots` for the kernel's design choices | Graph search on Apple's GPU |
-| `nvidia_exact.py` | Exact search on an NVIDIA GPU (`gpu="torch"`), checked against the CPU, against FAISS's GPU brute force; run by `colab/nvidia_exact.ipynb` | Exact search on NVIDIA GPUs |
+| `nvidia_exact.py` | Exact search on an NVIDIA GPU (`backend="torch"`), checked against the CPU, against FAISS's GPU brute force; run by `colab/nvidia_exact.ipynb` | Exact search on NVIDIA GPUs |
 | `nvidia_ivf.py` | The IVF on an NVIDIA GPU: siann's Triton scan and a scan in PyTorch's built-in operations, against siann's CPU IVF and FAISS's GPU IVF at the same recall; run by `colab/nvidia_ivf.ipynb` | The IVF on NVIDIA GPUs |
 | `nvidia_graph.py` | `siann.Index`'s graph on an NVIDIA GPU, on the GPU and the CPU, against FAISS's GPU IVF at the same recall; run by `colab/nvidia_graph.ipynb` | Graphs on NVIDIA GPUs |
 | `builtin_ivf.py` | The IVF with each framework's built-in operations only, against the same IVF on siann's custom kernels, on MLX and PyTorch | The IVF with built-in operations |

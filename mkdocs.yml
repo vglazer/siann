@@ -12,6 +12,7 @@ nav:
   - Benchmarks: BENCHMARKS.md
   - Tuning: TUNING.md
   - Development: DEVELOPMENT.md
+  - Changelog: CHANGELOG.md
   - API reference: API.md
 markdown_extensions:
   - tables

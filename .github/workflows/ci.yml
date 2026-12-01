@@ -26,6 +26,18 @@ jobs:
         # Only the lint group: ruff at the version locked in uv.lock, without building the package
         run: uv run --only-group lint ruff check .
 
+  docs:
+    name: Documentation (MkDocs, strict)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+      - name: Build the site as Read the Docs does, every warning an error
+        # the pinned versions Read the Docs installs (docs/requirements.txt), without building the package
+        run: |
+          sh docs/prepare.sh
+          uv run --no-project --python 3.12 --with-requirements docs/requirements.txt mkdocs build --strict
+
   rust:
     name: Rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

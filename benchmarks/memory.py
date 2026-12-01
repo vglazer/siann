@@ -54,7 +54,7 @@ def case(path: str, device: str, batch: int, merge: bool, backend: str = "mlx") 
 
     import psutil
     from datasets import load
-    index = siann.Index.load(path, device=device if device == "cpu" else "auto", gpu=backend)
+    index = siann.Index.load(path, device=device if device == "cpu" else "auto", backend=backend)
     xb, xq = load("sift", 10_000)
     q = np.ascontiguousarray(np.concatenate([xq, xb[:max(0, batch - len(xq))]])[:batch])
     index.search(q[:10], 10, device=device)                           # build the device's copy
