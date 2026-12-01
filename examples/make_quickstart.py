@@ -434,8 +434,8 @@ ones, which later merges keep using.
 """),
     code("""
 empty = siann.Index(np.empty((0, 128), np.float32), "l2", recall=0.95)
-for s in range(0, len(xb), 10_000):
-    empty.add(xb[s:s + 10_000])
+for s in range(0, len(xb), 40_000):
+    empty.add(xb[s:s + 40_000])
 print(f"grew to {empty.n:,} vectors: {empty.kind}, nprobe {empty.nprobe}, "
       f"recall@10 {recall(empty.search(rest, 10).indices, rest_truth):.3f}")
 empty.calibrate(xq[:1000])

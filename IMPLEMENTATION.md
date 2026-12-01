@@ -638,5 +638,5 @@ flowchart TB
 There is no Rust core between Python and the GPU: a GPU backend goes from Python to Metal directly. The
 Python package lives in `python/siann/`, and maturin (the tool that builds Rust extensions for Python)
 compiles the Rust crate into it as `siann._cpu`; `pyproject.toml` at the top of the repository ties the
-two together. FAISS appears only in the benchmarks: siann does not call it. [DEVELOPMENT](DEVELOPMENT.md)
+two together. FAISS appears only in the benchmarks. [DEVELOPMENT](DEVELOPMENT.md)
 covers building, testing and the rules for changing the code.

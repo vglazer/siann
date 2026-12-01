@@ -120,10 +120,9 @@ GPU searches stay within a memory budget, and an index too large for the GPU sta
 ## How it compares
 
 [FAISS](https://github.com/facebookresearch/faiss) (Meta), the standard for similarity search, is the benchmark to
-beat, on the CPU and on the GPU; siann does not call it. Queries per second of siann divided by FAISS's on the same
-machine, above 1 where siann is faster: exact search returning the same neighbors, approximate search at matched
-recall. [BENCHMARKS](BENCHMARKS.md) has every measurement, siann's and FAISS's paths, and the scripts that
-reproduce them.
+beat, on the CPU and on the GPU. Queries per second of siann divided by FAISS's on the same machine, above 1 where
+siann is faster: exact search returning the same neighbors, approximate search at matched recall.
+[BENCHMARKS](BENCHMARKS.md) has every measurement, siann's and FAISS's paths, and the scripts that reproduce them.
 
 The Mac numbers are from a dedicated Apple M3 Max; the NVIDIA numbers from a Tesla T4 rented on Kaggle. On Linux
 and Windows siann is tested on every commit; BENCHMARKS has Linux measurements too, from GitHub's shared 4-CPU
