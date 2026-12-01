@@ -753,8 +753,7 @@ over the fixed one, where the two differ (`index_routing_ab_*.txt`).
   look faster at 512 queries, where on real queries it runs at 0.77 times the query-major scan. Timed on
   1,000 queries, the index takes no slower route at any batch size.
 - **Timing the GPU first matters:** a GPU left idle by three CPU scans looked slower than it is at 100-128
-  queries on Music-100 (0.74-0.90x), so at each batch size the index times the GPU's scans first
-  ([DEVELOPMENT](DEVELOPMENT.md#rules-for-changing-the-code), "Timing").
+  queries on Music-100 (0.74-0.90x), so at each batch size the index times the GPU's scans first.
 
 ## Changing an index
 

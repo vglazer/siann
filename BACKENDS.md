@@ -143,6 +143,5 @@ crate serves indexes from Rust.
 
 The code relies on the compiler to turn plain loops into vector instructions; its only `unsafe` code is in
 two small modules, the BLAS calls (`blas.rs`) and float16 conversion with the processor's own instruction
-(`half.rs`), each behind checks; the rules that keep it fast and safe are in
-[DEVELOPMENT](DEVELOPMENT.md#rules-for-changing-the-code). Rust has no stable float16 type, so float16 values are
+(`half.rs`), each behind checks. Rust has no stable float16 type, so float16 values are
 stored as their 16-bit patterns ([IMPLEMENTATION](IMPLEMENTATION.md#on-the-cpu), "float16 lists").

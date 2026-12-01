@@ -287,7 +287,7 @@ comes first, whatever order the lists were scanned in (ties are common on intege
 **The coarse step.** Finding the nearest nprobe centroids is itself a small exact search (4,000
 centroids), and for a single query on one thread it is about half the work at nprobe 16. Splitting a
 single query over 4 threads spreads the coarse step with the lists, so a cheaper coarse step buys
-little there ([What does not pay](DEVELOPMENT.md#what-does-not-pay)).
+little there.
 
 For a batch on the CPU, by L2, cosine or inner product, the coarse step can instead be one BLAS matrix
 multiply of the queries against the centroids, whose products Rust ranks as it ranks its own distances,
@@ -639,4 +639,4 @@ There is no Rust core between Python and the GPU: a GPU backend goes from Python
 Python package lives in `python/siann/`, and maturin (the tool that builds Rust extensions for Python)
 compiles the Rust crate into it as `siann._cpu`; `pyproject.toml` at the top of the repository ties the
 two together. FAISS appears only in the benchmarks. [DEVELOPMENT](DEVELOPMENT.md)
-covers building, testing and the rules for changing the code.
+covers building, testing and releasing.

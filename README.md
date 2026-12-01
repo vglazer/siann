@@ -176,7 +176,7 @@ against FAISS's GPU IVF (`GpuIndexIVFFlat`) with as many lists, at the recall si
 | [BACKENDS](BACKENDS.md) | MLX, PyTorch (on Apple's GPU and on NVIDIA's) and siann's Rust code: what each offers, and their pitfalls |
 | [DATASETS](DATASETS.md) | SIFT1M, GloVe-100, Music-100, DBpedia OpenAI and Gaussian vectors |
 | [CHANGELOG](CHANGELOG.md) | What each release changed |
-| [DEVELOPMENT](DEVELOPMENT.md) | Building, testing, releasing, the rules for changing the code, and the ideas that do not pay |
+| [DEVELOPMENT](DEVELOPMENT.md) | Building, testing and releasing |
 | [API reference](https://siann.readthedocs.io/en/latest/API/) | Every public class, method and function |
 
 These pages are also at [siann.readthedocs.io](https://siann.readthedocs.io).
