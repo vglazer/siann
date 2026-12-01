@@ -16,7 +16,7 @@ The README's "Which to use" table and BENCHMARKS.md's main sections.
 
 | Script | What it measures | BENCHMARKS.md section |
 | --- | --- | --- |
-| `backends.py` | Exact search on every backend (FAISS, siann's GPU kernels and Rust code, each framework's built-in operations), one process per backend | Exact search on the GPU; on the CPU; Framework built-in operations; Inner product |
+| `backends.py` | Exact search every way it can run (FAISS, siann's GPU kernels on each backend and its Rust code, each framework's built-in operations), one process per backend | Exact search on the GPU; on the CPU; Framework built-in operations; Inner product |
 | `blas_l2.py` | Exact L2 and inner product on the CPU through NumPy's BLAS and siann's Rust top-k, against FAISS | Exact search on the CPU; Inner product |
 | `ivf_cpu.py` | siann's CPU and GPU IVFs against FAISS's IVF and HNSW, at single queries, batches of 100 and one large batch | Approximate search: batches; High-dimensional text embeddings; Inner product |
 | `ivf_torch.py` | The PyTorch GPU IVF, run by `ivf_cpu.py` in a process of its own | Approximate search: batches |

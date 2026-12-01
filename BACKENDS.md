@@ -2,12 +2,12 @@
 
 *Part of the [siann documentation](README.md#documentation).*
 
-A Mac has several ways to run numerical code on its GPU and CPU, and PyTorch reaches NVIDIA GPUs too. siann
-measures each of them on the same searches, with the same algorithms, and checks every result against exact
-search. This page
-describes what each backend offers and its pitfalls; [BENCHMARKS](BENCHMARKS.md) has the full
-measurements. The comparisons run through `benchmarks/backends.py`, which starts each backend in its own
-process.
+A backend is the framework siann's GPU work runs through, the one `backend=` chooses: MLX or PyTorch's MPS backend
+on Apple's GPU, PyTorch with Triton on NVIDIA GPUs. The CPU always runs siann's own Rust code
+([IMPLEMENTATION](IMPLEMENTATION.md#on-the-cpu)). siann runs the same kernels and methods on each backend and
+checks every result against exact search. This page describes what each backend offers and its pitfalls, and the
+optional plug-ins; [BENCHMARKS](BENCHMARKS.md) has the full measurements. The comparisons run through
+`benchmarks/backends.py`, which starts each backend in its own process.
 
 ## Summary
 
@@ -16,9 +16,9 @@ process.
 | MLX 0.32 | GPU (Metal), CPU | yes: `mx.fast.metal_kernel` | 0.046 s / 0.081 s with siann's kernels |
 | PyTorch 2.15, MPS backend | GPU (Metal), CPU | yes: `torch.mps.compile_shader` | 0.10 s / 0.082 s with siann's kernels |
 | PyTorch, CUDA | NVIDIA GPUs | yes: Triton | on a T4, 200,000 x 128: 0.021 s / 0.066 s with siann's kernels |
-| siann's Rust code | CPU | (it is the kernel) | L1: 0.47 s |
 
-For reference, FAISS 1.16 on the CPU, the benchmark siann is measured against, takes 0.39 s / 1.8 s.
+For reference, on the CPU: FAISS 1.16, the benchmark siann is measured against, takes 0.39 s / 1.8 s, and siann's
+Rust code 0.47 s for L1.
 With only each framework's built-in operations, every GPU backend is slower than FAISS on the CPU:
 0.25-0.6 times its speed, the frameworks within 1.6 times of each other. **The GPU's advantage
 comes entirely from custom kernels,** so a comparison of backends is mostly a comparison of how well
@@ -26,7 +26,7 @@ each supports them, and of the speed of its built-in matrix multiply.
 
 ## Backends and plug-ins
 
-A backend is how siann's own code reaches a device: the sections below. A plug-in is another library's
+A backend is how siann's own GPU code reaches a GPU: the sections below. A plug-in is another library's
 implementation, which siann can use in place of its own; siann is complete without any. Each GPU backend has
 one, for CAGRA graphs (L2, cosine and inner product): [mlxvs](https://github.com/mikepapadim/mlxvs) on MLX
 (cuVS's methods on the Mac; `pip install siann[mlxvs]`), and [cuVS](https://github.com/rapidsai/cuvs) on
@@ -129,19 +129,3 @@ AMD's data-center GPUs run 64-thread wavefronts. cuVS, the NVIDIA plug-in, does 
   call takes up to 4,096 queries on CUDA, within the memory budget.
 - **Tested without a GPU:** the same code runs on PyTorch's CPU device through Triton's interpreter
   (`SIANN_TORCH_DEVICE=cpu TRITON_INTERPRET=1`), which is how CI checks it against NumPy.
-
-## siann's Rust CPU code
-
-Rust in two crates: the engine (`crates/siann`, plain Rust, threaded with rayon, Rust's
-data-parallelism library) and its Python bindings (`crates/siann-py`, through PyO3, the bridge that lets
-Python call Rust), built into the package as `siann._cpu`. The engine has exact search and an IVF for L1,
-L2, L-infinity and inner product, with the blocked layout described in
-[IMPLEMENTATION](IMPLEMENTATION.md#on-the-cpu), IVF lists stored as float32, float16 or uint8, and
-exact L2 and inner product through a BLAS it calls itself (Accelerate on macOS, a single-threaded OpenBLAS built
-into the Linux and Windows wheels). Every CPU search runs in it, from the path to the final ranking, and the same
-crate serves indexes from Rust.
-
-The code relies on the compiler to turn plain loops into vector instructions; its only `unsafe` code is in
-two small modules, the BLAS calls (`blas.rs`) and float16 conversion with the processor's own instruction
-(`half.rs`), each behind checks. Rust has no stable float16 type, so float16 values are
-stored as their 16-bit patterns ([IMPLEMENTATION](IMPLEMENTATION.md#on-the-cpu), "float16 lists").
