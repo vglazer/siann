@@ -94,10 +94,10 @@ Python, which PyTorch's CUDA builds include) for siann's kernels (`siann.triton_
 where PyTorch finds no Apple GPU and finds an NVIDIA one; nothing beyond PyTorch is installed. Exact search and
 graph search run on the GPU (the graph's by siann's Triton beam search, `siann.triton_graph`, its width calibrated
 to the recall target as on the Mac), and so does the IVF (`siann.ivf_triton`: one Triton scan for every batch
-size, with no list-major scan as on Apple's GPU). On a T4 it matches or leads FAISS's GPU
-brute force from 1,000 queries per call, except for inner product and cosine ([Exact search on NVIDIA
-GPUs](BENCHMARKS.md#exact-search-on-nvidia-gpus)); its IVF runs 1.4-3.1x FAISS's GPU IVF at the same recall, and
-its graph search 1.3-3.0x ([The IVF on NVIDIA GPUs](BENCHMARKS.md#the-ivf-on-nvidia-gpus), [Graphs on NVIDIA
+size, with no list-major scan as on Apple's GPU). On a T4 it leads FAISS's GPU brute
+force from 1,000 queries per call, and for L1 and L-infinity at every batch size ([Exact search on NVIDIA
+GPUs](BENCHMARKS.md#exact-search-on-nvidia-gpus)); its IVF runs 1.8-3.1x FAISS's GPU IVF at the same recall in
+batches, and its graph search 1.3-3.1x ([The IVF on NVIDIA GPUs](BENCHMARKS.md#the-ivf-on-nvidia-gpus), [Graphs on NVIDIA
 GPUs](BENCHMARKS.md#graphs-on-nvidia-gpus)).
 
 **AMD GPUs** should work in principle: PyTorch's ROCm builds expose an AMD GPU through the same `torch.cuda`

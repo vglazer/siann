@@ -59,8 +59,9 @@ class Steps:
                 continue
             _, title, minutes, body, optional = item
             k += 1
-            nxt = next((s for s in steps[k:] if not s[4]), None)
-            after = f"next: step {steps.index(nxt) + 1} of {n}, {nxt[1]}" if nxt else "that was the last step"
+            nxt = steps[k] if k < n else None              # optional steps named too: Run all runs them
+            after = (f"next: step {k + 1} of {n}{' (optional)' if nxt[4] else ''}, {nxt[1]}" if nxt
+                     else "that was the last step")
             took = "seconds" if minutes == 0 else f"about {minutes} min"
             tag = " (optional)" if optional else ""
             head = (f"# Step {k} of {n}{tag}: {title} ({took})\n"

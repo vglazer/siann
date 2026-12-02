@@ -57,6 +57,6 @@ serving API) changes only with a new major version. Earlier releases are describ
 
 siann against FAISS, every path pinned: on an Apple M3 Max, single queries 1.3-4.7 times FAISS's HNSW at the same
 recall (0.96 times on 1,536-dimension embeddings at recall 0.95), large batches on the GPU 2.0-7.6 times; on an
-NVIDIA T4, the IVF 1.4-3.1 times FAISS's GPU IVF and the graph 1.3-3.0 times. See [How it
+NVIDIA T4, in batches, the IVF 1.8-3.1 times FAISS's GPU IVF and the graph 1.3-3.1 times. See [How it
 compares](https://github.com/vglazer/siann#how-it-compares) and
 [BENCHMARKS](https://github.com/vglazer/siann/blob/main/BENCHMARKS.md).

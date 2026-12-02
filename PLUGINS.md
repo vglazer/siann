@@ -11,7 +11,7 @@ more path, measured and routed like the others.
 | Plug-in | Runs on | Install | Builds graphs | Searches graphs | Metrics |
 | --- | --- | --- | --- | --- | --- |
 | mlxvs | Apple's GPU, through MLX | `pip install siann[mlxvs]` | 2.4-3.3 times faster than siann's builder | on the GPU, faster than siann's own in batches of about 100 on some data | L2, cosine, inner product |
-| cuVS | NVIDIA GPUs, through PyTorch (`backend="torch"`) | `pip install cuvs-cu12 cupy-cuda12x --extra-index-url=https://pypi.nvidia.com` (or the CUDA 13 packages) | as fast as siann's at first, 0.9 s once warm in the same process (200,000 vectors on a T4) | on the GPU, faster than siann's own in large batches at high recall | L2, cosine, inner product |
+| cuVS | NVIDIA GPUs, through PyTorch (`backend="torch"`) | `pip install cuvs-cu12 cupy-cuda12x --extra-index-url=https://pypi.nvidia.com` (or the CUDA 13 packages) | as fast as siann's at first, 0.9 s once warm in the same process (200,000 vectors on a T4) | on the GPU, level with siann's own in batches of 1,000, and taken for the largest batches | L2, cosine, inner product |
 
 ## What siann does with a plug-in
 
@@ -75,9 +75,9 @@ mlxvs runs NVIDIA cuVS's methods on MLX, on Apple silicon. On an M3 Max:
 cuVS is NVIDIA's GPU library for vector search; CAGRA is its graph index. siann uses it through PyTorch's CUDA
 build. On a Tesla T4, 200,000 SIFT vectors ([cuVS as a plug-in on NVIDIA GPUs](BENCHMARKS.md#cuvs-as-a-plug-in-on-nvidia-gpus)):
 
-- **Builds** take 4.3 s, as siann's do (4.3-4.8 s), and 0.9 s once cuVS is warm in the same process.
-- **Search:** siann's Triton search is 1.6-2.4 times cuVS's in batches of 100; in batches of 1,000 the two are
-  level at recall 0.95, and cuVS's is 1.20-1.28 times siann's at 0.99. With cuVS installed, the largest batches go
-  to its search.
+- **Builds** take 3.8 s, as siann's do (3.9-4.0 s), and 0.9 s once cuVS is warm in the same process.
+- **Search:** siann's Triton search is 2.4-3.7 times cuVS's for single queries and 1.7-2.5 times in batches of
+  100; in batches of 1,000 the two are within 10%, siann's ahead at recall 0.95 and cuVS's at 0.99. With cuVS
+  installed, the largest batches (from 4,096 queries on a T4) go to its search.
 - siann searches with cuVS's `single_cta` algorithm: its `auto` choice depends on the batch size, and a width
   calibrated through it did not hold at another size.
