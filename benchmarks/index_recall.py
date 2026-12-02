@@ -57,7 +57,7 @@ def main() -> None:
         for i in range(reps):
             index.search(xq[i:i + 1] if b == 1 else q, K)
         rate = reps * len(q) / (time.perf_counter() - t)
-        print(f"  batch {b:>6,}: {index._ivf_path(len(q), None) if index.kind == 'ivf' else index.route(len(q)):10s}"
+        print(f"  batch {b:>6,}: {index._ivf_path(len(q), None) if index.kind != 'exact' else index.route(len(q)):10s}"
               f" {rate:10,.0f} queries/s", flush=True)
 
 

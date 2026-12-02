@@ -27,13 +27,13 @@ def same_as_python(index, path, q, k=10):
     served = Core.load(path)
     n, d, metric, kind, nprobe, ef, graph = served.describe()
     assert (n, d, metric, kind, nprobe) == (index.n, index.d, index.metric, index.kind, index.nprobe)
-    assert graph == (index.kind == "ivf" and index._ivf.graph is not None)
+    assert graph == (index.kind == "graph")
     if graph:
         assert ef == index._ivf.graph.ef
     for b in BATCHES:
         want = index.search(q[:b], k, device="cpu")
         ids, scores = served.search(q[:b], k)
-        assert np.array_equal(ids, want.indices), (b, index._ivf_path(b, "cpu") if index.kind == "ivf" else "exact")
+        assert np.array_equal(ids, want.indices), (b, index._ivf_path(b, "cpu") if index.kind != "exact" else "exact")
         np.testing.assert_array_equal(scores, want.scores)
     return served
 
@@ -59,7 +59,7 @@ def test_auto_bytes_and_own_ids(tmp_path):
     index.add(x, ids=np.arange(8000, dtype=np.int64) * 7 + 3)        # merged at save: built, with these ids
     index.save(tmp_path / "b.siann")
     again = siann.Index.load(tmp_path / "b.siann", device="cpu")
-    assert again.kind == "ivf" and again._storage == "uint8"
+    assert again.kind in ("ivf", "graph") and again._storage == "uint8"
     served = same_as_python(again, tmp_path / "c.siann", q)
     ids, _ = served.search(q[:5], 10)
     assert (ids % 7 == 3).all()

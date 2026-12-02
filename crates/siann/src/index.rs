@@ -343,12 +343,12 @@ impl Index {
         &self.metric
     }
 
-    /// "exact" or "ivf" (an IVF, perhaps with a graph), as the index was built.
+    /// "exact", "ivf" or "graph" (an IVF with a graph beside it), as the index was built.
     pub fn kind(&self) -> &str {
-        if self.approx.is_some() {
-            "ivf"
-        } else {
-            "exact"
+        match &self.approx {
+            Some(a) if a.graph.is_some() => "graph",
+            Some(_) => "ivf",
+            None => "exact",
         }
     }
 

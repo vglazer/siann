@@ -499,7 +499,7 @@ class Index:
                            "calibrated to the recall target on its own, and they find different neighbors")
         if metric == "cosine":
             reasons.append("cosine: vectors normalized to unit length and ranked by inner product")
-        self.plan = Plan(self.n, self.d, metric, "ivf" if self._ivf else "exact", self._device, tuple(reasons))
+        self.plan = Plan(self.n, self.d, metric, self.kind, self._device, tuple(reasons))
 
     def _change_lines(self) -> list[str]:
         """The plan's lines on what changed since the index was built or loaded."""
@@ -780,7 +780,7 @@ class Index:
             self._refresh_plan()
         meta = {"format": FORMAT, "format_version": FORMAT_VERSION, "siann": __version__,
                 "saved": time.strftime("%Y-%m-%d"), "machine": _machine(), "metric": self.metric,
-                "recall": self.recall, "kind": self.kind, "nprobe": self._nprobe, "storage": self._storage,
+                "recall": self.recall, "kind": "ivf" if self._ivf is not None else "exact", "nprobe": self._nprobe, "storage": self._storage,
                 "ivf_metric": self._ivf.metric if self._ivf else None, "routes": self._routes,
                 "profile": self._profile.to_dict(), "build_reasons": list(self._build_reasons),
                 "calibration": None if self._ivf is None else ("own" if self._cal_ids is not None else "given"),
@@ -1013,8 +1013,10 @@ class Index:
 
     @property
     def kind(self) -> str:
-        """"exact" or "ivf": what the index searches with."""
-        return "ivf" if self._ivf is not None else "exact"
+        """"exact", "ivf" or "graph" (an IVF with a graph beside it): what the index searches with."""
+        if self._ivf is None:
+            return "exact"
+        return "graph" if self._ivf.graph is not None else "ivf"
 
     @property
     def nprobe(self) -> int | None:
