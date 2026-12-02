@@ -3,8 +3,9 @@
 Serve the nearest-neighbor indexes that the [siann](https://pypi.org/project/siann/) Python package builds:
 load the file `index.save(path)` wrote, and search it on the CPU from a Rust service, with the same neighbors, in
 the same order and with the same scores, as the Python package's own search on the CPU. Build and calibrate where
-building is fast (on a GPU, through siann's own builder, NVIDIA's cuVS or mlxvs on the Mac); serve the saved
-index on any machine.
+building is fast (on a GPU, through siann's own builder, NVIDIA's cuVS or mlxvs on the Mac, or from a graph
+cuVS or mlxvs saved, imported by the Python package's `siann.Index.from_cagra`); serve the saved index on any
+machine.
 
 ```rust
 let index = siann::Index::load("approx.siann")?;

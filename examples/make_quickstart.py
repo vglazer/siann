@@ -310,7 +310,8 @@ if siann.gpu_available():
 """),
     md(f"""
 siann needs no other library for graphs. Optional plug-ins can build them faster on a GPU
-([PLUGINS]({GH}PLUGINS.md)); `graph_builder=` and `graph_search=` choose who builds and who searches.
+([PLUGINS]({GH}PLUGINS.md)); `graph_builder=` and `graph_search=` choose who builds and who searches, and
+`siann.Index.from_cagra(path, metric, recall=...)` imports a graph a plug-in built and saved on its own.
 """),
 
     # 5. Where searches run
