@@ -58,7 +58,7 @@ graphs (siann hands them to it through `cagra.from_graph`).
 
 ## Graphs built elsewhere
 
-A graph cuVS built and saved, with no siann involved, becomes a siann index without being built again:
+A graph either plug-in built and saved, with no siann involved, becomes a siann index without being built again:
 
 ```python
 index = siann.Index.from_cagra("graph.cagra", "l2", recall=0.95, calibration_queries=xq)
@@ -67,9 +67,11 @@ index.save("graph.siann")                 # served from Rust like any index
 ```
 
 - **The file** is cuVS's (`cuvs.neighbors.cagra.save`), with the vectors (cuVS's default) or without them, then
-  passed as `xb=` in the graph's order. Vectors passed and stored must be equal; vectors passed alone are checked
-  against the graph (each vector's links far nearer than other vectors), so that vectors in another order are
-  refused. A file that stores its vectors compressed is refused: save it without them and pass them.
+  passed as `xb=` in the graph's order; or mlxvs's (`mlxvs.CagraIndex.save`, a safetensors file with the vectors).
+  siann reads both itself, on any machine, without cuVS or MLX. Vectors passed and stored must be equal; vectors
+  passed alone are checked against the graph (each vector's links far nearer than other vectors), so that vectors
+  in another order are refused. A cuVS file that stores its vectors compressed is refused: save it without them
+  and pass them.
 - **The metric** must suit the graph: `"l2"` from an L2 graph, `"ip"` from an inner-product one, `"cosine"` from any
   of the three. The plan names the graph's metric and where it came from.
 - **64 links become 32.** cuVS builds 64 links per vector by default, siann searches 32: siann prunes the 64 as its
@@ -102,8 +104,10 @@ mlxvs runs NVIDIA cuVS's methods on MLX, on Apple silicon. On an M3 Max:
   Music-100 and GloVe, where siann's runs one group of 32 threads per query and leaves most of the GPU idle; from
   1,000 queries siann's leads 1.1-2.5 times ([Graph search on Apple's GPU](BENCHMARKS.md#graph-search-on-apples-gpu)).
   With mlxvs installed, batches of about 100 go to its search.
-- **Adding vectors** extends an mlxvs-built graph through mlxvs; without mlxvs, siann's own extend links them in,
-  as it does for any graph.
+- **Adding vectors:** siann's extend links them into an mlxvs-built graph, as into any graph. Grown from the same
+  mlxvs graph of SIFT's first 200,000 to 300,000 by ten merges, siann's extend gives a graph that searches 1.2-1.4
+  times as fast at recall 0.95 as mlxvs's own extend (width 40 against 48), and 1.1-1.2 times at 0.99, in the same
+  0.4 s per merge ([Growing a graph](BENCHMARKS.md#growing-a-graph)).
 
 ## cuVS
 

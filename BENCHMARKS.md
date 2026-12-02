@@ -486,7 +486,7 @@ on all 16 threads of an M3 Max (`graph_build_*.txt`, `cuvs_cagra_t4.txt`):
 
 ### Growing a graph
 
-*Reproduce with `graph_extend.py` (`graph_extend.txt`).*
+*Reproduce with `graph_extend.py` (`graph_extend.txt`); `graph_extend.py --mlxvs` (`graph_extend_mlxvs.txt`).*
 
 A graph over SIFT's first 200,000 vectors grown to 300,000 by ten merges of 10,000, each linking the new vectors
 in by siann's extend, against a graph siann built over all 300,000 at once; from siann's own graph, and from
@@ -505,6 +505,11 @@ recall and queries per second at that width on 2,000 others.
 - **The extended graphs search as fast as a rebuilt one** at recall 0.95 (the same width), and at 0.99 from cuVS's
   graph; from siann's own, the width at 0.99 is 112 against 96, single queries 0.94 times as fast.
 - **Every vector stays reachable:** a vector whose last link in was replaced by nearer new ones is linked back.
+- **On a graph mlxvs built,** grown the same way once by mlxvs's own extend and once by siann's (`--mlxvs`, the same
+  starting graph): 0.38-0.47 s and 0.36-0.42 s a merge; at recall 0.95 mlxvs's needs width 48 (9,650 single
+  queries per second, 86,126 in batches of 100), siann's 40 (13,086 and 102,733); at 0.99 both need 112, 5,345
+  and 44,631 against 5,997 and 52,340; no vector unreached in either. siann's extend grows every graph, mlxvs's
+  included.
 
 ### Graph search on Apple's GPU
 

@@ -8,8 +8,9 @@ serving API) changes only with a new major version. Earlier releases are describ
 
 ### Graphs built elsewhere
 
-- **`siann.Index.from_cagra(path, metric, recall)`** turns a CAGRA graph saved by NVIDIA's cuVS
-  (`cuvs.neighbors.cagra.save`, with or without its vectors) into a siann graph index: siann's IVF beside it,
+- **`siann.Index.from_cagra(path, metric, recall)`** turns a CAGRA graph saved by either plug-in, NVIDIA's cuVS
+  (`cuvs.neighbors.cagra.save`, with or without its vectors) or mlxvs (`mlxvs.CagraIndex.save`), into a siann graph
+  index, on any machine (the files are read without cuVS or MLX): siann's IVF beside it,
   calibrated to the recall target, every path timed, saved, and served from Rust like any index. A graph of 64 links
   per vector (cuVS's default) is pruned to siann's 32 as siann's own build prunes its candidates; on SIFT the pruned
   graph searches as fast as the 64 links at the same recall. The metric must suit the graph (cosine from an L2,
@@ -22,7 +23,9 @@ serving API) changes only with a new major version. Earlier releases are describ
   links are chosen as siann's build chooses them, and the vectors it links to take it into their reverse links. A
   merge of 10,000 vectors takes about 0.4 s on an M3 Max, against 2.4 s for a rebuild at 300,000 vectors and 11-17 s
   at a million; a graph grown by ten merges needs the same search width as a rebuilt one at recall 0.95. The graph is
-  rebuilt after removals and when the index re-clusters (it doubled, or its lists grew lopsided).
+  rebuilt after removals and when the index re-clusters (it doubled, or its lists grew lopsided). Graphs mlxvs built
+  grow by siann's extend too, no longer by mlxvs's: on SIFT the graph grown by siann's searches 1.2-1.4 times as fast
+  at recall 0.95, in the same time per merge.
 
 ### Fixes
 

@@ -192,11 +192,6 @@ class Graph:
         """siann's GPU search, in the plan's words."""
         return "siann's Triton search" if triton_search(self.gpu) else "siann's Metal search"
 
-    @property
-    def extendable(self) -> bool:
-        """Whether new rows can be linked in without a rebuild: through mlxvs, where it may build."""
-        return (self.plugin == "mlxvs" and self.builder_choice in ("auto", "mlxvs")
-                and mlxvs_missing(self.metric, self.gpu) is None)
 
     def links(self) -> np.ndarray:
         """The graph's links, (n, DEGREE) int32: what a saved index keeps."""
@@ -358,14 +353,3 @@ class Graph:
         g.itopk, g.ef, g.itopk_plugin = self.itopk, self.ef, self.itopk_plugin
         return g
 
-    def extended(self, x: np.ndarray, rows: np.ndarray) -> Graph:
-        """A new graph over ``x``, which is this graph's vectors followed by ``rows``, the rows linked in by mlxvs
-        without a rebuild; this one is left as it was, for searches still using it."""
-        import mlxvs
-        old = self._gpu()
-        copy = mlxvs.CagraIndex(old._dataset, old._graph, METRICS[self.metric])
-        copy.extend(rows.astype(np.uint8) if self.dtype == "uint8" else rows)
-        g = Graph(x, self.metric, self.storage, cagra=copy, gpu=self.gpu, rows=None, builder=self.builder_choice,
-                  searcher=self.searcher)
-        g.itopk, g.ef, g.itopk_plugin = self.itopk, self.ef, self.itopk_plugin
-        return g

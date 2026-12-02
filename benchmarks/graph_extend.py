@@ -2,12 +2,14 @@
 --step vectors each (siann.Index merges 10,000 at a time from 1,000,000 down), each merge linking the new vectors in
 (siann._graph_build.extend_links), against a graph built over all of them at once by siann's builder. Two starting
 graphs: siann's own, and cuVS's (data/sift_200k.cagra from cuvs_export.py, pruned to 32 links by siann), so the
-second grows a graph siann did not build. For each: the extends' total time against the rebuild's, the vectors no
+second grows a graph siann did not build. With --mlxvs (on a Mac with mlxvs), a third: mlxvs's graph, grown once by
+mlxvs's own extend (CagraIndex.extend) and once by siann's, from the same graph. For each: the extends' total time against the rebuild's, the vectors no
 link reaches, and, searched by siann's Rust graph search on the CPU (float32 rows), the narrowest search (ef)
 reaching recall@10 0.95 and 0.99 on 1,000 of SIFT's queries, with recall and queries per second at that ef on
 2,000 others (single queries one at a time, batches of 100).
 
     uv run --group bench python graph_extend.py                # results/graph_extend.json and .txt
+    uv run --group bench python graph_extend.py --mlxvs        # results/graph_extend_mlxvs.json and .txt
 """
 import argparse
 import json
@@ -69,6 +71,7 @@ def main() -> None:
     a = argparse.ArgumentParser()
     a.add_argument("--rounds", type=int, default=10)
     a.add_argument("--step", type=int, default=10_000)
+    a.add_argument("--mlxvs", action="store_true", help="also mlxvs's graph, grown by mlxvs's extend and by siann's")
     args = a.parse_args()
     lines = []
 
@@ -99,19 +102,35 @@ def main() -> None:
     g = _cuvs.read_cagra(ROOT / "data" / "sift_200k.cagra")
     assert np.array_equal(g["vectors"], x[:BASE])
     starts["cuVS's, pruned to 32"] = prune_links(x[:BASE], g["links"], "l2")
+    grow = dict.fromkeys(starts, "siann")
+    if args.mlxvs:
+        import mlx.core as mx
+        import mlxvs
+        built = mlxvs.CagraIndex.build(x[:BASE], graph_degree=32, metric="l2", intermediate_graph_degree=64)
+        mx.eval(built._graph)
+        starts["mlxvs's, by mlxvs's extend"] = starts["mlxvs's, by siann's extend"] = np.asarray(built._graph)
+        grow["mlxvs's, by mlxvs's extend"], grow["mlxvs's, by siann's extend"] = "mlxvs", "siann"
     for name, links in starts.items():
         t, rounds = time.perf_counter(), []
+        if grow[name] == "mlxvs":
+            index = mlxvs.CagraIndex(mx.array(x[:BASE]), mx.array(np.ascontiguousarray(links, dtype=np.int32)), "l2")
         for r in range(args.rounds):
             s = time.perf_counter()
-            links = extend_links(x[:BASE + (r + 1) * args.step], links, "l2")
+            if grow[name] == "mlxvs":
+                index.extend(x[BASE + r * args.step:BASE + (r + 1) * args.step])
+                mx.eval(index._graph)
+            else:
+                links = extend_links(x[:BASE + (r + 1) * args.step], links, "l2")
             rounds.append(time.perf_counter() - s)
+        if grow[name] == "mlxvs":
+            links = np.asarray(index._graph)
         total = time.perf_counter() - t
         say(f"  {name}: extended by {args.rounds} merges in {total:.2f} s ({min(rounds):.2f}-{max(rounds):.2f} s each)")
         row = measure(f"{name}, extended to {end:,}", x, links, cal, test, truth_cal, truth_test, say)
         row["extend_seconds"] = rounds
         out["graphs"][name] = row
-    OUT.joinpath("graph_extend.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
-    OUT.joinpath("graph_extend.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    OUT.joinpath(f"graph_extend{'_mlxvs' if args.mlxvs else ''}.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
+    OUT.joinpath(f"graph_extend{'_mlxvs' if args.mlxvs else ''}.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

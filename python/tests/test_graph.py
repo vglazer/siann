@@ -139,13 +139,14 @@ def test_changes_keep_the_graph(monkeypatch):
     x = clustered(12_000, 16, 3, integer=True)
     q = clustered(300, 16, 4, integer=True)
     index = siann.Index(x[:10_000], "l2", recall=0.9, kind="graph", calibration_queries=q)
-    index.add(x[10_000:])                                            # a merge: the graph extended
-    assert index._ivf.graph._cagra._graph.shape[0] == 12_000
+    index.add(x[10_000:])                                            # a merge: extended by siann's extend
+    g = index._ivf.graph
+    assert g.links().shape[0] == 12_000 and g.extends == 1 and g.builder.startswith("mlxvs")
     found = index._ivf.search(q, 10, index.nprobe, "gpu-graph")
     truth = siann.Index(x, "l2").search(q, 10, device="cpu").indices
     assert recall(found, truth) >= 0.85
     gone = index.remove(np.arange(30))                               # past DEAD_MAX: compacted, graph rebuilt
-    assert gone == 30 and index._ivf.graph._cagra._graph.shape[0] == 11_970
+    assert gone == 30 and index._ivf.graph.links().shape[0] == 11_970 and index._ivf.graph.extends == 0
     assert not np.isin(index.search(q, 10, device="gpu").indices, np.arange(30)).any()
 
 

@@ -134,8 +134,8 @@ flowchart LR
   graph vectors it links to take it into the reverse half of their lists, nearest first (a vector left with no
   link into it is linked back). A merge of 10,000 takes about 0.4 s on an M3 Max, against 2.4 s for a full build at
   300,000 vectors and 11-17 s at a million; a graph extended ten times needs the same search width as a rebuilt one
-  at recall 0.95 ([Growing a graph](BENCHMARKS.md#growing-a-graph)). Where mlxvs built the graph and is installed,
-  it links the added vectors in instead ([PLUGINS](PLUGINS.md)). After removals (rows compacted) or a
+  at recall 0.95 ([Growing a graph](BENCHMARKS.md#growing-a-graph)), and on a graph mlxvs built it searches faster
+  than one grown by mlxvs's own extend. After removals (rows compacted) or a
   re-clustering (the index doubled, or its lists grew lopsided) the graph is rebuilt, which also bounds how far
   merge after merge of extends drifts from a rebuilt graph.
 - An index can start empty and grow by `add()`; the choice between an IVF and exact search is made at the first

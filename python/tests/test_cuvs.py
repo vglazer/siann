@@ -110,7 +110,7 @@ def test_from_cagra_imports_a_cuvs_graph(tmp_path):
 
 
 @pytest.mark.parametrize(("name", "metric", "xb", "match"), [
-    ("fixture_cosine_default_nodata.cagra", "l2", "x", "built by cosine: it serves 'cosine', not 'l2'"),
+    ("fixture_cosine_default_nodata.cagra", "l2", "x", "holds a cosine graph: it serves 'cosine', not 'l2'"),
     ("fixture_cosine_default_nodata.cagra", "cosine", None, "saved without its vectors: pass them as xb"),
     ("fixture_inner_product_32_nodata.cagra", "ip", "shuffled", "xb does not fit the graph"),
     ("fixture_sqeuclidean_default_data.cagra", "l2", "changed", "in 1 row \\(the first: 7\\)"),

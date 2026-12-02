@@ -197,7 +197,7 @@ def _exact_core(x: np.ndarray, layouts: dict, metric: str):
 LINKS_FIT_SAMPLE = 1_000
 
 
-METRIC_NAMES = {"l2": "L2", "ip": "inner-product", "cosine": "cosine"}     # as a graph's metric reads
+GRAPH_METRIC = {"l2": "an L2 graph", "ip": "an inner-product graph", "cosine": "a cosine graph"}   # in words
 
 
 def _check_links_fit(x: np.ndarray, links: np.ndarray, metric: str) -> None:
@@ -823,8 +823,8 @@ class Index:
     def from_cagra(cls, path: str | os.PathLike[str], metric: str, recall: float, *, xb: ArrayLike | None = None,
                    device: str = "auto", backend: str = "auto", profile: Profile | None = None, storage: str = "auto",
                    calibration_queries: ArrayLike | None = None, graph_search: str = "auto") -> Index:
-        """An index over a CAGRA graph built elsewhere: a file in cuVS's format, as ``cuvs.neighbors.cagra.save``
-        writes it (with or without the vectors), built by L2, inner product or cosine.
+        """An index over a CAGRA graph built elsewhere: a file cuVS saved (``cuvs.neighbors.cagra.save``, with or
+        without the vectors) or mlxvs saved (``mlxvs.CagraIndex.save``), built by L2, inner product or cosine.
 
         The index is a graph index (``kind="graph"``) like one siann builds: siann's IVF beside the graph, both
         calibrated to ``recall`` on ``calibration_queries`` (or the vectors themselves), every path timed, searched
@@ -840,13 +840,16 @@ class Index:
         from ._cuvs import read_cagra
         from ._graph import DEGREE
         from ._graph_build import prune_links
+        from ._mlxvs import is_mlxvs, read_mlxvs
         if metric not in METRICS:
             raise ValueError(f"metric must be one of {', '.join(METRICS)}, not {metric!r}")
         t = time.perf_counter()
-        g = read_cagra(path)
+        with open(path, "rb") as f:
+            head = f.read(16)
+        g = read_mlxvs(path) if is_mlxvs(head) else read_cagra(path)
         serves = {"l2": ("l2", "cosine"), "ip": ("ip", "cosine"), "cosine": ("cosine",)}[g["metric"]]
         if metric not in serves:
-            raise ValueError(f"{Path(path).name} holds a graph built by {g['metric']}: it serves "
+            raise ValueError(f"{Path(path).name} holds {GRAPH_METRIC[g['metric']]}: it serves "
                              f"{' or '.join(repr(m) for m in serves)}, not {metric!r}")
         x = None if xb is None else _as_matrix(xb, "xb")
         if x is not None and x.shape != (g["n"], g["d"]):
@@ -870,8 +873,8 @@ class Index:
         seconds = time.perf_counter() - t
         index = cls.__new__(cls)
         index._imported = {"links": links, "seconds": seconds,
-                           "builder": f"another library (an {METRIC_NAMES[g['metric']]} graph imported from {Path(path).name})",
-                           "made": f"imported from {Path(path).name} (an {METRIC_NAMES[g['metric']]} graph, {what}) in {seconds:.1f} s"}
+                           "builder": f"another library ({GRAPH_METRIC[g['metric']]} imported from {Path(path).name})",
+                           "made": f"imported from {Path(path).name} ({GRAPH_METRIC[g['metric']]}, {what}) in {seconds:.1f} s"}
         index.__init__(x, metric, recall, device=device, backend=backend, profile=profile, kind="graph",
                        storage=storage, calibration_queries=calibration_queries, graph_builder="siann",
                        graph_search=graph_search)
@@ -1398,10 +1401,8 @@ class Index:
                 # new graph, which also bounds how far graphs extended merge after merge drift from a rebuilt one
                 g = Graph(self._x, self._ivf.metric, self._storage, ivf=self._ivf, gpu=on_gpu,
                           rows=self._graph_rows(), builder=self._graph_builder, searcher=self._graph_search)
-            elif old_graph.extendable and not bytes_lost:
-                g = old_graph.extended(self._x, b["x"])                # new rows linked in by mlxvs
-            else:
-                g = old_graph.grown(self._x, self._storage, on_gpu, self._graph_rows())       # new rows linked in by siann's extend
+            else:                                                       # new rows linked in by siann's extend
+                g = old_graph.grown(self._x, self._storage, on_gpu, self._graph_rows())
             g.cpu_rows = _graph_rows_choice(self._x, self._storage)
             self._ivf.graph = g
             graph_reached = self._calibrate_graph(g, k1, dev)
