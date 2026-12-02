@@ -197,6 +197,9 @@ def _exact_core(x: np.ndarray, layouts: dict, metric: str):
 LINKS_FIT_SAMPLE = 1_000
 
 
+METRIC_NAMES = {"l2": "L2", "ip": "inner-product", "cosine": "cosine"}     # as a graph's metric reads
+
+
 def _check_links_fit(x: np.ndarray, links: np.ndarray, metric: str) -> None:
     """Refuses vectors that do not fit a graph's links: on a sample of rows, each row's linked vectors must be
     nearer to it (by ``metric``) than as many rows drawn at random, for nine rows in ten at least. Vectors in the
@@ -867,8 +870,8 @@ class Index:
         seconds = time.perf_counter() - t
         index = cls.__new__(cls)
         index._imported = {"links": links, "seconds": seconds,
-                           "builder": f"another library (a {g['metric']} graph imported from {Path(path).name})",
-                           "made": f"imported from {Path(path).name} ({g['metric']}, {what}) in {seconds:.1f} s"}
+                           "builder": f"another library (an {METRIC_NAMES[g['metric']]} graph imported from {Path(path).name})",
+                           "made": f"imported from {Path(path).name} (an {METRIC_NAMES[g['metric']]} graph, {what}) in {seconds:.1f} s"}
         index.__init__(x, metric, recall, device=device, backend=backend, profile=profile, kind="graph",
                        storage=storage, calibration_queries=calibration_queries, graph_builder="siann",
                        graph_search=graph_search)

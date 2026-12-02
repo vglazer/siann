@@ -94,7 +94,7 @@ def test_from_cagra_imports_a_cuvs_graph(tmp_path):
     q = np.random.default_rng(5).standard_normal((300, 32), dtype=np.float32)
     index = siann.Index.from_cagra(FILES / "fixture_sqeuclidean_default_data.cagra", "l2", 0.9, device="cpu",
                                    calibration_queries=q[:200])
-    assert "imported from fixture_sqeuclidean_default_data.cagra (l2, 64 links per vector, pruned to 32 by siann)" \
+    assert "imported from fixture_sqeuclidean_default_data.cagra (an L2 graph, 64 links per vector, pruned to 32 by siann)" \
         in str(index.plan)
     assert "cpu-graph" in index.paths
     found = index.search(q[200:], 10, path="cpu-graph").indices
@@ -106,7 +106,7 @@ def test_from_cagra_imports_a_cuvs_graph(tmp_path):
     cos = siann.Index.from_cagra(FILES / "fixture_sqeuclidean_default_data.cagra", "cosine", 0.9, device="cpu")
     assert "cpu-graph" in cos.paths                                        # cosine from an L2 graph
     ip = siann.Index.from_cagra(FILES / "fixture_inner_product_32_nodata.cagra", "ip", 0.9, xb=x, device="cpu")
-    assert "(ip, 32 links per vector)" in str(ip.plan)                     # 32 links: taken as they are
+    assert "(an inner-product graph, 32 links per vector)" in str(ip.plan)                     # 32 links: taken as they are
 
 
 @pytest.mark.parametrize(("name", "metric", "xb", "match"), [

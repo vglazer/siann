@@ -1,12 +1,12 @@
 siann 1.0.0: imported and built in 3.1 s
 siann.Index: 200,000 vectors, 128 dimensions, metric l2
-  kind: ivf
+  kind: graph
   device: auto
-  approximate search: an IVF of 1,789 lists (about 4 sqrt(n)), built in 0.5 s (siann's k-means, 10 iterations)
+  approximate search: an IVF of 1,789 lists (about 4 sqrt(n)), built in 0.6 s (siann's k-means, 10 iterations)
   lists stored as bytes (every coordinate an integer 0-255: lossless)
   calibrated: nprobe 36 reaches recall@10 0.951 (target 0.95) on 1,000 of the given calibration queries
-  IVF chosen: 3.0 ms for 1,000 calibration queries on the GPU, against 18.9 ms for exact search (kind='graph' given)
-  graph index: CAGRA (32 links per vector), imported from sift_200k.cagra (l2, 64 links per vector, pruned to 32 by siann) in 0.5 s; on the GPU, siann's Metal search width 24 reaches recall@10 0.951; on the CPU, ef 25 reaches 0.953 (target 0.95, on the same sample)
+  IVF chosen: 2.6 ms for 1,000 calibration queries on the GPU, against 18.9 ms for exact search (kind='graph' given)
+  graph index: CAGRA (32 links per vector), imported from sift_200k.cagra (an L2 graph, 64 links per vector, pruned to 32 by siann) in 0.5 s; on the GPU, siann's Metal search width 24 reaches recall@10 0.951; on the CPU, ef 25 reaches 0.953 (target 0.95, on the same sample)
   routing measured in 1.7 s: queries per search 1-255: the CPU, through the graph; 256 and up: the GPU, through the graph
   GPU found: approximate searches routed as above
   backend: MLX
@@ -14,16 +14,58 @@ siann.Index: 200,000 vectors, 128 dimensions, metric l2
   neighbors depend on the path: each path (the graph on the CPU or the GPU, the IVF) is calibrated to the recall target on its own, and they find different neighbors
 
   recall@10 on 2,000 other queries, and queries per second   batch 1   batch 100  batch 1,000
-    cpu-exact        recall 1.000          922      14,050      20,778
-    gpu-exact        recall 1.000          608      37,150      72,129
-    cpu-split        recall 0.947       19,798      40,462      39,290
-    cpu-query        recall 0.947       16,034     116,335     168,966
-    cpu-query-blas   recall 0.947       17,191     114,003     168,911
-    cpu-list         recall 0.947        4,700      49,222      82,199
-    gpu-query        recall 0.947        2,634     165,022     361,179
-    gpu-list         recall 0.947        1,840      80,027     248,013
-    cpu-graph        recall 0.946       27,062     250,627     334,532
-    gpu-graph        recall 0.942        2,842     219,358     693,541
+    cpu-exact        recall 1.000          913      13,887      21,667
+    gpu-exact        recall 1.000          594      38,711      72,058
+    cpu-split        recall 0.947       22,598      39,400      40,901
+    cpu-query        recall 0.947       16,555     119,296     165,797
+    cpu-query-blas   recall 0.947       17,768      99,449     157,990
+    cpu-list         recall 0.947        4,630      45,993      80,632
+    gpu-query        recall 0.947        2,638     175,452     372,076
+    gpu-list         recall 0.947        1,820      79,143     262,740
+    cpu-graph        recall 0.946       26,924     189,110     342,285
+    gpu-graph        recall 0.942        2,854     209,433     575,457
 
-  saved and loaded by siann's Rust serving code: 200,000 x 128, l2, ivf, nprobe 36, ef 25, graph True
+  saved and loaded by siann's Rust serving code: 200,000 x 128, l2, graph, nprobe 36, ef 25, graph True
   Rust's neighbors identical to Python's CPU search at batches of 1, 10, 100 and 1,000: True; its recall@10 0.946
+
+grown by index.add, 10,000 at a time, to 300,000
+  add of 10,000 (a merge): 0.76 s
+  add of 10,000 (a merge): 0.76 s
+  add of 10,000 (a merge): 0.78 s
+  add of 10,000 (a merge): 0.79 s
+  add of 10,000 (a merge): 0.80 s
+  add of 10,000 (a merge): 0.81 s
+  add of 10,000 (a merge): 0.86 s
+  add of 10,000 (a merge): 0.85 s
+  add of 10,000 (a merge): 0.90 s
+  add of 10,000 (a merge): 0.95 s
+siann.Index: 300,000 vectors, 128 dimensions, metric l2
+  kind: graph
+  device: auto
+  approximate search: an IVF of 1,789 lists (about 4 sqrt(n)), built in 0.6 s (siann's k-means, 10 iterations)
+  lists stored as bytes (every coordinate an integer 0-255: lossless)
+  calibrated: nprobe 34 reaches recall@10 0.952 (target 0.95) on 1,000 of the given calibration queries
+  IVF chosen: 2.6 ms for 1,000 calibration queries on the GPU, against 18.9 ms for exact search (kind='graph' given)
+  graph index: CAGRA (32 links per vector), built in 0.5 s by another library (an L2 graph imported from sift_200k.cagra), extended by siann at 10 merges (0.4 s the last); on the GPU, siann's Metal search width 34 reaches recall@10 0.952; on the CPU, ef 33 reaches 0.950 (target 0.95, on the same sample)
+  routing measured in 1.7 s: queries per search 1-255: the CPU, through the graph; 256 and up: the GPU, through the graph
+  changed since built: 100,000 added, 0 removed
+  merged 10 time(s); at the last, the buffer reached 10,000 vectors; nprobe recalibrated
+  GPU found: approximate searches routed as above
+  backend: MLX
+  memory: 146 MB of vectors, copied to the GPU when a search first needs them; each GPU call works within 4.0 GB (the GPU can use 48.0 GB)
+  neighbors depend on the path: each path (the graph on the CPU or the GPU, the IVF) is calibrated to the recall target on its own, and they find different neighbors
+
+  recall@10 on 2,000 other queries, and queries per second   batch 1   batch 100  batch 1,000
+    cpu-exact        recall 1.000          620       9,271      15,133
+    gpu-exact        recall 0.996          451      15,475      54,730
+    cpu-split        recall 0.947       19,689      32,186      36,667
+    cpu-query        recall 0.947       13,782      91,154     112,608
+    cpu-query-blas   recall 0.947       14,884      83,055     118,540
+    cpu-list         recall 0.947        3,262      38,166      70,852
+    gpu-query        recall 0.945        2,393     155,662     302,415
+    gpu-list         recall 0.945        1,729      48,805     199,802
+    cpu-graph        recall 0.947       22,008     174,596     254,899
+    gpu-graph        recall 0.947        2,440     168,925     523,526
+
+  saved and loaded by siann's Rust serving code: 300,000 x 128, l2, graph, nprobe 34, ef 33, graph True
+  Rust's neighbors identical to Python's CPU search at batches of 1, 10, 100 and 1,000: True; its recall@10 0.947
