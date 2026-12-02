@@ -107,3 +107,18 @@ def test_exact_search_breaks_ties_by_row_as_the_cpu(metric):
     for backend in ("mlx", "torch"):
         gpu = siann.Index(x, metric, backend=backend).search(q, 10, path="gpu-exact")
         np.testing.assert_array_equal(gpu.indices, cpu.indices)
+
+
+@both
+def test_the_ivf_on_the_gpu_breaks_ties_by_row_as_the_cpu():
+    """The GPU IVF's scans (query-major and list-major, MLX and PyTorch) keep, of vectors tied in distance, those
+    of the lower rows, as the CPU's IVF does (before the fix, 470-493 of 500 rows differed on these data)."""
+    rng = np.random.default_rng(0)
+    base = np.rint(rng.standard_normal((3000, 8)) * 2).astype(np.float32)
+    x = np.ascontiguousarray(np.repeat(base, 7, axis=0)[rng.permutation(21_000)])
+    q = np.rint(rng.standard_normal((300, 8)) * 2).astype(np.float32)
+    for backend in ("mlx", "torch"):
+        index = siann.Index(x, "l2", recall=0.9, kind="ivf", calibration_queries=q[:200], backend=backend)
+        cpu = index.search(q, 10, path="cpu-query").indices
+        for path in ("gpu-query", "gpu-list"):
+            np.testing.assert_array_equal(index.search(q, 10, path=path).indices, cpu)

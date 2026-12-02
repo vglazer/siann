@@ -7,6 +7,13 @@ use rayon::prelude::*;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
+/// The order of a coarse step's candidates (distance, list): nearer first and, at equal distances (-0.0 equal to
+/// 0.0), the lower list, so that which of several equally near lists is probed does not depend on the selection
+/// (the GPU's coarse step orders them the same way).
+fn nearer_then_lower(a: &(f32, u32), b: &(f32, u32)) -> std::cmp::Ordering {
+    (a.0 + 0.0).total_cmp(&(b.0 + 0.0)).then(a.1.cmp(&b.1))
+}
+
 use super::elem::Elem;
 use super::flat::flat_search;
 use super::kernels::{
@@ -69,7 +76,7 @@ fn probes_from_products(
                 .map(|(c, (&pv, &n))| (if l2 { n - 2.0 * pv } else { -pv }, c as u32))
                 .collect();
             if nprobe < nlist {
-                dist.select_nth_unstable_by(nprobe - 1, |a, b| a.0.total_cmp(&b.0));
+                dist.select_nth_unstable_by(nprobe - 1, nearer_then_lower);
             }
             for (o, &(_, c)) in o.iter_mut().zip(&dist[..nprobe]) {
                 *o = c;
@@ -411,7 +418,7 @@ impl Ivf {
             near.truncate(g.count);
             let gprobe = gprobe.min(g.count);
             if gprobe < near.len() {
-                near.select_nth_unstable_by(gprobe - 1, |a, b| a.0.total_cmp(&b.0));
+                near.select_nth_unstable_by(gprobe - 1, nearer_then_lower);
             }
             let mut out = Vec::new();
             for &(_, gi) in &near[..gprobe] {
@@ -518,7 +525,7 @@ impl Ivf {
                 let mut coarse = self.coarse::<M>(q, tasks, gprobe);
                 let nprobe = nprobe.min(coarse.len());
                 if nprobe < coarse.len() {
-                    coarse.select_nth_unstable_by(nprobe - 1, |a, b| a.0.total_cmp(&b.0));
+                    coarse.select_nth_unstable_by(nprobe - 1, nearer_then_lower);
                 }
                 found = coarse[..nprobe].iter().map(|&(_, c)| c).collect();
                 &found

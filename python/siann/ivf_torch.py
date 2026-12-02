@@ -40,6 +40,7 @@ class TorchIVF:
         self.cnorms = (self.centroids * self.centroids).sum(1)
         self.nlist = built.nlist
         self.ids = torch.from_numpy(built.order).to(dev)
+        self.rows = self.ids.to(torch.int32)                       # each position's row, for the scans' ties
         self.x = torch.from_numpy(np.ascontiguousarray(xb[built.order])).to(dev).to(TORCH_TYPE[lists])
         self.offsets = torch.from_numpy(built.offsets.astype(np.int32)).to(dev)
 
@@ -79,18 +80,16 @@ class TorchIVF:
             vals = torch.empty(nq * k, device="mps")
             idx = torch.empty(nq * k, device="mps", dtype=torch.int32)
             _lib(scan_merged(self.x_type).torch_source(), self.metric, D=d, T=threads, K=k).ivf_scan_merged(
-                q, self.x, self.offsets, probes, tk.sz(nq, nprobe), vals, idx, threads=[threads, nq],
+                q, self.x, self.offsets, probes, self.rows, tk.sz(nq, nprobe), vals, idx, threads=[threads, nq],
                 group_size=[threads, 1])
             local = idx.view(nq, k)
             return self._to_ids(local)
         vals = torch.empty(nq * threads * k, device="mps")
         idx = torch.empty(nq * threads * k, device="mps", dtype=torch.int32)
         _lib(scan(self.x_type).torch_source(), self.metric, D=d, T=threads, K=k).ivf_scan(
-            q, self.x, self.offsets, probes, tk.sz(nq, nprobe), vals, idx, threads=[threads, nq],
+            q, self.x, self.offsets, probes, self.rows, tk.sz(nq, nprobe), vals, idx, threads=[threads, nq],
             group_size=[min(threads, 256), 1])
-        best = torch.topk(vals.view(nq, -1), k, dim=1, largest=False, sorted=True).indices
-        local = torch.gather(idx.view(nq, -1), 1, best)
-        return self._to_ids(local)
+        return self._to_ids(tk.finish_by_row(vals, idx, self.rows, nq, k))
 
     def search_list_major(self, xq: np.ndarray, k: int, nprobe: int, select: str = "auto") -> np.ndarray:
         """The list-major scan: queries grouped by list on the GPU, one threadgroup per list. select "auto" is
@@ -107,9 +106,7 @@ class TorchIVF:
         vals = torch.empty(nq * nprobe * lanes * k, device="mps")
         idx = torch.empty(nq * nprobe * lanes * k, device="mps", dtype=torch.int32)
         _lib(list_scan(self.x_type).torch_source(), self.metric, D=d, K=k).ivf_list_scan(
-            q, self.x, self.offsets, pair_ids, first, counts, tk.sz(nprobe), vals, idx,
+            q, self.x, self.offsets, pair_ids, first, counts, self.rows, tk.sz(nprobe), vals, idx,
             threads=[256 * self.nlist], group_size=[256])
-        pick = tk.select_k(vals.view(nq, -1), k, threads=64)
-        pick = pick.long()   # -1 where fewer than k candidates were found
-        local = torch.where(pick >= 0, torch.gather(idx.view(nq, -1), 1, pick.clamp(min=0)), -1)
-        return self._to_ids(local)
+        found = tk.select_k_by_row(vals.view(nq, -1), idx.view(nq, -1), self.rows, k)   # rows; -1 where fewer
+        return found.cpu().numpy()

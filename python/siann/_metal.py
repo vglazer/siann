@@ -90,6 +90,35 @@ SELECT = Kernel("select_k", [("dist", "float")], [("out_val", "float"), ("out_id
     }
 """ + _WRITE)
 
+# The same first stage for an IVF's candidates: each entry's position in the lists (`idx`, -1 for none) names
+# its row (`rows`, read only when two distances are equal, and for the K written); ties are broken by row, as the
+# CPU's IVF breaks them, and the rows are written (INT_MAX where a thread found fewer than K).
+SELECT_BY_ROW = Kernel("select_k_by_row", [("dist", "float"), ("idx", "int"), ("rows", "int")],
+                       [("out_val", "float"), ("out_row", "int")], ("N", "Q"), "grid", """
+    if (t >= T || i >= Q) return;
+    float best[K];
+    int where[K];
+    for (int a = 0; a < int(K); ++a) { best[a] = INFINITY; where[a] = -1; }
+    for (uint j = t; j < N; j += T) {
+        float v = dist[i * N + j];
+        if (v > best[K - 1]) continue;
+        int p = idx[i * N + j];
+        if (p < 0) continue;
+        if (v < best[K - 1] || (where[K - 1] >= 0 && rows[p] < rows[where[K - 1]])) {
+            int s = int(K) - 1;
+            while (s > 0 && (best[s - 1] > v || (best[s - 1] == v && rows[where[s - 1]] > rows[p]))) {
+                best[s] = best[s - 1]; where[s] = where[s - 1]; --s;
+            }
+            best[s] = v;
+            where[s] = p;
+        }
+    }
+    for (int a = 0; a < int(K); ++a) {
+        out_val[(i * T + t) * K + a] = best[a];
+        out_row[(i * T + t) * K + a] = where[a] >= 0 ? rows[where[a]] : 0x7FFFFFFF;
+    }
+""")
+
 # A tiled L1 (or L-infinity) distance matrix, like a matrix multiply: each threadgroup of 16 x 16 threads
 # computes a 64 x 64 block of distances (4 x 4 per thread, in registers), staging 16 dimensions of 64
 # queries and 64 base vectors at a time in threadgroup memory, so each base vector is read once per 64
@@ -123,28 +152,35 @@ TILED = Kernel("tiled", [("q", "float"), ("x", "float")], [("out", "float")], ("
     }
 """)
 
-_SCAN_LOOP = """
-    float best[K];
-    int where[K];
-    for (int a = 0; a < int(K); ++a) { best[a] = INFINITY; where[a] = -1; }
+# An IVF scan's best K: positions in the lists (`where`), ordered by distance and, on equal distances, by row of
+# the base (`rows`, read only when two distances are equal), as the CPU's IVF orders them, so that which of several
+# tied vectors is kept does not depend on the order of the scan.
+_IVF_KEEP = _KEEP_BEST
+_IVF_INSERT = """
+            if (v < best[K - 1] || (v == best[K - 1] && where[K - 1] >= 0 && rows[j] < rows[where[K - 1]])) {
+                int s = int(K) - 1;
+                while (s > 0 && (best[s - 1] > v || (best[s - 1] == v && rows[where[s - 1]] > rows[j]))) {
+                    best[s] = best[s - 1]; where[s] = where[s - 1]; --s;
+                }
+                best[s] = v;
+                where[s] = j;
+            }
+"""
+
+_SCAN_LOOP = _IVF_KEEP + """
     for (uint p = 0; p < P; ++p) {
         int l = probes[i * P + p];
         for (int j = offsets[l] + int(t); j < offsets[l + 1]; j += int(T)) {
             float v = 0.0f;
             for (uint d = 0; d < D; ++d) { v = combine(v, q[i * D + d], x[uint(j) * D + d]); }
-            if (v < best[K - 1]) {
-                int s = int(K) - 1;
-                while (s > 0 && best[s - 1] > v) { best[s] = best[s - 1]; where[s] = where[s - 1]; --s; }
-                best[s] = v;
-                where[s] = j;
-            }
+""" + _IVF_INSERT + """
         }
     }
 """
 
 
 def _ivf_inputs(x_type: str):
-    return [("q", "float"), ("x", x_type), ("offsets", "int"), ("probes", "int")]
+    return [("q", "float"), ("x", x_type), ("offsets", "int"), ("probes", "int"), ("rows", "int")]
 
 
 def scan(x_type: str) -> Kernel:
@@ -156,7 +192,8 @@ def scan(x_type: str) -> Kernel:
 def scan_merged(x_type: str) -> Kernel:
     """The query-major scan with the merge inside the kernel: each query's T threads form one threadgroup
     (T a power of two up to 256); each thread's sorted best K goes to threadgroup memory, and the lists are
-    merged pairwise in log2(T) steps (the left first on ties), so only K results per query are written."""
+    merged pairwise in log2(T) steps (on equal distances, the lower row first; an empty slot last), so only K
+    results per query are written."""
     return Kernel("ivf_scan_merged", _ivf_inputs(x_type), [("out_val", "float"), ("out_idx", "int")], ("Q", "P"),
                   "grid", _SCAN_LOOP + """
     threadgroup float tv[T * K];
@@ -171,8 +208,10 @@ def scan_merged(x_type: str) -> Kernel:
             int ia = 0, ib = 0;
             for (int c = 0; c < int(K); ++c) {
                 float va = tv[a0 + ia], vb = tv[b0 + ib];
-                if (va <= vb) { mv[c] = va; mi[c] = ti[a0 + ia]; ++ia; }
-                else { mv[c] = vb; mi[c] = ti[b0 + ib]; ++ib; }
+                int pa = ti[a0 + ia], pb = ti[b0 + ib];
+                bool left = va < vb || (va == vb && (pb < 0 || (pa >= 0 && rows[pa] < rows[pb])));
+                if (left) { mv[c] = va; mi[c] = pa; ++ia; }
+                else { mv[c] = vb; mi[c] = pb; ++ib; }
             }
             for (int c = 0; c < int(K); ++c) { tv[a0 + c] = mv[c]; ti[a0 + c] = mi[c]; }
         }
@@ -188,10 +227,11 @@ def list_scan(x_type: str) -> Kernel:
     """The list-major IVF scan: one threadgroup per list, QB of the queries probing it at a time. 256 threads
     = QB queries x LANES lanes; the queries and XB of the list's vectors at a time are staged through
     threadgroup memory S dimensions at a time, so each list vector is read once per QB queries. Each thread
-    keeps the best K for its query; the output is per (query, probe slot, lane)."""
+    keeps the best K for its query (on equal distances, the lower row); the output is per (query, probe slot,
+    lane)."""
     return Kernel("ivf_list_scan",
                   [("q", "float"), ("x", x_type), ("offsets", "int"), ("pair_ids", "int"), ("list_first", "int"),
-                   ("list_count", "int")],
+                   ("list_count", "int"), ("rows", "int")],
                   [("out_val", "float"), ("out_idx", "int")], ("P",), "group", """
     const uint QB = 16, LANES = 16, XB = 64, S = 16, R = XB / LANES;
     threadgroup float qs[QB][S + 1];
@@ -203,9 +243,7 @@ def list_scan(x_type: str) -> Kernel:
     int start = first + c0, count = min(int(QB), total - c0);
     bool active = int(qa) < count;
     int pair = active ? pair_ids[start + int(qa)] : 0;
-    float best[K];
-    int where[K];
-    for (int a = 0; a < int(K); ++a) { best[a] = INFINITY; where[a] = -1; }
+""" + _IVF_KEEP + """
     for (int base = x0; base < x1; base += int(XB)) {
         float acc[R];
         for (uint r = 0; r < R; ++r) acc[r] = 0.0f;
@@ -229,11 +267,8 @@ def list_scan(x_type: str) -> Kernel:
         for (uint r = 0; r < R; ++r) {
             int j = base + int(lane + r * LANES);
             float v = acc[r];
-            if (active && j < x1 && v < best[K - 1]) {
-                int s = int(K) - 1;
-                while (s > 0 && best[s - 1] > v) { best[s] = best[s - 1]; where[s] = where[s - 1]; --s; }
-                best[s] = v;
-                where[s] = j;
+            if (active && j < x1) {
+""" + _IVF_INSERT + """
             }
         }
     }

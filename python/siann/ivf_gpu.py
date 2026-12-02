@@ -12,7 +12,7 @@ import numpy as np
 
 from ._metal import COMBINE, list_scan, scan, scan_merged
 from .ivf_build import build_lists
-from .knn_kernels import _finish, dist, mlx_kernel, select_k, sz
+from .knn_kernels import dist, finish_by_row, mlx_kernel, select_k, select_k_by_row, sz
 
 METRICS = ("l1", "l2", "linf", "ip")
 # The scans' bodies are siann._metal's, shared with the PyTorch port; MLX infers the lists' element type
@@ -83,18 +83,18 @@ class GpuIVF:
         if merge == "kernel" and threads <= 256 and threads & (threads - 1) == 0 and threads * k * 8 <= 32768:
             # the merge inside the scan kernel: K sorted results per query
             _, idx = SCANS_MERGED[self.metric](
-                inputs=[q, self.x, self.offsets, probes, sz(nq, nprobe)],
+                inputs=[q, self.x, self.offsets, probes, self.ids, sz(nq, nprobe)],
                 template=[("D", d), ("T", threads), ("K", k)],
                 grid=(threads, nq, 1), threadgroup=(threads, 1, 1),
                 output_shapes=[(nq * k,), (nq * k,)], output_dtypes=[mx.float32, mx.int32])
             local = idx.reshape(nq, k)
         else:
             vals, idx = SCANS[self.metric](
-                inputs=[q, self.x, self.offsets, probes, sz(nq, nprobe)],
+                inputs=[q, self.x, self.offsets, probes, self.ids, sz(nq, nprobe)],
                 template=[("D", d), ("T", threads), ("K", k)],
                 grid=(threads, nq, 1), threadgroup=(min(threads, 256), 1, 1),
                 output_shapes=[(nq * threads * k,), (nq * threads * k,)], output_dtypes=[mx.float32, mx.int32])
-            local = _finish(vals, idx, nq, k)
+            local = finish_by_row(vals, idx, self.ids, nq, k)
         return self._to_ids(local)
 
     def search_list_major(self, xq: np.ndarray, k: int, nprobe: int, select: str = "auto") -> np.ndarray:
@@ -113,14 +113,13 @@ class GpuIVF:
         first = (mx.cumsum(counts) - counts).astype(mx.int32)
         lanes = 16
         vals, idx = LIST_SCANS[self.metric](
-            inputs=[q, self.x, self.offsets, pair_ids, first, counts, sz(nprobe)],
+            inputs=[q, self.x, self.offsets, pair_ids, first, counts, self.ids, sz(nprobe)],
             template=[("D", d), ("K", k)],
             grid=(256 * nlist, 1, 1), threadgroup=(256, 1, 1),
             output_shapes=[(nq * nprobe * lanes * k,), (nq * nprobe * lanes * k,)], output_dtypes=[mx.float32, mx.int32])
-        pick = select_k(vals.reshape(nq, -1), k, threads=64)
-        # pick is -1 where fewer than k candidates were found; take_along_axis would read it as the last column
-        local = mx.where(pick >= 0, mx.take_along_axis(idx.reshape(nq, -1), mx.maximum(pick, 0), axis=1), -1)
-        return self._to_ids(local)
+        found = select_k_by_row(vals.reshape(nq, -1), idx.reshape(nq, -1), self.ids, k)   # rows; -1 where fewer
+        mx.eval(found)
+        return np.array(found)
 
     def _to_ids(self, local: mx.array) -> np.ndarray:
         """Positions in the lists to base ids; -1 (fewer than k found) stays -1."""
