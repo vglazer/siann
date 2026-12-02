@@ -9,12 +9,12 @@
 data and machine, chooses how to search, and says why.** One index goes from research to production: built on a
 GPU, studied and tuned in Python, served from Rust on any number of CPUs, with the same neighbors at every step.
 
-- **Fast.** Against FAISS on the same hardware: exact search on a Mac, in batches, 2.4-5.6 times as fast for L2 and
-  cosine, 3.8-4.8 times for inner product, 15-18 times for L1 and 31-42 times for L-infinity (single L2 and cosine
-  queries 0.88-0.97 times); approximate search on a Mac, at the same recall, single queries 1.3-4.7 times FAISS's
-  HNSW (0.96 times on 1,536-dimension embeddings at recall 0.95) and large batches 2.0-7.6 times; on an NVIDIA T4,
-  in batches, siann's IVF 1.8-3.1 times FAISS's GPU IVF and its graph 1.3-3.1 times (single queries: the graph
-  1.0-1.5 times, the IVF 0.5). Where FAISS is faster, [How it compares](#how-it-compares) says so.
+- **Fast.** Against FAISS on the same hardware: exact search on a Mac, in batches, 2.3-5.4 times as fast for L2 and
+  cosine, 3.6-4.6 times for inner product, 14-18 times for L1 and 30-39 times for L-infinity (single L2 queries
+  0.85 times); approximate search on a Mac, at the same recall, single queries 1.3-4.7 times FAISS's HNSW (0.96
+  times on 1,536-dimension embeddings at recall 0.95) and large batches 2.0-7.6 times; on an NVIDIA T4, in batches,
+  siann's IVF 1.8-3.1 times FAISS's GPU IVF and its graph 1.3-3.1 times (single queries: the graph 1.0-1.5 times,
+  the IVF 0.5). Where FAISS is faster, [How it compares](#how-it-compares) says so.
 - **Universal.** Exact search, an IVF and CAGRA graphs (a graph index designed for GPUs), by L2, cosine, inner
   product, L1 and L-infinity, on any CPU (Linux, macOS and Windows; x86-64 and ARM), on Apple's GPU and on
   NVIDIA GPUs, with the same methods and the same neighbors up to near-ties: every path is siann's own code
@@ -161,11 +161,11 @@ runners, which are noisier.
 
 | Search | 1 query | 100 queries | Large batches |
 | --- | --- | --- | --- |
-| Exact, L2 | 0.88x (CPU exact) | **2.39x** (GPU exact) | **5.62x** (GPU exact) |
-| Exact, cosine | 0.97x (CPU exact) | **2.44x** (GPU exact) | **5.23x** (GPU exact) |
-| Exact, inner product | **1.85x** (GPU exact) | **4.78x** (GPU exact) | **3.75x** (GPU exact) |
-| Exact, L1 | **1.79x** (CPU exact) | **14.6x** (GPU exact) | **18.4x** (GPU exact) |
-| Exact, L-infinity | **8.35x** (CPU exact) | **30.5x** (GPU exact) | **42.0x** (GPU exact) |
+| Exact, L2 | 0.85x (CPU exact) | **2.28x** (GPU exact) | **5.36x** (GPU exact) |
+| Exact, cosine | **1.01x** (CPU exact) | **2.36x** (GPU exact) | **5.05x** (GPU exact) |
+| Exact, inner product | **1.78x** (GPU exact) | **4.56x** (GPU exact) | **3.60x** (GPU exact) |
+| Exact, L1 | **1.83x** (CPU exact) | **14.2x** (GPU exact) | **17.9x** (GPU exact) |
+| Exact, L-infinity | **8.87x** (CPU exact) | **29.8x** (GPU exact) | **38.6x** (GPU exact) |
 | SIFT1M, recall 0.95 | **1.30x** (CPU graph) | 0.91x (CPU graph) | **5.77x** (GPU graph) |
 | SIFT1M, recall 0.99 | **1.64x** (CPU graph) | **1.20x** (CPU graph) | **6.59x** (GPU graph) |
 | Music-100, recall 0.95 | **1.29x** (CPU IVF) | **1.10x** (CPU graph) | **4.85x** (GPU graph) |

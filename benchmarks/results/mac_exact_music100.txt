@@ -12,3 +12,16 @@ music100: 1,000,000 x 100, ip; siann 1.0.0, FAISS 1.16.0; timing siann,faiss-cpu
   batch 1: siann's fastest (siann GPU) / FAISS's fastest (FAISS CPU): 1.85x
   batch 100: siann's fastest (siann GPU) / FAISS's fastest (FAISS CPU): 16.51x
   batch 10,000: siann's fastest (siann GPU) / FAISS's fastest (FAISS CPU): 3.75x
+
+--- 2026-12-02: siann's side rerun for 2.0.0 (the GPU's tie-breaking by row), FAISS's rows kept from above
+music100: 1,000,000 x 100, ip; siann 2.0.0, FAISS 1.16.0; timing siann
+  siann's exact neighbors against FAISS's: 1.0000 (ties counted as found)
+    batch      1: siann CPU           275 queries/s
+    batch      1: siann GPU           482 queries/s
+    batch    100: siann CPU         3,159 queries/s
+    batch    100: siann GPU        17,893 queries/s
+    batch 10,000: siann CPU         4,949 queries/s
+    batch 10,000: siann GPU        23,547 queries/s
+  batch 1: siann's fastest (siann GPU) / FAISS's fastest (FAISS CPU): 1.78x
+  batch 100: siann's fastest (siann GPU) / FAISS's fastest (FAISS GPU): 4.56x
+  batch 10,000: siann's fastest (siann GPU) / FAISS's fastest (FAISS CPU): 3.60x

@@ -295,9 +295,9 @@ leaving the multiply to NumPy ([A matrix multiply in Rust](BENCHMARKS.md#a-matri
 The README's [How it compares](README.md#how-it-compares) has how much each side leads; the reasons where FAISS
 does:
 
-- **Its GPU flat index for single L2 and cosine queries on a Mac** (siann's CPU 0.88 and 0.97 times): a single
+- **Its GPU flat index for single L2 queries on a Mac** (siann's CPU 0.85 times; level on cosine, 1.01): a single
   exact query is a matrix-vector product over every row, bound by memory, and FAISS's Metal path reads it a little
-  faster; from 100 queries siann's GPU leads 2.4 times ([Exact search against FAISS on a Mac, by
+  faster; from 100 queries siann's GPU leads 2.3 times ([Exact search against FAISS on a Mac, by
   path](BENCHMARKS.md#exact-search-against-faiss-on-a-mac-by-path)).
 - **Its HNSW on byte vectors, in SIFT batches of about 100 at recall 0.95** (siann's CPU graph, also on bytes,
   0.91 times); at recall 0.99 siann leads 1.20 times.

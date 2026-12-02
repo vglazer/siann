@@ -87,11 +87,11 @@ recall.
 
 | Search | 1 query | 100 queries | Large batches |
 | --- | --- | --- | --- |
-| Exact, L2 | 0.88x (CPU exact) | **2.39x** (GPU exact) | **5.62x** (GPU exact) |
-| Exact, cosine | 0.97x (CPU exact) | **2.44x** (GPU exact) | **5.23x** (GPU exact) |
-| Exact, inner product | **1.85x** (GPU exact) | **4.78x** (GPU exact) | **3.75x** (GPU exact) |
-| Exact, L1 | **1.79x** (CPU exact) | **14.6x** (GPU exact) | **18.4x** (GPU exact) |
-| Exact, L-infinity | **8.35x** (CPU exact) | **30.5x** (GPU exact) | **42.0x** (GPU exact) |
+| Exact, L2 | 0.85x (CPU exact) | **2.28x** (GPU exact) | **5.36x** (GPU exact) |
+| Exact, cosine | **1.01x** (CPU exact) | **2.36x** (GPU exact) | **5.05x** (GPU exact) |
+| Exact, inner product | **1.78x** (GPU exact) | **4.56x** (GPU exact) | **3.60x** (GPU exact) |
+| Exact, L1 | **1.83x** (CPU exact) | **14.2x** (GPU exact) | **17.9x** (GPU exact) |
+| Exact, L-infinity | **8.87x** (CPU exact) | **29.8x** (GPU exact) | **38.6x** (GPU exact) |
 | SIFT1M, recall 0.95 | **1.30x** (CPU graph) | 0.91x (CPU graph) | **5.77x** (GPU graph) |
 | SIFT1M, recall 0.99 | **1.64x** (CPU graph) | **1.20x** (CPU graph) | **6.59x** (GPU graph) |
 | Music-100, recall 0.95 | **1.29x** (CPU IVF) | **1.10x** (CPU graph) | **4.85x** (GPU graph) |
@@ -218,28 +218,28 @@ Queries per second, each side's fastest in bold, and the ratio of the two (`mac_
 
 | Case | Batch | siann CPU | siann GPU | FAISS CPU | FAISS GPU | Ratio |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| SIFT1M, L2 | 1 | **199** | 153 | 116 | **227** | 0.88x |
-|  | 100 | 2,904 | **9,356** | 685 | **3,916** | 2.39x |
-|  | 10,000 | 4,723 | **23,307** | 2,913 | **4,150** | 5.62x |
-| GloVe, cosine | 1 | **206** | 160 | 116 | **212** | 0.97x |
-|  | 100 | 2,705 | **8,643** | 701 | **3,550** | 2.44x |
-|  | 10,000 | 3,554 | **19,580** | 2,518 | **3,743** | 5.23x |
-| Music-100, inner product | 1 | 270 | **501** | **271** | 248 | 1.85x |
-|  | 100 | 3,760 | **18,744** | 1,136 | **3,924** | 4.78x |
-|  | 10,000 | 4,892 | **24,516** | **6,538** | 4,439 | 3.75x |
-| SIFT1M, L1 | 1 | **210** | 199 | **117** |  | 1.79x |
-|  | 100 | 1,520 | **9,256** | **634** |  | 14.6x |
-|  | 10,000 | 1,772 | **11,913** | **646** |  | 18.4x |
-| 200,000 Gaussian, L-infinity | 1 | **873** | 699 | **105** |  | 8.35x |
-|  | 100 | 5,839 | **33,415** | **1,095** |  | 30.5x |
-|  | 10,000 | 6,827 | **48,009** | **1,142** |  | 42.0x |
+| SIFT1M, L2 | 1 | **192** | 152 | 116 | **227** | 0.85x |
+|  | 100 | 3,323 | **8,932** | 685 | **3,916** | 2.28x |
+|  | 10,000 | 4,579 | **22,259** | 2,913 | **4,150** | 5.36x |
+| GloVe, cosine | 1 | **214** | 158 | 116 | **212** | 1.01x |
+|  | 100 | 2,682 | **8,385** | 701 | **3,550** | 2.36x |
+|  | 10,000 | 4,208 | **18,890** | 2,518 | **3,743** | 5.05x |
+| Music-100, inner product | 1 | 275 | **482** | **271** | 248 | 1.78x |
+|  | 100 | 3,159 | **17,893** | 1,136 | **3,924** | 4.56x |
+|  | 10,000 | 4,949 | **23,547** | **6,538** | 4,439 | 3.60x |
+| SIFT1M, L1 | 1 | **214** | 194 | **117** |  | 1.83x |
+|  | 100 | 1,751 | **9,024** | **634** |  | 14.2x |
+|  | 10,000 | 2,069 | **11,592** | **646** |  | 17.9x |
+| 200,000 Gaussian, L-infinity | 1 | **928** | 691 | **105** |  | 8.87x |
+|  | 100 | 5,969 | **32,578** | **1,095** |  | 29.8x |
+|  | 10,000 | 6,902 | **44,092** | **1,142** |  | 38.6x |
 
 - **Single queries belong to the CPU** for L2, cosine, L1 and L-infinity, to the GPU for inner product; batches to
   the GPU throughout.
-- **FAISS leads on single L2 and cosine queries** (0.88x and 0.97x), through its GPU: both sides' single queries
-  are a matrix-vector product over a million rows, bound by memory.
+- **FAISS leads on single L2 queries** (0.85x) through its GPU, and the two are level on cosine (1.01x): both
+  sides' single queries are a matrix-vector product over a million rows, bound by memory.
 - **L1 and L-infinity** have no fast path in FAISS (no BLAS form, and no Metal kernel): siann's own kernels lead
-  1.8-42 times.
+  1.8-39 times.
 
 ## Exact search on the GPU
 
