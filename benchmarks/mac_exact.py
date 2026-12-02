@@ -3,12 +3,14 @@
 product, on the GPU through Metal; queries per second at 1 query, batches of 100 and one batch of 10,000, each
 query searched once after a warm-up on others. siann's neighbors are checked against FAISS's (ties counted as
 found). FAISS's GPU exact search runs in calls of at most 1,000 queries against a million vectors, and stops if
-the machine's free memory runs low (its GPU memory is counted outside the process; see faiss_metal.py).
+the machine's free memory runs low (its GPU memory is counted outside the process and returned only when it ends,
+so it runs in a process of its own: --sides faiss-gpu; see faiss_metal.py).
 
 Cases: sift (L2), glove (cosine: served normalized, searched by L2), music100 (inner product), sift-l1 (L1),
 gaussian-linf (L-infinity, 200,000 Gaussian vectors of 128 dimensions).
 
-    uv run --group bench python mac_exact.py --case sift
+    uv run --group bench python mac_exact.py --case sift --sides faiss-gpu      # a fresh process for FAISS's GPU
+    uv run --group bench python mac_exact.py --case sift                        # siann and FAISS's CPU
 """
 import argparse
 import json
@@ -32,6 +34,8 @@ SINGLE = 200                     # distinct single queries timed per path
 BATCH = 100
 CALLS = 10                       # distinct batches of 100 timed per path
 LARGE = 10_000
+GPU_LARGE_CALLS = 3              # FAISS's GPU, large batch: timed on this many calls of 1,000 (each call's memory is
+                                 # held until the process ends: about 4.4 GB against a million vectors)
 
 
 def rate(fn, q, b, calls, chunk=None, guard=False):
@@ -50,6 +54,11 @@ def rate(fn, q, b, calls, chunk=None, guard=False):
                 waited += time.perf_counter() - w
             fn(qq[s:s + chunk])
         return waited
+    if b * (calls + 1) > len(q):                                      # one batch of every query: warmed up on
+        run(q[:min(1_000, b)])                                        # a share of them, then timed once
+        t = time.perf_counter()
+        waited = run(q[:b])
+        return b / (time.perf_counter() - t - waited)
     run(q[:b])                                                        # warm-up, on queries not timed
     t, waited = time.perf_counter(), 0.0
     for c in range(calls):
@@ -60,53 +69,66 @@ def rate(fn, q, b, calls, chunk=None, guard=False):
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--case", required=True, choices=sorted(CASES))
+    p.add_argument("--sides", default="siann,faiss-cpu",
+                   help="siann, faiss-cpu, faiss-gpu: which to time in this process (FAISS's GPU in a fresh process "
+                        "of its own: its GPU memory is returned only when the process ends)")
     a = p.parse_args()
+    sides = set(a.sides.split(","))
     dataset, metric = CASES[a.case]
     if dataset is None:
         rng = np.random.default_rng(0)
         xb = rng.standard_normal((200_000, 128), dtype=np.float32)
-        xq = rng.standard_normal((LARGE + 1_000, 128), dtype=np.float32)
+        xq = rng.standard_normal((LARGE, 128), dtype=np.float32)
     else:
-        xb, xq = load(dataset, LARGE + 1_000)
+        xb, xq = load(dataset, LARGE)
     xb, xq = np.ascontiguousarray(xb, dtype=np.float32), np.ascontiguousarray(xq, dtype=np.float32)
     n, d = xb.shape
-    print(f"{a.case}: {n:,} x {d}, {metric}; siann {siann.__version__}, FAISS {faiss.__version__}", flush=True)
+    print(f"{a.case}: {n:,} x {d}, {metric}; siann {siann.__version__}, FAISS {faiss.__version__}; "
+          f"timing {a.sides}", flush=True)
+    path = Path(__file__).with_name("results") / f"mac_exact_{a.case}.json"
+    out = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    out.update({"case": a.case, "metric": metric, "n": n, "d": d})
 
-    index = siann.Index(xb, metric)
     faiss.cvar.distance_compute_blas_threshold = 20                   # FAISS at its best below 128 dimensions
     fcpu = faiss.IndexFlat(d, FAISS_METRIC[metric])
     fcpu.add(xb)
-    fgpu = None
-    if metric in ("l2", "ip"):                                        # FAISS's Metal path has only these
+    paths = {}
+    if "siann" in sides:
+        index = siann.Index(xb, metric)
+        check = xq[:1000]
+        found = index.search(check, K, path="cpu-exact").indices
+        out["agreement"] = agreement(xb, check, found, fcpu.search(check, K)[1].astype(np.int64), metric)
+        print(f"  siann's exact neighbors against FAISS's: {out['agreement']:.4f} (ties counted as found)", flush=True)
+        paths["siann CPU"] = lambda q: index.search(q, K, path="cpu-exact")
+        paths["siann GPU"] = lambda q: index.search(q, K, path="gpu-exact")
+    if "faiss-cpu" in sides:
+        paths["FAISS CPU"] = lambda q: fcpu.search(q, K)
+    if "faiss-gpu" in sides and metric in ("l2", "ip"):              # FAISS's Metal path has only these
         fgpu = faiss.index_cpu_to_gpu(faiss.StandardGpuResources(), 0, fcpu)
-    chunk = max(1, int(MAX_DISTANCES // n))
-
-    check = xq[:1000]
-    found = index.search(check, K, path="cpu-exact").indices
-    truth = fcpu.search(check, K)[1].astype(np.int64)
-    agree = agreement(xb, check, found, truth, metric)
-    print(f"  siann's exact neighbors against FAISS's: {agree:.4f} (ties counted as found)", flush=True)
-
-    paths = {"siann CPU": lambda q: index.search(q, K, path="cpu-exact"),
-             "siann GPU": lambda q: index.search(q, K, path="gpu-exact"),
-             "FAISS CPU": lambda q: fcpu.search(q, K)}
-    if fgpu is not None:
         paths["FAISS GPU"] = lambda q: fgpu.search(q, K)
-    rows = {}
+    chunk = max(1, int(MAX_DISTANCES // n))
+    rows = out.setdefault("rates", {})
     for b, calls in ((1, SINGLE), (BATCH, CALLS), (LARGE, 1)):
         for name, fn in paths.items():
             gpu_faiss = name == "FAISS GPU"
-            qps = rate(fn, xq, b, calls, chunk=min(chunk, b) if gpu_faiss else None, guard=gpu_faiss)
+            if gpu_faiss and b == LARGE:                              # in calls of `chunk`, timed on a few
+                m = min(b, chunk * GPU_LARGE_CALLS)
+                qps = rate(fn, xq[:m], m, 1, chunk=chunk, guard=True)
+            else:
+                qps = rate(fn, xq, b, calls, chunk=min(chunk, b) if gpu_faiss else None, guard=gpu_faiss)
             rows.setdefault(str(b), {})[name] = qps
             print(f"    batch {b:>6,}: {name:10s} {qps:12,.0f} queries/s", flush=True)
-    out = {"case": a.case, "metric": metric, "n": n, "d": d, "agreement": agree, "rates": rows}
+            path.write_text(json.dumps(out, indent=1), encoding="utf-8")             # kept, should a later call stop
+    out["best"] = {}
     for b, r in rows.items():
-        s = max((k for k in r if k.startswith("siann")), key=r.get)
-        f = max((k for k in r if k.startswith("FAISS")), key=r.get)
-        out.setdefault("best", {})[b] = {"siann": s, "faiss": f, "ratio": r[s] / r[f]}
-        print(f"  batch {int(b):,}: siann's fastest ({s}) / FAISS's fastest ({f}): {r[s] / r[f]:.2f}x", flush=True)
-    Path(__file__).with_name("results").joinpath(f"mac_exact_{a.case}.json").write_text(
-        json.dumps(out, indent=1), encoding="utf-8")
+        sian = [k for k in r if k.startswith("siann")]
+        fa = [k for k in r if k.startswith("FAISS")]
+        if sian and fa:
+            s_, f_ = max(sian, key=r.get), max(fa, key=r.get)
+            out["best"][b] = {"siann": s_, "faiss": f_, "ratio": r[s_] / r[f_]}
+            print(f"  batch {int(b):,}: siann's fastest ({s_}) / FAISS's fastest ({f_}): {r[s_] / r[f_]:.2f}x",
+                  flush=True)
+    path.write_text(json.dumps(out, indent=1), encoding="utf-8")
 
 
 if __name__ == "__main__":

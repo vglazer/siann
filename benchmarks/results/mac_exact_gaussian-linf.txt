@@ -1,0 +1,14 @@
+gaussian-linf: 200,000 x 128, linf; siann 1.0.0, FAISS 1.16.0; timing siann,faiss-cpu
+  siann's exact neighbors against FAISS's: 1.0000 (ties counted as found)
+    batch      1: siann CPU           873 queries/s
+    batch      1: siann GPU           699 queries/s
+    batch      1: FAISS CPU           105 queries/s
+    batch    100: siann CPU         5,839 queries/s
+    batch    100: siann GPU        33,415 queries/s
+    batch    100: FAISS CPU         1,095 queries/s
+    batch 10,000: siann CPU         6,827 queries/s
+    batch 10,000: siann GPU        48,009 queries/s
+    batch 10,000: FAISS CPU         1,142 queries/s
+  batch 1: siann's fastest (siann CPU) / FAISS's fastest (FAISS CPU): 8.35x
+  batch 100: siann's fastest (siann GPU) / FAISS's fastest (FAISS CPU): 30.52x
+  batch 10,000: siann's fastest (siann GPU) / FAISS's fastest (FAISS CPU): 42.05x

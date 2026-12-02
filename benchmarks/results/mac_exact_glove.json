@@ -1,0 +1,44 @@
+{
+ "case": "glove",
+ "metric": "l2",
+ "n": 1183514,
+ "d": 100,
+ "agreement": 1.0,
+ "rates": {
+  "1": {
+   "siann CPU": 205.7429367542385,
+   "siann GPU": 159.8238740892723,
+   "FAISS CPU": 115.79798636260362,
+   "FAISS GPU": 212.47390032607913
+  },
+  "100": {
+   "siann CPU": 2704.5435026846735,
+   "siann GPU": 8643.422154067262,
+   "FAISS CPU": 700.8534406080669,
+   "FAISS GPU": 3549.599070104079
+  },
+  "10000": {
+   "siann CPU": 3554.384451267556,
+   "siann GPU": 19579.884213402394,
+   "FAISS CPU": 2517.787671351096,
+   "FAISS GPU": 3742.7136131196
+  }
+ },
+ "best": {
+  "1": {
+   "siann": "siann CPU",
+   "faiss": "FAISS GPU",
+   "ratio": 0.9683209864293414
+  },
+  "100": {
+   "siann": "siann GPU",
+   "faiss": "FAISS GPU",
+   "ratio": 2.435041812712055
+  },
+  "10000": {
+   "siann": "siann GPU",
+   "faiss": "FAISS GPU",
+   "ratio": 5.231467389000226
+  }
+ }
+}

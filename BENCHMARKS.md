@@ -87,10 +87,11 @@ recall.
 
 | Search | 1 query | 100 queries | Large batches |
 | --- | --- | --- | --- |
-| GPU exact, L2 and cosine | | **2.7-2.9x** | **5.6-6.0x** |
-| GPU exact, inner product | | **2.7x** | **3.5x** |
-| GPU exact, L1 | | | **18.5-25x** |
-| GPU exact, L-infinity | | | **49x** |
+| Exact, L2 | 0.88x (CPU exact) | **2.39x** (GPU exact) | **5.62x** (GPU exact) |
+| Exact, cosine | 0.97x (CPU exact) | **2.44x** (GPU exact) | **5.23x** (GPU exact) |
+| Exact, inner product | **1.85x** (GPU exact) | **4.78x** (GPU exact) | **3.75x** (GPU exact) |
+| Exact, L1 | **1.79x** (CPU exact) | **14.6x** (GPU exact) | **18.4x** (GPU exact) |
+| Exact, L-infinity | **8.35x** (CPU exact) | **30.5x** (GPU exact) | **42.0x** (GPU exact) |
 | SIFT1M, recall 0.95 | **1.30x** (CPU graph) | 0.91x (CPU graph) | **5.77x** (GPU graph) |
 | SIFT1M, recall 0.99 | **1.64x** (CPU graph) | **1.20x** (CPU graph) | **6.59x** (GPU graph) |
 | Music-100, recall 0.95 | **1.29x** (CPU IVF) | **1.10x** (CPU graph) | **4.85x** (GPU graph) |
@@ -101,8 +102,9 @@ recall.
 | DBpedia, recall 0.99 | **1.73x** (CPU graph) | **1.65x** (CPU graph) | **2.26x** (GPU IVF) |
 
 In brackets, the device and method siann searched by. Large batches: 9,000 queries for approximate search, 10,000
-for exact L2, cosine and inner product, 1,000 for L1 and L-infinity. FAISS's side: for exact search its faster flat
-index (its CPU, or its GPU through Metal); for approximate search its HNSW (a graph index) on the CPU, its fastest
+for exact search. Exact search runs on SIFT (L2, L1), GloVe (cosine), Music-100 (inner product) and 200,000
+Gaussian vectors (L-infinity). FAISS's side: for exact search its faster flat index (its CPU, or its GPU through
+Metal in calls of at most 1,000 queries); for approximate search its HNSW (a graph index) on the CPU, its fastest
 variant (byte vectors on SIFT, float16 on DBpedia), its GPU IVF being no faster at matched recall in any case
 measured ("FAISS's Metal path on the GPU"). † FAISS's HNSW reaches at most 0.959 on GloVe (efSearch 1,024), siann
 0.989-0.990: there siann is faster at higher recall.
@@ -201,6 +203,42 @@ recall, and the ratio:
 - **GloVe at 0.99:** FAISS's HNSW reaches at most 0.959 at efSearch 1,024; siann's IVF 0.989-0.990.
 - **DBpedia at 0.99:** siann's GPU graph search, held to width 512 at 1,536 dimensions by threadgroup memory,
   falls short and is left out; the CPU graph and the GPU IVF serve.
+
+## Exact search against FAISS on a Mac, by path
+
+*Reproduce with `mac_exact.py --case sift|glove|music100|sift-l1|gaussian-linf` (FAISS's GPU in a process of its own:
+`--sides faiss-gpu`).*
+
+`siann.Index(xb, metric)` on an M3 Max, each path pinned (`search(path="cpu-exact")`, `path="gpu-exact"`), against
+FAISS 1.16's flat index on the CPU and, for L2 and inner product, on the GPU through Metal (calls of at most 1,000
+queries; its batch of 10,000 timed on 3,000 queries, its GPU memory being held until the process ends). Each query
+searched once, after a warm-up on others; siann's neighbors match FAISS's in every case (ties counted as found).
+Queries per second, each side's fastest in bold, and the ratio of the two (`mac_exact_*.txt`, `mac_exact_*.json`):
+
+| Case | Batch | siann CPU | siann GPU | FAISS CPU | FAISS GPU | Ratio |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| SIFT1M, L2 | 1 | **199** | 153 | 116 | **227** | 0.88x |
+|  | 100 | 2,904 | **9,356** | 685 | **3,916** | 2.39x |
+|  | 10,000 | 4,723 | **23,307** | 2,913 | **4,150** | 5.62x |
+| GloVe, cosine | 1 | **206** | 160 | 116 | **212** | 0.97x |
+|  | 100 | 2,705 | **8,643** | 701 | **3,550** | 2.44x |
+|  | 10,000 | 3,554 | **19,580** | 2,518 | **3,743** | 5.23x |
+| Music-100, inner product | 1 | 270 | **501** | **271** | 248 | 1.85x |
+|  | 100 | 3,760 | **18,744** | 1,136 | **3,924** | 4.78x |
+|  | 10,000 | 4,892 | **24,516** | **6,538** | 4,439 | 3.75x |
+| SIFT1M, L1 | 1 | **210** | 199 | **117** |  | 1.79x |
+|  | 100 | 1,520 | **9,256** | **634** |  | 14.6x |
+|  | 10,000 | 1,772 | **11,913** | **646** |  | 18.4x |
+| 200,000 Gaussian, L-infinity | 1 | **873** | 699 | **105** |  | 8.35x |
+|  | 100 | 5,839 | **33,415** | **1,095** |  | 30.5x |
+|  | 10,000 | 6,827 | **48,009** | **1,142** |  | 42.0x |
+
+- **Single queries belong to the CPU** for L2, cosine, L1 and L-infinity, to the GPU for inner product; batches to
+  the GPU throughout.
+- **FAISS leads on single L2 and cosine queries** (0.88x and 0.97x), through its GPU: both sides' single queries
+  are a matrix-vector product over a million rows, bound by memory.
+- **L1 and L-infinity** have no fast path in FAISS (no BLAS form, and no Metal kernel): siann's own kernels lead
+  1.8-42 times.
 
 ## Exact search on the GPU
 

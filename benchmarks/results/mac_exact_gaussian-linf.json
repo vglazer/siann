@@ -1,0 +1,41 @@
+{
+ "case": "gaussian-linf",
+ "metric": "linf",
+ "n": 200000,
+ "d": 128,
+ "agreement": 1.0,
+ "rates": {
+  "1": {
+   "siann CPU": 873.4287153681197,
+   "siann GPU": 699.3854741267893,
+   "FAISS CPU": 104.64706663188102
+  },
+  "100": {
+   "siann CPU": 5838.90602013811,
+   "siann GPU": 33415.2932641536,
+   "FAISS CPU": 1094.868832951254
+  },
+  "10000": {
+   "siann CPU": 6826.55190785365,
+   "siann GPU": 48008.5552008576,
+   "FAISS CPU": 1141.751801980497
+  }
+ },
+ "best": {
+  "1": {
+   "siann": "siann CPU",
+   "faiss": "FAISS CPU",
+   "ratio": 8.346423301482464
+  },
+  "100": {
+   "siann": "siann GPU",
+   "faiss": "FAISS CPU",
+   "ratio": 30.519905452127638
+  },
+  "10000": {
+   "siann": "siann GPU",
+   "faiss": "FAISS CPU",
+   "ratio": 42.04815365089099
+  }
+ }
+}

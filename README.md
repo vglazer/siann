@@ -9,28 +9,12 @@
 data and machine, chooses how to search, and says why.** Do your research on a Mac, build graphs on an NVIDIA GPU,
 and serve them from a Rust service on any CPU: the same index, the same neighbors.
 
-- **Fast.** Against FAISS on the same hardware: exact search on a Mac's GPU 2.7-6.0 times as fast for L2 and
-  cosine, 18-25 times for L1; approximate search on a Mac, at the same recall, single queries 1.3-4.7 times FAISS's
+- **Fast.** Against FAISS on the same hardware: exact search on a Mac, in batches, 2.4-5.6 times as fast for L2 and
+  cosine, 3.8-4.8 times for inner product, 15-18 times for L1 and 31-42 times for L-infinity (single L2 and cosine
+  queries 0.88-0.97 times); approximate search on a Mac, at the same recall, single queries 1.3-4.7 times FAISS's
   HNSW (0.96 times on 1,536-dimension embeddings at recall 0.95) and large batches 2.0-7.6 times; on an NVIDIA T4,
   siann's IVF 1.4-3.1 times FAISS's GPU IVF and its graph search 1.3-3.0 times. Where FAISS is faster, [How it
   compares](#how-it-compares) says so.
-- **Universal.** Exact search, an IVF and CAGRA graphs (a graph index designed for GPUs), by L2, cosine, inner
-  product, L1 and L-infinity, on any CPU (Linux, macOS and Windows; x86-64 and ARM), on Apple's GPU and on
-  NVIDIA GPUs, with the same methods and the same neighbors up to near-ties: every path is siann's own code
-  (Rust on the CPU, Metal on Apple's GPU, Triton on NVIDIA's). AMD GPUs should work in principle, through
-  PyTorch's ROCm builds and Triton's AMD backend running the same kernels, but are untested. An index saved on
-  one machine loads on any other, in Python or in Rust through the [siann crate](crates/siann/README.md),
-  which finds the same neighbors as Python's CPU search.
-- **Convenient.** A Python API over NumPy arrays. Give a recall target and siann calibrates how deep to search,
-  picks the method and, for each batch size, the device, from timings on your data and machine; `index.plan`
-  says what it chose, and every choice can be overridden. The target holds on average for queries like the
-  calibration sample: pass representative `calibration_queries=` and check recall where it matters.
-- **Few dependencies.** NumPy, MLX and PyTorch, and nothing else: no FAISS, no CUDA toolkit or compiler.
-  siann's GPU kernels are compiled as it runs, by MLX and PyTorch's MPS backend on Apple's
-  GPU and by Triton (which comes with PyTorch's CUDA builds) on NVIDIA's; on the CPU it is Rust inside its
-  wheels, with a BLAS (a library of matrix routines) that the Rust code calls for matrix multiplies: on a Mac
-  Apple's Accelerate, part of macOS; on Linux and Windows a single-threaded OpenBLAS built into the wheels. MLX installs with siann on Apple silicon; PyTorch is needed
-  only for NVIDIA GPUs. The Rust crate needs only rayon and serde_json.
 
 **Scope.** siann searches dense vectors in memory on one machine, up to tens of millions of vectors. It has no
 compressed indexes and no filtering by metadata; for collections far larger than memory, or filtered search, FAISS
@@ -137,10 +121,11 @@ runners, which are noisier.
 
 | Search | 1 query | 100 queries | Large batches |
 | --- | --- | --- | --- |
-| GPU exact, L2 and cosine | | **2.7-2.9x** | **5.6-6.0x** |
-| GPU exact, inner product | | **2.7x** | **3.5x** |
-| GPU exact, L1 | | | **18.5-25x** |
-| GPU exact, L-infinity | | | **49x** |
+| Exact, L2 | 0.88x (CPU exact) | **2.39x** (GPU exact) | **5.62x** (GPU exact) |
+| Exact, cosine | 0.97x (CPU exact) | **2.44x** (GPU exact) | **5.23x** (GPU exact) |
+| Exact, inner product | **1.85x** (GPU exact) | **4.78x** (GPU exact) | **3.75x** (GPU exact) |
+| Exact, L1 | **1.79x** (CPU exact) | **14.6x** (GPU exact) | **18.4x** (GPU exact) |
+| Exact, L-infinity | **8.35x** (CPU exact) | **30.5x** (GPU exact) | **42.0x** (GPU exact) |
 | SIFT1M, recall 0.95 | **1.30x** (CPU graph) | 0.91x (CPU graph) | **5.77x** (GPU graph) |
 | SIFT1M, recall 0.99 | **1.64x** (CPU graph) | **1.20x** (CPU graph) | **6.59x** (GPU graph) |
 | Music-100, recall 0.95 | **1.29x** (CPU IVF) | **1.10x** (CPU graph) | **4.85x** (GPU graph) |
@@ -151,8 +136,9 @@ runners, which are noisier.
 | DBpedia, recall 0.99 | **1.73x** (CPU graph) | **1.65x** (CPU graph) | **2.26x** (GPU IVF) |
 
 In brackets, the device and method siann searched by. Large batches: 9,000 queries for approximate search, 10,000
-for exact L2, cosine and inner product, 1,000 for L1 and L-infinity. FAISS's side: for exact search its faster flat
-index (its CPU, or its GPU through Metal); for approximate search its HNSW (a graph index) on the CPU, its fastest
+for exact search. Exact search runs on SIFT (L2, L1), GloVe (cosine), Music-100 (inner product) and 200,000
+Gaussian vectors (L-infinity). FAISS's side: for exact search its faster flat index (its CPU, or its GPU through
+Metal in calls of at most 1,000 queries); for approximate search its HNSW (a graph index) on the CPU, its fastest
 variant (byte vectors on SIFT, float16 on DBpedia), its GPU IVF being no faster at matched recall in any case
 measured. † FAISS's HNSW reaches at most 0.959 on GloVe (efSearch 1,024), siann 0.989-0.990: there siann is faster
 at higher recall.
