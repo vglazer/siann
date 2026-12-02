@@ -1,8 +1,9 @@
 """siann's graph index on an NVIDIA GPU, through siann.Index (backend="torch", kind="graph": the CAGRA graph built
 there, its search widths calibrated to the recall target on 1,000 queries apart from the test queries, the GPU's
-search by siann's Triton kernel), on SIFT's first --n vectors, at recall targets 0.95 and 0.99. For each: the
-build's time and plan, then recall@10 on the test queries and queries per second with the device pinned (the
-graph on the GPU, the graph on the CPU), against FAISS's GPU IVF (GpuIndexIVFFlat, 4 sqrt(n) lists as siann's,
+search by siann's Triton kernel; siann's own builder and search, graph_builder="siann" and graph_search="siann",
+whether or not cuVS is installed), on SIFT's first --n vectors, at recall targets 0.95 and 0.99. For each: the
+build's time and plan, then recall@10 on the test queries and queries per second with the path pinned
+("gpu-graph", "cpu-graph"), against FAISS's GPU IVF (GpuIndexIVFFlat, 4 sqrt(n) lists as siann's,
 nprobe the smallest reaching the recall siann's GPU search reached), timed after siann's rows at that target. Once:
 siann's exact search on the GPU, first, and FAISS's GPU brute force, last. Rates: a warm-up call, then distinct
 batches for at least MIN_TIMED seconds (FAISS's OpenMP threads set to sleep when idle).
@@ -139,18 +140,19 @@ def main() -> None:
         if deadline.over(f"the build at {target}"):
             break
         t = time.perf_counter()
-        index = siann.Index(xb, "l2", backend="torch", recall=target, kind="graph", calibration_queries=cal)
+        index = siann.Index(xb, "l2", backend="torch", recall=target, kind="graph", calibration_queries=cal,
+                            graph_builder="siann", graph_search="siann")    # siann alone, cuVS installed or not
         print(f"\n  siann.Index at recall={target}, kind='graph': built in {time.perf_counter() - t:.1f} s",
               flush=True)
         print("\n".join("    " + line for line in str(index.plan).splitlines()[1:]), flush=True)
         g = index._ivf.graph
         reached = None
         for device in ("gpu", "cpu"):
-            found = index.search(test, K, device=device).indices
+            found = index.search(test, K, path=f"{device}-graph").indices
             reached = reached or recall(found, truth)
             width = f"width {g.itopk}" if device == "gpu" else f"ef {g.ef}"
             row(f"siann's graph on the {device.upper()} (target {target}, {width})",
-                lambda qq, device=device: index.search(qq, K, device=device), found)
+                lambda qq, device=device: index.search(qq, K, path=f"{device}-graph"), found)
         faiss.ivf_row(reached)
     faiss.flat_row()
     print("\n".join(out), flush=True)
