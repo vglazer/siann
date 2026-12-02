@@ -67,8 +67,8 @@ mlxvs runs NVIDIA cuVS's methods on MLX, on Apple silicon. On an M3 Max:
   Music-100 and GloVe, where siann's runs one group of 32 threads per query and leaves most of the GPU idle; from
   1,000 queries siann's leads 1.1-2.5 times ([Graph search on Apple's GPU](BENCHMARKS.md#graph-search-on-apples-gpu)).
   With mlxvs installed, batches of about 100 go to its search.
-- **Adding vectors** extends an mlxvs-built graph through mlxvs without a rebuild; without it, a merge rebuilds
-  the graph with siann's builder.
+- **Adding vectors** extends an mlxvs-built graph through mlxvs; without mlxvs, siann's own extend links them in,
+  as it does for any graph.
 
 ## cuVS
 

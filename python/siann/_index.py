@@ -574,6 +574,9 @@ class Index:
     def _graph_line(self, g, reached_gpu, reached_cpu: float, built_by: str | None = None) -> str:
         from ._graph import DEGREE
         made = built_by or f"built in {g.build_seconds:.1f} s by {g.builder}"
+        if g.extends:
+            made += (f", extended by siann at {g.extends} merge{'s' if g.extends > 1 else ''} "
+                     f"({g.extend_seconds:.1f} s the last)")
         gpu = ""
         if reached_gpu:
             widths = {g.gpu_search: g.itopk, **({g.plugin: g.itopk_plugin} if g.both else {})}
@@ -829,8 +832,8 @@ class Index:
         ``metric`` must suit the graph: "l2" from an L2 graph, "ip" from an inner-product one, "cosine" from any of
         the three. The vectors come from the file where it has them, else ``xb``; given both, they must be equal.
         Vectors passed without the file's to compare are checked against the graph (each vector's links must be
-        far nearer than other vectors), so that vectors in another order are refused. Adding vectors later
-        rebuilds the graph with siann's builder at the merge; the other arguments are as for ``siann.Index``."""
+        far nearer than other vectors), so that vectors in another order are refused. Vectors added later are linked
+        into the graph by siann's extend, as for any graph; the other arguments are as for ``siann.Index``."""
         from ._cuvs import read_cagra
         from ._graph import DEGREE
         from ._graph_build import prune_links
@@ -1385,12 +1388,15 @@ class Index:
         if old_graph is not None:
             from ._graph import Graph
             on_gpu = self._gpu if self._gpu_usable() else None
-            if reason or had_dead or bytes_lost or b is None or not old_graph.extendable:
-                # rows gone or moved, or no mlxvs to link new ones in: a new graph (siann's builder without mlxvs)
+            if reason or had_dead or b is None:
+                # rows gone or moved, or the lists re-clustered (the index doubled, or its lists grew lopsided): a
+                # new graph, which also bounds how far graphs extended merge after merge drift from a rebuilt one
                 g = Graph(self._x, self._ivf.metric, self._storage, ivf=self._ivf, gpu=on_gpu,
                           rows=self._graph_rows(), builder=self._graph_builder, searcher=self._graph_search)
+            elif old_graph.extendable and not bytes_lost:
+                g = old_graph.extended(self._x, b["x"])                # new rows linked in by mlxvs
             else:
-                g = old_graph.extended(self._x, b["x"])                # new rows linked in, after the others
+                g = old_graph.grown(self._x, self._storage, on_gpu, self._graph_rows())       # new rows linked in by siann's extend
             g.cpu_rows = _graph_rows_choice(self._x, self._storage)
             self._ivf.graph = g
             graph_reached = self._calibrate_graph(g, k1, dev)

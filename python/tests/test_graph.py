@@ -84,18 +84,31 @@ def test_a_file_with_a_graph_searches_it_on_the_cpu_without_mlxvs(built, tmp_pat
     assert recall(again.search(q, 10).indices, truth) >= 0.85
 
 
-def test_a_merge_without_mlxvs_rebuilds_the_graph(tmp_path, monkeypatch):
+def test_a_merge_extends_the_graph_and_removals_rebuild_it(tmp_path, monkeypatch):
+    """Without mlxvs, a merge links the added vectors into the graph by siann's extend: the graph's rows keep their
+    forward links; removals past DEAD_MAX (rows compacted) and re-clustering rebuild it."""
     monkeypatch.setattr(_index, "BUFFER_MIN", 300)
     monkeypatch.setattr(_index, "BUFFER_SHARE", 0.0)
+    monkeypatch.setattr(_index, "DEAD_MAX", 20)
     monkeypatch.setattr(_graph, "mlxvs_version", lambda: None)        # as on a Linux machine
-    x, q = clustered(6_000, 16, 8), clustered(200, 16, 9)
+    x, q = clustered(6_400, 16, 8), clustered(200, 16, 9)
     siann.Index(x[:5_000], "l2", recall=0.9, kind="graph", calibration_queries=q).save(tmp_path / "m.siann")
     again = siann.Index.load(tmp_path / "m.siann", device="cpu")
-    again.add(x[5_000:])                                              # merged: no mlxvs to extend it, so rebuilt
+    before = again._ivf.graph.links()
+    again.add(x[5_000:6_000])                                         # merged: the graph extended
     g = again._ivf.graph
-    assert g is not None and g.builder == "siann" and g.links().shape == (6_000, 32)
-    truth = siann.Index(x, "l2").search(q, 10, device="cpu").indices
+    assert g.builder == "siann" and g.extends == 1 and g.links().shape == (6_000, 32)
+    assert np.array_equal(g.links()[:5_000, :16], before[:, :16])
+    assert "extended by siann at 1 merge" in str(again.plan)
+    truth = siann.Index(x[:6_000], "l2").search(q, 10, device="cpu").indices
     assert recall(again.search(q, 10).indices, truth) >= 0.85
+    again.add(x[6_000:])
+    assert again._ivf.graph.extends == 2 and "extended by siann at 2 merges" in str(again.plan)
+    again.remove(again.search(x[:30], 1).indices[:, 0])               # past DEAD_MAX: compacted, graph rebuilt
+    g = again._ivf.graph
+    assert g.extends == 0 and g.links().shape == (6_370, 32) and "extended by siann" not in str(again.plan)
+    again.recluster()                                                 # re-clustered: rebuilt
+    assert again._ivf.graph.extends == 0
 
 
 @pytest.mark.parametrize("metric", ["l2", "cosine", "ip"])

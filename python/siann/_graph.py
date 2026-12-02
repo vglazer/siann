@@ -133,6 +133,7 @@ class Graph:
         self._core = None                              # the IVF's core, once the graph belongs to an IVF
         self._lock = threading.Lock()
         self.build_seconds = 0.0
+        self.extends, self.extend_seconds = 0, 0.0          # merges siann's extend linked new rows in at
         self.builder = f"mlxvs {mlxvs_version()}" if cagra is not None else None
         if cagra is None and links is None:
             t = time.perf_counter()
@@ -340,6 +341,22 @@ class Graph:
                            dtype=np.int64).reshape(len(q), k)
         found[found >= len(self.x)] = -1
         return found
+
+    def grown(self, x: np.ndarray, storage: str, gpu: str | None, rows=None) -> Graph:
+        """A new graph over ``x``, which is this graph's vectors followed by new ones, the new ones linked in by
+        siann's extend (siann._graph_build.extend_links) without a rebuild, whoever built this graph; this one is
+        left as it was, for searches still using it. ``storage`` is the index's now (bytes become float where an
+        added vector is not bytes), ``gpu`` the GPU backend that searches it now (None once the index outgrew the GPU),
+        ``rows`` as for a new Graph."""
+        from ._graph_build import extend_links
+        t = time.perf_counter()
+        links = extend_links(x, self.links(), self.metric)
+        g = Graph(x, self.metric, storage, links=links, gpu=gpu, rows=rows, builder=self.builder_choice,
+                  searcher=self.searcher)
+        g.builder, g.build_seconds = self.builder, self.build_seconds
+        g.extends, g.extend_seconds = self.extends + 1, time.perf_counter() - t
+        g.itopk, g.ef, g.itopk_plugin = self.itopk, self.ef, self.itopk_plugin
+        return g
 
     def extended(self, x: np.ndarray, rows: np.ndarray) -> Graph:
         """A new graph over ``x``, which is this graph's vectors followed by ``rows``, the rows linked in by mlxvs

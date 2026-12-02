@@ -484,6 +484,28 @@ on all 16 threads of an M3 Max (`graph_build_*.txt`, `cuvs_cagra_t4.txt`):
 - **GloVe is hard for graphs at this degree:** neither builder's graph reaches 0.95 by ef 256, and an
   index over GloVe routes to its IVF instead.
 
+### Growing a graph
+
+*Reproduce with `graph_extend.py` (`graph_extend.txt`).*
+
+A graph over SIFT's first 200,000 vectors grown to 300,000 by ten merges of 10,000, each linking the new vectors
+in by siann's extend, against a graph siann built over all 300,000 at once; from siann's own graph, and from
+cuVS's (built on a T4 by `cuvs_export.py`, pruned to 32 links by siann). Searched by siann's graph search on the
+M3 Max's CPU (float32 rows): the narrowest width reaching recall@10 0.95 and 0.99 on 1,000 of SIFT's queries,
+recall and queries per second at that width on 2,000 others.
+
+| Graph at 300,000 | Built or grown in | 0.95: width, recall, single / batches of 100 | 0.99: width, recall, single / batches of 100 | Vectors no link reaches |
+| --- | --- | --- | --- | ---: |
+| Rebuilt by siann | 2.43 s | 40, 0.963, 11,771 / 68,372 | 96, 0.993, 6,456 / 54,104 | 0 |
+| siann's, extended 10 times | 0.37-0.42 s a merge | 40, 0.955, 13,126 / 114,010 | 112, 0.991, 6,090 / 53,801 | 0 |
+| cuVS's, extended 10 times | 0.37-0.41 s a merge | 40, 0.962, 12,187 / 100,259 | 96, 0.992, 6,581 / 55,747 | 0 |
+
+- **A merge costs about 0.4 s,** growing with the vectors added rather than the graph's size; a rebuild grows with
+  the whole graph (2.4 s here, 11-17 s for a million vectors: [Building graphs](#building-graphs)).
+- **The extended graphs search as fast as a rebuilt one** at recall 0.95 (the same width), and at 0.99 from cuVS's
+  graph; from siann's own, the width at 0.99 is 112 against 96, single queries 0.94 times as fast.
+- **Every vector stays reachable:** a vector whose last link in was replaced by nearer new ones is linked back.
+
 ### Graph search on Apple's GPU
 
 *Reproduce with `metal_graph.py --dataset sift|music100|glove` (and `--dataset sift --spread`, `--slots 2`,

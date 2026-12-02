@@ -119,22 +119,25 @@ are gathered rather than applied one by one:
 ```mermaid
 flowchart LR
     add(["add(x)"]) --> asg["each vector's list found now<br/>(an IVF: its nearest centroid)"] --> buf["a buffer,<br/>searched exactly"]
-    buf -- "10,000 vectors, or 1% of the index" --> merge["merge: the lists rebuilt,<br/>nprobe recalibrated"]
+    buf -- "10,000 vectors, or 1% of the index" --> merge["merge: the lists rebuilt,<br/>a graph extended,<br/>nprobe recalibrated"]
     rm(["remove(ids)"]) --> mask["a mask: searches<br/>drop those rows"]
     mask -- "512 rows" --> merge
-    merge -- "largest list doubled against the mean,<br/>or the index doubled" --> recl["re-cluster: k-means again,<br/>routes re-measured"]
+    merge -- "largest list doubled against the mean,<br/>or the index doubled" --> recl["re-cluster: k-means again,<br/>a graph rebuilt,<br/>routes re-measured"]
 ```
 
 - Added vectors join the lists of their nearest centroids, which keeps recall at the calibrated nprobe as a
   collection grows; nprobe is recalibrated at every merge so that the target keeps holding. Inserting without
   re-clustering costs speed through unbalanced lists, hence the re-clustering rule.
 - Removed vectors are masked, and searches fetch more neighbors to make up for them, so results stay exact.
-- **A graph is rebuilt at a merge,** as siann's builder cannot link new vectors into an existing graph: the IVF's
-  merge rebuilds its lists, cheaply, but the graph's costs a full build, about 11-17 seconds for a million vectors
-  on an M3 Max and 50 on 4 Linux CPUs ([Building graphs](BENCHMARKS.md#building-graphs)), in the `add()` that
-  triggers it. Where mlxvs built the graph and is installed, it links the added vectors in instead
-  ([PLUGINS](PLUGINS.md)); after removals or a re-clustering the graph is rebuilt either way. For a collection
-  that changes often, `kind="ivf"` keeps merges cheap.
+- **A graph is extended at a merge,** whoever built it: each added vector's candidates are found by searching the
+  graph and among the other added vectors, its links chosen by detours as siann's build chooses them, and the
+  graph vectors it links to take it into the reverse half of their lists, nearest first (a vector left with no
+  link into it is linked back). A merge of 10,000 takes about 0.4 s on an M3 Max, against 2.4 s for a full build at
+  300,000 vectors and 11-17 s at a million; a graph extended ten times needs the same search width as a rebuilt one
+  at recall 0.95 ([Growing a graph](BENCHMARKS.md#growing-a-graph)). Where mlxvs built the graph and is installed,
+  it links the added vectors in instead ([PLUGINS](PLUGINS.md)). After removals (rows compacted) or a
+  re-clustering (the index doubled, or its lists grew lopsided) the graph is rebuilt, which also bounds how far
+  merge after merge of extends drifts from a rebuilt graph.
 - An index can start empty and grow by `add()`; the choice between an IVF and exact search is made at the first
   merge and again each time the index doubles. `index.calibrate(queries)` gives real queries later.
 

@@ -137,9 +137,9 @@ println!("{:?} {:?}", &found.ids[..10], &found.scores[..10]);
   recall 0.95. A graph built on one machine is searched on another at the width calibrated for it. A graph that
   cannot reach the target is declined.
 - **As the index changes,** it merges added vectors, recalibrates, re-clusters, and switches methods once
-  another is faster (a graph index rebuilds its graph at each merge, so for a collection that changes often
-  `kind="ivf"` keeps merges cheap); it can start empty, keep your own ids, and be searched from several threads
-  while it changes.
+  another is faster (a graph index extends its graph at each merge, in about 0.4 s per 10,000 added vectors, and
+  rebuilds it when the index doubles); it can start empty, keep your own ids, and be searched from several
+  threads while it changes.
 
 GPU searches stay within a memory budget, and an index too large for the GPU stays on the CPU
 ([IMPLEMENTATION](IMPLEMENTATION.md) explains each choice).
