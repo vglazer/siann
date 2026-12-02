@@ -1,11 +1,13 @@
 """NVIDIA cuVS as a plug-in: its CAGRA build and search on NVIDIA GPUs, used where it is installed (with CuPy and
 PyTorch on CUDA), and its CAGRA file format, read and written here on any machine.
 
-cuVS's CAGRA file (format version 5, as ``cuvs.neighbors.cagra.save`` writes it without the vectors): the dataset's
-element type as a NumPy type string ending in a zero byte, then NumPy .npy records: the version (int32), the
-number of vectors, the dimension and the graph's degree (uint32 each), the metric (int32), the graph (n x degree,
-uint32) and whether the vectors follow (uint32: 0). ``read_cagra`` and ``write_cagra`` handle that file; the vectors
-themselves stay siann's (a file that includes them is refused)."""
+cuVS's CAGRA file (format version 5, as ``cuvs.neighbors.cagra.save`` writes it; checked against files cuVS 26.06
+wrote on a T4): the dataset's element type as a NumPy type string ending in a zero byte, then NumPy .npy records:
+the version (int32), the number of vectors, the dimension and the graph's degree (uint32 each), the metric (int32),
+the graph (n x degree, uint32) and whether the vectors follow (uint32). Where they do (``include_dataset=True``,
+cuVS's default): how they are stored (uint32: 2 for row by row, uncompressed), a uint32 0, the number of vectors
+(int64), the dimension and the row stride (uint32 each), then the vectors (n x stride). ``read_cagra`` reads such a
+file, with or without its vectors; ``write_cagra`` writes one without them."""
 from __future__ import annotations
 
 import ast
@@ -16,7 +18,8 @@ import struct
 import numpy as np
 
 CAGRA_VERSION = 5
-METRIC_CODES = {"l2": 0, "ip": 2}        # cuVS's DistanceType: L2Expanded, InnerProduct
+METRIC_CODES = {"l2": 0, "cosine": 2, "ip": 6}     # cuVS's DistanceType: L2Expanded, CosineExpanded, InnerProduct
+ROW_BY_ROW = 2           # how a file stores its vectors: row by row, uncompressed (other kinds compress them)
 METRIC_NAMES = {"l2": "sqeuclidean", "ip": "inner_product"}
 # cuVS's search algorithm, pinned: its "auto" chooses by batch size (a multi-CTA search for small batches, a
 # single-CTA one for large), and a width calibrated through it did not hold (Gaussian inner product on a T4: width
@@ -47,22 +50,34 @@ def _records(f) -> tuple[str, list]:
 
 
 def read_cagra(path) -> dict:
-    """A cuVS CAGRA file: {"links": (n, degree) int32, "metric": "l2" or "ip", "n", "d", "dtype"}."""
+    """A cuVS CAGRA file: {"links": (n, degree) int32 (-1 for an empty slot), "metric": "l2", "cosine" or "ip",
+    "n", "d", "degree", "dtype" (the vectors' NumPy type string), "vectors": (n, d) as stored, or None where the
+    file was saved without them}."""
     with open(path, "rb") as f:
         dtype, r = _records(f)
     if len(r) < 7 or r[0] != CAGRA_VERSION:
         raise ValueError(f"cuVS CAGRA file version {r[0] if r else '?'}: siann reads version {CAGRA_VERSION}")
     _, n, d, degree, metric, graph, with_data = r[:7]
-    if with_data:
-        raise ValueError("this cuVS CAGRA file includes its vectors: save it without them (include_dataset=False)")
     names = {v: k for k, v in METRIC_CODES.items()}
     if metric not in names:
-        raise ValueError(f"cuVS CAGRA file with metric {metric}: siann reads L2 ({METRIC_CODES['l2']}) and inner "
-                         f"product ({METRIC_CODES['ip']})")
+        raise ValueError(f"cuVS CAGRA file with metric {metric}: siann reads L2 ({METRIC_CODES['l2']}), cosine "
+                         f"({METRIC_CODES['cosine']}) and inner product ({METRIC_CODES['ip']})")
+    if not isinstance(graph, np.ndarray) or graph.shape != (n, degree):
+        raise ValueError(f"cuVS CAGRA file: its graph is not {n} x {degree}")
+    vectors = None
+    if with_data:
+        if len(r) < 13 or r[7] != ROW_BY_ROW:
+            raise ValueError("this cuVS CAGRA file stores its vectors compressed (or in a way siann does not read): "
+                             "save it without them (include_dataset=False) and pass the vectors")
+        rows, dim, stride, data = r[9], r[10], r[11], r[12]
+        if (rows, dim) != (n, d) or not isinstance(data, np.ndarray) or data.ndim != 2 or data.shape[0] != n \
+                or data.shape[1] not in (d, stride):
+            raise ValueError(f"cuVS CAGRA file: its vectors are not {n} x {d}")
+        vectors = np.ascontiguousarray(data[:, :d])
     links = np.ascontiguousarray(graph, dtype=np.int64)
     links[links >= n] = -1
     return {"links": links.astype(np.int32), "metric": names[metric], "n": int(n), "d": int(d), "dtype": dtype,
-            "degree": int(degree)}
+            "degree": int(degree), "vectors": vectors}
 
 
 def cagra_bytes(links: np.ndarray, d: int, metric: str, dtype: str = "<f4") -> bytes:

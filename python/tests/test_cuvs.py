@@ -1,7 +1,13 @@
 """NVIDIA cuVS as a plug-in: its CAGRA file format read and written on any machine (a graph's round trip; short
-lists as cuVS's empty slots; a file holding its vectors refused), and graph_builder= / graph_search= "cuvs"
-refused, with the reason, where cuVS cannot run. cuVS's own build and search run on an NVIDIA GPU only
-(benchmarks/nvidia_cuvs.py)."""
+lists as cuVS's empty slots; files cuVS 26.06 wrote, with and without their vectors, for each metric), and
+graph_builder= / graph_search= "cuvs" refused, with the reason, where cuVS cannot run. cuVS's own build and search
+run on an NVIDIA GPU only (benchmarks/nvidia_cuvs.py).
+
+The files in cuvs_files/ were written by cuVS 26.06 alone on a T4 (benchmarks/cuvs_export.py): CAGRA graphs over
+fixture_x.npy, 2,000 Gaussian vectors of 32 dimensions; by L2 at cuVS's default degree (64) with the vectors, by
+inner product at degree 32 without them, by cosine at degree 64 without them."""
+from pathlib import Path
+
 import siann
 from siann import _cuvs
 
@@ -27,12 +33,33 @@ def test_cagra_file_records_are_cuvs_s(tmp_path):
     assert b.endswith(b"'shape': ()}" + b" " * 64 + b"\n\x00\x00\x00\x00")
 
 
-def test_a_file_with_its_vectors_is_refused(tmp_path):
-    b = bytearray(_cuvs.cagra_bytes(np.zeros((2, 32), dtype=np.int32), 8, "l2"))
-    b[-4] = 1                                              # "the vectors follow"
-    (tmp_path / "v.cuvs").write_bytes(bytes(b))
-    with pytest.raises(ValueError, match="includes its vectors"):
-        _cuvs.read_cagra(tmp_path / "v.cuvs")
+FILES = Path(__file__).with_name("cuvs_files")
+
+
+@pytest.mark.parametrize(("name", "metric", "degree", "with_vectors"), [
+    ("fixture_sqeuclidean_default_data.cagra", "l2", 64, True),
+    ("fixture_inner_product_32_nodata.cagra", "ip", 32, False),
+    ("fixture_cosine_default_nodata.cagra", "cosine", 64, False)])
+def test_files_cuvs_wrote(name, metric, degree, with_vectors):
+    x = np.load(FILES / "fixture_x.npy")
+    g = _cuvs.read_cagra(FILES / name)
+    assert (g["metric"], g["degree"], g["n"], g["d"], g["dtype"]) == (metric, degree, 2000, 32, "<f4")
+    assert g["links"].shape == (2000, degree) and g["links"].min() >= 0 and g["links"].max() < 2000
+    if with_vectors:
+        assert np.array_equal(g["vectors"], x)
+    else:
+        assert g["vectors"] is None
+        assert _cuvs.cagra_bytes(g["links"], 32, metric) == (FILES / name).read_bytes()     # byte for byte
+
+
+def test_a_file_with_compressed_vectors_is_refused(tmp_path):
+    b = bytearray((FILES / "fixture_sqeuclidean_default_data.cagra").read_bytes())
+    tag = 4 + 132 * 5 + (128 + 2000 * 64 * 4) + 132 + 132 - 4      # type string, 5 scalars, the graph, 2 scalars
+    assert b[tag:tag + 4] == b"\x02\x00\x00\x00"                     # each record: a 128-byte header, then data
+    b[tag] = 3
+    (tmp_path / "c.cagra").write_bytes(bytes(b))
+    with pytest.raises(ValueError, match="stores its vectors compressed"):
+        _cuvs.read_cagra(tmp_path / "c.cagra")
 
 
 @pytest.mark.skipif(_cuvs.cuvs_version() is not None, reason="cuVS is installed here")
