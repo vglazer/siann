@@ -393,6 +393,23 @@ fn optimize_graph<'py>(
     PyArray1::from_vec(py, out).reshape([n, degree])
 }
 
+/// Links for vectors added to a graph, without rebuilding it (siann::graph_build::extend): `links` (n, degree)
+/// the graph's rows, `cand` (m, k) each new vector's candidates nearest first. Returns (m, degree).
+#[pyfunction]
+fn extend_graph<'py>(
+    py: Python<'py>,
+    links: PyReadonlyArray2<'_, i64>,
+    cand: PyReadonlyArray2<'_, i64>,
+) -> PyResult<Bound<'py, PyArray2<i64>>> {
+    let l = mat(&links, "links must be C-contiguous")?;
+    let c = mat(&cand, "cand must be C-contiguous")?;
+    let (n, degree, m, k) = (l.rows, l.cols, c.rows, c.cols);
+    let out = py
+        .detach(|| siann::graph_build::extend(l.data, n, degree, c.data, m, k))
+        .map_err(value_error)?;
+    PyArray1::from_vec(py, out).reshape([m, degree])
+}
+
 #[pyfunction]
 fn scores<'py>(
     py: Python<'py>,
@@ -1054,6 +1071,7 @@ fn _cpu(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(recall_of, m)?)?;
     m.add_function(wrap_pyfunction!(without_own, m)?)?;
     m.add_function(wrap_pyfunction!(optimize_graph, m)?)?;
+    m.add_function(wrap_pyfunction!(extend_graph, m)?)?;
     m.add_class::<GraphIndex>()?;
     m.add_class::<IvfIndex>()
 }

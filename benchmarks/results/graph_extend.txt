@@ -1,0 +1,13 @@
+SIFT's first 200,000 grown to 300,000 by 10 merges of 10,000; siann 1.0.0
+  rebuilt over 300,000 by siann's builder in 2.43 s
+  siann's, rebuilt over 300,000                target 0.95: ef   40, recall 0.963,   11,771 single/s,    68,372 in batches of 100
+  siann's, rebuilt over 300,000                target 0.99: ef   96, recall 0.993,    6,456 single/s,    54,104 in batches of 100
+  siann's, rebuilt over 300,000                vectors no link reaches: 0
+  siann's own: extended by 10 merges in 3.92 s (0.37-0.42 s each)
+  siann's own, extended to 300,000             target 0.95: ef   40, recall 0.955,   13,126 single/s,   114,010 in batches of 100
+  siann's own, extended to 300,000             target 0.99: ef  112, recall 0.991,    6,090 single/s,    53,801 in batches of 100
+  siann's own, extended to 300,000             vectors no link reaches: 0
+  cuVS's, pruned to 32: extended by 10 merges in 3.91 s (0.37-0.41 s each)
+  cuVS's, pruned to 32, extended to 300,000    target 0.95: ef   40, recall 0.962,   12,187 single/s,   100,259 in batches of 100
+  cuVS's, pruned to 32, extended to 300,000    target 0.99: ef   96, recall 0.992,    6,581 single/s,    55,747 in batches of 100
+  cuVS's, pruned to 32, extended to 300,000    vectors no link reaches: 0

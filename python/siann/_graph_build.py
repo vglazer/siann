@@ -91,6 +91,91 @@ def prune_links(x: np.ndarray, links: np.ndarray, metric: str, degree: int = 32)
     return np.ascontiguousarray(optimize_graph(knn, degree), dtype=np.int32)
 
 
+EXTEND_EF = 128           # the graph search's width when finding added vectors' candidates
+
+
+def extend_links(x: np.ndarray, links: np.ndarray, metric: str, k: int = KNN_K) -> np.ndarray:
+    """A graph extended to vectors added after it was built, without rebuilding it: ``x`` holds the graph's n
+    vectors followed by the new ones, ``links`` (n, degree) are the graph's, ``metric`` the IVF's ("l1", "l2",
+    "linf" or "ip"; cosine as "l2" on unit vectors). Each new vector's candidates are its ``k`` nearest found by
+    searching the graph (siann's Rust search, ``EXTEND_EF`` wide) and its nearest among the other new vectors
+    (exact), ranked nearest first; its links are chosen from them by detours, as siann's build chooses them
+    (siann._cpu.extend_graph). Each graph vector a new one links to keeps the first half of its links (its
+    pruned forward links) and gets, in the second half, the nearest of its reverse links and the new vectors that
+    link to it. Returns (n + new, degree) int32; ``links`` is left as it was."""
+    from ._cpu import GraphIndex, extend_graph, rank, without_own
+    x = np.ascontiguousarray(x, dtype=np.float32)
+    links = np.ascontiguousarray(links, dtype=np.int64)
+    n, degree = links.shape
+    m, d = len(x) - n, x.shape[1]
+    if m <= 0:
+        return links.astype(np.int32)
+    new = np.ascontiguousarray(x[n:])
+    found = np.asarray(GraphIndex(x[:n], links, d, metric).search(new, min(k, n), max(EXTEND_EF, k)),
+                       dtype=np.int64).reshape(m, min(k, n))
+    found[found >= n] = -1                                            # u32::MAX: fewer found
+    inner = _exact_knn(new, metric, min(k + 1, m)) + n                # each among the new ones, itself included
+    both = np.ascontiguousarray(np.concatenate([found, np.where(inner >= n, inner, -1)], axis=1))
+    ranked, _ = rank(x, new, both, metric)
+    cand = np.asarray(without_own(np.ascontiguousarray(ranked, dtype=np.int64), np.arange(n, n + m, dtype=np.int64),
+                                  k), dtype=np.int64).reshape(m, k)
+    added = np.asarray(extend_graph(links, np.ascontiguousarray(cand)), dtype=np.int64)
+
+    # the new vectors linked into the graph vectors they link to: each one's second half, nearest first
+    protect = degree // 2
+    src = np.repeat(np.arange(n, n + m, dtype=np.int64), degree)
+    dst = added.ravel()
+    keep = (dst >= 0) & (dst < n)
+    src, dst = src[keep], dst[keep]
+    out = links.copy()
+    if len(dst):
+        order = np.lexsort((src, dst))
+        src, dst = src[order], dst[order]
+        rows, starts, counts = np.unique(dst, return_index=True, return_counts=True)
+        width = (degree - protect) + int(counts.max())
+        ids = np.full((len(rows), width), -1, dtype=np.int64)
+        ids[:, :degree - protect] = links[rows, protect:]
+        col = np.arange(len(dst)) - np.repeat(starts, counts)
+        ids[np.repeat(np.arange(len(rows)), counts), (degree - protect) + col] = src
+        ranked, _ = rank(x, np.ascontiguousarray(x[rows]), np.ascontiguousarray(ids), metric)
+        out[rows, protect:] = np.asarray(ranked, dtype=np.int64)[:, :degree - protect]
+    grown = np.concatenate([out, added])
+    _relink_unreached(grown, links, protect)
+    return grown.astype(np.int32)
+
+
+def _relink_unreached(grown: np.ndarray, before: np.ndarray, protect: int) -> None:
+    """Links back (in place) every vector of ``grown`` that no link reaches any more: a graph vector whose last
+    link in was replaced by nearer new vectors goes back into the list of the first vector that linked to it
+    ``before``, a new vector into the list of the first vector it links to; either way into the second half's
+    last slot whose vector other links still reach, so that no other vector is cut off."""
+    n = len(before)
+    indeg = np.bincount(grown[grown >= 0], minlength=len(grown))
+    for v in np.flatnonzero(indeg == 0):
+        if v < n:
+            holders = np.flatnonzero((before == v).any(axis=1))
+        else:
+            holders = grown[v][grown[v] >= 0][:1]
+        for a in holders:
+            for j in range(grown.shape[1] - 1, protect - 1, -1):
+                w = grown[a, j]
+                if w == v:
+                    break
+                if w < 0 or indeg[w] > 1:
+                    if w >= 0:
+                        indeg[w] -= 1
+                    grown[a, j], indeg[v] = v, 1
+                    break
+            if indeg[v]:
+                break
+
+
+def _exact_knn(x: np.ndarray, metric: str, k: int) -> np.ndarray:
+    """Each row's k nearest rows of x (itself included), exactly, by siann's CPU exact search."""
+    from ._index import Index
+    return np.asarray(Index(x, metric, device="cpu").search(x, k).indices, dtype=np.int64)
+
+
 def _gpu_available() -> bool:
     from ._index import _gpu_available as available
     return available()

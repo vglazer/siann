@@ -155,9 +155,152 @@ pub fn optimize(knn: &[i64], n: usize, k: usize, degree: usize) -> Result<Vec<i6
     Ok(out)
 }
 
+/// Links for `m` vectors added to a graph of `n` (rows n.. n + m), without rebuilding it: `links` (n, `degree`)
+/// rows are the graph's (-1 for none), `cand` (m, `k`) rows each new vector's candidates nearest first (rows of
+/// the graph or other new vectors; -1 for none; its own row and repeats skipped). Each new vector's candidates
+/// are reordered by detours as `optimize` reorders them, a graph vector's own links standing for its candidates
+/// and a new vector's candidates for its; the result's rows are the `degree / 2` with the fewest detours, then
+/// reverse links from the other new vectors (those that ranked it highest first), then its next-best, until
+/// `degree` are filled; -1 where a vector has fewer. The graph's own rows are left to the caller, which links the
+/// new vectors into them.
+pub fn extend(
+    links: &[i64],
+    n: usize,
+    degree: usize,
+    cand: &[i64],
+    m: usize,
+    k: usize,
+) -> Result<Vec<i64>> {
+    let total = n + m;
+    if k == 0
+        || degree == 0
+        || links.len() != n * degree
+        || cand.len() != m * k
+        || total >= u32::MAX as usize
+        || k.max(degree) > u16::MAX as usize
+    {
+        return Err(
+            "need links of n rows of degree > 0, cand of m rows of k > 0 candidates".into(),
+        );
+    }
+    if links.iter().any(|&v| v < -1 || v >= n as i64)
+        || cand.iter().any(|&v| v < -1 || v >= total as i64)
+    {
+        return Err(
+            "each link must be -1 or a row of the graph, each candidate -1 or a row".into(),
+        );
+    }
+    let own: Vec<Vec<u32>> = (0..m)
+        .into_par_iter()
+        .map(|i| {
+            let u = n + i;
+            let mut out: Vec<u32> = Vec::with_capacity(k);
+            for &v in &cand[i * k..(i + 1) * k] {
+                if v >= 0 && v as usize != u && !out.contains(&(v as u32)) {
+                    out.push(v as u32);
+                }
+            }
+            out
+        })
+        .collect();
+    let graph_row = |w: usize| {
+        links[w * degree..(w + 1) * degree]
+            .iter()
+            .take_while(|&&v| v >= 0)
+    };
+    let build = BUILDS.fetch_add(1, Ordering::Relaxed);
+    let pruned: Vec<Vec<u32>> = (0..m)
+        .into_par_iter()
+        .map(|i| {
+            MARKS.with(|mk| {
+                let mut mk = mk.borrow_mut();
+                if mk.stamp.len() < total {
+                    mk.stamp = vec![0; total];
+                    mk.rank = vec![0; total];
+                } else if mk.build != build {
+                    mk.stamp.fill(0);
+                }
+                mk.build = build;
+                let list = &own[i];
+                let tag = (n + i) as u32 + 1;
+                for (r, &x) in list.iter().enumerate() {
+                    mk.stamp[x as usize] = tag;
+                    mk.rank[x as usize] = r as u16;
+                }
+                let mut detours = vec![0u32; list.len()];
+                let mut count = |r_wx: usize, x: usize, i_w: usize, mk: &Marks| {
+                    if mk.stamp[x] == tag {
+                        let r_ux = mk.rank[x] as usize;
+                        if r_ux > i_w.max(r_wx) {
+                            detours[r_ux] += 1;
+                        }
+                    }
+                };
+                for (i_w, &w) in list.iter().enumerate() {
+                    let w = w as usize;
+                    if w < n {
+                        for (r_wx, &x) in graph_row(w).enumerate() {
+                            count(r_wx, x as usize, i_w, &mk);
+                        }
+                    } else {
+                        for (r_wx, &x) in own[w - n].iter().enumerate() {
+                            count(r_wx, x as usize, i_w, &mk);
+                        }
+                    }
+                }
+                let mut order: Vec<usize> = (0..list.len()).collect();
+                order.sort_by_key(|&r| (detours[r], r));
+                order.truncate(degree);
+                order.iter().map(|&r| list[r]).collect()
+            })
+        })
+        .collect();
+
+    // reverse links among the new vectors: for each, the new ones that kept it, by the rank they gave it, then row
+    let mut back: Vec<Vec<(u32, u32)>> = vec![Vec::new(); m];
+    for (i, list) in pruned.iter().enumerate() {
+        for (p, &v) in list.iter().enumerate() {
+            if v as usize >= n {
+                back[v as usize - n].push((p as u32, (n + i) as u32));
+            }
+        }
+    }
+    let protect = degree / 2;
+    let mut out = vec![-1i64; m * degree];
+    out.par_chunks_mut(degree).enumerate().for_each(|(i, row)| {
+        let mut rev = back[i].clone();
+        rev.sort_unstable();
+        let fwd = &pruned[i];
+        let mut taken: Vec<u32> = Vec::with_capacity(degree);
+        for &v in fwd.iter().take(protect) {
+            taken.push(v);
+        }
+        for &(_, v) in &rev {
+            if taken.len() == degree {
+                break;
+            }
+            if !taken.contains(&v) {
+                taken.push(v);
+            }
+        }
+        for &v in fwd.iter().skip(protect) {
+            if taken.len() == degree {
+                break;
+            }
+            if !taken.contains(&v) {
+                taken.push(v);
+            }
+        }
+        for (slot, &v) in row.iter_mut().zip(&taken) {
+            *slot = v as i64;
+        }
+    });
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::optimize;
+    use super::{extend, optimize};
 
     /// A k-nearest-neighbor graph of random candidates (distinct, none a vector's own row), from `seed`.
     fn random(n: usize, k: usize, seed: u64) -> Vec<i64> {
@@ -190,6 +333,31 @@ mod tests {
         for _ in 0..5 {
             optimize(&b, n, k, degree).unwrap(); // another graph of as many vectors, on the same threads
             assert_eq!(optimize(&a, n, k, degree).unwrap(), alone);
+        }
+    }
+
+    #[test]
+    fn extended_rows_are_links_and_do_not_depend_on_earlier_calls() {
+        let (n, m, k, degree) = (3000, 300, 32, 16);
+        let links = optimize(&random(n, k, 3), n, k, degree).unwrap();
+        let cand = random(n + m, k, 4)[n * k..].to_vec(); // rows n.. of a random graph over n + m: any row
+        let first = extend(&links, n, degree, &cand, m, k).unwrap();
+        assert_eq!(first.len(), m * degree);
+        for (i, row) in first.chunks(degree).enumerate() {
+            let kept: Vec<i64> = row.iter().copied().filter(|&v| v >= 0).collect();
+            assert_eq!(kept.len(), degree);
+            assert!(
+                kept.iter()
+                    .all(|&v| v != (n + i) as i64 && v < (n + m) as i64)
+            );
+            let mut sorted = kept.clone();
+            sorted.sort_unstable();
+            sorted.dedup();
+            assert_eq!(sorted.len(), kept.len());
+        }
+        for _ in 0..3 {
+            optimize(&random(n + m, k, 5), n + m, k, degree).unwrap(); // stamps left on the threads
+            assert_eq!(extend(&links, n, degree, &cand, m, k).unwrap(), first);
         }
     }
 }
