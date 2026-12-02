@@ -15,6 +15,23 @@ GPU, studied and tuned in Python, served from Rust on any number of CPUs, with t
   HNSW (0.96 times on 1,536-dimension embeddings at recall 0.95) and large batches 2.0-7.6 times; on an NVIDIA T4,
   in batches, siann's IVF 1.8-3.1 times FAISS's GPU IVF and its graph 1.3-3.1 times (single queries: the graph
   1.0-1.5 times, the IVF 0.5). Where FAISS is faster, [How it compares](#how-it-compares) says so.
+- **Universal.** Exact search, an IVF and CAGRA graphs (a graph index designed for GPUs), by L2, cosine, inner
+  product, L1 and L-infinity, on any CPU (Linux, macOS and Windows; x86-64 and ARM), on Apple's GPU and on
+  NVIDIA GPUs, with the same methods and the same neighbors up to near-ties: every path is siann's own code
+  (Rust on the CPU, Metal on Apple's GPU, Triton on NVIDIA's). AMD GPUs should work in principle, through
+  PyTorch's ROCm builds and Triton's AMD backend running the same kernels, but are untested. An index saved on
+  one machine loads on any other, in Python or in Rust through the [siann crate](crates/siann/README.md),
+  which finds the same neighbors as Python's CPU search.
+- **Convenient.** A Python API over NumPy arrays. Give a recall target and siann calibrates how deep to search,
+  picks the method and, for each batch size, the device, from timings on your data and machine; `index.plan`
+  says what it chose, and every choice can be overridden. The target holds on average for queries like the
+  calibration sample: pass representative `calibration_queries=` and check recall where it matters.
+- **Few dependencies.** NumPy, MLX and PyTorch, and nothing else: no FAISS, no CUDA toolkit or compiler.
+  siann's GPU kernels are compiled as it runs, by MLX and PyTorch's MPS backend on Apple's
+  GPU and by Triton (which comes with PyTorch's CUDA builds) on NVIDIA's; on the CPU it is Rust inside its
+  wheels, with a BLAS (a library of matrix routines) that the Rust code calls for matrix multiplies: on a Mac
+  Apple's Accelerate, part of macOS; on Linux and Windows a single-threaded OpenBLAS built into the wheels. MLX installs with siann on Apple silicon; PyTorch is needed
+  only for NVIDIA GPUs. The Rust crate needs only rayon and serde_json.
 
 **Scope.** siann searches dense vectors in memory on one machine, up to tens of millions of vectors. It has no
 compressed indexes and no filtering by metadata; for collections far larger than memory, or filtered search, FAISS
