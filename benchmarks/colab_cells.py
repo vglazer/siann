@@ -26,8 +26,9 @@ def _code(text):
 class Steps:
     """The notebook's cells in order; code steps are numbered once all are known."""
 
-    def __init__(self):
+    def __init__(self, total=TOTAL):
         self._items = []                   # ("md", text) or ("step", title, minutes, body, optional)
+        self.total = total                 # seconds the notebook takes in all, run with Run All
 
     def md(self, text):
         self._items.append(("md", text))
@@ -64,9 +65,9 @@ class Steps:
             tag = " (optional)" if optional else ""
             head = (f"# Step {k} of {n}{tag}: {title} ({took})\n"
                     f"_t0 = __import__(\"time\").time()\n"
-                    f"NB_START = globals().get(\"NB_START\", _t0)   # the notebook's clock: {TOTAL} s in all\n"
+                    f"NB_START = globals().get(\"NB_START\", _t0)   # the notebook's clock: {self.total} s in all\n"
                     f"print(f\"step {k} of {n}{tag}: {title}, {took}: started, {{(_t0 - NB_START) / 60:.1f}} min into "
-                    f"the notebook's {TOTAL // 60}\", flush=True)\n")
+                    f"the notebook's {self.total // 60}\", flush=True)\n")
             tail = (f"\nprint(f\"step {k} of {n}: {title}: done in {{(__import__('time').time() - _t0) / 60:.1f}} min; "
                     f"{after}\", flush=True)")
             out.append(_code(head + body + tail))

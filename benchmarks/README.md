@@ -29,12 +29,12 @@ The README's "Which to use" table and BENCHMARKS.md's main sections.
 | `mlxvs_compare.py` | siann's GPU paths beside mlxvs's (exact search, IVF-Flat, CAGRA) | FAISS's Metal path on the GPU (siann's exact rates) |
 | `index_recall.py` | `siann.Index(recall=)` on the full datasets: recall on the real queries, what it chose, speed by batch size; `--gpu torch` on PyTorch | not in BENCHMARKS (a design measurement) |
 | `graph_faiss.py` | A CAGRA graph built on the GPU, searched by FAISS's HNSW code, against FAISS's own HNSW | not in BENCHMARKS (a design measurement) |
-| `nvidia_cuvs.py` | cuVS as siann's plug-in on an NVIDIA GPU: cuVS's and siann's graphs, searched by cuVS and by siann's Triton search, each pinned; cuVS's search algorithms; run by `colab/nvidia_cuvs.ipynb` | cuVS as a plug-in on NVIDIA GPUs |
+| `nvidia_cuvs.py` | cuVS as siann's plug-in on an NVIDIA GPU: cuVS's and siann's graphs, searched by cuVS and by siann's Triton search, each pinned; cuVS's search algorithms; run by `colab/nvidia_cuvs.ipynb` and `colab/nvidia_all.ipynb` | cuVS as a plug-in on NVIDIA GPUs |
 | `cpu_blas.py` | Exact L2 on the CPU: siann's Rust kernel, NumPy's BLAS with Rust's ranking, and the BLAS called from Rust; with siann or NumPy imported first | A matrix multiply in Rust |
 | `metal_graph.py` | siann's graph search on Apple's GPU against mlxvs's, on the same graph and rows, at the same widths; `--spread` and `--slots` for the kernel's design choices | Graph search on Apple's GPU |
-| `nvidia_exact.py` | Exact search on an NVIDIA GPU (`backend="torch"`), checked against the CPU, against FAISS's GPU brute force; run by `colab/nvidia_exact.ipynb` | Exact search on NVIDIA GPUs |
-| `nvidia_ivf.py` | The IVF on an NVIDIA GPU: siann's Triton scan and a scan in PyTorch's built-in operations, against siann's CPU IVF and FAISS's GPU IVF at the same recall; run by `colab/nvidia_ivf.ipynb` | The IVF on NVIDIA GPUs |
-| `nvidia_graph.py` | `siann.Index`'s graph on an NVIDIA GPU, on the GPU and the CPU, against FAISS's GPU IVF at the same recall; run by `colab/nvidia_graph.ipynb` | Graphs on NVIDIA GPUs |
+| `nvidia_exact.py` | Exact search on an NVIDIA GPU (`backend="torch"`), checked against the CPU, against FAISS's GPU brute force; run by `colab/nvidia_exact.ipynb` and `colab/nvidia_all.ipynb` | Exact search on NVIDIA GPUs |
+| `nvidia_ivf.py` | The IVF on an NVIDIA GPU: siann's Triton scan and a scan in PyTorch's built-in operations, against siann's CPU IVF and FAISS's GPU IVF at the same recall; run by `colab/nvidia_ivf.ipynb` and `colab/nvidia_all.ipynb` | The IVF on NVIDIA GPUs |
+| `nvidia_graph.py` | `siann.Index`'s graph on an NVIDIA GPU, on the GPU and the CPU, against FAISS's GPU IVF at the same recall; run by `colab/nvidia_graph.ipynb` and `colab/nvidia_all.ipynb` | Graphs on NVIDIA GPUs |
 | `builtin_ivf.py` | The IVF with each framework's built-in operations only, against the same IVF on siann's custom kernels, on MLX and PyTorch | not in BENCHMARKS (a design measurement) |
 | `torch_select_ab.py` | The PyTorch GPU IVF against MLX's on the same lists | not in BENCHMARKS (a design measurement) |
 
@@ -95,7 +95,7 @@ Ideas measured and not kept; each script's docstring says what it found.
 | `dataset_stats.py` | The facts DATASETS.md states about each dataset |
 | `choice_bench.py` | How close siann's own choices (method, device, scan, by batch size) come to the best path found by trying them all, at recall targets 0.90, 0.95 and 0.99; checkpointed (about 1.5-2 hours for all four datasets) |
 | `cuvs_import.py`, `mlxvs_import.py` | IVF-Flat indexes built by cuVS and by mlxvs, read into siann's file format, loaded and searched |
-| `make_colab_*.py` | Write the notebooks in `colab/` (each finishing within 5 minutes with Run All), embedding the scripts they run so that the two cannot drift apart; `colab_cells.py` holds their shared cells |
+| `make_colab_*.py` | Write the notebooks in `colab/` (each finishing within 5 minutes with Run All, but `nvidia_all.ipynb`: the four NVIDIA notebooks in one, for a release candidate on TestPyPI, about 15-20 minutes), embedding the scripts they run so that the two cannot drift apart; `colab_cells.py` holds their shared cells |
 | `datasets.py` | Loads the datasets (shared) |
 | `exact.py` | FAISS's exact search and the MLX exact path, shared by the comparisons |
 | `timing.py` | Throughput measurement shared by the IVF comparisons |
