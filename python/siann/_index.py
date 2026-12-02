@@ -194,6 +194,32 @@ def _exact_core(x: np.ndarray, layouts: dict, metric: str):
     return layouts["core"]
 
 
+LINKS_FIT_SAMPLE = 1_000
+
+
+def _check_links_fit(x: np.ndarray, links: np.ndarray, metric: str) -> None:
+    """Refuses vectors that do not fit a graph's links: on a sample of rows, each row's linked vectors must be
+    nearer to it (by ``metric``) than as many rows drawn at random, for nine rows in ten at least. Vectors in the
+    graph's order pass; vectors in another order fit about half the rows."""
+    n = len(x)
+    rng = np.random.default_rng(0)
+    rows = rng.choice(n, min(n, LINKS_FIT_SAMPLE), replace=False)
+    xa = _normalized(x, "xb") if metric == "cosine" else x
+    near = 0
+    for r in rows:
+        linked = links[r][links[r] >= 0]
+        if len(linked) == 0:
+            continue
+        v, drawn = xa[r], rng.choice(n, len(linked))
+        if metric == "ip":
+            near += float(np.mean(xa[linked] @ v)) > float(np.mean(xa[drawn] @ v))
+        else:
+            near += float(np.mean(((xa[linked] - v) ** 2).sum(1))) < float(np.mean(((xa[drawn] - v) ** 2).sum(1)))
+    if near < 0.9 * len(rows):
+        raise ValueError(f"xb does not fit the graph: for {len(rows) - near:,} of {len(rows):,} rows sampled, the "
+                         f"linked vectors are no nearer than random ones (vectors in another order than the graph's?)")
+
+
 def _normalized(a: np.ndarray, name: str) -> np.ndarray:
     from ._cpu import normalize
     out, zeros = normalize(np.ascontiguousarray(a, dtype=np.float32))
@@ -586,8 +612,12 @@ class Index:
             if kind == "graph":
                 raise RuntimeError(f"kind='graph', but {reason.removeprefix('no graph index: ')}")
             return [reason] if self._ivf.metric in ("l2", "ip") else []
+        imported, self._imported = getattr(self, "_imported", None), None     # from_cagra's links, used once
         g = Graph(self._x, self._ivf.metric, self._storage, ivf=self._ivf, gpu=on_gpu, rows=self._graph_rows(),
-                  builder=self._graph_builder, searcher=self._graph_search)
+                  builder=self._graph_builder, searcher=self._graph_search,
+                  links=None if imported is None else imported["links"])
+        if imported is not None:
+            g.builder, g.build_seconds = imported["builder"], imported["seconds"]
         g.cpu_rows = _graph_rows_choice(self._x, self._storage)
         self._ivf.graph = g
         reached_gpu, reached_cpu = self._calibrate_graph(g, k1, dev)
@@ -598,8 +628,8 @@ class Index:
                                    f"below the target {self.recall}")
             return [f"no graph index: its widest search reached recall@10 {reached_cpu:.3f}, below the target"]
         lines = self._leave_out_short(g, reached_gpu)
-        return [self._graph_line(g, {s: r for s, r in (reached_gpu or {}).items() if s not in g.short}, reached_cpu),
-                *lines]
+        return [self._graph_line(g, {s: r for s, r in (reached_gpu or {}).items() if s not in g.short}, reached_cpu,
+                                 None if imported is None else imported["made"]), *lines]
 
     def _leave_out_short(self, g, reached_gpu) -> list[str]:
         """Leaves out the graph's GPU searches whose widest search fell short of the target (siann's Metal search
@@ -782,6 +812,64 @@ class Index:
         from ._cpu import write_npz
         write_npz(Path(path), [(name, a.dtype.str, list(a.shape), np.ascontiguousarray(a).reshape(-1).view(np.uint8))
                                for name, a in arrays.items()])
+
+    @classmethod
+    def from_cagra(cls, path: str | os.PathLike[str], metric: str, recall: float, *, xb: ArrayLike | None = None,
+                   device: str = "auto", backend: str = "auto", profile: Profile | None = None, storage: str = "auto",
+                   calibration_queries: ArrayLike | None = None, graph_search: str = "auto") -> Index:
+        """An index over a CAGRA graph built elsewhere: a file in cuVS's format, as ``cuvs.neighbors.cagra.save``
+        writes it (with or without the vectors), built by L2, inner product or cosine.
+
+        The index is a graph index (``kind="graph"``) like one siann builds: siann's IVF beside the graph, both
+        calibrated to ``recall`` on ``calibration_queries`` (or the vectors themselves), every path timed, searched
+        on the CPU and the GPU, saved and served from Rust as any index. A graph with more than 32 links per vector
+        (cuVS builds 64) is pruned to 32 as siann's own build prunes its candidates (measured on SIFT: as fast at
+        the same recall). The plan says where the graph came from.
+
+        ``metric`` must suit the graph: "l2" from an L2 graph, "ip" from an inner-product one, "cosine" from any of
+        the three. The vectors come from the file where it has them, else ``xb``; given both, they must be equal.
+        Vectors passed without the file's to compare are checked against the graph (each vector's links must be
+        far nearer than other vectors), so that vectors in another order are refused. Adding vectors later
+        rebuilds the graph with siann's builder at the merge; the other arguments are as for ``siann.Index``."""
+        from ._cuvs import read_cagra
+        from ._graph import DEGREE
+        from ._graph_build import prune_links
+        if metric not in METRICS:
+            raise ValueError(f"metric must be one of {', '.join(METRICS)}, not {metric!r}")
+        t = time.perf_counter()
+        g = read_cagra(path)
+        serves = {"l2": ("l2", "cosine"), "ip": ("ip", "cosine"), "cosine": ("cosine",)}[g["metric"]]
+        if metric not in serves:
+            raise ValueError(f"{Path(path).name} holds a graph built by {g['metric']}: it serves "
+                             f"{' or '.join(repr(m) for m in serves)}, not {metric!r}")
+        x = None if xb is None else _as_matrix(xb, "xb")
+        if x is not None and x.shape != (g["n"], g["d"]):
+            raise ValueError(f"xb is {x.shape[0]:,} x {x.shape[1]}, the graph {g['n']:,} x {g['d']}")
+        if g["vectors"] is not None:
+            stored = np.ascontiguousarray(g["vectors"], dtype=np.float32)
+            if x is not None and not np.array_equal(x, stored):
+                rows = np.flatnonzero((x != stored).any(axis=1))
+                raise ValueError(f"xb differs from the vectors {Path(path).name} holds, in {len(rows):,} "
+                                 f"row{'s' if len(rows) > 1 else ''} (the first: {rows[0]})")
+            x = stored
+        elif x is None:
+            raise ValueError(f"{Path(path).name} was saved without its vectors: pass them as xb, in the graph's order")
+        else:
+            _check_links_fit(x, g["links"], metric)
+        xr = _normalized(x, "xb") if metric == "cosine" else x
+        links, what = g["links"], f"{g['degree']} links per vector"
+        if g["degree"] != DEGREE:
+            links = prune_links(xr, links, "ip" if metric == "ip" else "l2", DEGREE)
+            what += f", pruned to {DEGREE} by siann"
+        seconds = time.perf_counter() - t
+        index = cls.__new__(cls)
+        index._imported = {"links": links, "seconds": seconds,
+                           "builder": f"another library (a {g['metric']} graph imported from {Path(path).name})",
+                           "made": f"imported from {Path(path).name} ({g['metric']}, {what}) in {seconds:.1f} s"}
+        index.__init__(x, metric, recall, device=device, backend=backend, profile=profile, kind="graph",
+                       storage=storage, calibration_queries=calibration_queries, graph_builder="siann",
+                       graph_search=graph_search)
+        return index
 
     @classmethod
     @renamed_gpu

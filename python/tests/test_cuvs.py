@@ -85,3 +85,39 @@ def test_a_cuvs_graph_pruned_to_32():
     knn, _ = _graph_build.knn_graph(x, "l2", device="cpu", gpu=None)
     assert np.array_equal(_graph_build.prune_links(x, knn, "l2"),
                           np.asarray(optimize_graph(np.ascontiguousarray(knn), 32), dtype=np.int32))
+
+
+def test_from_cagra_imports_a_cuvs_graph(tmp_path):
+    """siann.Index.from_cagra over a graph cuVS built: pruned to 32 links, calibrated, searched, saved and loaded
+    with the same neighbors; the plan says where the graph came from."""
+    x = np.load(FILES / "fixture_x.npy")
+    q = np.random.default_rng(5).standard_normal((300, 32), dtype=np.float32)
+    index = siann.Index.from_cagra(FILES / "fixture_sqeuclidean_default_data.cagra", "l2", 0.9, device="cpu",
+                                   calibration_queries=q[:200])
+    assert "imported from fixture_sqeuclidean_default_data.cagra (l2, 64 links per vector, pruned to 32 by siann)" \
+        in str(index.plan)
+    assert "cpu-graph" in index.paths
+    found = index.search(q[200:], 10, path="cpu-graph").indices
+    truth = siann.Index(x, "l2").search(q[200:], 10).indices
+    assert np.mean([len(set(f) & set(t)) / 10 for f, t in zip(found, truth, strict=True)]) >= 0.85
+    index.save(tmp_path / "imported.siann")
+    back = siann.Index.load(tmp_path / "imported.siann", device="cpu")
+    assert np.array_equal(back.search(q[200:], 10, path="cpu-graph").indices, found)
+    cos = siann.Index.from_cagra(FILES / "fixture_sqeuclidean_default_data.cagra", "cosine", 0.9, device="cpu")
+    assert "cpu-graph" in cos.paths                                        # cosine from an L2 graph
+    ip = siann.Index.from_cagra(FILES / "fixture_inner_product_32_nodata.cagra", "ip", 0.9, xb=x, device="cpu")
+    assert "(ip, 32 links per vector)" in str(ip.plan)                     # 32 links: taken as they are
+
+
+@pytest.mark.parametrize(("name", "metric", "xb", "match"), [
+    ("fixture_cosine_default_nodata.cagra", "l2", "x", "built by cosine: it serves 'cosine', not 'l2'"),
+    ("fixture_cosine_default_nodata.cagra", "cosine", None, "saved without its vectors: pass them as xb"),
+    ("fixture_inner_product_32_nodata.cagra", "ip", "shuffled", "xb does not fit the graph"),
+    ("fixture_sqeuclidean_default_data.cagra", "l2", "changed", "in 1 row \\(the first: 7\\)"),
+    ("fixture_sqeuclidean_default_data.cagra", "l2", "short", "xb is 1,999 x 32, the graph 2,000 x 32")])
+def test_from_cagra_refuses(name, metric, xb, match):
+    x = np.load(FILES / "fixture_x.npy")
+    given = {"x": x, None: None, "shuffled": x[np.random.default_rng(1).permutation(len(x))],
+             "changed": x + (np.arange(len(x)) == 7)[:, None], "short": x[1:]}[xb]
+    with pytest.raises(ValueError, match=match):
+        siann.Index.from_cagra(FILES / name, metric, 0.9, xb=given, device="cpu")
