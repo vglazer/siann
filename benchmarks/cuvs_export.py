@@ -105,6 +105,7 @@ def main() -> None:
     print("  IndexParams defaults: " + ", ".join(f"{k} {getattr(p, k, '?')}" for k in
           ("metric", "graph_degree", "intermediate_graph_degree", "build_algo")), flush=True)
     files = []
+    keep = []       # each index's vectors on the GPU: cuVS's index refers to them without copying, and saves them
 
     def build(x: np.ndarray, metric: str, degree: int | None, algo: str | None = None):
         kw = {"metric": metric}
@@ -113,16 +114,24 @@ def main() -> None:
             kw["intermediate_graph_degree"] = 2 * degree
         if algo:
             kw["build_algo"] = algo
-        return cagra.build(cagra.IndexParams(**kw), cp.asarray(x))
+        data = cp.asarray(x)
+        keep.append(data)                         # freed, its memory would be reused and saved in its place
+        return cagra.build(cagra.IndexParams(**kw), data)
 
     def check(index, x: np.ndarray, q: np.ndarray, metric: str) -> float:
         truth = brute_force.search(brute_force.build(cp.asarray(x), metric=metric), cp.asarray(q), K)[1]
         found = cagra.search(cagra.SearchParams(itopk_size=64), index, cp.asarray(q), K)[1]
         return recall(cp.asnumpy(cp.asarray(found)), cp.asnumpy(cp.asarray(truth)))
 
-    def save(index, name: str, with_data: bool) -> None:
-        cagra.save(name, index, include_dataset=with_data)
+    def save(index, name: str, x: np.ndarray | None) -> None:
+        """Saves ``index``, with its vectors where ``x`` (what they must equal) is given."""
+        cagra.save(name, index, include_dataset=x is not None)
         files.append(name)
+        if x is not None:                         # the vectors saved are the vectors given
+            with open(name, "rb") as f:
+                f.seek(-x.nbytes, 2)
+                same = np.array_equal(np.frombuffer(f.read(x.nbytes), dtype=x.dtype).reshape(x.shape), x)
+            print(f"  {name}: the vectors saved are the vectors given: {same}", flush=True)
         print(f"  {name}: {os.path.getsize(name):,} bytes", flush=True)
         for line in records(name):
             print("    " + line, flush=True)
@@ -144,8 +153,8 @@ def main() -> None:
                 continue
             print(f"\n  {tag}: degree {index.graph_degree}, recall@10 {check(index, x, q, metric):.3f} "
                   f"(width 64, against cuVS's brute force)", flush=True)
-            save(index, f"fixture_{tag}_data.cagra", True)
-            save(index, f"fixture_{tag}_nodata.cagra", False)
+            save(index, f"fixture_{tag}_data.cagra", x)
+            save(index, f"fixture_{tag}_nodata.cagra", None)
 
     print(f"\nSIFT's first {args.n:,} vectors, L2, cuVS's default parameters", flush=True)
     xb, xq = load_sift()
@@ -164,7 +173,7 @@ def main() -> None:
     print(f"  built in {time.perf_counter() - t:.1f} s ({how}), degree {index.graph_degree}, recall@10 "
           f"{check(index, xb, xq, 'sqeuclidean'):.3f} on {len(xq):,} queries (width 64)", flush=True)
     name = f"sift_{args.n // 1000}k.cagra"
-    save(index, name, True)
+    save(index, name, xb)
 
     with zipfile.ZipFile("cuvs_export.zip", "w", zipfile.ZIP_DEFLATED) as z:
         for f in files:
