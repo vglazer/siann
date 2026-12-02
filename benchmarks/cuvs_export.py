@@ -1,0 +1,177 @@
+"""Graphs built by NVIDIA cuVS alone (no siann), saved as cuVS saves them, for siann's import of outside graphs:
+SIFT's first --n vectors by L2 with cuVS's default parameters (sift_200k.cagra, the vectors included), and small
+Gaussian fixtures for each metric cuVS's CAGRA builds (L2, inner product, cosine where this cuVS has it), each at
+cuVS's default degree and at 32, with and without the vectors. Each file is read back here record by record (its
+format version, sizes, degree, metric code and how the vectors are stored), and each graph's recall@10 against
+cuVS's brute force is printed. Everything is zipped into cuvs_export.zip, to download.
+
+    python cuvs_export.py --n 200000            # on an NVIDIA GPU with cuVS (Kaggle, Colab)
+"""
+import argparse
+import ast
+import os
+import struct
+import time
+import urllib.error
+import urllib.request
+import zipfile
+
+import numpy as np
+
+TEXMEX_URL = "ftp://ftp.irisa.fr/local/texmex/corpus/sift.tar.gz"
+SIFT_URL = "http://ann-benchmarks.com/sift-128-euclidean.hdf5"
+K = 10
+FIXTURE_N, FIXTURE_D = 2_000, 32
+METRICS = ("sqeuclidean", "inner_product", "cosine")
+
+
+def download(url: str, path: str) -> None:
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; benchmark-download)"})
+    t = time.perf_counter()
+    with urllib.request.urlopen(req, timeout=60) as r, open(path + ".part", "wb") as f:
+        while chunk := r.read(8 << 20):
+            f.write(chunk)
+    os.replace(path + ".part", path)
+    print(f"  downloaded {url} in {time.perf_counter() - t:.0f} s", flush=True)
+
+
+def fvecs(data: bytes) -> np.ndarray:
+    d = int(np.frombuffer(data[:4], dtype=np.int32)[0])
+    return np.frombuffer(data, dtype=np.float32).reshape(-1, d + 1)[:, 1:].copy()
+
+
+def load_sift() -> tuple[np.ndarray, np.ndarray]:
+    """SIFT1M's base vectors and queries: the TEXMEX corpus (170 MB), or ann-benchmarks' file where that fails."""
+    try:
+        import tarfile
+        if not os.path.exists("sift.tar.gz"):
+            download(TEXMEX_URL, "sift.tar.gz")
+        with tarfile.open("sift.tar.gz") as t:
+            read = {m.name.split("/")[-1]: t.extractfile(m).read() for m in t.getmembers() if m.isfile()}
+        return fvecs(read["sift_base.fvecs"]), fvecs(read["sift_query.fvecs"])
+    except (urllib.error.URLError, OSError) as e:
+        print(f"  TEXMEX failed ({e}); ann-benchmarks' file instead", flush=True)
+        import h5py
+        if not os.path.exists("sift.hdf5"):
+            download(SIFT_URL, "sift.hdf5")
+        with h5py.File("sift.hdf5", "r") as f:
+            return np.asarray(f["train"], dtype=np.float32), np.asarray(f["test"], dtype=np.float32)
+
+
+def records(path: str) -> list[str]:
+    """What a cuVS file holds: its leading type string, then each .npy record's type, shape and (for a scalar)
+    value."""
+    out = []
+    with open(path, "rb") as f:
+        prefix = b""
+        while not prefix.endswith(b"\x00"):
+            c = f.read(1)
+            if not c:
+                return [f"no zero-terminated type string (first bytes {prefix[:32]!r})"]
+            prefix += c
+        out.append(f"type string {prefix[:-1].decode('latin1')!r}")
+        while magic := f.read(6):
+            if magic != b"\x93NUMPY":
+                out.append(f"then {magic!r}...: not a .npy record ({os.path.getsize(path) - f.tell() + 6} bytes left)")
+                break
+            major = f.read(2)[0]
+            hlen = struct.unpack("<H" if major == 1 else "<I", f.read(2 if major == 1 else 4))[0]
+            head = ast.literal_eval(f.read(hlen).decode("latin1"))
+            dt, shape = np.dtype(head["descr"]), tuple(head["shape"])
+            count = int(np.prod(shape)) if shape else 1
+            data = f.read(count * dt.itemsize)
+            if shape:
+                out.append(f"record {dt.str} {shape} (fortran {head['fortran_order']})")
+            else:
+                out.append(f"record {dt.str} scalar = {np.frombuffer(data, dtype=dt)[0]}")
+    return out
+
+
+def recall(found: np.ndarray, truth: np.ndarray) -> float:
+    return float(np.mean([len(set(f) & set(t)) / K for f, t in zip(found, truth, strict=True)]))
+
+
+def main() -> None:
+    a = argparse.ArgumentParser()
+    a.add_argument("--n", type=int, default=200_000)
+    a.add_argument("--queries", type=int, default=1_000)
+    args = a.parse_args()
+    import cupy as cp
+    import cuvs
+    from cuvs.neighbors import brute_force, cagra
+
+    print(f"cuVS {getattr(cuvs, '__version__', '?')}", flush=True)
+    p = cagra.IndexParams()
+    print("  IndexParams defaults: " + ", ".join(f"{k} {getattr(p, k, '?')}" for k in
+          ("metric", "graph_degree", "intermediate_graph_degree", "build_algo")), flush=True)
+    files = []
+
+    def build(x: np.ndarray, metric: str, degree: int | None, algo: str | None = None):
+        kw = {"metric": metric}
+        if degree:
+            kw["graph_degree"] = degree
+            kw["intermediate_graph_degree"] = 2 * degree
+        if algo:
+            kw["build_algo"] = algo
+        return cagra.build(cagra.IndexParams(**kw), cp.asarray(x))
+
+    def check(index, x: np.ndarray, q: np.ndarray, metric: str) -> float:
+        truth = brute_force.search(brute_force.build(cp.asarray(x), metric=metric), cp.asarray(q), K)[1]
+        found = cagra.search(cagra.SearchParams(itopk_size=64), index, cp.asarray(q), K)[1]
+        return recall(cp.asnumpy(cp.asarray(found)), cp.asnumpy(cp.asarray(truth)))
+
+    def save(index, name: str, with_data: bool) -> None:
+        cagra.save(name, index, include_dataset=with_data)
+        files.append(name)
+        print(f"  {name}: {os.path.getsize(name):,} bytes", flush=True)
+        for line in records(name):
+            print("    " + line, flush=True)
+
+    print(f"\nfixtures: {FIXTURE_N:,} Gaussian vectors of {FIXTURE_D} dimensions (seed 0), saved as fixture_x.npy",
+          flush=True)
+    rng = np.random.default_rng(0)
+    x = rng.standard_normal((FIXTURE_N, FIXTURE_D), dtype=np.float32)
+    q = rng.standard_normal((200, FIXTURE_D), dtype=np.float32)
+    np.save("fixture_x.npy", x)
+    files.append("fixture_x.npy")
+    for metric in METRICS:
+        for degree in (None, 32):
+            tag = f"{metric}_{'default' if degree is None else degree}"
+            try:
+                index = build(x, metric, degree)
+            except Exception as e:  # noqa: BLE001 (a metric this cuVS does not build: reported)
+                print(f"\n  {tag}: not built ({type(e).__name__}: {str(e).splitlines()[0][:160]})", flush=True)
+                continue
+            print(f"\n  {tag}: degree {index.graph_degree}, recall@10 {check(index, x, q, metric):.3f} "
+                  f"(width 64, against cuVS's brute force)", flush=True)
+            save(index, f"fixture_{tag}_data.cagra", True)
+            save(index, f"fixture_{tag}_nodata.cagra", False)
+
+    print(f"\nSIFT's first {args.n:,} vectors, L2, cuVS's default parameters", flush=True)
+    xb, xq = load_sift()
+    xb, xq = np.ascontiguousarray(xb[:args.n]), np.ascontiguousarray(xq[:args.queries])
+    t = time.perf_counter()
+    try:
+        index = build(xb, "sqeuclidean", None)
+        how = "default build"
+    except Exception as e:  # noqa: BLE001 (the default build's IVF-PQ step can overflow on SIFT's raw values)
+        print(f"  the default build failed ({type(e).__name__}: {str(e).splitlines()[0][:160]}); nn_descent instead",
+              flush=True)
+        t = time.perf_counter()
+        index = build(xb, "sqeuclidean", None, "nn_descent")
+        how = "build_algo nn_descent"
+    cp.cuda.Device().synchronize()
+    print(f"  built in {time.perf_counter() - t:.1f} s ({how}), degree {index.graph_degree}, recall@10 "
+          f"{check(index, xb, xq, 'sqeuclidean'):.3f} on {len(xq):,} queries (width 64)", flush=True)
+    name = f"sift_{args.n // 1000}k.cagra"
+    save(index, name, True)
+
+    with zipfile.ZipFile("cuvs_export.zip", "w", zipfile.ZIP_DEFLATED) as z:
+        for f in files:
+            z.write(f)
+    print(f"\ncuvs_export.zip: {os.path.getsize('cuvs_export.zip') / 1e6:.1f} MB, {len(files)} files: download it from "
+          f"the notebook's output (Kaggle: /kaggle/working)", flush=True)
+
+
+if __name__ == "__main__":
+    main()
