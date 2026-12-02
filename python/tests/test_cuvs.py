@@ -68,3 +68,20 @@ def test_cuvs_refused_where_it_cannot_run():
     for name in ("graph_builder", "graph_search"):
         with pytest.raises(RuntimeError, match=f"{name}='cuvs', but cuVS is not installed"):
             siann.Index(x, "l2", recall=0.9, **{name: "cuvs"})
+
+
+def test_a_cuvs_graph_pruned_to_32():
+    """cuVS's 64 links per vector pruned to siann's 32 as siann's own build prunes: each list ordered nearest first,
+    then CAGRA's optimization; on lists already in that order, exactly siann's own optimization."""
+    from siann import _graph_build
+    from siann._cpu import optimize_graph
+    g = _cuvs.read_cagra(FILES / "fixture_sqeuclidean_default_data.cagra")
+    x, n = g["vectors"], g["n"]
+    links = _graph_build.prune_links(x, g["links"], "l2")
+    assert links.shape == (n, 32) and links.min() >= 0 and links.max() < n
+    assert not (links == np.arange(n)[:, None]).any()
+    assert all(len(set(r)) == 32 for r in links)
+    assert np.array_equal(_graph_build.prune_links(x, g["links"], "l2"), links)          # the same every time
+    knn, _ = _graph_build.knn_graph(x, "l2", device="cpu", gpu=None)
+    assert np.array_equal(_graph_build.prune_links(x, knn, "l2"),
+                          np.asarray(optimize_graph(np.ascontiguousarray(knn), 32), dtype=np.int32))

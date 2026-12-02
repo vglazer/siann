@@ -75,6 +75,22 @@ def build_links(x: np.ndarray, metric: str, degree: int = 32, k: int = KNN_K, np
     return np.ascontiguousarray(links, dtype=np.int32), times
 
 
+def prune_links(x: np.ndarray, links: np.ndarray, metric: str, degree: int = 32) -> np.ndarray:
+    """A graph built elsewhere, its ``links`` (n, m) over ``x`` (-1 for an empty slot; cuVS builds m = 64), pruned
+    to ``degree`` links per vector as siann's own build prunes its candidates: each list ordered nearest first by
+    ``metric`` (the IVF's: "l1", "l2", "linf" or "ip"; cosine as "l2" on unit vectors), the vector itself dropped,
+    then CAGRA's optimization (links reordered by their detours, the best kept, the second half of each list given
+    to reverse links). Returns (n, ``degree``) int32."""
+    from ._cpu import optimize_graph, rank, without_own
+    x = np.ascontiguousarray(x, dtype=np.float32)
+    ids = np.ascontiguousarray(links, dtype=np.int64)
+    n, m = ids.shape
+    ranked, _ = rank(x, x, ids, metric)
+    knn = np.asarray(without_own(np.ascontiguousarray(ranked, dtype=np.int64), np.arange(n, dtype=np.int64), m),
+                     dtype=np.int64).reshape(n, m)
+    return np.ascontiguousarray(optimize_graph(knn, degree), dtype=np.int32)
+
+
 def _gpu_available() -> bool:
     from ._index import _gpu_available as available
     return available()

@@ -1,0 +1,11 @@
+SIFT's first 200,000; cuVS's graph from cuvs_export.py (cuVS 26.06, nn_descent, 64 links); siann 1.0.0
+  cuVS's, pruned to 32 by siann: built in 0.41 s
+  siann's own, 32 links: built in 1.55 s
+  cuVS's, 64 links                 target 0.95: ef   14, recall 0.947,    16,346 single queries/s,   131,355 in batches of 100
+  cuVS's, 64 links                 target 0.99: ef   32, recall 0.991,    10,275 single queries/s,    77,332 in batches of 100
+  cuVS's, pruned to 32 by siann    target 0.95: ef   28, recall 0.955,    16,706 single queries/s,   126,837 in batches of 100
+  cuVS's, pruned to 32 by siann    target 0.99: ef   56, recall 0.990,     9,851 single queries/s,    79,689 in batches of 100
+  cuVS's, first 32 links           target 0.95: ef   32, recall 0.948,    16,274 single queries/s,   120,602 in batches of 100
+  cuVS's, first 32 links           target 0.99: ef   80, recall 0.991,     8,321 single queries/s,    64,683 in batches of 100
+  siann's own, 32 links            target 0.95: ef   28, recall 0.949,    17,555 single queries/s,   130,789 in batches of 100
+  siann's own, 32 links            target 0.99: ef   64, recall 0.989,     9,734 single queries/s,    74,936 in batches of 100
