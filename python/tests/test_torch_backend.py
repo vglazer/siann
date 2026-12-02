@@ -91,3 +91,19 @@ def test_gpu_was_renamed_backend():
                  lambda: siann.Index.load("index.siann", gpu="torch")):
         with pytest.raises(TypeError, match="takes backend=.*called gpu= before siann 1.0"):
             call()
+
+
+@both
+@pytest.mark.parametrize("metric", siann.METRICS)
+def test_exact_search_breaks_ties_by_row_as_the_cpu(metric):
+    """Of vectors tied at the k-th distance, the GPU keeps those of the lower rows, as the CPU does: every vector
+    here appears seven times, so ties straddle the k-th place in nearly every row (before the fix, 485-500 of 500
+    rows differed)."""
+    rng = np.random.default_rng(0)
+    base = np.rint(rng.standard_normal((3000, 8)) * 2).astype(np.float32)
+    x = np.ascontiguousarray(np.repeat(base, 7, axis=0)[rng.permutation(21_000)])
+    q = np.rint(rng.standard_normal((300, 8)) * 2).astype(np.float32)
+    cpu = siann.Index(x, metric, device="cpu").search(q, 10, path="cpu-exact")
+    for backend in ("mlx", "torch"):
+        gpu = siann.Index(x, metric, backend=backend).search(q, 10, path="gpu-exact")
+        np.testing.assert_array_equal(gpu.indices, cpu.indices)

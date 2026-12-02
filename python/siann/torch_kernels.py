@@ -37,15 +37,20 @@ def sz(*sizes: int, device="mps") -> torch.Tensor:
 
 
 def select_k(dist: torch.Tensor, k: int, threads: int = 512) -> torch.Tensor:
-    """The column indices of the k smallest entries of each row, in increasing order."""
+    """The column indices of the k smallest entries of each row, in increasing order; of entries equal to the
+    k-th, those of the smaller columns (as the CPU's exact search breaks ties by row): one top-k of keys ordering
+    the survivors by value, then by column."""
     q, n = dist.shape
     vals = torch.empty(q * threads * k, device=dist.device, dtype=torch.float32)
     idx = torch.empty(q * threads * k, device=dist.device, dtype=torch.int32)
     _lib(SELECT.torch_source(), T=threads, K=k).select_k(dist, sz(n, q, device=dist.device), vals, idx,
                                                          threads=[threads, q], group_size=[256, 1])
-    vals, idx = vals.view(q, -1), idx.view(q, -1)
-    best = torch.topk(vals, k, dim=1, largest=False, sorted=True).indices
-    return torch.gather(idx, 1, best)
+    u = (vals.view(q, -1) + 0.0).view(torch.int32)                # -0.0 as +0.0: equal values tie
+    ordered = torch.where(u < 0, ~u, u | -0x80000000).to(torch.int64) & 0xFFFFFFFF    # orders as the floats do
+    key = ordered * (2 ** 31) + (idx.view(q, -1).to(torch.int64) & 0x7FFFFFFF)       # then the column
+    best = torch.topk(key, k, dim=1, largest=False, sorted=True).values
+    out = (best & 0x7FFFFFFF).to(torch.int32)
+    return torch.where(out == 0x7FFFFFFF, -1, out)                  # an empty slot: -1
 
 
 def dist(q: torch.Tensor, x: torch.Tensor, metric: str) -> torch.Tensor:

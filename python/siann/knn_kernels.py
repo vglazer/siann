@@ -54,13 +54,32 @@ def _finish(vals: mx.array, idx: mx.array, q: int, k: int) -> mx.array:
     return mx.take_along_axis(idx, mx.take_along_axis(part, order, axis=1), axis=1)
 
 
+def _by_value_then_column(vals: mx.array, idx: mx.array) -> mx.array:
+    """Keys (uint64) that order entries by value, then by column: the value's bits made to order as the floats
+    do (-0.0 as +0.0, so that equal values tie), above the column's."""
+    u = (vals + 0.0).view(mx.uint32)
+    ordered = mx.where(u >> 31, ~u, u | 0x80000000)
+    return (ordered.astype(mx.uint64) << 32) | idx.astype(mx.uint32).astype(mx.uint64)
+
+
+def _finish_by_column(vals: mx.array, idx: mx.array, q: int, k: int) -> mx.array:
+    """The k smallest of each row's survivors in increasing order, ties broken by column (the smaller first), as
+    the CPU's exact search breaks them by row. Each thread's survivors are its slice's best by value then column,
+    so the row's best k are among them."""
+    key = _by_value_then_column(vals.reshape(q, -1), idx.reshape(q, -1))
+    part = mx.argpartition(key, kth=k - 1, axis=1)[:, :k]
+    best = mx.sort(mx.take_along_axis(key, part, axis=1), axis=1)
+    return (best & 0xFFFFFFFF).astype(mx.int32)
+
+
 def select_k(dist: mx.array, k: int, threads: int = 512) -> mx.array:
-    """The column indices of the k smallest entries of each row, in increasing order."""
+    """The column indices of the k smallest entries of each row, in increasing order; of entries equal to the
+    k-th, those of the smaller columns."""
     q, n = dist.shape
     vals, idx = _select(inputs=[dist, sz(n, q)], template=[("T", threads), ("K", k)],
                         grid=(threads, q, 1), threadgroup=(256, 1, 1),
                         output_shapes=[(q * threads * k,), (q * threads * k,)], output_dtypes=[mx.float32, mx.int32])
-    return _finish(vals, idx, q, k)
+    return _finish_by_column(vals, idx, q, k)
 
 
 def ip_knn(q: mx.array, x: mx.array, k: int, threads: int = 512) -> mx.array:

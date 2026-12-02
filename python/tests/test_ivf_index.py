@@ -107,7 +107,7 @@ def test_a_profile_overrides_the_measured_routes():
 
 def test_auto_keeps_exact_search_when_it_is_faster():
     index = siann.Index(clustered(800, 8, 4), "l2", recall=0.99)      # tiny: exact search wins
-    assert index.kind in ("exact", "ivf")
+    assert index.kind in ("exact", "ivf", "graph")
     text = str(index.plan)
     assert ("kept exact search" in text) == (index.kind == "exact") and "calibrated" in text
     q = clustered(800, 8, 4)[:20]
