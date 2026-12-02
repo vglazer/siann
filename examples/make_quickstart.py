@@ -408,6 +408,21 @@ mine = growing.add(xq[:2], ids=[10**9, 10**9 + 1])
 print(f"added with ids {mine}: the nearest to the first query is {growing.search(xq[:1], 1).indices[0, 0]:,}")
 """),
     md("""
+**A graph grows with its index.** At a merge the added vectors are linked into the graph, each by the links
+siann's build would have chosen, without rebuilding it; the graph is rebuilt only after removals, or when the
+index re-clusters (it doubled, or its lists grew lopsided). Here, the L1 graph index of section 4 grows by
+10,000 vectors, one merge:
+"""),
+    code("""
+g_more = rng.standard_normal((10_000, 16), dtype=np.float32)
+start = time.perf_counter()
+l1.add(g_more)
+print(f"added 10,000 in {time.perf_counter() - start:.2f} s ({l1.kind}, {l1.n:,} vectors)")
+print(next(line.strip() for line in str(l1.plan).splitlines() if "graph index" in line))
+grown_truth = siann.Index(np.concatenate([g_xb, g_more]), "l1").search(g_rest, 10).indices
+print(f"graph: recall@10 {recall(l1.search(g_rest, 10).indices, grown_truth):.3f}")
+"""),
+    md("""
 **Threads.** An index can be searched from several threads at once, and changed while it is searched: each
 search sees the index as it was when it began. Here, four threads search while the main thread adds:
 """),

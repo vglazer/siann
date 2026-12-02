@@ -4,6 +4,41 @@ siann's releases, newest first. From 1.0.0 the API (the names `siann` exports, a
 serving API) changes only with a new major version. Earlier releases are described on
 [GitHub](https://github.com/vglazer/siann/releases).
 
+## 2.0.0
+
+### Graphs built elsewhere
+
+- **`siann.Index.from_cagra(path, metric, recall)`** turns a CAGRA graph saved by NVIDIA's cuVS
+  (`cuvs.neighbors.cagra.save`, with or without its vectors) into a siann graph index: siann's IVF beside it,
+  calibrated to the recall target, every path timed, saved, and served from Rust like any index. A graph of 64 links
+  per vector (cuVS's default) is pruned to siann's 32 as siann's own build prunes its candidates; on SIFT the pruned
+  graph searches as fast as the 64 links at the same recall. The metric must suit the graph (cosine from an L2,
+  inner-product or cosine graph), and vectors passed in are checked against the file's, or against the graph where
+  the file has none. See [PLUGINS](PLUGINS.md#graphs-built-elsewhere).
+
+### Graphs that grow
+
+- **A merge extends a graph index's graph instead of rebuilding it,** whoever built the graph: each added vector's
+  links are chosen as siann's build chooses them, and the vectors it links to take it into their reverse links. A
+  merge of 10,000 vectors takes about 0.4 s on an M3 Max, against 2.4 s for a rebuild at 300,000 vectors and 11-17 s
+  at a million; a graph grown by ten merges needs the same search width as a rebuilt one at recall 0.95. The graph is
+  rebuilt after removals and when the index re-clusters (it doubled, or its lists grew lopsided).
+
+### Fixes
+
+- **Ties on Apple's GPU:** of vectors at equal distances, exact search and the IVF on the GPU now keep those of the
+  lower rows, as the CPU does, so the GPU returns the CPU's neighbors where distances tie (vectors appearing more
+  than once, as some of SIFT's do). Exact search in batches of 10,000 is about 4% slower for it.
+- **Ties in the CPU's coarse step:** of equally near lists, the IVF probes the lower first.
+- **cuVS's metric codes:** inner product is code 6 in cuVS's files (siann 1.0 wrote 2, cosine's), in the fallback
+  that hands siann's graphs to a cuVS without `cagra.from_graph`.
+
+### Compatibility
+
+- **`kind` is `"graph"` for an index with a graph** (`index.kind`, `plan.kind`, and the Rust crate's `kind()`),
+  where 1.0 said `"ivf"`; `"ivf"` now means an IVF without a graph. This is the change that makes this release
+  2.0.0. Index files are unchanged: 1.0 reads files 2.0 writes, and the other way round.
+
 ## 1.0.0
 
 ### One engine, in Rust

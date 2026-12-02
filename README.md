@@ -43,12 +43,14 @@ Research and serving usually live in different tools: an index built and tuned i
 approximated, by whatever the service runs. siann keeps them one: the same index file and the same engine from
 the first experiment to the servers, each step on the hardware that suits it.
 
-1. **Build on a GPU.** A graph over a million vectors builds in 5-17 seconds on a Mac's GPU, and on an NVIDIA GPU
-   too, by siann's own builder or a plug-in ([PLUGINS](PLUGINS.md)), calibrated to a recall target on your queries:
-   `siann.Index(xb, "cosine", recall=0.95, kind="graph", calibration_queries=xq).save("docs.siann")`.
+1. **Build on a GPU, or bring a graph.** A graph over a million vectors builds in 5-17 seconds on a Mac's GPU, and
+   on an NVIDIA GPU too, by siann's own builder or a plug-in, calibrated to a recall target on your queries:
+   `siann.Index(xb, "cosine", recall=0.95, kind="graph", calibration_queries=xq).save("docs.siann")`. A CAGRA graph
+   already built elsewhere becomes a siann index without a rebuild: `siann.Index.from_cagra(path, "cosine",
+   recall=0.95)` ([PLUGINS](PLUGINS.md#graphs-built-elsewhere)).
 2. **Study it in Python,** on a laptop or in a notebook: `index.plan` says what was chosen and why, every choice
-   can be pinned and compared, exact search checks the neighbors, and `index.calibrate(queries)` retargets it as
-   real queries arrive.
+   can be pinned and compared, exact search checks the neighbors, `index.calibrate(queries)` retargets it as real
+   queries arrive, and `index.add()` grows it, new vectors linked into the graph without a rebuild.
 3. **Tune it for the servers.** Loaded on a machine like them, the index times its CPU paths there, at every
    batch size, and `save` keeps those routes beside the calibration.
 4. **Serve it from Rust.** The [siann crate](https://crates.io/crates/siann) loads the file on each server, with no

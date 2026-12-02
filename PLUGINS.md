@@ -56,6 +56,41 @@ So a graph built once on a fast GPU, by cuVS on an NVIDIA GPU or by mlxvs on a M
 service on any CPU, at the recall it was calibrated to. The other direction works too: cuVS searches siann's own
 graphs (siann hands them to it through `cagra.from_graph`).
 
+## Graphs built elsewhere
+
+A graph cuVS built and saved, with no siann involved, becomes a siann index without being built again:
+
+```python
+index = siann.Index.from_cagra("graph.cagra", "l2", recall=0.95, calibration_queries=xq)
+index.add(more_vectors)                   # linked into the graph at the next merge, without a rebuild
+index.save("graph.siann")                 # served from Rust like any index
+```
+
+- **The file** is cuVS's (`cuvs.neighbors.cagra.save`), with the vectors (cuVS's default) or without them, then
+  passed as `xb=` in the graph's order. Vectors passed and stored must be equal; vectors passed alone are checked
+  against the graph (each vector's links far nearer than other vectors), so that vectors in another order are
+  refused. A file that stores its vectors compressed is refused: save it without them and pass them.
+- **The metric** must suit the graph: `"l2"` from an L2 graph, `"ip"` from an inner-product one, `"cosine"` from any
+  of the three. The plan names the graph's metric and where it came from.
+- **64 links become 32.** cuVS builds 64 links per vector by default, siann searches 32: siann prunes the 64 as its
+  own build prunes its candidates (each list ordered nearest first, then CAGRA's detour counting). On SIFT's first
+  200,000 the pruned graph searches as fast as the 64 links at recall 0.95 and 0.99 (within 4%), and as siann's own
+  graph; cutting to the first 32 instead is 16-19% slower at 0.99 (`benchmarks/graph_import.py`). A graph of 32
+  links is taken as it is.
+- **From there it is a siann index:** calibrated, timed and routed on the machine it is loaded on, grown by
+  `add()` (siann's extend links new vectors in), saved and served from Rust. On an M3 Max, cuVS's graph of SIFT's
+  first 200,000 (built on a T4) imports in 3.1 s and grows to 300,000 by ten merges of 10,000 at 0.76-0.95 s each,
+  every path calibrated to 0.95 again, the Rust search returning the same neighbors as Python's
+  (`benchmarks/cagra_scenario.py`).
+
+Two things to know when building with cuVS directly:
+
+- **Its default build can fail on large raw values.** Its first step (IVF-PQ) computes distances in float16, whose
+  largest value is 65,504: on SIFT's raw coordinates (0-255) it overflows and the build stops ("Could not generate
+  an intermediate CAGRA graph"). Build with `build_algo="nn_descent"`, or scale the vectors first.
+- **Scaled vectors stay scaled.** A file saved after scaling holds the scaled vectors, so queries must be scaled the
+  same way, and L2 and inner-product scores come back scaled.
+
 ## mlxvs
 
 mlxvs runs NVIDIA cuVS's methods on MLX, on Apple silicon. On an M3 Max:
