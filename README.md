@@ -6,8 +6,8 @@
 [![Documentation](https://img.shields.io/readthedocs/siann/latest)](https://siann.readthedocs.io)
 
 **Fast nearest-neighbor search on any CPU and on Apple and NVIDIA GPUs, with few dependencies. It measures your
-data and machine, chooses how to search, and says why.** Do your research on a Mac, build graphs on an NVIDIA GPU,
-and serve them from a Rust service on any CPU: the same index, the same neighbors.
+data and machine, chooses how to search, and says why.** One index goes from research to production: built on a
+GPU, studied and tuned in Python, served from Rust on any number of CPUs, with the same neighbors at every step.
 
 - **Fast.** Against FAISS on the same hardware: exact search on a Mac, in batches, 2.4-5.6 times as fast for L2 and
   cosine, 3.8-4.8 times for inner product, 15-18 times for L1 and 31-42 times for L-infinity (single L2 and cosine
@@ -19,6 +19,27 @@ and serve them from a Rust service on any CPU: the same index, the same neighbor
 **Scope.** siann searches dense vectors in memory on one machine, up to tens of millions of vectors. It has no
 compressed indexes and no filtering by metadata; for collections far larger than memory, or filtered search, FAISS
 or a vector database fits better.
+
+## From research to production
+
+Research and serving usually live in different tools: an index built and tuned in a notebook is rebuilt, or
+approximated, by whatever the service runs. siann keeps them one: the same index file and the same engine from
+the first experiment to the servers, each step on the hardware that suits it.
+
+1. **Build on a GPU.** A graph over a million vectors builds in 5-17 seconds on a Mac's GPU, and on an NVIDIA GPU
+   too, by siann's own builder or a plug-in ([PLUGINS](PLUGINS.md)), calibrated to a recall target on your queries:
+   `siann.Index(xb, "cosine", recall=0.95, kind="graph", calibration_queries=xq).save("docs.siann")`.
+2. **Study it in Python,** on a laptop or in a notebook: `index.plan` says what was chosen and why, every choice
+   can be pinned and compared, exact search checks the neighbors, and `index.calibrate(queries)` retargets it as
+   real queries arrive.
+3. **Tune it for the servers.** Loaded on a machine like them, the index times its CPU paths there, at every
+   batch size, and `save` keeps those routes beside the calibration.
+4. **Serve it from Rust.** The [siann crate](https://crates.io/crates/siann) loads the file on each server, with no
+   Python, and answers each batch on the path measured fastest for its size, with the same neighbors and scores as
+   Python's CPU search.
+
+GPUs do the work that pays on them (building, large batches) and CPUs the rest (single queries, serving), and what
+was measured in research is what runs in production.
 
 Start with the [quickstart notebook](https://github.com/vglazer/siann/blob/main/examples/quickstart.ipynb).
 
