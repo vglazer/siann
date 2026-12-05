@@ -23,8 +23,7 @@ data and machine, chooses how to search, and says why.**
   work through PyTorch's ROCm builds, but are untested.
 - **It chooses, explains, and lets you override.** Give a recall target and siann calibrates how deep to search and
   picks the method and, for each batch size, the device, from timings on your data and machine; `index.plan` says
-  what it chose, and every choice can be overridden. The target holds on average for queries like the calibration
-  sample: pass representative `calibration_queries=` and check recall where it matters.
+  what it chose, and every choice can be overridden ([What siann chooses for you](#what-siann-chooses-for-you)).
 - **Few dependencies.** NumPy, plus MLX on Apple silicon or PyTorch for NVIDIA GPUs: no FAISS, no CUDA toolkit, no
   compiler, since the GPU kernels compile as siann runs. The CPU engine is Rust inside the wheels, its BLAS built
   in; the Rust crate needs only rayon and serde_json.
@@ -56,78 +55,21 @@ hardware that suits it: GPUs build and take large batches, CPUs answer single qu
    itself runs on the CPU, so what was measured in research is what runs in production: the same neighbors and
    scores.
 
-## Install
-
-```sh
-uv add siann            # or: pip install siann
-```
-
-Python 3.12 or later. siann runs on the CPU on Linux, macOS and Windows, and on the GPU too on Macs with Apple
-silicon, where it installs [MLX](https://github.com/ml-explore/mlx), Apple's array framework; with
-[PyTorch](https://pytorch.org) installed, it also searches on an NVIDIA GPU (`backend="torch"`: exact search, the IVF
-and graphs). Wheels (built packages) cover Linux on x86-64 and ARM, macOS on Apple silicon and Windows on x86-64;
-the x86-64 ones need a processor with AVX2 (Intel from 2013, AMD from 2015), and
-`pip install --no-binary siann siann` builds from source elsewhere, with a [Rust](https://rustup.rs) toolchain.
-
-## Python
-
-```python
-import numpy as np
-
-import siann
-
-xb = np.random.default_rng(0).standard_normal((100_000, 128), dtype=np.float32)
-xq = np.random.default_rng(1).standard_normal((1_000, 128), dtype=np.float32)
-
-index = siann.Index(xb, metric="cosine")     # exact; or "l2", "l1", "linf", "ip"
-res = index.search(xq, k=10)                 # res.indices, res.scores: (1000, 10) each, best first
-print(index.plan)                            # what siann chose, and why
-
-approx = siann.Index(xb, metric="cosine", recall=0.95, calibration_queries=xq)  # approximate
-ids = approx.add(xq)                         # add vectors; searches return their ids
-approx.remove(ids[:10])                      # remove them by id
-approx.save("approx.siann")                  # siann.Index.load("approx.siann"), on any machine
-```
-
-Scores are each metric's natural value: the distance for L2 (not squared), L1 and L-infinity, the similarity for
-cosine and inner product. Every choice can be overridden: `kind="exact"`, `"ivf"` or `"graph"`, `device="cpu"` or
-`"gpu"`, for one search `nprobe=` (the IVF's depth), `ef=` (the graph's width) or `path=` (the device and method,
-one of `index.paths`), `backend="torch"` for PyTorch instead of MLX (on Apple's GPU or an NVIDIA one), and a profile
-from `siann.tune` ([TUNING](TUNING.md)). The API is what `siann` exports, documented in the [API
-reference](https://siann.readthedocs.io); its modules are internal.
-
-## Rust
-
-Serve a saved index from a Rust service with the [`siann`](https://crates.io/crates/siann) crate, which needs
-Rust 1.88 or later. Add it with `cargo add siann`; its API is documented on [docs.rs](https://docs.rs/siann). It
-loads the file `index.save` wrote and searches it on the CPU, each batch on the path the index routes its size to,
-at the calibrated widths: the same engine the Python package runs on the CPU, so the same neighbors and scores.
-Building stays in Python, on whatever hardware builds fastest.
-
-```rust
-// in Python: siann.Index(xb, "cosine", recall=0.95).save("approx.siann")
-let index = siann::Index::load("approx.siann")?;
-let queries = vec![0.1f32; 100 * index.dim()];                  // 100 queries, row by row
-let found = index.search(&queries, 10)?;                         // each query's 10 nearest, best first
-let exact = index.search_with(&queries, 10, siann::Method::Exact)?;
-println!("{:?} {:?}", &found.ids[..10], &found.scores[..10]);
-```
-
 ## What siann chooses for you
 
 - **How hard to search.** A recall target is calibrated when the index is built: the fewest IVF lists to scan
   and the narrowest graph search that reach it on a sample of queries (`calibration_queries=`, or the index's
   own vectors). It holds on average for queries like the sample: on new queries recall lands within a few
   thousandths of the target either way (1,000 calibration queries carry about 0.006 of sampling noise), and
-  calibrating on the index's own vectors falls 0.005-0.01 short when the queries differ from them.
-  `search(..., nprobe=)` sets the IVF's depth for one search.
+  calibrating on the index's own vectors falls 0.005-0.01 short when the queries differ from them: pass
+  representative `calibration_queries=` and check recall where it matters. `search(..., nprobe=)` sets the IVF's
+  depth for one search.
 - **Which method, on which device, for each batch size.** Every path, exact search included, is timed at batch
   sizes from 1 to 4,096 when the index is built, and each search takes the fastest for its size: typically
   the graph on the CPU for single queries and small batches, the GPU for large ones.
-- **Graphs on any machine, by any metric.** siann builds and searches its own graphs (CAGRA graphs) on the CPU
-  and the GPU, on Linux and Windows too, for L1 and L-infinity as well: by L1 on SIFT1M, 6.2 times siann's IVF at
-  recall 0.95. A graph built on one machine is searched on another at the width calibrated for it. A graph that
-  cannot reach the target is declined.
+- **A graph where it pays, by any metric.** siann's own graphs serve L1 and L-infinity as well (by L1 on SIFT1M,
+  6.2 times siann's IVF at recall 0.95); a graph built on one machine is searched on another at the width
+  calibrated for it, and a graph that cannot reach the target is declined.
 - **As the index changes,** it merges added vectors, recalibrates, re-clusters, and switches methods once
   another is faster (a graph index extends its graph at each merge, in about 0.4 s per 10,000 added vectors, and
   rebuilds it when the index doubles); it can start empty, keep your own ids, and be searched from several
@@ -186,6 +128,63 @@ at higher recall.
 Exact search on Gaussian vectors against FAISS's GPU brute force; approximate search on SIFT's first 200,000
 against FAISS's GPU IVF (`GpuIndexIVFFlat`) with as many lists, at the recall siann's target reached; in brackets,
 siann's path (its CPU there: Kaggle's).
+
+## Install
+
+```sh
+uv add siann            # or: pip install siann
+```
+
+Python 3.12 or later. siann runs on the CPU on Linux, macOS and Windows, and on the GPU too on Macs with Apple
+silicon, where it installs [MLX](https://github.com/ml-explore/mlx), Apple's array framework; with
+[PyTorch](https://pytorch.org) installed, it also searches on an NVIDIA GPU (`backend="torch"`: exact search, the IVF
+and graphs). Wheels (built packages) cover Linux on x86-64 and ARM, macOS on Apple silicon and Windows on x86-64;
+the x86-64 ones need a processor with AVX2 (Intel from 2013, AMD from 2015), and
+`pip install --no-binary siann siann` builds from source elsewhere, with a [Rust](https://rustup.rs) toolchain.
+
+## Python
+
+```python
+import numpy as np
+
+import siann
+
+xb = np.random.default_rng(0).standard_normal((100_000, 128), dtype=np.float32)
+xq = np.random.default_rng(1).standard_normal((1_000, 128), dtype=np.float32)
+
+index = siann.Index(xb, metric="cosine")     # exact; or "l2", "l1", "linf", "ip"
+res = index.search(xq, k=10)                 # res.indices, res.scores: (1000, 10) each, best first
+print(index.plan)                            # what siann chose, and why
+
+approx = siann.Index(xb, metric="cosine", recall=0.95, calibration_queries=xq)  # approximate
+ids = approx.add(xq)                         # add vectors; searches return their ids
+approx.remove(ids[:10])                      # remove them by id
+approx.save("approx.siann")                  # siann.Index.load("approx.siann"), on any machine
+```
+
+Scores are each metric's natural value: the distance for L2 (not squared), L1 and L-infinity, the similarity for
+cosine and inner product. Every choice can be overridden: `kind="exact"`, `"ivf"` or `"graph"`, `device="cpu"` or
+`"gpu"`, for one search `nprobe=` (the IVF's depth), `ef=` (the graph's width) or `path=` (the device and method,
+one of `index.paths`), `backend="torch"` for PyTorch instead of MLX (on Apple's GPU or an NVIDIA one), and a profile
+from `siann.tune` ([TUNING](TUNING.md)). The API is what `siann` exports, documented in the [API
+reference](https://siann.readthedocs.io); its modules are internal.
+
+## Rust
+
+Serve a saved index from a Rust service with the [`siann`](https://crates.io/crates/siann) crate, which needs
+Rust 1.88 or later. Add it with `cargo add siann`; its API is documented on [docs.rs](https://docs.rs/siann). It
+loads the file `index.save` wrote and searches it on the CPU, each batch on the path the index routes its size to,
+at the calibrated widths: the same engine the Python package runs on the CPU, so the same neighbors and scores.
+Building stays in Python, on whatever hardware builds fastest.
+
+```rust
+// in Python: siann.Index(xb, "cosine", recall=0.95).save("approx.siann")
+let index = siann::Index::load("approx.siann")?;
+let queries = vec![0.1f32; 100 * index.dim()];                  // 100 queries, row by row
+let found = index.search(&queries, 10)?;                         // each query's 10 nearest, best first
+let exact = index.search_with(&queries, 10, siann::Method::Exact)?;
+println!("{:?} {:?}", &found.ids[..10], &found.scores[..10]);
+```
 
 ## Documentation
 
