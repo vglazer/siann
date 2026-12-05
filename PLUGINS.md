@@ -45,9 +45,9 @@ plug-in builds them, or to search them as it does. One chosen where it cannot ru
 A graph a plug-in built is saved in siann's own index file, its links beside the vectors, the IVF and the
 calibration, so it travels as any siann index does:
 
-- **On any CPU,** by siann's Rust search: in Python on Linux, macOS or Windows, or in a Rust service through the
-  [siann crate](crates/siann/README.md), which loads the same file and finds the same neighbors as Python's CPU
-  search (tested on graphs mlxvs built).
+- **On any CPU,** by siann's Rust search, called from Python on Linux, macOS or Windows or from a Rust service
+  through the [siann crate](crates/siann/README.md), which loads the same file: the same search either way, with
+  the same neighbors (tested on graphs mlxvs built).
 - **On any GPU,** by siann's own search: Metal on Apple's GPU, Triton on NVIDIA's. A width not yet calibrated for
   that search, such as siann's on a graph cuVS built, is calibrated when the index loads.
 - **Where the plug-in runs,** by its own search again, where installed.
@@ -82,7 +82,7 @@ index.save("graph.siann")                 # served from Rust like any index
 - **From there it is a siann index:** calibrated, timed and routed on the machine it is loaded on, grown by
   `add()` (siann's extend links new vectors in), saved and served from Rust. On an M3 Max, cuVS's graph of SIFT's
   first 200,000 (built on a T4) imports in 3.1 s and grows to 300,000 by ten merges of 10,000 at 0.76-0.95 s each,
-  every path calibrated to 0.95 again, the Rust search returning the same neighbors as Python's
+  every path calibrated to 0.95 again, and the saved file served by the Rust crate with the same neighbors
   (`benchmarks/cagra_scenario.py`).
 
 Two things to know when building with cuVS directly:

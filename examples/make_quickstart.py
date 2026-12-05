@@ -467,6 +467,10 @@ print(f"calibrated on 1,000 real queries: nprobe {empty.nprobe}, "
 merging pending additions first and keeping the ids. `siann.Index.load(path)` reads it back without
 rebuilding and returns the same neighbors. On another machine it keeps the calibration, which depends only on
 the data, and re-measures the routes, which depend on the machine; the plan says which it did.
+
+The same file can be served from a Rust service, with no Python, through the
+[siann crate](https://crates.io/crates/siann): it is the engine this notebook's CPU searches have been running all
+along, so it finds the same neighbors.
 """),
     code("""
 import os

@@ -5,6 +5,10 @@
 [![crates.io](https://img.shields.io/crates/v/siann?label=crates.io)](https://crates.io/crates/siann)
 [![Documentation](https://img.shields.io/readthedocs/siann/latest)](https://siann.readthedocs.io)
 
+![One query (an orange dot) among 600 points, and its 25 nearest by three metrics, found by siann: under L2 they fill a circle around the query, under L1 a diamond, under L-infinity a square](https://raw.githubusercontent.com/vglazer/siann/main/assets/metrics.png)
+
+*One query's 25 nearest points by Euclidean (L2), Manhattan (L1) and Chebyshev (L-infinity) distance.*
+
 **Fast nearest-neighbor search on any CPU and on Apple and NVIDIA GPUs, with few dependencies. It measures your
 data and machine, chooses how to search, and says why.** One index goes from research to production: built on a
 GPU, studied and tuned in Python, served from Rust on any number of CPUs, with the same neighbors at every step.
@@ -20,8 +24,8 @@ GPU, studied and tuned in Python, served from Rust on any number of CPUs, with t
   NVIDIA GPUs, with the same methods and the same neighbors up to near-ties: every path is siann's own code
   (Rust on the CPU, Metal on Apple's GPU, Triton on NVIDIA's). AMD GPUs should work in principle, through
   PyTorch's ROCm builds and Triton's AMD backend running the same kernels, but are untested. An index saved on
-  one machine loads on any other, in Python or in Rust through the [siann crate](crates/siann/README.md),
-  which finds the same neighbors as Python's CPU search.
+  one machine loads on any other, in Python or in a Rust service through the [siann crate](crates/siann/README.md):
+  on the CPU both run the same Rust engine, so they find the same neighbors.
 - **Convenient.** A Python API over NumPy arrays. Give a recall target and siann calibrates how deep to search,
   picks the method and, for each batch size, the device, from timings on your data and machine; `index.plan`
   says what it chose, and every choice can be overridden. The target holds on average for queries like the
@@ -36,6 +40,8 @@ GPU, studied and tuned in Python, served from Rust on any number of CPUs, with t
 **Scope.** siann searches dense vectors in memory on one machine, up to tens of millions of vectors. It has no
 compressed indexes and no filtering by metadata; for collections far larger than memory, or filtered search, FAISS
 or a vector database fits better.
+
+Start with the [quickstart notebook](https://github.com/vglazer/siann/blob/main/examples/quickstart.ipynb).
 
 ## From research to production
 
@@ -54,17 +60,11 @@ the first experiment to the servers, each step on the hardware that suits it.
 3. **Tune it for the servers.** Loaded on a machine like them, the index times its CPU paths there, at every
    batch size, and `save` keeps those routes beside the calibration.
 4. **Serve it from Rust.** The [siann crate](https://crates.io/crates/siann) loads the file on each server, with no
-   Python, and answers each batch on the path measured fastest for its size, with the same neighbors and scores as
-   Python's CPU search.
+   Python, and answers each batch on the path measured fastest for its size: the Rust engine the Python package
+   itself calls on the CPU, so the neighbors and scores are the same.
 
 GPUs do the work that pays on them (building, large batches) and CPUs the rest (single queries, serving), and what
 was measured in research is what runs in production.
-
-Start with the [quickstart notebook](https://github.com/vglazer/siann/blob/main/examples/quickstart.ipynb).
-
-![One query (an orange dot) among 600 points, and its 25 nearest by three metrics, found by siann: under L2 they fill a circle around the query, under L1 a diamond, under L-infinity a square](https://raw.githubusercontent.com/vglazer/siann/main/assets/metrics.png)
-
-*One query's 25 nearest points by Euclidean (L2), Manhattan (L1) and Chebyshev (L-infinity) distance.*
 
 ## Install
 

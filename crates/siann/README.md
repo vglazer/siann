@@ -1,8 +1,9 @@
 # siann (Rust)
 
 Serve the nearest-neighbor indexes that the [siann](https://pypi.org/project/siann/) Python package builds:
-load the file `index.save(path)` wrote, and search it on the CPU from a Rust service, with the same neighbors, in
-the same order and with the same scores, as the Python package's own search on the CPU. Build and calibrate where
+load the file `index.save(path)` wrote, and search it on the CPU from a Rust service. This crate is the engine the
+Python package itself runs on the CPU, so a Rust service finds the same neighbors, in the same order and with the
+same scores. Build and calibrate where
 building is fast (on a GPU, through siann's own builder, NVIDIA's cuVS or mlxvs on the Mac, or from a graph
 cuVS or mlxvs saved, imported by the Python package's `siann.Index.from_cagra`); serve the saved index on any
 machine.
@@ -21,9 +22,9 @@ let found = index.search(&queries, 10)?;      // queries: row by row, index.dim(
   or one path (`Method::Path`, `Index::paths`), as Python's `search(path=...)` does.
 - **Scores** are each metric's natural value: the distance for L2, L1 and L-infinity, the similarity for cosine
   and inner product.
-- **Checked against Python:** the Python package's tests save indexes of every kind and metric and compare this
-  crate's results with `index.search(..., device="cpu")`, which must be identical
+- **Checked end to end:** the Python package's tests save indexes of every kind and metric, load each file here,
+  and compare the results with the package's `index.search(..., device="cpu")`, which must be identical
   ([`python/tests/test_rust_serving.py`](https://github.com/vglazer/siann/blob/main/python/tests/test_rust_serving.py)).
 
-It needs Rust 1.88 or later. `cargo run --release --example search -- index.siann` loads a file and searches it. This crate is also the
-Python package's CPU engine (bound as `siann._cpu` by [`crates/siann-py`](https://github.com/vglazer/siann/tree/main/crates/siann-py)); its other modules are internal.
+It needs Rust 1.88 or later. `cargo run --release --example search -- index.siann` loads a file and searches it. The Python package binds
+this crate as `siann._cpu` (through [`crates/siann-py`](https://github.com/vglazer/siann/tree/main/crates/siann-py)); its modules beyond the serving API are internal.

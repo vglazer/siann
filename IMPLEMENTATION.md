@@ -267,11 +267,13 @@ flowchart LR
 
 ### On the CPU
 
-On the CPU siann runs its Rust engine, the same code the Rust crate serves with: every CPU search, from choosing
-the path to the final ranking, runs there in one call from Python, so Python and a Rust service find the same
-neighbors at the same speed. Exact L2 and inner product, and the IVF's batched coarse step, go through a BLAS the
+On the CPU everything runs in siann's Rust engine, the crate a Rust service serves with: every search, from
+choosing the path to the final ranking, and every build step (k-means, the lists, the graph's optimization) is one
+call through the bindings, which pass the arrays in and the results out. A Python program and a Rust service run
+the same code, so they find the same neighbors at the same speed. Exact L2 and inner product, and the IVF's batched coarse step, go through a BLAS the
 Rust code calls itself: Apple's Accelerate on macOS, and on Linux and Windows a single-threaded OpenBLAS built into
-the wheels, called from siann's own threads so that no second thread pool competes with them. BLAS multiplies
+the wheels, called from siann's own threads so that no second thread pool competes with them; NumPy's BLAS plays no part, so
+no thread setting such as `OMP_NUM_THREADS` or `OPENBLAS_NUM_THREADS` is needed. BLAS multiplies
 2.5-3.2 times faster than siann's own kernel from 100 queries, which is why the crate links one rather than
 leaving the multiply to NumPy ([A matrix multiply in Rust](BENCHMARKS.md#a-matrix-multiply-in-rust)).
 

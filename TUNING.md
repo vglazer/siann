@@ -133,16 +133,6 @@ faster from 8 (1,606 against 1,276). A threshold moves only where the other devi
 faster, so the default keeps both metrics on the GPU; on smaller collections the CPU wins more batch
 sizes by a clear margin, and tuning finds them.
 
-## BLAS
-
-siann's CPU searches by L2, cosine and inner product multiply through a BLAS (a library of matrix routines) that
-siann's Rust code calls itself: Apple's Accelerate on macOS, and on Linux and Windows an OpenBLAS built into
-siann's wheels, single-threaded and called from siann's own threads, so that no second thread pool competes with
-them. NumPy's BLAS plays no part, so the order in which NumPy and siann are imported makes no difference, and no
-environment variable is needed. A program that itself runs NumPy's OpenBLAS between searches leaves its threads
-spinning for a moment after each call, which slows the CPU work that follows; `OPENBLAS_THREAD_TIMEOUT=4`, set
-before Python starts, puts them to sleep sooner.
-
 ## How to tune
 
 ```python

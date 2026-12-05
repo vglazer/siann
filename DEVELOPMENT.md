@@ -126,7 +126,7 @@ flowchart TB
 | `python/siann/_index.py` | `siann.Index`: building, searching, the plan, exact routing |
 | `python/siann/_ivf.py` | The IVF behind `Index(recall=)`: calibration, the timed choice against exact search, measured routing |
 | `python/siann/_graph.py`, `_graph_build.py` | The graph index: built by siann's own builder or a plug-in (mlxvs, cuVS), or imported (`Index.from_cagra`, pruned to 32 links); grown at each merge by siann's extend; searched on the CPU, and on the GPU by siann's own search or the plug-in's |
-| `crates/siann/src/index.rs`, `npz.rs` | The crate's serving API: an index file read (its zip of NumPy arrays and JSON metadata) and searched on the CPU by the Python package's CPU paths |
+| `crates/siann/src/index.rs`, `npz.rs` | The crate's serving API: an index file read (its zip of NumPy arrays and JSON metadata) and searched on the CPU by the same paths the Python package calls |
 | `python/siann/_cuvs.py` | cuVS as a plug-in: its CAGRA build and search, and its CAGRA file format, read and written |
 | `python/siann/_mlxvs.py` | mlxvs's saved CAGRA graphs (safetensors), read with NumPy alone, for `Index.from_cagra` |
 | `python/siann/graph_metal.py` | Graph search on Apple's GPU: siann's Metal beam search (in `_metal.py`), on MLX and PyTorch MPS |
@@ -149,7 +149,8 @@ flowchart TB
 | `benchmarks/check_kernels.py` | Every kernel and index against NumPy's exact search |
 | `benchmarks/` | The benchmarks against FAISS, their raw output in `results/` |
 
-There is no Rust core between Python and the GPU: a GPU backend goes from Python to Metal directly. The
+On the CPU, Python is only the binding: every search and build step runs in the Rust crate. There is no Rust core
+between Python and the GPU: a GPU backend goes from Python to Metal directly. The
 Python package lives in `python/siann/`, and maturin (the tool that builds Rust extensions for Python)
 compiles the Rust crate into it as `siann._cpu`; `pyproject.toml` at the top of the repository ties the
 two together. FAISS appears only in the benchmarks.
