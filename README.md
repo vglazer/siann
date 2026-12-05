@@ -9,33 +9,25 @@
 
 *One query's 25 nearest points by Euclidean (L2), Manhattan (L1) and Chebyshev (L-infinity) distance.*
 
-**Fast nearest-neighbor search on any CPU and on Apple and NVIDIA GPUs, with few dependencies. It measures your
-data and machine, chooses how to search, and says why.** One index goes from research to production: built on a
-GPU, studied and tuned in Python, served from Rust on any number of CPUs, with the same neighbors at every step.
+**Fast nearest-neighbor search for dense vectors, on any CPU and on Apple and NVIDIA GPUs. siann measures your
+data and machine, chooses how to search, and says why.**
 
-- **Fast.** Against FAISS on the same hardware: exact search on a Mac, in batches, 2.3-5.4 times as fast for L2 and
-  cosine, 3.6-4.6 times for inner product, 14-18 times for L1 and 30-39 times for L-infinity (single L2 queries
-  0.85 times); approximate search on a Mac, at the same recall, single queries 1.3-4.7 times FAISS's HNSW (0.96
-  times on 1,536-dimension embeddings at recall 0.95) and large batches 2.0-7.6 times; on an NVIDIA T4, in batches,
-  siann's IVF 1.8-3.1 times FAISS's GPU IVF and its graph 1.3-3.1 times (single queries: the graph 1.0-1.5 times,
-  the IVF 0.5). Where FAISS is faster, [How it compares](#how-it-compares) says so.
-- **Universal.** Exact search, an IVF and CAGRA graphs (a graph index designed for GPUs), by L2, cosine, inner
-  product, L1 and L-infinity, on any CPU (Linux, macOS and Windows; x86-64 and ARM), on Apple's GPU and on
-  NVIDIA GPUs, with the same methods and the same neighbors up to near-ties: every path is siann's own code
-  (Rust on the CPU, Metal on Apple's GPU, Triton on NVIDIA's). AMD GPUs should work in principle, through
-  PyTorch's ROCm builds and Triton's AMD backend running the same kernels, but are untested. An index saved on
-  one machine loads on any other, in Python or in a Rust service through the [siann crate](crates/siann/README.md):
-  on the CPU both run the same Rust engine, so they find the same neighbors.
-- **Convenient.** A Python API over NumPy arrays. Give a recall target and siann calibrates how deep to search,
-  picks the method and, for each batch size, the device, from timings on your data and machine; `index.plan`
-  says what it chose, and every choice can be overridden. The target holds on average for queries like the
-  calibration sample: pass representative `calibration_queries=` and check recall where it matters.
-- **Few dependencies.** NumPy, MLX and PyTorch, and nothing else: no FAISS, no CUDA toolkit or compiler.
-  siann's GPU kernels are compiled as it runs, by MLX and PyTorch's MPS backend on Apple's
-  GPU and by Triton (which comes with PyTorch's CUDA builds) on NVIDIA's; on the CPU it is Rust inside its
-  wheels, with a BLAS (a library of matrix routines) that the Rust code calls for matrix multiplies: on a Mac
-  Apple's Accelerate, part of macOS; on Linux and Windows a single-threaded OpenBLAS built into the wheels. MLX installs with siann on Apple silicon; PyTorch is needed
-  only for NVIDIA GPUs. The Rust crate needs only rayon and serde_json.
+- **Fast.** Against FAISS on the same hardware: on a Mac, exact search in batches 2.3-39 times as fast, depending on
+  the metric, and approximate search at the same recall 1.3-4.7 times FAISS's HNSW for single queries and 2.0-7.6
+  times for large batches; on an NVIDIA T4, siann's IVF and graph 1.3-3.1 times FAISS's GPU IVF in batches.
+  [How it compares](#how-it-compares) has every case, including those where FAISS is faster.
+- **The same everywhere.** Exact search, an IVF and CAGRA graphs (a graph index designed for GPUs), by L2, cosine,
+  inner product, L1 and L-infinity, each in siann's own code on every device: Rust on any CPU (Linux, macOS and
+  Windows; x86-64 and ARM), Metal on Apple's GPU, Triton on NVIDIA's. Every device finds the same neighbors, up to
+  near-ties, and an index saved on one machine loads on any other, in Python or in a Rust service. AMD GPUs should
+  work through PyTorch's ROCm builds, but are untested.
+- **It chooses, explains, and lets you override.** Give a recall target and siann calibrates how deep to search and
+  picks the method and, for each batch size, the device, from timings on your data and machine; `index.plan` says
+  what it chose, and every choice can be overridden. The target holds on average for queries like the calibration
+  sample: pass representative `calibration_queries=` and check recall where it matters.
+- **Few dependencies.** NumPy, plus MLX on Apple silicon or PyTorch for NVIDIA GPUs: no FAISS, no CUDA toolkit, no
+  compiler, since the GPU kernels compile as siann runs. The CPU engine is Rust inside the wheels, its BLAS built
+  in; the Rust crate needs only rayon and serde_json.
 
 **Scope.** siann searches dense vectors in memory on one machine, up to tens of millions of vectors. It has no
 compressed indexes and no filtering by metadata; for collections far larger than memory, or filtered search, FAISS
@@ -46,8 +38,8 @@ Start with the [quickstart notebook](https://github.com/vglazer/siann/blob/main/
 ## From research to production
 
 Research and serving usually live in different tools: an index built and tuned in a notebook is rebuilt, or
-approximated, by whatever the service runs. siann keeps them one: the same index file and the same engine from
-the first experiment to the servers, each step on the hardware that suits it.
+approximated, by whatever the service runs. With siann they share one index file and one engine, each step on the
+hardware that suits it: GPUs build and take large batches, CPUs answer single queries and serve.
 
 1. **Build on a GPU, or bring a graph.** A graph over a million vectors builds in 5-17 seconds on a Mac's GPU, and
    on an NVIDIA GPU too, by siann's own builder or a plug-in, calibrated to a recall target on your queries:
@@ -60,11 +52,9 @@ the first experiment to the servers, each step on the hardware that suits it.
 3. **Tune it for the servers.** Loaded on a machine like them, the index times its CPU paths there, at every
    batch size, and `save` keeps those routes beside the calibration.
 4. **Serve it from Rust.** The [siann crate](https://crates.io/crates/siann) loads the file on each server, with no
-   Python, and answers each batch on the path measured fastest for its size: the Rust engine the Python package
-   itself calls on the CPU, so the neighbors and scores are the same.
-
-GPUs do the work that pays on them (building, large batches) and CPUs the rest (single queries, serving), and what
-was measured in research is what runs in production.
+   Python, and answers each batch on the path measured fastest for its size. It is the engine the Python package
+   itself runs on the CPU, so what was measured in research is what runs in production: the same neighbors and
+   scores.
 
 ## Install
 
@@ -110,8 +100,8 @@ reference](https://siann.readthedocs.io); its modules are internal.
 
 Serve a saved index from a Rust service with the [`siann`](https://crates.io/crates/siann) crate, which needs
 Rust 1.88 or later. Add it with `cargo add siann`; its API is documented on [docs.rs](https://docs.rs/siann). It
-loads the file `index.save` wrote and searches it on the CPU, with the same neighbors and scores as the Python
-package's search on the CPU: each batch on the path the index routes its size to, at the calibrated widths.
+loads the file `index.save` wrote and searches it on the CPU, each batch on the path the index routes its size to,
+at the calibrated widths: the same engine the Python package runs on the CPU, so the same neighbors and scores.
 Building stays in Python, on whatever hardware builds fastest.
 
 ```rust
