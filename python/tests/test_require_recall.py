@@ -1,0 +1,54 @@
+"""require_recall=False: a graph index (kind="graph") that cannot reach its target is kept, searched at its widest
+width, and reports and saves the recall it reached (Index.graph_recall). Graphs are made to fall short by narrowing
+the widest search siann tries (MAX_EF)."""
+import siann
+import siann._graph
+
+import numpy as np
+import pytest
+
+
+@pytest.fixture
+def data():
+    rng = np.random.default_rng(3)
+    x = rng.standard_normal((4000, 24), dtype=np.float32)
+    q = rng.standard_normal((150, 24), dtype=np.float32)
+    return x, q
+
+
+def build(x, q, **kw):
+    return siann.Index(x, "l2", recall=0.99, kind="graph", device="cpu", graph_builder="siann",
+                       graph_search="siann", calibration_queries=q, **kw)
+
+
+def test_require_recall_needs_kind_graph(data):
+    x, _ = data
+    with pytest.raises(ValueError, match="needs kind='graph'"):
+        siann.Index(x, "l2", recall=0.9, kind="ivf", require_recall=False)
+
+
+def test_short_graph_is_refused_by_default_and_kept_on_request(data, monkeypatch, tmp_path):
+    x, q = data
+    monkeypatch.setattr(siann._graph, "MAX_EF", 12)        # the widest search: too narrow for recall 0.99
+    with pytest.raises(RuntimeError, match="below the target"):
+        build(x, q)
+
+    index = build(x, q, require_recall=False)
+    reached = index.graph_recall
+    assert reached is not None and 0 < reached < 0.99
+    assert any("kept below the target" in line for line in str(index.plan).splitlines())
+    ids = index.search(q, 10).indices
+    assert ids.shape == (len(q), 10) and (ids >= 0).all()
+
+    path = tmp_path / "short.siann"
+    index.save(path)
+    loaded = siann.Index.load(path, device="cpu")
+    assert loaded.graph_recall == pytest.approx(reached)
+    assert np.array_equal(loaded.search(q, 10).indices, ids)
+
+
+def test_reachable_graph_reports_no_shortfall(data):
+    x, q = data
+    index = siann.Index(x, "l2", recall=0.9, kind="graph", device="cpu", graph_builder="siann",
+                        graph_search="siann", calibration_queries=q, require_recall=False)
+    assert index.graph_recall is None

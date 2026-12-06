@@ -344,7 +344,7 @@ PATH_WORDS = {"cpu-split": "the CPU, split over 4 threads", "cpu-query": "the CP
               "cpu-graph": "the CPU, through the graph", "cpu-exact": "the CPU, by exact search",
               "gpu-query": "the GPU, query-major", "gpu-list": "the GPU, list-major",
               "gpu-graph": "the GPU, through the graph", "gpu-exact": "the GPU, by exact search",
-              "gpu-plugin-graph": "the GPU, through the graph by its plug-in's search (mlxvs, cuVS)"}
+              "gpu-plugin-graph": "the GPU, through the graph by its plug-in's search (cuVS, mlxvs)"}
 
 
 def describe_table(table: list) -> str:
@@ -366,7 +366,7 @@ SINGLE_WORDS = {"cpu-split": "on the CPU, split over 4 threads", "cpu-graph": "o
                 "cpu-exact": "on the CPU, by exact search", "gpu-exact": "on the GPU, by exact search",
                 "gpu-query": "on the GPU, query-major", "gpu-list": "on the GPU, list-major",
                 "gpu-graph": "on the GPU, through the graph",
-                "gpu-plugin-graph": "on the GPU, through the graph by its plug-in's search (mlxvs, cuVS)"}
+                "gpu-plugin-graph": "on the GPU, through the graph by its plug-in's search (cuVS, mlxvs)"}
 
 
 def clear_gpu_cache(backend: str | None) -> None:

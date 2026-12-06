@@ -71,7 +71,7 @@ that suits it: GPUs build and take large batches, CPUs answer single queries and
   the graph on the CPU for single queries and small batches, the GPU for large ones.
 - **A graph where it pays, by any metric.** siann's own graphs serve L1 and L-infinity as well (by L1 on SIFT1M,
   6.2 times siann's IVF at recall 0.95); a graph built on one machine is searched on another at the width
-  calibrated for it, and a graph that cannot reach the target is declined.
+  calibrated for it, and a graph that cannot reach the target is declined, unless asked to keep it.
 - **As the index changes,** it merges added vectors, recalibrates, re-clusters, and switches methods once
   another is faster (a graph index extends its graph at each merge, in about 0.4 s per 10,000 added vectors, and
   rebuilds it when the index doubles); it can start empty, keep your own ids, and be searched from several

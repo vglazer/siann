@@ -260,7 +260,8 @@ choices make it fast, measured on SIFT1M on an M3 Max (`metal_graph.py --dataset
 **Where a graph fails.** Data made of tight clusters far apart leaves each cluster linked only to itself, and a
 search reaches only the clusters it starts in. At 32 links GloVe is hard for any builder's graph (neither
 siann's nor mlxvs's reaches 0.95 by width 256). The build measures this, and an index whose graph cannot reach the
-target declines it and uses its IVF; `kind="graph"` raises instead. The graph and the IVF find different
+target declines it and uses its IVF; `kind="graph"` raises instead, or with `require_recall=False` keeps the graph
+at its widest search and records the recall it reached (`index.graph_recall`). The graph and the IVF find different
 neighbors, each calibrated to the target on its own, so results can depend on the batch size's route; the plan
 says so.
 

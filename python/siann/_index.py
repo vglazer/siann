@@ -260,8 +260,11 @@ class Index:
     ``recall=0.95``, siann builds an IVF and a graph (``kind="auto"``; any metric), calibrates how many lists each query probes (nprobe) and
     how wide a graph search runs so that a sample of the index's own vectors reaches that recall@10, and times
     every path, exact search included, on the CPU and the GPU, at batch sizes from 1 to 4,096, to route each
-    search to the fastest; a graph that cannot reach the target is dropped, and where exact search is the
-    fastest at every size it is kept alone. ``kind="exact"``, ``"ivf"`` (no graph) or ``"graph"`` (every
+    search to the fastest; a graph that cannot reach the target is dropped (with ``kind="graph"``, an error),
+    and where exact search is the fastest at every size it is kept alone. ``require_recall=False`` (with
+    ``kind="graph"`` only) keeps a graph that cannot reach the target instead, searched at its widest width;
+    ``index.graph_recall`` then gives the recall@10 it reached on the calibration sample, which the saved
+    index keeps too. ``kind="exact"``, ``"ivf"`` (no graph) or ``"graph"`` (every
     batch through the graph) overrides the choice, ``nlist`` the number of lists and ``storage`` ("float32",
     "float16", "uint8") the lists' type, and ``search(..., nprobe=)`` sends a search through the IVF at that
     nprobe. The target holds for queries like the
@@ -288,11 +291,14 @@ class Index:
     made again each time the index has doubled, while exact search stays the faster.
     """
 
+    _require_recall = True     # see require_recall; loaded and imported indexes take these defaults
+    _graph_reached = None      # a kept graph's recall@10, below the target (require_recall=False)
+
     @renamed_gpu
     def __init__(self, xb: ArrayLike, metric: str = "l2", recall: float | None = None, *, device: str = "auto",
                  backend: str = "auto", profile: Profile | None = None, kind: str = "auto", nlist: int | None = None,
                  storage: str = "auto", calibration_queries: ArrayLike | None = None, graph_builder: str = "auto",
-                 graph_search: str = "auto") -> None:
+                 graph_search: str = "auto", require_recall: bool = True) -> None:
         gpu = backend
         if metric not in METRICS:
             raise ValueError(f"metric must be one of {', '.join(METRICS)}, not {metric!r}")
@@ -302,6 +308,8 @@ class Index:
             raise ValueError(f"kind must be 'auto', 'exact', 'ivf' or 'graph', not {kind!r}")
         if kind in ("ivf", "graph") and recall is None:
             raise ValueError(f"kind={kind!r} needs a recall target, such as recall=0.95")
+        if not require_recall and kind != "graph":
+            raise ValueError("require_recall=False keeps a graph that falls short of the target: it needs kind='graph'")
         if storage not in ("auto", "float32", "float16", "uint8"):
             raise ValueError(f"storage must be 'auto', 'float32', 'float16' or 'uint8', not {storage!r}")
         _check_device(device)
@@ -313,6 +321,7 @@ class Index:
         gpu = self._setup(_normalized(x, "xb") if metric == "cosine" else x, metric, recall, device, gpu,
                           profile if profile is not None else current_profile(), kind, nlist, storage)
         self._set_plugins(graph_builder, graph_search)
+        self._require_recall = bool(require_recall)
         if calibration_queries is not None:
             self._cal_given = self._checked_queries(calibration_queries)
         reasons = []
@@ -326,6 +335,12 @@ class Index:
             self._tested_n = len(self._x)
         self._build_reasons = tuple(reasons)
         self._finish_plan(list(reasons), device, gpu)
+
+    @property
+    def graph_recall(self) -> float | None:
+        """The recall@10 a graph kept with ``require_recall=False`` reached at its widest search on the
+        calibration sample, below the target; None for any other index."""
+        return self._graph_reached
 
     def _set_plugins(self, builder: str, search: str) -> None:
         """graph_builder= and graph_search=, checked (siann._graph.check_choices)."""
@@ -627,6 +642,12 @@ class Index:
         g.cpu_rows = _graph_rows_choice(self._x, self._storage)
         self._ivf.graph = g
         reached_gpu, reached_cpu = self._calibrate_graph(g, k1, dev)
+        self._graph_reached = None
+        if reached_cpu < self.recall and kind == "graph" and not self._require_recall:
+            self._graph_reached = reached_cpu                 # kept at its widest search, short of the target
+            lines = self._leave_out_short(g, reached_gpu)
+            return [(f"a graph index kept below the target (require_recall=False): its widest search reached "
+                     f"recall@10 {reached_cpu:.3f}"), *lines]
         if reached_cpu < self.recall:
             self._ivf.graph = None
             if kind == "graph":
@@ -789,6 +810,7 @@ class Index:
                 "calibration": None if self._ivf is None else ("own" if self._cal_ids is not None else "given"),
                 "clustered": list(self._clustered), "next_id": self._next_id,
                 "build_args": {"kind": self._kind_arg, "nlist": self._nlist_arg, "storage": self._storage_arg,
+                               "require_recall": self._require_recall,
                                "graph_builder": self._graph_builder, "graph_search": self._graph_search},
                 "tested_n": self._tested_n}
         graph = self._ivf.graph if self._ivf is not None else None
@@ -798,7 +820,7 @@ class Index:
                              "builder": graph.builder or f"mlxvs {mlxvs_version()}", "plugin": graph.plugin,
                              "gpu_search": graph.gpu_search if graph.itopk is not None else None,
                              "itopk_plugin": graph.itopk_plugin, "short": sorted(graph.short),
-                             "rows": graph.cpu_rows}
+                             "rows": graph.cpu_rows, "reached_recall": self._graph_reached}
         bytes_ok = self._storage == "uint8"                 # every coordinate an integer 0-255: stored as bytes
         arrays = {"meta": np.frombuffer(json.dumps(meta).encode("utf-8"), dtype=np.uint8),
                   "x": self._x.astype(np.uint8) if bytes_ok else self._x}
@@ -911,6 +933,7 @@ class Index:
         args = meta.get("build_args") or {}                   # format 2 and earlier: inferred from the plan
         given_exact = any(r.startswith("exact search (kind='exact'") for r in meta["build_reasons"])
         self = cls.__new__(cls)
+        self._require_recall = bool(args.get("require_recall", True))
         gpu = self._setup(np.ascontiguousarray(data["x"], dtype=np.float32), meta["metric"], meta["recall"], device,
                           gpu, profile if profile is not None else
                           (current_profile() if redo else Profile.from_dict(meta["profile"])),
@@ -963,6 +986,7 @@ class Index:
                 g.itopk_plugin = widths.get(g.plugin) if g.both else None
                 g.builder = meta["graph"].get("builder")
                 self._ivf.graph = g
+                self._graph_reached = meta["graph"].get("reached_recall")
                 from ._ivf import CALIBRATION_K
                 k1 = (CALIBRATION_K + 1) if self._cal_ids is not None else min(CALIBRATION_K, len(self._x))
                 if g.ef is None:                            # a file from before the CPU graph search
