@@ -20,6 +20,23 @@ COMBINE = {
     "ip": "inline float combine(float a, float q, float x) { return a - q * x; }\n",
 }
 
+# The insertions below shift a sorted best-K array held in registers. Unrolled, each step indexes those arrays at
+# a position known only at run time, and the Metal compiler's time and memory grow steeply with K: past K = 20 some
+# kernels (by metric) took minutes and tens of GB to compile. Above K = 16 the insertion loop is therefore not
+# unrolled; at 16 and below it is, as the list-major scan is faster so. K is a compile-time constant, so only one
+# of the two loops is compiled.
+
+
+def _by_k(loop: str) -> str:
+    """The insertion ``loop`` (a while statement, at its indentation), unrolled by the compiler for K up to 16 and
+    not above."""
+    ind = loop[:len(loop) - len(loop.lstrip())]
+    body = loop.strip("\n")
+    inner = "\n".join("    " + line for line in body.split("\n"))
+    return (f"{ind}if (K <= 16) {{\n{inner}\n{ind}}} else {{\n{ind}    _Pragma(\"clang loop unroll(disable)\")\n"
+            f"{inner}\n{ind}}}\n")
+
+
 _KEEP_BEST = """
     float best[K];
     int where[K];
@@ -28,8 +45,7 @@ _KEEP_BEST = """
 _INSERT = """
         if (v < best[K - 1]) {
             int p = int(K) - 1;
-            while (p > 0 && best[p - 1] > v) { best[p] = best[p - 1]; where[p] = where[p - 1]; --p; }
-            best[p] = v;
+""" + _by_k("""            while (p > 0 && best[p - 1] > v) { best[p] = best[p - 1]; where[p] = where[p - 1]; --p; }""") + """            best[p] = v;
             where[p] = int(j);
         }
 """
@@ -106,10 +122,9 @@ SELECT_BY_ROW = Kernel("select_k_by_row", [("dist", "float"), ("idx", "int"), ("
         if (p < 0) continue;
         if (v < best[K - 1] || (where[K - 1] >= 0 && rows[p] < rows[where[K - 1]])) {
             int s = int(K) - 1;
-            while (s > 0 && (best[s - 1] > v || (best[s - 1] == v && rows[where[s - 1]] > rows[p]))) {
+""" + _by_k("""            while (s > 0 && (best[s - 1] > v || (best[s - 1] == v && rows[where[s - 1]] > rows[p]))) {
                 best[s] = best[s - 1]; where[s] = where[s - 1]; --s;
-            }
-            best[s] = v;
+            }""") + """            best[s] = v;
             where[s] = p;
         }
     }
@@ -159,10 +174,9 @@ _IVF_KEEP = _KEEP_BEST
 _IVF_INSERT = """
             if (v < best[K - 1] || (v == best[K - 1] && where[K - 1] >= 0 && rows[j] < rows[where[K - 1]])) {
                 int s = int(K) - 1;
-                while (s > 0 && (best[s - 1] > v || (best[s - 1] == v && rows[where[s - 1]] > rows[j]))) {
+""" + _by_k("""                while (s > 0 && (best[s - 1] > v || (best[s - 1] == v && rows[where[s - 1]] > rows[j]))) {
                     best[s] = best[s - 1]; where[s] = where[s - 1]; --s;
-                }
-                best[s] = v;
+                }""") + """                best[s] = v;
                 where[s] = j;
             }
 """

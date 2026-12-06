@@ -31,6 +31,10 @@ serving API) changes only with a new major version. Earlier releases are describ
   gone, and with them engine options nothing reached: the two-level coarse step, float16 lists on the CPU (the
   GPU's batch path keeps them), and split counts other than 4. The benchmarks call the engine through
   `benchmarks/engine.py`; design probes no document cited were retired (the repository's history keeps them).
+- **GPU kernels compile promptly at every k.** The GPU's selection and IVF scans keep each thread's best k in
+  registers; the Metal compiler unrolled their insertion loop, and above k of about 20 some of them (by metric)
+  took minutes and tens of GB of memory to compile. Above k = 16 that loop is no longer unrolled; at 16 and below
+  the kernels are unchanged.
 - **The array an index is given becomes read-only** where it is a C-contiguous float32 array, which the index
   holds rather than copies: writing to it raises an error instead of changing the index unseen. Pass a copy to
   keep an array writable.
