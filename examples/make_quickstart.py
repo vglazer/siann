@@ -269,6 +269,16 @@ and the index above declined it; its plan says why:
 print("\\n".join(line.strip() for line in str(approx.plan).splitlines() if "graph" in line))
 """),
     md("""
+To keep such a graph anyway, to study it or to search it at whatever recall it reaches, pass
+`require_recall=False` with `kind="graph"`: instead of raising, the index keeps the graph at its widest search,
+and `index.graph_recall` gives the recall@10 it reached on the calibration sample (a saved index keeps it).
+"""),
+    code("""
+kept = siann.Index(xb, "l2", recall=0.95, calibration_queries=xq[:1000], kind="graph", require_recall=False)
+print(f"{kept.kind} kept: recall@10 {kept.graph_recall:.3f} on the calibration sample, against the target 0.95")
+print(f"recall@10 on the other {len(rest):,} queries: {recall(kept.search(rest, 10).indices, rest_truth):.3f}")
+"""),
+    md("""
 On data without such gaps a graph serves well. Below, an L1 index over 100,000 Gaussian vectors in 16
 dimensions: `kind="graph"` sends every batch through the graph, and `nprobe=` sends one search through the
 IVF instead, here on batches of 100.

@@ -17,8 +17,9 @@ serving API) changes only with a new major version. Earlier releases are describ
 - **Graph and IVF searches on the CPU rank each query's neighbors on the thread that searched it**, while their
   vectors are in that core's cache, instead of in one pass afterwards, with the same results: on SIFT1M, batches
   of 10-100 queries through the graph take 1.01-1.08 times the bare search's time instead of 1.29-1.33, and
-  through the IVF 1.02-1.03 instead of 1.03-1.08 (`benchmarks/results/core_overhead_sift*.txt`, measured
-  against the per-structure bindings before they were removed).
+  through the IVF 1.02-1.03 instead of 1.03-1.08 (`benchmarks/results/core_overhead_sift*.txt`, by
+  `benchmarks/core_overhead.py` as of commit 86114ae, against the per-structure bindings before they were
+  removed).
 - **Less memory.** siann's engine reads the index's vectors in place instead of copying them, and a new IVF's
   calibration no longer leaves a second exact-search copy behind: two copies of the vectors fewer, so a CPU IVF
   index over 400,000 vectors of 256 dimensions (0.38 GiB) holds 0.86 GiB after its build, the vectors and the IVF's
