@@ -179,7 +179,8 @@ def dense_knn(x: torch.Tensor, norms: torch.Tensor | None, q: torch.Tensor, k: i
 def copy(x: np.ndarray, metric: str, device: str) -> dict:
     """The collection on ``device`` as exact search by ``metric`` reads it: the rows and their squared norms
     for L2, the rows for inner product, the rows transposed (d x n) for L1 and L-infinity."""
-    xt = torch.from_numpy(np.ascontiguousarray(x, dtype=np.float32)).to(device)
+    from ._backends import to_torch
+    xt = to_torch(np.ascontiguousarray(x, dtype=np.float32), device)
     out = {"x": xt, "n": len(x)}
     if metric == "l2":
         out["norms"] = (xt * xt).sum(1)

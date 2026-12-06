@@ -1,5 +1,6 @@
 """GPU memory: an index too large for the GPU stays on the CPU (and says so), searches split to stay within the
-budget return exactly what one call returns, and MLX's cache cap leaves a lower cap of the program's own."""
+budget return exactly what one call returns, MLX's cache cap leaves a lower cap of the program's own, and the engine
+reads the index's vectors in place."""
 import siann
 from siann import _index, _ivf, _memory
 
@@ -107,3 +108,22 @@ def test_the_cache_cap_keeps_a_lower_one_of_the_programs():
         assert mx.set_cache_limit(1 << 50) == _memory.budget("mlx")
     finally:
         mx.set_cache_limit(previous)
+
+
+def test_the_engine_reads_the_index_s_vectors_in_place():
+    """The engine is lent the array the index keeps, not a copy, which the array's being read-only makes safe; the
+    caller's own float32 array is that array."""
+    from siann._cpu import Core
+    x = clustered(3000, 16, 7)
+    q = clustered(20, 16, 8)
+    for kind in ("exact", "ivf"):
+        xb = x.copy()
+        index = siann.Index(xb, "l2", recall=None if kind == "exact" else 0.9, kind=kind, device="cpu")
+        index.search(q, 5, device="cpu")
+        assert not xb.flags.writeable
+        assert index._core()._vectors_address() == xb.ctypes.data
+        with pytest.raises(ValueError, match="read-only"):
+            xb[0, 0] = 1.0
+    writable = x.copy()
+    assert Core(writable, "l2")._vectors_address() != writable.ctypes.data      # a writable array is copied
+    assert writable.flags.writeable

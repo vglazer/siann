@@ -36,14 +36,25 @@ def fits(nbytes: int, backend: str) -> bool:
 def cap_mlx_cache() -> None:
     """Caps MLX's cache of freed buffers (by default as large as the working set, so one large search can leave
     gigabytes held) at the budget, unless the program set a lower cap itself. Once per process. The budget is the
-    least that holds one GPU call's buffers for the next: below it the GPU IVF's large batches ran up to 1.7 times
-    slower (GloVe-100, batches of 10,000 at a 3 GB cap), at it every search kept its speed while a graph build held
-    a third less memory than at twice the budget (SIFT1M: a peak of 7.5 against 11.0 GB)."""
+    least that holds one GPU call's buffers for the next: below it the GPU IVF's large batches ran 1.7 times slower
+    (GloVe-100, batches of 10,000 at a 3 GiB cap), while at it every search kept its speed and a graph build peaked
+    a third lower than at twice the budget (SIFT1M: 7.0 against 10.5 GiB; benchmarks/build_memory.py,
+    build_memory_*.txt)."""
     import mlx.core as mx
     cap = budget("mlx")
     previous = mx.set_cache_limit(cap)
     if previous < cap:
         mx.set_cache_limit(previous)
+
+
+def lend(x):
+    """``x`` as siann's engine reads it in place rather than copying it (siann._cpu.Core): float32, C-contiguous,
+    and read-only from here on, since the engine holds it for as long as the index lives and a change to it would
+    change the index unseen. The caller's own array where it is float32 and C-contiguous already."""
+    import numpy as np
+    x = np.ascontiguousarray(x, dtype=np.float32)
+    x.flags.writeable = False
+    return x
 
 
 def gb(nbytes: int) -> str:

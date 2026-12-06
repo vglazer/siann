@@ -265,7 +265,9 @@ def _check_profile(profile) -> None:
 
 class Index:
     """An index over base vectors ``xb`` (n, d), searched by ``metric``: "l2", "l1", "linf", "cosine"
-    or "ip" (inner product).
+    or "ip" (inner product). The index holds ``xb`` itself where it is a C-contiguous float32 array, not a copy,
+    and makes it read-only, since siann's engine reads it in place and a change to it would change the index unseen;
+    pass a copy to keep an array writable.
 
     Without ``recall``, search is exact: the results are the true k nearest neighbors. With a target such as
     ``recall=0.95``, siann builds an IVF and a graph (``kind="auto"``; any metric), calibrates how many lists each query probes (nprobe) and
@@ -1502,7 +1504,8 @@ class Index:
         with _COPY_LOCK:
             if "core" not in self._layouts:
                 from ._cpu import Core
-                self._layouts["core"] = Core(np.ascontiguousarray(self._x, dtype=np.float32), self.metric,
+                from ._memory import lend
+                self._layouts["core"] = Core(lend(self._x), self.metric,
                                              None if self._ids is None else np.ascontiguousarray(self._ids,
                                                                                                  dtype=np.int64))
             return self._layouts["core"]

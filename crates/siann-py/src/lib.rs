@@ -11,7 +11,7 @@ use numpy::{IntoPyArray, PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1, P
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use siann::Mat;
 use siann::elem::widen_half;
@@ -21,6 +21,7 @@ use siann::ivf::{Ivf, Options, Stored};
 use siann::metric::Kind;
 use siann::ops::{self, Buffer, Changes};
 use siann::products::ListProducts;
+use siann::vectors::Vectors;
 
 /// The engine's error, as Python's `ValueError`.
 fn value_error(e: String) -> PyErr {
@@ -639,6 +640,26 @@ fn widen_f16(py: Python<'_>, bits: &Bound<'_, PyAny>) -> PyResult<Vec<f32>> {
 #[pyclass]
 struct Core(RwLock<siann::Index>);
 
+/// The NumPy array the Python package keeps for an index, lent to the engine instead of copied into it: float32,
+/// C-contiguous and read-only (checked when lent), kept alive by the reference held here.
+struct Lent {
+    _array: Py<PyArray2<f32>>,
+    addr: usize,
+    len: usize,
+}
+
+impl Vectors for Lent {
+    fn values(&self) -> &[f32] {
+        // SAFETY: `addr` and `len` are the array's own float32 data, C-contiguous, not empty (checked in Core's
+        // constructor); `_array` holds a reference to the array, which keeps that memory alive while `self` lives;
+        // the array is read-only, so neither Python nor this crate's bindings write to it.
+        #[allow(unsafe_code)]
+        unsafe {
+            std::slice::from_raw_parts(self.addr as *const f32, self.len)
+        }
+    }
+}
+
 fn core_error(e: siann::Error) -> PyErr {
     PyValueError::new_err(e.to_string())
 }
@@ -659,7 +680,9 @@ impl Core {
 
 #[pymethods]
 impl Core {
-    /// An exact index over `x` (n, d; normalized already for cosine) by `metric`, its rows known by `ids`.
+    /// An exact index over `x` (n, d; normalized already for cosine) by `metric`, its rows known by `ids`. A
+    /// read-only array is lent to the engine, which reads it in place for as long as the core lives; a writable
+    /// one is copied.
     #[new]
     #[pyo3(signature = (x, metric, ids = None))]
     fn py_new(
@@ -669,15 +692,30 @@ impl Core {
         ids: Option<PyReadonlyArray1<'_, i64>>,
     ) -> PyResult<Self> {
         let xm = mat(&x, "x must be C-contiguous")?;
-        let (data, d) = (xm.data.to_vec(), xm.cols);
+        let d = xm.cols;
+        let writeable: bool = x.getattr("flags")?.getattr("writeable")?.extract()?;
+        let data: Arc<dyn Vectors> = if !writeable && !xm.data.is_empty() {
+            Arc::new(Lent {
+                _array: (*x).clone().unbind(),
+                addr: xm.data.as_ptr() as usize,
+                len: xm.data.len(),
+            })
+        } else {
+            Arc::new(xm.data.to_vec())
+        };
         let ids = match &ids {
             Some(a) => Some(vector(a, "ids must be contiguous")?.to_vec()),
             None => None,
         };
         let index = py
-            .detach(|| siann::Index::new(data, d, metric, ids))
+            .detach(|| siann::Index::lent(data, d, metric, ids))
             .map_err(core_error)?;
         Ok(Core(RwLock::new(index)))
+    }
+
+    /// The address of the vectors the engine reads: the NumPy array's own where it was lent, not copied.
+    fn _vectors_address(&self) -> PyResult<usize> {
+        Ok(self.get()?.vectors().as_ptr() as usize)
     }
 
     /// An index file saved by `index.save`, as a Rust service loads it.

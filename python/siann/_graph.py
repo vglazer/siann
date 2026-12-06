@@ -247,7 +247,7 @@ class Graph:
                         if triton_search(self.gpu) and self._rows is not None:
                             rows = self._rows()
                         else:
-                            rows = torch.from_numpy(np.ascontiguousarray(x)).to(device)
+                            rows = _backends.to_torch(np.ascontiguousarray(x), device)
                         dev = {"x": rows, "links": torch.from_numpy(self.links()).to(device)}
                     dev["entries"] = {}
                     self._dev = dev

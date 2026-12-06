@@ -1,0 +1,2 @@
+cap None: built in 8.1 s; peak {'footprint': 7.73, 'mlx_active': 2.97, 'mlx_cache': 4.16}; batches of 1,000: 38,806 q/s; 10,000: 43,509 q/s
+cap 3.0: built in 8.1 s; peak {'footprint': 7.0, 'mlx_active': 2.97, 'mlx_cache': 3.7}; batches of 1,000: 38,577 q/s; 10,000: 25,553 q/s

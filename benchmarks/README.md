@@ -19,6 +19,7 @@ siann against FAISS, and siann's own measurements beside the features they descr
 | --- | --- | --- |
 | `backends.py` | Exact search every way it can run (FAISS, siann's GPU kernels on each backend and its Rust code, each framework's built-in operations), one process per backend | not in the docs (a design measurement) |
 | `blas_l2.py` | Exact L2 and inner product on the CPU through NumPy's BLAS and siann's Rust top-k, against FAISS | IMPLEMENTATION, On the CPU |
+| `build_memory.py` | Where an index's memory goes while it is built, by phase (macOS): the process's footprint, the engine's and Python's allocations, MLX's active and cached GPU memory; `--cache-cap` for MLX's cache limit, `--brief` for one line with search speed | CHANGELOG; the cache cap's docstring (`siann._memory`) |
 | `ivf_cpu.py` | siann's CPU and GPU IVFs against FAISS's IVF and HNSW, at single queries, batches of 100 and one large batch | not in the docs (a design measurement) |
 | `ivf_torch.py` | The PyTorch GPU IVF, run by `ivf_cpu.py` in a process of its own | not in the docs (a design measurement) |
 | `single_query.py` | Single-query latency: siann's IVF on one thread and split, against FAISS's HNSW and IVF | not in the docs (a design measurement) |

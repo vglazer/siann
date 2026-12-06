@@ -1,0 +1,42 @@
+gauss n=400,000 d=256 ivf l2 device=cpu: vectors 0.38 GiB, built in 18.5 s
+
+event                                    footprint   malloc_in_use   python_traced untraced_in_use      mlx_active       mlx_cache
+vectors loaded                                0.41            0.39            0.39            0.01            0.00            0.00
+start _setup                                  0.41            0.40            0.39            0.01            0.00            0.00
+end _setup                                    0.41            0.40            0.39            0.01            0.00            0.00
+start _build_ivf                              0.41            0.40            0.39            0.01            0.00            0.00
+start build_lists                             0.42            0.40            0.39            0.01            0.00            0.00
+end build_lists                               0.42            0.41            0.39            0.02            0.00            0.00
+start _calibrate                              0.42            0.41            0.39            0.02            0.00            0.00
+end _calibrate                                0.84            0.83            0.39            0.44            0.00            0.00
+start _build_graph                            0.84            0.83            0.39            0.44            0.00            0.00
+end _build_graph                              0.84            0.83            0.39            0.44            0.00            0.00
+start _route                                  0.84            0.83            0.39            0.44            0.00            0.00
+start measure_routes                          0.84            0.84            0.40            0.44            0.00            0.00
+end measure_routes                            0.84            0.84            0.40            0.44            0.00            0.00
+end _route                                    0.84            0.84            0.39            0.45            0.00            0.00
+end _build_ivf                                0.84            0.84            0.39            0.45            0.00            0.00
+start _finish_plan                            0.84            0.84            0.39            0.45            0.00            0.00
+end _finish_plan                              0.84            0.84            0.39            0.45            0.00            0.00
+built                                         0.84            0.84            0.39            0.45            0.00            0.00
+after gc                                      0.84            0.84            0.39            0.45            0.00            0.00
+after searches                                0.86            0.84            0.39            0.45            0.00            0.00
+
+peaks while each phase ran (GiB):
+  build_lists                     3.5 s  footprint 0.68  malloc_in_use 0.66  python_traced 0.63  untraced_in_use 0.03  mlx_active 0.00  mlx_cache 0.00
+  _calibrate                      8.9 s  footprint 1.08  malloc_in_use 1.18  python_traced 0.39  untraced_in_use 0.79  mlx_active 0.00  mlx_cache 0.00
+  measure_routes                  6.0 s  footprint 0.84  malloc_in_use 0.86  python_traced 0.40  untraced_in_use 0.46  mlx_active 0.00  mlx_cache 0.00
+
+peak over the whole build: {'footprint': 1.08, 'malloc_in_use': 1.23, 'python_traced': 0.63, 'untraced_in_use': 0.84, 'mlx_active': 0.0, 'mlx_cache': 0.0}
+
+Python allocations alive after the searches (top 10 sites):
+   0.381 GiB        2 blocks  /Users/glazer/repos/siann/benchmarks/build_memory.py:87
+   0.002 GiB        2 blocks  /Users/glazer/repos/siann/python/siann/kmeans.py:20
+   0.002 GiB    14774 blocks  <frozen importlib._bootstrap_external>:757
+   0.001 GiB        2 blocks  /Users/glazer/repos/siann/python/siann/_index.py:737
+   0.001 GiB     4858 blocks  <frozen importlib._bootstrap>:488
+   0.000 GiB     4497 blocks  /Users/glazer/repos/siann/benchmarks/build_memory.py:53
+   0.000 GiB      321 blocks  <frozen abc>:106
+   0.000 GiB     1757 blocks  /Users/glazer/repos/siann/benchmarks/build_memory.py:66
+   0.000 GiB     1797 blocks  /Users/glazer/repos/siann/benchmarks/build_memory.py:50
+   0.000 GiB     1796 blocks  /Users/glazer/repos/siann/benchmarks/build_memory.py:54

@@ -19,6 +19,7 @@ use super::metric::Kind;
 use super::npz::Npz;
 use super::products::{BLAS_FROM, exact_blas};
 use super::routes::{Can, Routes};
+use super::vectors::{Shared, Vectors};
 use super::{Mat, ops};
 
 /// An error loading or searching an index.
@@ -139,7 +140,7 @@ struct Approx {
 
 /// An index searched on the CPU: loaded from a file the siann Python package saved, or built from its parts.
 pub struct Index {
-    x: Arc<[f32]>,
+    x: Shared,
     n: usize,
     d: usize,
     metric: String,
@@ -161,6 +162,18 @@ impl Index {
     /// "linf", "cosine" or "ip"), its rows known by `ids` (one each; their row numbers where None).
     #[doc(hidden)] // the Python package's: it builds the index from its parts; not part of the crate's API
     pub fn new(x: Vec<f32>, d: usize, metric: &str, ids: Option<Vec<i64>>) -> Result<Index, Error> {
+        Index::lent(Arc::new(x), d, metric, ids)
+    }
+
+    /// As [`Index::new`], over vectors the caller lends for as long as the index lives, rather than gives.
+    #[doc(hidden)] // the Python package's: it lends the NumPy array it keeps; not part of the crate's API
+    pub fn lent(
+        x: Arc<dyn Vectors>,
+        d: usize,
+        metric: &str,
+        ids: Option<Vec<i64>>,
+    ) -> Result<Index, Error> {
+        let x = Shared::new(x);
         if d == 0 || !x.len().is_multiple_of(d) {
             return Err("x must hold rows of d values".into());
         }
@@ -170,7 +183,7 @@ impl Index {
         }
         let kernel = Kind::parse(if metric == "cosine" { "ip" } else { metric })?;
         Ok(Index {
-            x: x.into(),
+            x,
             n,
             d,
             metric: metric.to_string(),
@@ -236,7 +249,7 @@ impl Index {
         ef: usize,
         half: bool,
     ) -> Result<(), Error> {
-        let x = Arc::clone(&self.x);
+        let x = self.x.clone();
         let d = self.d;
         let a = self
             .approx
@@ -247,7 +260,7 @@ impl Index {
         } else if half {
             Rows::half(&x).ok_or("float16 rows need every coordinate within float16's range")?
         } else {
-            Rows::F32(Arc::clone(&x))
+            Rows::F32(x.clone())
         };
         a.graph = Some((Graph::new(&x, d, a.metric, rows, links, degree)?, ef));
         Ok(())
@@ -331,6 +344,12 @@ impl Index {
     /// Whether the index holds no vectors.
     pub fn is_empty(&self) -> bool {
         self.n == 0
+    }
+
+    /// The vectors, rows of [`Index::dim`] values: the index's own, or those lent to it.
+    #[doc(hidden)] // the Python package's tests: whether its NumPy array was lent rather than copied
+    pub fn vectors(&self) -> &[f32] {
+        &self.x
     }
 
     /// The vectors' dimension.

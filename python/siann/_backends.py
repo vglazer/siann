@@ -180,8 +180,7 @@ class Torch(Backend):
         if self.device() != "mps":
             from .triton_kernels import copy
             return copy(x, metric, self.device())
-        import torch
-        xt = torch.from_numpy(x).to("mps")
+        xt = to_torch(x, "mps")
         return xt, ((xt * xt).sum(1) if metric == "l2" else None)
 
     def exact(self, copy, q, k, metric, tile):
@@ -215,6 +214,19 @@ class Torch(Backend):
 
 
 BACKENDS = {b.name: b for b in (MLX(), Torch())}
+
+
+def to_torch(a: np.ndarray, device: str):
+    """``a`` as a PyTorch tensor on ``device``. The index's own vectors are read-only (siann._memory.lend), which
+    torch.from_numpy warns of, since a tensor sharing them could be written; siann only reads them, and copies
+    them to the GPU, so the warning is silenced here alone."""
+    import warnings
+
+    import torch
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message="The given NumPy array is not writable", category=UserWarning)
+        t = torch.from_numpy(a)
+    return t.to(device)
 
 
 def get(name: str | None) -> Backend:

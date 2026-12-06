@@ -4,6 +4,22 @@ siann's releases, newest first. From 1.0.0 the API (the names `siann` exports, a
 serving API) changes only with a new major version. Earlier releases are described on
 [GitHub](https://github.com/vglazer/siann/releases).
 
+## Unreleased
+
+- **`require_recall=False`** (with `kind="graph"`) keeps a graph whose widest search falls short of the recall
+  target, searched at that width; `index.graph_recall` gives the recall@10 it reached, and the saved index keeps it.
+- **`graph_knn_scan=`** names the scan siann's graph build finds each vector's nearest with ("cpu", "cpu-blas",
+  "gpu"), so that a build repeats exactly on the same machine; "auto", the default, keeps the fastest, timed. The
+  plan and the saved index record the scan used.
+- **Less memory.** siann's engine reads the index's vectors in place instead of copying them, and a new IVF's
+  calibration no longer leaves a second exact-search copy behind: two copies of the vectors fewer, so a CPU IVF
+  index over 400,000 vectors of 256 dimensions (0.38 GiB) holds 0.86 GiB after its build, the vectors and the IVF's
+  lists. MLX's cache of freed buffers is capped at the GPU budget (4 GiB on a 64 GB Mac) instead of twice it: a
+  SIFT1M graph build on the GPU peaks at 7.0 GiB instead of 10.5, at the same speed (`benchmarks/build_memory.py`).
+- **The array an index is given becomes read-only** where it is a C-contiguous float32 array, which the index
+  holds rather than copies: writing to it raises an error instead of changing the index unseen. Pass a copy to
+  keep an array writable.
+
 ## 2.0.0
 
 ### Graphs built elsewhere

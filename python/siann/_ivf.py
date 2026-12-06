@@ -77,7 +77,8 @@ class IVF:
             if st is None:
                 from ._cpu import Core
                 metric, ids = self.serve_as
-                st = self._core = {"core": Core(np.ascontiguousarray(self.x, dtype=np.float32), metric,
+                from ._memory import lend
+                st = self._core = {"core": Core(lend(self.x), metric,
                                                 None if ids is None else np.ascontiguousarray(ids, dtype=np.int64)),
                                    "lists": False, "graph": None}
             c = st["core"]

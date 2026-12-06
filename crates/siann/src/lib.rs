@@ -48,6 +48,8 @@ pub mod products;
 pub mod routes;
 #[cfg(test)]
 mod tests;
+#[doc(hidden)]
+pub mod vectors;
 
 pub use index::{Error, Index, Method, Neighbors, SearchPath};
 

@@ -105,6 +105,12 @@ set, whichever is smaller:
   gigabytes of buffers it has finished with.
 - An index whose GPU copy would take more than half the working set stays on the CPU; `index.plan` says so.
 
+On the CPU the vectors are held once. An index keeps the array it was given, not a copy, where it is a C-contiguous
+float32 array, and siann's engine reads that array in place rather than copying it in; the array is made
+read-only, because a change to it would change the index unseen. The IVF's lists are a second copy, reordered list
+by list (bytes where the data allows), and the graph's search reads float16 copies of the rows from 256
+dimensions. A file the Rust crate loads gives it its own copy.
+
 ### Saving and loading
 
 `index.save(path)` writes one NumPy `.npz` file, read back with pickling disabled: the vectors, the IVF's

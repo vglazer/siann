@@ -30,7 +30,7 @@ pub const MAX_DEGREE: usize = 128;
 /// The vectors as the graph's search reads them: rows of f32 (shared, as the serving index's own copy is), of
 /// float16 bits (half the memory a search reads; `elem::narrow_half`), or of bytes (SIFT's integer coordinates).
 pub enum Rows {
-    F32(std::sync::Arc<[f32]>),
+    F32(crate::vectors::Shared),
     F16(Vec<u16>),
     U8(Vec<u8>),
 }
