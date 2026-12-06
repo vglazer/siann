@@ -325,6 +325,7 @@ class Index:
     _require_recall = True     # see require_recall; loaded and imported indexes take these defaults
     _knn_scan = "auto"         # see graph_knn_scan
     _graph_reached = None      # a kept graph's recall@10, below the target (require_recall=False)
+    _graph_reached_all = None  # and each of its searches' ({"cpu": ..., "gpu-siann": ..., ...})
 
     @renamed_gpu
     def __init__(self, xb: ArrayLike, metric: str = "l2", recall: float | None = None, *, device: str = "auto",
@@ -375,6 +376,20 @@ class Index:
         """The recall@10 a graph kept with ``require_recall=False`` reached at its widest search on the
         calibration sample, below the target; None for any other index."""
         return self._graph_reached
+
+    @property
+    def graph_recalls(self) -> dict[str, float] | None:
+        """For a graph kept with ``require_recall=False``, the recall@10 each of its searches reached at its widest
+        on the calibration sample: "cpu" (``graph_recall``, the search the index uses) and, where they ran,
+        "gpu-siann" (siann's GPU search) and "gpu-" plus a plug-in's name (its search). The GPU searches start
+        from as many vectors as their width, the CPU's from 256, so they can reach more on data whose clusters the
+        graph does not link; those short of the target are not used. None for any other index."""
+        return None if self._graph_reached_all is None else dict(self._graph_reached_all)
+
+    def _set_graph_reached(self, reached_gpu, reached_cpu: float) -> None:
+        """Records a kept graph's recall@10 at its widest search, on the CPU and by each GPU search."""
+        self._graph_reached = reached_cpu
+        self._graph_reached_all = {"cpu": reached_cpu, **{f"gpu-{s}": r for s, r in (reached_gpu or {}).items()}}
 
     def _set_plugins(self, builder: str, search: str) -> None:
         """graph_builder= and graph_search=, checked (siann._graph.check_choices)."""
@@ -677,9 +692,9 @@ class Index:
         g.cpu_rows = _graph_rows_choice(self._x, self._storage)
         self._ivf.graph = g
         reached_gpu, reached_cpu = self._calibrate_graph(g, k1, dev)
-        self._graph_reached = None
+        self._graph_reached = self._graph_reached_all = None
         if reached_cpu < self.recall and kind == "graph" and not self._require_recall:
-            self._graph_reached = reached_cpu                 # kept at its widest search, short of the target
+            self._set_graph_reached(reached_gpu, reached_cpu)     # kept at its widest search, short of the target
             lines = self._leave_out_short(g, reached_gpu)
             return [(f"a graph index kept below the target (require_recall=False): its widest search reached "
                      f"recall@10 {reached_cpu:.3f}"), *lines]
@@ -888,6 +903,7 @@ class Index:
                              "gpu_search": graph.gpu_search if graph.itopk is not None else None,
                              "itopk_plugin": graph.itopk_plugin, "short": sorted(graph.short),
                              "rows": graph.cpu_rows, "reached_recall": self._graph_reached,
+                             "reached_recalls": self._graph_reached_all,
                              "knn_scan": graph.knn_scan}
         bytes_ok = self._storage == "uint8"                 # every coordinate an integer 0-255: stored as bytes
         arrays = {"meta": np.frombuffer(json.dumps(meta).encode("utf-8"), dtype=np.uint8),
@@ -1056,6 +1072,7 @@ class Index:
                 g.builder, g.knn_scan = meta["graph"].get("builder"), meta["graph"].get("knn_scan")
                 self._ivf.graph = g
                 self._graph_reached = meta["graph"].get("reached_recall")
+                self._graph_reached_all = meta["graph"].get("reached_recalls")
                 from ._ivf import CALIBRATION_K
                 k1 = (CALIBRATION_K + 1) if self._cal_ids is not None else min(CALIBRATION_K, len(self._x))
                 if g.ef is None:                            # a file from before the CPU graph search
@@ -1531,6 +1548,8 @@ class Index:
             g.cpu_rows = _graph_rows_choice(self._x, self._storage)
             self._ivf.graph = g
             graph_reached = self._calibrate_graph(g, k1, dev)
+            if self._graph_reached is not None:                    # a graph kept below the target: as it is now
+                self._set_graph_reached(*graph_reached)
         self._last_merge = f"{why}; nprobe recalibrated"
         routing = self._route() if reason else None
 
@@ -1557,6 +1576,7 @@ class Index:
             self._cal_given = self._cal_q
         self._ivf = self._nprobe = self._cal_q = self._cal_ids = None
         self._routes, self._clustered, self._tested_n = {}, (None, None), 0
+        self._graph_reached = self._graph_reached_all = None
         self._build_reasons = (self._empty_line(),)
 
     def _search_gpu(self, q: np.ndarray, k: int) -> np.ndarray:

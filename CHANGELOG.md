@@ -7,7 +7,8 @@ serving API) changes only with a new major version. Earlier releases are describ
 ## Unreleased
 
 - **`require_recall=False`** (with `kind="graph"`) keeps a graph whose widest search falls short of the recall
-  target, searched at that width; `index.graph_recall` gives the recall@10 it reached, and the saved index keeps it.
+  target, searched at that width; `index.graph_recall` gives the recall@10 it reached, `index.graph_recalls` the
+  recall each of the graph's searches reached (the CPU's and each GPU search's), and the saved index keeps both.
 - **`graph_knn_scan=`** names the scan siann's graph build finds each vector's nearest with ("cpu", "cpu-blas",
   "gpu"), so that a build repeats exactly on the same machine; "auto", the default, keeps the fastest, timed. The
   plan and the saved index record the scan used.
