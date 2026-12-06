@@ -430,6 +430,14 @@ fn scores<'py>(
 
 /// Ids and scores, both (nq, k).
 type Ranked<'py> = (Bound<'py, PyArray2<i64>>, Bound<'py, PyArray2<f32>>);
+/// A counted graph search, as Python receives it: (ids, scores, hops, distances, found at).
+type Counted<'py> = (
+    Bound<'py, PyArray2<i64>>,
+    Bound<'py, PyArray2<f32>>,
+    Bound<'py, PyArray1<u32>>,
+    Bound<'py, PyArray1<u32>>,
+    Bound<'py, PyArray2<i64>>,
+);
 
 /// The results of a search, ranked: each row of `ids` (nq, k) int64 rows of `x`, with their scores as
 /// `scores` computes them, sorted best first by score (smallest for "l1", "l2", "linf"; largest for "ip"), ties
@@ -846,6 +854,29 @@ impl Core {
         Ok((
             PyArray1::from_vec(py, found.ids).reshape([nq, k])?,
             PyArray1::from_vec(py, found.scores).reshape([nq, k])?,
+        ))
+    }
+
+    /// Each query's k nearest by the graph's search on the CPU, `ef` wide (the calibrated width where None), with
+    /// its work counted (siann::Index::graph_stats): (ids, scores, hops, distances, found at).
+    #[pyo3(signature = (xq, k, ef = None))]
+    fn graph_stats<'py>(
+        &self,
+        py: Python<'py>,
+        xq: &Bound<'_, PyAny>,
+        k: usize,
+        ef: Option<usize>,
+    ) -> PyResult<Counted<'py>> {
+        let d = self.get()?.dim();
+        let v = read(py, xq, d)?;
+        let st = py.detach(|| self.get()?.graph_stats(&v, k, ef).map_err(core_error))?;
+        let nq = st.hops.len();
+        Ok((
+            PyArray1::from_vec(py, st.neighbors.ids).reshape([nq, k])?,
+            PyArray1::from_vec(py, st.neighbors.scores).reshape([nq, k])?,
+            PyArray1::from_vec(py, st.hops),
+            PyArray1::from_vec(py, st.distances),
+            PyArray1::from_vec(py, st.found_at).reshape([nq, k])?,
         ))
     }
 

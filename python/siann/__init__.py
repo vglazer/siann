@@ -14,7 +14,7 @@ why. ``siann.tune`` measures a profile of where exact search runs on your hardwa
 from importlib.metadata import version as _version
 
 from . import _build  # noqa: F401  (first: checks the processor before the Rust extension loads)
-from ._index import METRICS, Index, Plan, SearchResult
+from ._index import METRICS, GraphStats, Index, Plan, SearchResult
 from ._index import _gpu_available as gpu_available
 from ._profile import DEFAULT as DEFAULT_PROFILE
 from ._profile import Profile, tune, use_profile
@@ -23,6 +23,7 @@ __version__ = _version("siann")
 __all__ = [
            "DEFAULT_PROFILE",
            "METRICS",
+           "GraphStats",
            "Index",
            "Plan",
            "Profile",

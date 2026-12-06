@@ -11,6 +11,9 @@ serving API) changes only with a new major version. Earlier releases are describ
 - **`graph_knn_scan=`** names the scan siann's graph build finds each vector's nearest with ("cpu", "cpu-blas",
   "gpu"), so that a build repeats exactly on the same machine; "auto", the default, keeps the fastest, timed. The
   plan and the saved index record the scan used.
+- **`index.graph_stats(xq, k, ef=)`** runs the graph's CPU search with its work counted (`siann.GraphStats`): per
+  query the hops it took and the distances it computed, and per neighbor the hop at which the search first reached
+  it, with the neighbors `search(path="cpu-graph")` returns. Ordinary searches do not count, and run as fast.
 - **Less memory.** siann's engine reads the index's vectors in place instead of copying them, and a new IVF's
   calibration no longer leaves a second exact-search copy behind: two copies of the vectors fewer, so a CPU IVF
   index over 400,000 vectors of 256 dimensions (0.38 GiB) holds 0.86 GiB after its build, the vectors and the IVF's

@@ -27,6 +27,25 @@ const TOUCH_ALL_BYTES: usize = 32 * 1024;
 /// The most links per vector a graph may have (CAGRA's are 32 or 64).
 pub const MAX_DEGREE: usize = 128;
 
+/// One query's work in a graph search ([`Graph::search_stats`]): the vectors it expanded, the distances it
+/// computed, and each vector that entered its best `ef` with the hop at which it did.
+#[derive(Clone, Default)]
+pub struct Counts {
+    pub hops: u32,
+    pub distances: u32,
+    pub reached: Vec<(u32, u32)>,
+}
+
+/// The graph's search with its work counted ([`Graph::search_stats`]): each query's k nearest (flattened, as
+/// [`Graph::search`] returns them), the vectors it expanded, the distances it computed, and the hop at which each
+/// of its nearest was first reached (flattened as `nearest`).
+pub struct Stats {
+    pub nearest: Vec<u32>,
+    pub hops: Vec<u32>,
+    pub distances: Vec<u32>,
+    pub found_at: Vec<u32>,
+}
+
 /// The vectors as the graph's search reads them: rows of f32 (shared, as the serving index's own copy is), of
 /// float16 bits (half the memory a search reads; `elem::narrow_half`), or of bytes (SIFT's integer coordinates).
 pub enum Rows {
@@ -263,36 +282,91 @@ impl Graph {
     /// The indices of each query's k nearest found, flattened, nearest first (u32::MAX where fewer were found),
     /// searching with `ef` candidates (at least k): one thread per query.
     pub fn search(&self, xq: &[f32], k: usize, ef: usize) -> Result<Vec<u32>> {
+        let nq = xq.len() / self.d;
+        let mut out = vec![u32::MAX; nq * k];
+        let mut none = vec![Counts::default(); nq];
+        self.run::<false>(xq, k, ef, &mut out, &mut none)?;
+        Ok(out)
+    }
+
+    /// As [`Graph::search`], counting each query's work: the vectors it expanded (hops), the distances it
+    /// computed (its entry vectors' included), and for each of its k nearest the hop at which it was first
+    /// reached (0 for an entry vector; u32::MAX where fewer were found).
+    pub fn search_stats(&self, xq: &[f32], k: usize, ef: usize) -> Result<Stats> {
+        let nq = xq.len() / self.d;
+        let mut out = vec![u32::MAX; nq * k];
+        let mut counts = vec![Counts::default(); nq];
+        self.run::<true>(xq, k, ef, &mut out, &mut counts)?;
+        let hops = counts.iter().map(|c| c.hops).collect();
+        let distances = counts.iter().map(|c| c.distances).collect();
+        let mut found_at = vec![u32::MAX; nq * k];
+        for (i, c) in counts.iter().enumerate() {
+            for j in 0..k {
+                let v = out[i * k + j];
+                if v != u32::MAX {
+                    found_at[i * k + j] = c
+                        .reached
+                        .iter()
+                        .find(|&&(id, _)| id == v)
+                        .map_or(u32::MAX, |&(_, hop)| hop);
+                }
+            }
+        }
+        Ok(Stats {
+            nearest: out,
+            hops,
+            distances,
+            found_at,
+        })
+    }
+
+    /// Searches every query of `xq` into `out` (k each), counting each one's work into `counts` where STATS.
+    fn run<const STATS: bool>(
+        &self,
+        xq: &[f32],
+        k: usize,
+        ef: usize,
+        out: &mut [u32],
+        counts: &mut [Counts],
+    ) -> Result<()> {
         if k == 0 || ef < k {
             return Err("need k > 0 and ef >= k".into());
         }
         let nq = xq.len() / self.d;
-        let mut out = vec![u32::MAX; nq * k];
-        let one = |o: &mut [u32], q: &[f32]| {
+        let one = |o: &mut [u32], q: &[f32], c: &mut Counts| {
             with_metric!(self.metric, M => match &self.rows {
-                Rows::F32(r) => self.one::<M, f32>(r, q, k, ef, o),
-                Rows::U8(r) => self.one::<M, u8>(r, q, k, ef, o),
-                Rows::F16(r) => self.one::<M, u16>(r, q, k, ef, o),
+                Rows::F32(r) => self.one::<M, f32, STATS>(r, q, k, ef, o, c),
+                Rows::U8(r) => self.one::<M, u8, STATS>(r, q, k, ef, o, c),
+                Rows::F16(r) => self.one::<M, u16, STATS>(r, q, k, ef, o, c),
             })
         };
-        let batch = |out: &mut [u32]| {
+        let batch = |out: &mut [u32], counts: &mut [Counts]| {
             out.par_chunks_mut(k)
                 .zip(xq.par_chunks(self.d))
-                .for_each(|(o, q)| one(o, q))
+                .zip(counts.par_iter_mut())
+                .for_each(|((o, q), c)| one(o, q, c))
         };
         if nq == 1 {
-            one(&mut out, xq); // on this thread: handing one query to a pool costs a thread's wake-up
+            one(out, xq, &mut counts[0]); // on this thread: handing one query to a pool costs a thread's wake-up
         } else if nq < SMALL_BATCH {
             // a pool of its own, as many threads as queries up to the cores: waking rayon's global pool costs
             // more than a small batch
-            split_pool(nq.min(rayon::current_num_threads()))?.install(|| batch(&mut out));
+            split_pool(nq.min(rayon::current_num_threads()))?.install(|| batch(out, counts));
         } else {
-            batch(&mut out);
+            batch(out, counts);
         }
-        Ok(out)
+        Ok(())
     }
 
-    fn one<M: Metric, T: Elem>(&self, rows: &[T], q: &[f32], k: usize, ef: usize, out: &mut [u32]) {
+    fn one<M: Metric, T: Elem, const STATS: bool>(
+        &self,
+        rows: &[T],
+        q: &[f32],
+        k: usize,
+        ef: usize,
+        out: &mut [u32],
+        counts: &mut Counts,
+    ) {
         let d = self.d;
         let q8 = if M::INTEGER {
             T::integer_query(q)
@@ -335,11 +409,17 @@ impl Graph {
             } else {
                 self.entries.iter().map(|&e| dist(e)).collect()
             };
+            if STATS {
+                counts.distances += self.entries.len() as u32;
+            }
             for (&e, &de) in self.entries.iter().zip(&entry_dists) {
                 let start = Near(de, e);
                 seen[e as usize] = epoch;
                 if best.len() < ef || start < *best.peek().unwrap() {
                     todo.push(std::cmp::Reverse(start));
+                    if STATS {
+                        counts.reached.push((e, 0));
+                    }
                     best.push(start);
                     if best.len() > ef {
                         best.pop();
@@ -349,6 +429,9 @@ impl Graph {
             while let Some(std::cmp::Reverse(c)) = todo.pop() {
                 if best.len() >= ef && c > *best.peek().unwrap() {
                     break;
+                }
+                if STATS {
+                    counts.hops += 1;
                 }
                 // the unvisited neighbors, then their distances, GROUP rows at a time
                 let mut m = 0;
@@ -399,10 +482,16 @@ impl Graph {
                 for k in j..m {
                     dists[k] = dist(ids[k]);
                 }
+                if STATS {
+                    counts.distances += m as u32;
+                }
                 for (&nb, &dv) in ids[..m].iter().zip(&dists[..m]) {
                     let cand = Near(dv, nb);
                     if best.len() < ef || cand < *best.peek().unwrap() {
                         todo.push(std::cmp::Reverse(cand));
+                        if STATS {
+                            counts.reached.push((nb, counts.hops));
+                        }
                         best.push(cand);
                         if best.len() > ef {
                             best.pop();

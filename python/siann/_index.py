@@ -49,6 +49,20 @@ class SearchResult:
 
 
 @dataclass(frozen=True)
+class GraphStats:
+    """A graph search with its work counted (``Index.graph_stats``): each query's k best neighbors, best first,
+    ``indices`` and ``scores`` as ``SearchResult`` has them; per query, ``hops`` (the vectors the search expanded,
+    each its links followed once) and ``distances`` (the distances it computed, its entry vectors' included: each
+    vector's at most once); and per neighbor ``found_at``, the hop at which the search first reached it (0 for one
+    of its entry vectors, -1 where ``indices`` is)."""
+    indices: np.ndarray
+    scores: np.ndarray
+    hops: np.ndarray
+    distances: np.ndarray
+    found_at: np.ndarray
+
+
+@dataclass(frozen=True)
 class Plan:
     """What an index chose and why; ``str(plan)`` explains it."""
     n: int
@@ -1150,6 +1164,37 @@ class Index:
         with self._lock:
             view = self._snapshot()
         return view._search(xq, k, device, nprobe, path, ef)
+
+    def graph_stats(self, xq: ArrayLike, k: int = 10, *, ef: int | None = None) -> GraphStats:
+        """The graph's search on the CPU, as ``search(xq, k, path="cpu-graph", ef=ef)`` runs it and with the same
+        neighbors, its work counted for each query: the hops it took, the distances it computed, and the hop at
+        which it reached each neighbor (``GraphStats``). ``ef`` is the search's width, the calibrated one by
+        default. For studying how hard a graph is to search; the counting costs a little, so ``search`` does not
+        count. Vectors added or removed since the last merge are merged first, as ``save`` does, so that the
+        graph searched is the whole index."""
+        with self._lock:
+            if self._buf is not None or self._dead is not None:
+                self._merge("graph statistics were asked for")
+                self._refresh_plan()
+            view = self._snapshot()
+        return view._graph_stats(xq, k, ef)
+
+    def _graph_stats(self, xq, k: int, ef: int | None) -> GraphStats:
+        q = np.asarray(xq)
+        if q.ndim == 1:
+            q = q[None, :]
+        q = _as_matrix(q, "xq")
+        if q.shape[1] != self.d:
+            raise ValueError(f"xq has {q.shape[1]} dimensions, the index {self.d}")
+        if not isinstance(k, (int, np.integer)) or k < 1:
+            raise ValueError(f"k must be a positive integer, not {k!r}")
+        if ef is not None and (not isinstance(ef, (int, np.integer)) or ef < 1):
+            raise ValueError(f"ef must be a positive integer, not {ef!r}")
+        graph = None if self._ivf is None else self._ivf.graph
+        if graph is None:
+            raise ValueError(f"graph_stats counts a graph's search, and this index has none (its kind: {self.kind})")
+        width = int(ef or graph.ef or 64)
+        return GraphStats(*self._ivf.core("graph").graph_stats(q, int(k), width))
 
     @property
     def paths(self) -> tuple[str, ...]:

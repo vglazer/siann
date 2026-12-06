@@ -261,6 +261,10 @@ instructions. From 256 dimensions it reads float16 copies of the rows, converted
 instruction inside the distance loop (`fcvtl` on ARM, F16C on x86-64) with the arithmetic in the same order, so
 the distances equal those of the rows widened; the finish scores results from the float32 vectors. On DBpedia
 (1,536 dimensions) that is 1.16 times faster for single queries and 1.55 times in batches of 100.
+`index.graph_stats(xq, k, ef=)` runs the same search with its work counted, for studying how hard a graph is to
+search: for each query the vectors it expanded (hops) and the distances it computed, and for each neighbor the hop
+at which the search first reached it. Its neighbors are the search's; the counting is compiled out of ordinary
+searches.
 
 **Searching on the GPU** is siann's own beam search, the same design in Metal (Apple) and Triton (NVIDIA). Each
 query keeps its best candidates, expands the nearest not yet expanded, and merges in the distances of its links.

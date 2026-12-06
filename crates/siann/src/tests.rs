@@ -246,6 +246,35 @@ fn graph_search_on_a_nearest_neighbor_graph_is_exact() {
 }
 
 #[test]
+fn counting_a_graph_search_changes_nothing_it_finds() {
+    // search_stats finds what search finds; every neighbor was reached at some hop no later than the last; and a
+    // vector's distance is computed at most once (the search marks what it has seen), so at most n per query
+    let (n, d, k, deg) = (1500, 8, 5, 24);
+    let x = data(n, d, 13);
+    let q = data(60, d, 14);
+    for kind in [Kind::L2, Kind::L1, Kind::Ip] {
+        let nn = Flat::new(&x, d, kind)
+            .search(&x, deg + 1, 32, true)
+            .unwrap();
+        let links: Vec<i64> = nn
+            .chunks(deg + 1)
+            .flat_map(|r| r[1..].iter().map(|&i| i as i64))
+            .collect();
+        let g = Graph::new(&x, d, kind, Rows::F32(x.clone().into()), &links, deg).unwrap();
+        for ef in [k, 16, 64] {
+            let st = g.search_stats(&q, k, ef).unwrap();
+            assert_eq!(st.nearest, g.search(&q, k, ef).unwrap());
+            for i in 0..60 {
+                assert!(st.hops[i] >= 1 && st.distances[i] as usize <= n);
+                for j in 0..k {
+                    assert!(st.found_at[i * k + j] <= st.hops[i]);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn an_optimized_graph_keeps_its_rows_valid_and_finds_the_neighbors() {
     // a 32-nearest graph pruned to 16 links: no vector linked to itself or twice, every vector reachable (linked
     // from some other), and best-first search on it finds nearly every true neighbor of new queries

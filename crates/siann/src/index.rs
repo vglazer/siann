@@ -138,6 +138,17 @@ struct Approx {
     routes: Routes,
 }
 
+/// A graph search with its work counted ([`Index::graph_stats`]): the neighbors, and for each query the vectors the
+/// search expanded (hops), the distances it computed (its entry vectors' included), and for each neighbor the hop at
+/// which the search first reached it (0 for an entry vector, -1 where padded), flattened as the neighbors are.
+#[doc(hidden)]
+pub struct GraphStats {
+    pub neighbors: Neighbors,
+    pub hops: Vec<u32>,
+    pub distances: Vec<u32>,
+    pub found_at: Vec<i64>,
+}
+
 /// An index searched on the CPU: loaded from a file the siann Python package saved, or built from its parts.
 pub struct Index {
     x: Shared,
@@ -445,7 +456,16 @@ impl Index {
                 f
             });
         }
-        let q = if self.metric == "cosine" {
+        let q = self.as_ranked(queries)?;
+        let (path, width) = self.path(nq, method)?;
+        let blas_coarse = matches!(path, SearchPath::QueryBlas | SearchPath::List);
+        let rows = self.rows_on(&q, kk, path, width, blas_coarse)?;
+        self.finish(&q, &rows, kk, k)
+    }
+
+    /// The queries as the index ranks them: normalized for cosine.
+    fn as_ranked(&self, queries: &[f32]) -> Result<Vec<f32>, Error> {
+        Ok(if self.metric == "cosine" {
             let (v, zeros) = ops::normalize(queries, self.d);
             if zeros > 0 {
                 return Err(Error(format!(
@@ -455,11 +475,64 @@ impl Index {
             v
         } else {
             queries.to_vec()
-        };
-        let (path, width) = self.path(nq, method)?;
-        let blas_coarse = matches!(path, SearchPath::QueryBlas | SearchPath::List);
-        let rows = self.rows_on(&q, kk, path, width, blas_coarse)?;
-        self.finish(&q, &rows, kk, k)
+        })
+    }
+
+    /// Each query's k nearest by the graph's search on the CPU, `ef` candidates wide (the calibrated width where
+    /// None), with the search's work counted ([`GraphStats`]). The neighbors are those of
+    /// `search_with(queries, k, Method::Graph { ef })`.
+    #[doc(hidden)] // the Python package's Index.graph_stats; not part of the crate's API
+    pub fn graph_stats(
+        &self,
+        queries: &[f32],
+        k: usize,
+        ef: Option<usize>,
+    ) -> Result<GraphStats, Error> {
+        if k == 0 {
+            return Err("k must be positive".into());
+        }
+        if self.d == 0 || !queries.len().is_multiple_of(self.d) {
+            return Err(Error(format!(
+                "queries must hold a multiple of {} values",
+                self.d
+            )));
+        }
+        if queries.iter().any(|v| !v.is_finite()) {
+            return Err("the queries hold infinity or NaN".into());
+        }
+        let (g, calibrated) = self
+            .approx
+            .as_ref()
+            .and_then(|a| a.graph.as_ref())
+            .ok_or("the index has no graph")?;
+        let nq = queries.len() / self.d;
+        let kk = k.min(self.n);
+        let q = self.as_ranked(queries)?;
+        let st = g.search_stats(&q, kk, ef.unwrap_or(*calibrated).max(kk))?;
+        let rows: Vec<i64> = st
+            .nearest
+            .iter()
+            .map(|&r| if r == u32::MAX { -1 } else { r as i64 })
+            .collect();
+        let (ranked, scores) = self.rank_rows(&q, &rows, kk)?;
+        // each neighbor's hop, moved with it from the search's order to the ranked one, padded as it is
+        let mut found_at = vec![-1i64; nq * k];
+        for i in 0..nq {
+            let theirs = &rows[i * kk..(i + 1) * kk];
+            for j in 0..kk {
+                let r = ranked[i * kk + j];
+                if let Some(p) = theirs.iter().position(|&x| r >= 0 && x == r) {
+                    let f = st.found_at[i * kk + p];
+                    found_at[i * k + j] = if f == u32::MAX { -1 } else { f as i64 };
+                }
+            }
+        }
+        Ok(GraphStats {
+            neighbors: self.label(ranked, scores, nq, kk, k),
+            hops: st.hops,
+            distances: st.distances,
+            found_at,
+        })
     }
 
     /// The candidate rows of each query's k nearest (k at most `len()`) by one CPU path ("cpu-exact", "cpu-graph",
@@ -586,10 +659,22 @@ impl Index {
         if rows.len() != nq * kk || kk > k {
             return Err("rows must be (nq, kk), kk at most k".into());
         }
+        let (rows, scores) = self.rank_rows(queries, rows, kk)?;
+        Ok(self.label(rows, scores, nq, kk, k))
+    }
+
+    /// Each query's candidate rows (nq x kk) ranked by their exact scores, ties by row: (rows, scores).
+    fn rank_rows(
+        &self,
+        queries: &[f32],
+        rows: &[i64],
+        kk: usize,
+    ) -> Result<(Vec<i64>, Vec<f32>), Error> {
+        let nq = queries.len().checked_div(self.d).unwrap_or(0);
         if rows.iter().any(|&r| r >= self.n as i64) {
             return Err("a row beyond the index".into());
         }
-        let (ids, scores) = if nq == 0 || kk == 0 {
+        Ok(if nq == 0 || kk == 0 {
             (Vec::new(), Vec::new())
         } else {
             ops::rank(
@@ -610,7 +695,12 @@ impl Index {
                 },
                 self.kernel,
             )?
-        };
+        })
+    }
+
+    /// Ranked rows (nq x kk) and their scores as a search returns them: the index's ids, padded to k with -1 and
+    /// the metric's worst score.
+    fn label(&self, ids: Vec<i64>, scores: Vec<f32>, nq: usize, kk: usize, k: usize) -> Neighbors {
         let ids: Vec<i64> = match &self.ids {
             Some(own) => ids
                 .iter()
@@ -619,7 +709,7 @@ impl Index {
             None => ids,
         };
         if kk == k {
-            return Ok(Neighbors { ids, scores, k });
+            return Neighbors { ids, scores, k };
         }
         let worst = self.worst();
         let mut out = Neighbors {
@@ -633,7 +723,7 @@ impl Index {
             out.scores.extend_from_slice(&scores[r * kk..(r + 1) * kk]);
             out.scores.extend(std::iter::repeat_n(worst, k - kk));
         }
-        Ok(out)
+        out
     }
 
     /// The metric's worst score: infinity for a distance, minus infinity for a similarity.
