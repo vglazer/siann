@@ -83,7 +83,7 @@ Exact search routes by a *profile*: for each metric, the batch size from which t
 search `nprobe=`, `ef=` or `path=`.
 
 The target holds on average for queries like the calibration sample: on new queries recall lands within a few
-thousandths of it, either side ([Calibration on new queries](BENCHMARKS.md#calibration-on-new-queries)).
+thousandths of it, either side ([TUNING](TUNING.md#calibration-meeting-the-recall-target-on-your-queries)).
 
 ### Threads
 
@@ -134,12 +134,25 @@ flowchart LR
   graph vectors it links to take it into the reverse half of their lists, nearest first (a vector left with no
   link into it is linked back). A merge of 10,000 takes about 0.4 s on an M3 Max, against 2.4 s for a full build at
   300,000 vectors and 11-17 s at a million; a graph extended ten times needs the same search width as a rebuilt one
-  at recall 0.95 ([Growing a graph](BENCHMARKS.md#growing-a-graph)), and on a graph mlxvs built it searches faster
-  than one grown by mlxvs's own extend. After removals (rows compacted) or a
+  at recall 0.95 (`benchmarks/graph_extend.py`, `graph_extend.txt`), and on a graph mlxvs built it searches faster
+  than one grown by mlxvs's own extend (`graph_extend.py --mlxvs`). After removals (rows compacted) or a
   re-clustering (the index doubled, or its lists grew lopsided) the graph is rebuilt, which also bounds how far
   merge after merge of extends drifts from a rebuilt graph.
 - An index can start empty and grow by `add()`; the choice between an IVF and exact search is made at the first
   merge and again each time the index doubles. `index.calibrate(queries)` gives real queries later.
+
+A graph over SIFT's first 200,000 vectors grown to 300,000 by ten merges of 10,000, against one built over all
+300,000 at once; searched on the M3 Max's CPU, the narrowest width reaching recall@10 0.95 and 0.99 on 1,000 of
+SIFT's queries, and queries per second at the 0.95 width on 2,000 others (`graph_extend.py`, `graph_extend.txt`;
+cuVS's graph built on a T4 by `cuvs_export.py`):
+
+| Graph at 300,000 | Built or grown in | Width for 0.95 / 0.99 | Queries per second at 0.95: single / batches of 100 |
+| --- | --- | --- | --- |
+| Rebuilt by siann | 2.43 s | 40 / 96 | 11,771 / 68,372 |
+| siann's, extended 10 times | 0.37-0.42 s a merge | 40 / 112 | 13,126 / 114,010 |
+| cuVS's, extended 10 times | 0.37-0.41 s a merge | 40 / 96 | 12,187 / 100,259 |
+
+A merge's cost grows with the vectors added, not the graph's size. Every vector stays reachable in all three.
 
 ## Distances
 
@@ -208,7 +221,20 @@ level, 32 links per vector.
 **Building.** siann's builder runs wherever siann does, on the CPU or a GPU, for every metric: each vector's 64 nearest, found roughly by the
 index's own IVF, then CAGRA's pruning in Rust, which keeps the 32 links with the fewest detours (other links that
 reach the same vector through a shorter path) and gives half of each list to reverse links, so that every vector
-can be reached. Ranks decide, not distances, so one builder serves every metric.
+can be reached. Ranks decide, not distances, so one builder serves every metric. On an M3 Max it builds SIFT1M's
+graph in 10.9 s and Music-100's and GloVe's in 16.3 and 16.8 s, most of it finding each vector's 64 nearest; on 4
+Linux CPUs without a GPU SIFT1M's takes 49.9 s and searches as well (`benchmarks/graph_build.py`,
+`graph_build_*.txt`). That first step can be rough: the 64 nearest found with 16 lists probed hold 64-83% of the
+true ones (78% on SIFT1M), and the pruning makes up for it. SIFT1M's graph reaches recall 0.95 at width 40,
+against 35.5 when 64 lists are probed (96% of the true ones), a graph 9% faster to search but twice as slow to
+build, 21.2 s (`graph_build.py --dataset sift --builder siann --knn-nprobe 64`, `graph_build_sift_nprobe64.txt`).
+On an NVIDIA GPU the step runs through the IVF's Triton scan: 213,478 vectors per second on a T4 against 19,657
+by exact search on the same GPU, 0.9 s against 10.2 s for 200,000 vectors (`nvidia_all_t4.txt`).
+
+**Any metric.** By L1 on SIFT1M, at recall 0.95 the graph answers 242,482 queries per second on the CPU against
+siann's IVF's 38,920, 6.2 times as fast. By L-infinity, SIFT's integer coordinates make distances tie massively and
+neither reaches 0.95 in the widths tried; at matched recall (around 0.77) the graph is again about 6 times the IVF
+(`graph_build.py --dataset sift --metric l1|linf --ivf`, `graph_build_sift_l1.txt`, `graph_build_sift_linf.txt`).
 
 **Searching on the CPU.** A best-first search in Rust keeps the `ef` nearest found so far, starting from 256 entry
 vectors spread through the collection, and computes its neighbors' distances four rows at a time in vector
@@ -221,10 +247,19 @@ the distances equal those of the rows widened; the finish scores results from th
 query keeps its best candidates, expands the nearest not yet expanded, and merges in the distances of its links.
 In Metal a query is one group of 32 threads, its candidates in threadgroup memory with a table of vectors already
 computed; that memory is 32 KB, so the widest search depends on the dimension (1,024 up to 1,472 dimensions, 512
-up to 4,800), and a GPU search that cannot reach the target is left out while the CPU's keeps the graph.
+up to 4,800), and a GPU search that cannot reach the target is left out while the CPU's keeps the graph. Two
+choices make it fast, measured on SIFT1M on an M3 Max (`metal_graph.py --dataset sift --spread`, `--slots 2`,
+`--slots 16`; `metal_graph_sift_*.txt`):
+
+- **Each lane computes its own candidate's whole distance,** rather than the 32 lanes sharing each candidate's
+  coordinates and summing across them: 1.7-3.4 times faster.
+- **The table of computed vectors keeps 4 slots per kept candidate:** 1.05-1.33 times faster than 2 slots, and
+  1.2-1.7 times faster than 16 at widths 64 and 128 in batches of 10,000 (0.92 times at width 32). Threadgroup
+  memory per query sets how many queries share a GPU core.
 
 **Where a graph fails.** Data made of tight clusters far apart leaves each cluster linked only to itself, and a
-search reaches only the clusters it starts in. The build measures this, and an index whose graph cannot reach the
+search reaches only the clusters it starts in. At 32 links GloVe is hard for any builder's graph (neither
+siann's nor mlxvs's reaches 0.95 by width 256). The build measures this, and an index whose graph cannot reach the
 target declines it and uses its IVF; `kind="graph"` raises instead. The graph and the IVF find different
 neighbors, each calibrated to the target on its own, so results can depend on the batch size's route; the plan
 says so.
@@ -263,7 +298,11 @@ flowchart LR
   list-major with one group per list serving 16 queries at a time. Both read float16 and byte lists directly.
 - **On NVIDIA:** L2, cosine and inner product as cuBLAS's multiply followed by a Triton selection kernel that keeps
   each query's best k in registers; L1 and L-infinity as one Triton kernel that computes and selects in a pass; the
-  IVF as one Triton scan; the graph as a Triton beam search, its candidates in registers.
+  IVF as one Triton scan; the graph as a Triton beam search, its candidates in registers. The Triton IVF scan
+  is 36-69 times faster in batches than PyTorch's built-in operations on the same lists, which gather each
+  query's probed lists, padded to the longest, into one tensor before computing a distance (`nvidia_all_t4.txt`).
+  Where L2's time goes, and why the selection is siann's rather than `torch.topk`, is in
+  [BACKENDS](BACKENDS.md#pytorch-cuda).
 
 ### On the CPU
 
@@ -275,16 +314,28 @@ Rust code calls itself: Apple's Accelerate on macOS, and on Linux and Windows a 
 the wheels, called from siann's own threads so that no second thread pool competes with them; NumPy's BLAS plays no part, so
 no thread setting such as `OMP_NUM_THREADS` or `OPENBLAS_NUM_THREADS` is needed. BLAS multiplies
 2.5-3.2 times faster than siann's own kernel from 100 queries, which is why the crate links one rather than
-leaving the multiply to NumPy ([A matrix multiply in Rust](BENCHMARKS.md#a-matrix-multiply-in-rust)).
+leaving the multiply to NumPy (exact L2 on SIFT1M, on an M3 Max and on 4 Linux CPUs: `benchmarks/cpu_blas.py`, `cpu_blas_*.txt`).
+Called from Rust, Accelerate runs as fast as through NumPy; on Linux OpenBLAS from Rust is 1.1-1.4 times NumPy's
+path up to 100 queries and level at 1,000, and is not slowed when NumPy is imported first, whose OpenBLAS threads
+then spin after each call and cost NumPy's path 8-22% (`cpu_blas_linux*.txt`). A matrix multiply in safe Rust was
+measured as well: faer, on every core, on the same shapes. BLAS is faster at every shape, 1.2-5.0 times on the
+Mac, whose Accelerate uses the chip's matrix units, and 1.1-10.4 times with OpenBLAS on Linux, most for single
+queries and small batches (`numpy_gemm.py`, `faer_gemm/`, `gemm_*.txt`).
 
 - **L2 through BLAS, in cache-sized tiles:** the products of a tile of queries with a block of the base, ranked
-  by a Rust top-k that keeps each query's best k across blocks.
+  by a Rust top-k that keeps each query's best k across blocks. The tile size decides the speed: products of 4-8
+  million values (16-32 MB) are fast, smaller ones pay each call's overhead and larger ones fall out of cache, so a
+  tile keeps its product near 2^22 values, with up to 512 queries. On SIFT and GloVe this runs 1.7-1.9 times
+  FAISS's flat index for 1,000 queries and 3.0-3.6 times for 100, where a tile of 128 x 8,192 runs 0.60 times;
+  the multiply is most of the time (`blas_l2.py`, `blas_l2_*.txt`).
 - **L1 and L-infinity, a blocked layout:** the vectors are stored in blocks of 8, dimension by dimension, and the
   inner loop compares 4 queries with one block, keeping 32 independent running sums that the compiler turns into
   vector instructions without reordering any additions: about 270 billion absolute differences per second,
-  against FAISS's 70.
-- **Threads:** each thread scans the base in cache-sized tiles for 32 queries; a small batch also divides the base
-  among threads and merges the results in the order one thread keeps, so the neighbors are the same.
+  against FAISS's 70. Building the layout takes 0.10-0.13 s for a million vectors of 128 dimensions.
+- **Threads:** each thread scans the base in cache-sized tiles for 32 queries; a batch below 512 queries also
+  divides the base among threads and merges the results in the order one thread keeps, so the neighbors are the
+  same. On SIFT1M by L1 and L-infinity that is 1.6-10.5 times faster below 512 queries (single L1 queries: 212 per
+  second against 36) and level from 512 (`cpu_small_batch.py`, `cpu_small_batch_ab.txt`).
 - **The IVF:** query-major, one thread per query; list-major, each list with the exact kernel; a split single
   query on a thread pool of its own.
 - **Byte lists:** an integer query is compared in exact integer arithmetic over a row-major copy of the lists.
@@ -299,8 +350,8 @@ does:
 
 - **Its GPU flat index for single L2 queries on a Mac** (siann's CPU 0.85 times; level on cosine, 1.01): a single
   exact query is a matrix-vector product over every row, bound by memory, and FAISS's Metal path reads it a little
-  faster; from 100 queries siann's GPU leads 2.3 times ([Exact search against FAISS on a Mac, by
-  path](BENCHMARKS.md#exact-search-against-faiss-on-a-mac-by-path)).
+  faster; from 100 queries siann's GPU leads 2.3 times ([Exact search on a
+  Mac](BENCHMARKS.md#exact-search-on-a-mac)).
 - **Its HNSW on byte vectors, in SIFT batches of about 100 at recall 0.95** (siann's CPU graph, also on bytes,
   0.91 times); at recall 0.99 siann leads 1.20 times.
 - **Its float16 HNSW for single queries on 1,536-dimension embeddings at recall 0.95** (siann 0.96 times): both

@@ -105,8 +105,8 @@ cosine, typical of the vectors retrieval systems search. The source is the Huggi
   loader normalizes anyway, as for GloVe.
 - **1,536 dimensions,** twelve times SIFT's: the base takes 6.1 GB as float32, and exact search is
   dominated by its matrix multiply.
-- **Measured on all of it** in these docs ([Against FAISS on a Mac, by
-  path](BENCHMARKS.md#against-faiss-on-a-mac-by-path)), and on a 100,000-vector subset for some design choices.
+- **Measured on all of it** in these docs ([Approximate search on a
+  Mac](BENCHMARKS.md#approximate-search-on-a-mac)), and on a 100,000-vector subset for some design choices.
 
 ## Gaussian vectors
 
@@ -116,5 +116,5 @@ makes them the dataset for timing at sizes and dimensions the real ones lack.
 
 Random vectors are the hardest case for approximate search: in high dimensions every point is
 nearly equally far from every other, so there is no cluster structure for IVF or a graph to
-exploit. They are used for exact search only, where structure does not matter and the timings match
-the real datasets' (see [BENCHMARKS](BENCHMARKS.md#exact-search-on-the-gpu)).
+exploit. They are used for exact search only, where structure does not matter: exact search does the same
+work for any vectors of a given size.

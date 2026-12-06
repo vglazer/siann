@@ -40,10 +40,19 @@ calibrating on them pays (a million vectors, target 0.95, recall measured on 9,0
 | Music-100, inner product | nprobe 129, recall 0.986: five times the lists needed | nprobe 25, recall 0.946, 2.0-2.8 times faster |
 
 Calibrated on 1,000 queries, the target holds on average: recall on new queries lands within a few
-thousandths of it, on either side, for the IVF and the graph alike (Music-100, target 0.95, on 9,000 other
-queries: the IVF 0.947, the graph 0.951 on the GPU and 0.957 on the CPU;
-[BENCHMARKS](BENCHMARKS.md#calibration-on-new-queries)). For a floor rather than an
-average, ask for a little more, `recall=0.96` for at least 0.95.
+thousandths of it, on either side, for the IVF and the graph alike. Music-100, target 0.95, each recall with its
+standard error over the queries (`benchmarks/graph_calibration.py`, `graph_calibration_music100.txt`):
+
+| Search | Width calibrated | On the 1,000 calibration queries | On 9,000 others |
+| --- | ---: | --- | --- |
+| IVF | nprobe 25 | 0.950 ± 0.004 | 0.947 ± 0.001 |
+| Graph on the CPU | ef 57 | 0.950 ± 0.006 | 0.957 ± 0.002 |
+| Graph on the GPU | itopk 63 | 0.951 ± 0.006 | 0.951 ± 0.002 |
+
+The sample itself estimates recall to about ±0.004 for the IVF and ±0.006 for the graph, and siann takes the
+smallest width at which it reaches the target. For a floor rather than an average, ask for a little more: for the
+graph on the CPU, `recall=0.955` calibrates to ef 62 (0.960 on the other queries) and `recall=0.96` to ef 70
+(0.964).
 
 Pass queries when you have them, drawn like the ones the index will serve; 1,000 are used. An index built
 before you had them, or grown from empty, takes them later: `index.calibrate(queries)` recalibrates nprobe

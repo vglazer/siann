@@ -297,7 +297,7 @@ print(f"IVF (nprobe {l1.nprobe}): recall@10 {recall(l1.search(g_rest, 10, nprobe
     md(f"""
 Both meet the target. Random vectors give neither method structure to exploit, so they run at about the same
 speed; on real data the graph pulls ahead: by L1 on SIFT1M, 6.2 times the IVF at recall 0.95
-([BENCHMARKS]({GH}BENCHMARKS.md#graphs-for-l1-and-l-infinity)). The two find different neighbors, each
+([BENCHMARKS]({GH}IMPLEMENTATION.md#graph-approximate-search)). The two find different neighbors, each
 calibrated to the target on its own, so results can depend on the batch size's route; the plan says so.
 
 On a GPU siann searches the graph with its own kernel (Metal on Apple's GPU, Triton on NVIDIA GPUs), its width

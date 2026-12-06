@@ -98,21 +98,21 @@ Two things to know when building with cuVS directly:
 mlxvs runs NVIDIA cuVS's methods on MLX, on Apple silicon. On an M3 Max:
 
 - **Builds** take 4.5 s for SIFT1M against siann's 10.9 s, 5.0 against 16.3 for Music-100 and 6.5 against 16.8 for
-  GloVe. The graphs are close: siann's needs a search 3-9% wider for recall 0.95 ([Building
-  graphs](BENCHMARKS.md#building-graphs)).
+  GloVe. The graphs are close: siann's needs a search 3-9% wider for recall 0.95 (`benchmarks/graph_build.py`,
+  `graph_build_*.txt`).
 - **Search,** on the same graph at the same width: mlxvs's is 1.2-1.7 times siann's own in batches of 100 on
   Music-100 and GloVe, where siann's runs one group of 32 threads per query and leaves most of the GPU idle; from
-  1,000 queries siann's leads 1.1-2.5 times ([Graph search on Apple's GPU](BENCHMARKS.md#graph-search-on-apples-gpu)).
+  1,000 queries siann's leads 1.1-2.5 times (`benchmarks/metal_graph.py`, `metal_graph_*.txt`).
   With mlxvs installed, batches of about 100 go to its search.
 - **Adding vectors:** siann's extend links them into an mlxvs-built graph, as into any graph. Grown from the same
   mlxvs graph of SIFT's first 200,000 to 300,000 by ten merges, siann's extend gives a graph that searches 1.2-1.4
   times as fast at recall 0.95 as mlxvs's own extend (width 40 against 48), and 1.1-1.2 times at 0.99, in the same
-  0.4 s per merge ([Growing a graph](BENCHMARKS.md#growing-a-graph)).
+  0.4 s per merge (`benchmarks/graph_extend.py --mlxvs`, `graph_extend_mlxvs.txt`).
 
 ## cuVS
 
 cuVS is NVIDIA's GPU library for vector search; CAGRA is its graph index. siann uses it through PyTorch's CUDA
-build. On a Tesla T4, 200,000 SIFT vectors ([cuVS as a plug-in on NVIDIA GPUs](BENCHMARKS.md#cuvs-as-a-plug-in-on-nvidia-gpus)):
+build. On a Tesla T4, 200,000 SIFT vectors (`benchmarks/colab/nvidia_cuvs.ipynb`, `nvidia_all_t4.txt`):
 
 - **Builds** take 3.8 s, as siann's do (3.9-4.0 s), and 0.9 s once cuVS is warm in the same process.
 - **Search:** siann's Triton search is 2.4-3.7 times cuVS's for single queries and 1.7-2.5 times in batches of

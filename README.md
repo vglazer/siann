@@ -85,7 +85,7 @@ GPU searches stay within a memory budget, and an index too large for the GPU sta
 [FAISS](https://github.com/facebookresearch/faiss) (Meta), the standard for similarity search, is the benchmark to
 beat, on the CPU and on the GPU. Queries per second of siann divided by FAISS's on the same machine, above 1 where
 siann is faster: exact search returning the same neighbors, approximate search at matched recall.
-[BENCHMARKS](BENCHMARKS.md) has every measurement, siann's and FAISS's paths, and the scripts that reproduce them.
+[BENCHMARKS](BENCHMARKS.md) has the measurements, each side's paths, and the scripts that reproduce them.
 
 The Mac numbers are from a dedicated Apple M3 Max, the NVIDIA numbers from a Tesla T4 rented on Kaggle, and the
 Linux numbers from shared machines, which are noisier.
@@ -204,7 +204,7 @@ println!("{:?} {:?}", &found.ids[..10], &found.scores[..10]);
 | [Quickstart notebook](https://github.com/vglazer/siann/blob/main/examples/quickstart.ipynb) | Every feature, hands-on |
 | [IMPLEMENTATION](IMPLEMENTATION.md) | How siann chooses, the search methods, the kernels, where other libraries are faster |
 | [TUNING](TUNING.md) | What siann measures, on what, and how to measure it on your own queries, data and hardware |
-| [BENCHMARKS](BENCHMARKS.md) | Every measurement, with the scripts that reproduce them |
+| [BENCHMARKS](BENCHMARKS.md) | siann against FAISS: the measurements and the scripts that reproduce them |
 | [BACKENDS](BACKENDS.md) | MLX and PyTorch, the frameworks `backend=` chooses for GPU work (on Apple's GPU and NVIDIA's): what each offers, and their pitfalls |
 | [PLUGINS](PLUGINS.md) | Optional libraries siann can build and search its graphs with, and how their graphs travel |
 | [DATASETS](DATASETS.md) | SIFT1M, GloVe-100, Music-100, DBpedia OpenAI and Gaussian vectors |
