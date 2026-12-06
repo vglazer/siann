@@ -36,9 +36,8 @@ Start with the [quickstart notebook](https://github.com/vglazer/siann/blob/main/
 
 ## From research to production
 
-Research and serving usually live in different tools: an index built and tuned in a notebook is rebuilt, or
-approximated, by whatever the service runs. With siann they share one index file and one engine, each step on the
-hardware that suits it: GPUs build and take large batches, CPUs answer single queries and serve.
+With siann, one index file and one engine go from the first experiment to the servers, each step on the hardware
+that suits it: GPUs build and take large batches, CPUs answer single queries and serve.
 
 1. **Build on a GPU, or bring a graph.** siann builds a graph over a million vectors in 11-17 seconds on a Mac's
    GPU, and on NVIDIA GPUs too, calibrated to a recall target on your queries:
