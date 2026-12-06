@@ -1,5 +1,5 @@
 """Exact L2 search on the CPU: siann's own Rust kernel (siann._cpu.FlatIndex, what a build without a BLAS runs),
-the products through NumPy's BLAS ranked by Rust (siann.blas_l2.siann_l2), and, where siann's Rust code links a BLAS
+the products through NumPy's BLAS ranked by Rust (numpy_blas.siann_l2), and, where siann's Rust code links a BLAS
 (Accelerate on macOS, OpenBLAS with the openblas feature), the same tiles multiplied by it from Rust
 (siann._cpu.exact_blas, what siann runs). SIFT1M (or its first --n vectors), k = 10, queries per second at each batch
 size, each query searched once (distinct queries in each call, calls until --seconds have passed or every query is
@@ -23,10 +23,10 @@ if not NUMPY_FIRST:
 
 import siann
 from siann._cpu import FlatIndex, blas_available, exact_blas, sq_norms
-from siann.blas_l2 import default_tiles, siann_l2
 
 import numpy as np
 from datasets import load
+from numpy_blas import default_tiles, siann_l2
 
 K = 10
 

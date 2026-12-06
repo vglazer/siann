@@ -1,5 +1,5 @@
 """IVF on the CPU with BLAS, for L2 (and cosine): the lists stored sorted by list in NumPy, as the GPU
-IVF stores them; the coarse step as exact L2 against the centroids (blas_l2.py's path); queries
+IVF stores them; the coarse step as exact L2 against the centroids (numpy_blas.py's path); queries
 grouped by the lists they probe; for each list, one matrix multiply of its queries with its vectors
 (NumPy's `@`, Accelerate), and the products ranked in Rust (`L2TopK.push_l2_lists`, a group of lists at
 a time, in parallel, merged into each query's best k). Against siann's Rust IVF on the same lists
@@ -13,12 +13,12 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from siann._cpu import FlatIndex, IvfIndex, L2TopK
-from siann.blas_l2 import default_tiles, siann_l2
 from siann.ivf_gpu import GpuIVF
 
 import numpy as np
 from backends import agreement
 from datasets import load
+from numpy_blas import default_tiles, siann_l2
 from timing import throughput
 
 K = 10

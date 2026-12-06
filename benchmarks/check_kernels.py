@@ -61,10 +61,10 @@ for n, d, nq, k in ((5000, 32, 9, 10), (20011, 128, 33, 1), (3000, 7, 5, 32), (3
     if FlatIndex is not None:
         for m in exact:
             found[m][f"rust {m}"] = np.array(FlatIndex(x, d, m).search(q, k)).reshape(nq, k)
-        # The BLAS path (blas_l2.py): NumPy's products, Rust's top-k, over blocks of the base. It ranks
+        # The BLAS path (numpy_blas.py): NumPy's products, Rust's top-k, over blocks of the base. It ranks
         # by |x|^2 - 2 q.x in float32, whose rounding differs from NumPy's (q - x)^2 sums, so it is
         # checked by the neighbors' exact distances rather than their order.
-        from siann.blas_l2 import siann_l2
+        from numpy_blas import siann_l2
         norms = np.einsum("ij,ij->i", x, x).astype(np.float32)
         got = siann_l2(x, norms, q, k, qtile=16, block=777)
         results_extra["blas l2 (distances)"] = bool(np.allclose(

@@ -1,0 +1,11 @@
+SIFT 1,000,000 x 128, L2: graph index built in 11 s; nprobe 45, ef 42; siann 2.0.0; microseconds per call (median)
+             search batch  old binding  Core.rows  Core.search  rows/old  search/old  same
+              exact     1       5269.5     5249.7       5229.9      1.00        0.99  True
+              exact    10      11983.2    11237.5      11234.2      0.94        0.94  True
+              exact   100      75299.6    28565.8      28702.1      0.38        0.38  True
+   ivf, query-major     1         91.8       91.9         92.5      1.00        1.01  True
+   ivf, query-major    10        249.3      248.1        256.7      1.00        1.03  True
+   ivf, query-major   100       1981.1     1953.6       2088.2      0.99        1.05  True
+              graph     1         17.7       17.9         18.5      1.01        1.05  True
+              graph    10         64.9       63.5         83.9      0.98        1.29  True
+              graph   100        316.2      311.4        420.9      0.98        1.33  True

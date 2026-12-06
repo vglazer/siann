@@ -48,11 +48,11 @@ impl From<&str> for Error {
 }
 
 /// The index file's format, as `siann.Index.save` writes it.
-const FORMAT: &str = "siann-index";
+pub const FORMAT: &str = "siann-index";
 /// Queries per coarse-step multiply through the BLAS: products of at most 2,048 x nlist floats.
 const COARSE_CHUNK: usize = 2048;
 /// The latest format version this crate reads.
-const FORMAT_VERSION: u64 = 3;
+pub const FORMAT_VERSION: u64 = 3;
 
 /// Each query's k nearest: `ids` and `scores`, row-major (`queries * k`), best first; -1 and the metric's
 /// worst score (infinity for a distance, minus infinity for a similarity) where fewer than k were found.

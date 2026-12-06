@@ -1,11 +1,11 @@
 """Exact L2 (and inner product) on the CPU through NumPy's BLAS (NumPy's `@`) for the products q.x, and siann's
 Rust top-k (`L2TopK`), which ranks by |x|^2 - 2 q.x and keeps each query's best k across blocks of the base (with
 zero norms, by -q.x: inner product). siann itself searches through the BLAS its Rust code links
-(siann::products::exact_blas); this is NumPy's, kept for the benchmarks and checks that compare the two.
+(siann::products::exact_blas); this is NumPy's, for the benchmarks and checks that compare the two.
 """
-import numpy as np
+from siann._cpu import L2TopK
 
-from ._cpu import L2TopK
+import numpy as np
 
 
 def default_tiles(nq: int) -> tuple[int, int]:

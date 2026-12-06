@@ -18,12 +18,12 @@ import argparse
 import time
 
 from siann._cpu import L2TopK
-from siann.blas_l2 import default_tiles, siann_l2
 
 import faiss
 import numpy as np
 from backends import agreement
 from datasets import load
+from numpy_blas import default_tiles, siann_l2
 
 K = 10
 

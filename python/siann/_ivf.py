@@ -9,6 +9,8 @@ import time
 
 import numpy as np
 
+from ._cpu import NEVER  # a threshold no batch reaches (siann::routes)
+
 CALIBRATION_SAMPLE = 1000
 CALIBRATION_K = 10
 # For L2, cosine and inner product, the CPU's coarse step for a batch can go through BLAS: one matrix
@@ -218,15 +220,11 @@ def calibrate(search, scores, truth_kth: np.ndarray, sample_ids: np.ndarray, tar
 
 
 ROUTE_BATCHES = (1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096)
-NEVER = 10 ** 9          # a threshold no batch reaches
 CPU_GIVE_UP = 0.3        # seconds: a CPU call this slow at one batch size is not timed at larger ones
 MIN_TIMED = 0.02         # seconds each path is timed for at each batch size (at most MAX_CALLS calls)
 MAX_CALLS = 100          # distinct batches each path is timed on: a graph's cost varies from query to query
 
 
-DEFAULT_ROUTES = {"cpu_below": 2, "gpu_list_from": 1000, "cpu_list_from": NEVER, "cpu_blas_from": NEVER,
-                  "graph_from": NEVER, "cpu_ivf_from": 1}
-MARGIN = 1.1             # a measured path replaces the default one only where it is this much faster
 
 
 def crossover_with_margin(a: dict[int, float], b: dict[int, float], default: int) -> int:

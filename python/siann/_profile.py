@@ -155,7 +155,7 @@ def _rate(index, q: np.ndarray, k: int, device: str, deadline: float) -> float:
 def threshold_with_margin(cpu: dict[int, float], gpu: dict[int, float], default: int | None) -> int | None:
     """The batch size from which exact search goes to the GPU, from measured rates: it moves from
     ``default`` (siann's default threshold for the metric; ``None``, always the CPU) only where the other
-    device was at least 10% faster, as approximate search's routes do (``siann._ivf.MARGIN``). Between the
+    device was at least 10% faster, as approximate search's routes do (``siann::routes::MARGIN``). Between the
     batch sizes measured, and past the largest, the default holds; ``None`` means always the CPU."""
     from ._ivf import NEVER, crossover_with_margin
     t = crossover_with_margin(cpu, gpu, NEVER if default is None else default)

@@ -52,7 +52,7 @@ mod tests;
 pub mod vectors;
 
 #[doc(hidden)]
-pub use index::GraphStats;
+pub use index::{FORMAT, FORMAT_VERSION, GraphStats};
 pub use index::{Error, Index, Method, Neighbors, SearchPath};
 
 /// An error, as a message: the bindings raise it as Python's `ValueError`.

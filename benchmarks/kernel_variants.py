@@ -4,7 +4,7 @@ The fused L1 (and L-infinity) kernel computes each query's distances and selecti
 distance matrix: it reads the whole base once per query and is limited by memory speed, at a third of
 the tiled kernel's speed.
 """
-from siann.knn_kernels import _INSERT, _KEEP_BEST, _WRITE, COMBINE, _finish
+from siann.knn_kernels import _INSERT, _KEEP_BEST, _WRITE, COMBINE, _finish_by_column
 
 import mlx.core as mx
 
@@ -33,4 +33,4 @@ def knn_fused(q: mx.array, x: mx.array, k: int, metric: str, threads: int = 256)
                                       grid=(threads, nq, 1), threadgroup=(256, 1, 1),
                                       output_shapes=[(nq * threads * k,), (nq * threads * k,)],
                                       output_dtypes=[mx.float32, mx.int32])
-    return _finish(vals, idx, nq, k)
+    return _finish_by_column(vals, idx, nq, k)

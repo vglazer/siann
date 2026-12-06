@@ -11,6 +11,7 @@ use numpy::{IntoPyArray, PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1, P
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use pyo3::types::PyDict;
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use siann::Mat;
@@ -981,28 +982,9 @@ fn graph_entries<'py>(
 }
 
 /// Whether siann's Rust code calls a BLAS (Accelerate, on macOS) for exact L2 and inner product.
-/// Each f32 as the nearest float16's bits (siann::elem::narrow_half), for checking against NumPy.
-#[pyfunction]
-fn half_bits<'py>(
-    py: Python<'py>,
-    x: PyReadonlyArray1<'_, f32>,
-) -> PyResult<Bound<'py, PyArray1<u16>>> {
-    let v = vector(&x, "x must be contiguous")?;
-    Ok(PyArray1::from_vec(
-        py,
-        v.iter().map(|&f| siann::elem::narrow_half(f)).collect(),
-    ))
-}
-
 #[pyfunction]
 fn blas_available() -> bool {
     siann::blas::available()
-}
-
-/// The batch size from which exact L2 and inner product go through that BLAS (siann::products::BLAS_FROM).
-#[pyfunction]
-fn blas_from() -> usize {
-    siann::products::BLAS_FROM
 }
 
 /// Exact L2 (or inner product, with zero norms) through the BLAS siann's Rust code calls: each query's k nearest
@@ -1112,6 +1094,15 @@ impl Routes {
 
 #[pymodule]
 fn _cpu(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    // The engine's constants, so that Python keeps no copies of them.
+    m.add("NEVER", siann::routes::NEVER)?;
+    let routes = PyDict::new(m.py());
+    for (name, from) in siann::routes::DEFAULTS {
+        routes.set_item(name, from)?;
+    }
+    m.add("DEFAULT_ROUTES", routes)?;
+    m.add("FORMAT", siann::FORMAT)?;
+    m.add("FORMAT_VERSION", siann::FORMAT_VERSION)?;
     m.add_class::<Routes>()?;
     m.add_function(wrap_pyfunction!(graph_entries, m)?)?;
     m.add_function(wrap_pyfunction!(write_npz, m)?)?;
@@ -1119,8 +1110,6 @@ fn _cpu(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(unique_ids, m)?)?;
     m.add_function(wrap_pyfunction!(ids_are_rows, m)?)?;
     m.add_function(wrap_pyfunction!(blas_available, m)?)?;
-    m.add_function(wrap_pyfunction!(half_bits, m)?)?;
-    m.add_function(wrap_pyfunction!(blas_from, m)?)?;
     m.add_function(wrap_pyfunction!(exact_blas, m)?)?;
     m.add_function(wrap_pyfunction!(routes_from_rates, m)?)?;
     m.add_function(wrap_pyfunction!(route_dips, m)?)?;

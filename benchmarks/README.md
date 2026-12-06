@@ -18,6 +18,7 @@ siann against FAISS, and siann's own measurements beside the features they descr
 | Script | What it measures | Where in the docs |
 | --- | --- | --- |
 | `backends.py` | Exact search every way it can run (FAISS, siann's GPU kernels on each backend and its Rust code, each framework's built-in operations), one process per backend | not in the docs (a design measurement) |
+| `core_overhead.py` | Per call, the engine's one binding (`Core.rows`, `Core.search`) against the per-structure bindings it replaces (exact, IVF, graph), SIFT1M, same neighbors checked | not in the docs (a design measurement) |
 | `blas_l2.py` | Exact L2 and inner product on the CPU through NumPy's BLAS and siann's Rust top-k, against FAISS | IMPLEMENTATION, On the CPU |
 | `build_memory.py` | Where an index's memory goes while it is built, by phase (macOS): the process's footprint, the engine's and Python's allocations, MLX's active and cached GPU memory; `--cache-cap` for MLX's cache limit, `--brief` for one line with search speed | CHANGELOG; the cache cap's docstring (`siann._memory`) |
 | `ivf_cpu.py` | siann's CPU and GPU IVFs against FAISS's IVF and HNSW, at single queries, batches of 100 and one large batch | not in the docs (a design measurement) |
@@ -110,4 +111,5 @@ Ideas measured and not kept; each script's docstring says what it found.
 | `make_colab_*.py` | Write the notebooks in `colab/` (each finishing within 5 minutes with Run All, but `nvidia_all.ipynb`: the four NVIDIA notebooks in one, for a release candidate on TestPyPI, about 15-20 minutes), embedding the scripts they run so that the two cannot drift apart; `colab_cells.py` holds their shared cells |
 | `datasets.py` | Loads the datasets (shared) |
 | `exact.py` | FAISS's exact search and the MLX exact path, shared by the comparisons |
+| `numpy_blas.py` | Exact L2 through NumPy's BLAS ranked by siann's Rust top-k (shared by `blas_l2.py`, `blas_ivf.py`, `cpu_blas.py`, `check_kernels.py`) |
 | `timing.py` | Throughput measurement shared by the IVF comparisons |
