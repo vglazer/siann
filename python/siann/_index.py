@@ -1548,10 +1548,15 @@ class Index:
             g.cpu_rows = _graph_rows_choice(self._x, self._storage)
             self._ivf.graph = g
             graph_reached = self._calibrate_graph(g, k1, dev)
+            graph_short = self._leave_out_short(g, graph_reached[0])   # as at the build: short GPU searches out
             if self._graph_reached is not None:                    # a graph kept below the target: as it is now
                 self._set_graph_reached(*graph_reached)
+            # the GPU searches usable changed (one fell short, or reaches the target again): measure the routes
+            searches_changed = (old_graph.on_gpu, old_graph.both) != (g.on_gpu, g.both)
+        else:
+            graph_short, searches_changed = [], False
         self._last_merge = f"{why}; nprobe recalibrated"
-        routing = self._route() if reason else None
+        routing = self._route() if reason or searches_changed else None
 
         def now(line: str) -> str:
             """A build line, as the index is now."""
@@ -1565,10 +1570,22 @@ class Index:
                 return self._storage_line("float", build_dev) + " (added vectors are not all bytes)"
             if routing and line.startswith("routing "):
                 return routing
-            if line.startswith("graph index: CAGRA") and graph_reached is not None:
-                return self._graph_line(self._ivf.graph, *graph_reached)
+            if graph_reached is not None and line.startswith("graph index: CAGRA"):
+                g, (reached_gpu, reached_cpu) = self._ivf.graph, graph_reached
+                return self._graph_line(g, {s: r for s, r in (reached_gpu or {}).items() if s not in g.short},
+                                        reached_cpu)
+            if graph_reached is not None and line.startswith("a graph index kept below the target"):
+                return (f"a graph index kept below the target (require_recall=False): its widest search reached "
+                        f"recall@10 {graph_reached[1]:.3f}")
             return line
-        self._build_reasons = tuple(now(r) for r in self._build_reasons)
+        lines = []
+        for r in self._build_reasons:
+            if graph_reached is not None and r.startswith("the graph's GPU search left out"):
+                continue                                           # as the recalibration found, below
+            lines.append(now(r))
+            if graph_reached is not None and r.startswith(("graph index: CAGRA", "a graph index kept below")):
+                lines += graph_short
+        self._build_reasons = tuple(lines)
 
     def _to_empty(self) -> None:
         """Every vector removed from an IVF: back to an empty index, the choice made again once it grows."""

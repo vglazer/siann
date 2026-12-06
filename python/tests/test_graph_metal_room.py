@@ -1,6 +1,7 @@
 """The Metal graph search's threadgroup memory (siann.graph_metal): the kept set, the query and the table of
 computed indices within Apple's 32 KB at every width and dimension it runs at; the table as before wherever it
-fitted; and a 1,536-dimension search at its widest (run where there is an Apple GPU)."""
+fitted; a 1,536-dimension search at its widest; and a search short of the target left out, at the build and at
+every merge (run where there is an Apple GPU)."""
 from siann import _backends, graph_metal
 
 import numpy as np
@@ -55,3 +56,25 @@ def test_a_gpu_search_short_of_the_target_is_left_out(monkeypatch, tmp_path):
     index.save(tmp_path / "s.siann")
     again = siann.Index.load(tmp_path / "s.siann")
     assert "cpu-graph" in again.paths and "gpu-graph" not in again.paths
+
+
+@pytest.mark.skipif(not _backends.get("mlx").available(), reason="no Apple GPU (MLX)")
+@pytest.mark.parametrize("n", [4000, 30_000])               # the merge re-clusters (the index more than doubles), or not
+def test_a_gpu_search_left_out_stays_out_after_a_merge(monkeypatch, n):
+    """A merge recalibrates the graph: a GPU search short of the target is left out again, and no batch is routed
+    to it."""
+    import siann
+    import siann._graph
+    monkeypatch.setattr(siann._graph, "MAX_ITOPK", 12)       # the GPU's widest search: too narrow for 0.99
+    rng = np.random.default_rng(5)
+    x, q = rng.standard_normal((n, 24), dtype=np.float32), rng.standard_normal((150, 24), dtype=np.float32)
+    index = siann.Index(x, "l2", recall=0.99, kind="graph", graph_builder="siann", graph_search="siann",
+                        calibration_queries=q)
+    assert "gpu-graph" not in index.paths
+    for more in (500, 10_000):                                 # 10,500 in all: merged, the graph recalibrated
+        index.add(rng.standard_normal((more, 24), dtype=np.float32))
+        assert "gpu-graph" not in index.paths
+        plan = str(index.plan)
+        assert "left out (siann's Metal search)" in plan and "Metal search width" not in plan
+        assert "the GPU, through the graph" not in plan
+    assert "merged 1 time" in str(index.plan) and ("re-clustered" in str(index.plan)) == (n == 4000)

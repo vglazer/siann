@@ -33,6 +33,10 @@ serving API) changes only with a new major version. Earlier releases are describ
   gone, and with them engine options nothing reached: the two-level coarse step, float16 lists on the CPU (the
   GPU's batch path keeps them), and split counts other than 4. The benchmarks call the engine through
   `benchmarks/engine.py`; design probes no document cited were retired (the repository's history keeps them).
+- **Fix: a merge no longer brings back a GPU graph search left out for falling short of the recall target.**
+  The build leaves such a search out, but a merge that recalibrated the graph forgot it, and routing could then
+  send large batches to it, below the target. A merge now leaves out the searches that fall short as the build
+  does, measures the routes again when that changes which searches are usable, and the plan says so.
 - **GPU kernels compile promptly at every k.** The GPU's selection and IVF scans keep each thread's best k in
   registers; the Metal compiler unrolled their insertion loop, and above k of about 20 some of them (by metric)
   took minutes and tens of GB of memory to compile. Above k = 16 that loop is no longer unrolled; at 16 and below
