@@ -9,17 +9,17 @@
 
 *One query's 25 nearest points by Euclidean (L2), Manhattan (L1) and Chebyshev (L-infinity) distance.*
 
-**Fast nearest-neighbor search for dense vectors, on any CPU and on Apple and NVIDIA GPUs. siann measures your
-data and machine, chooses how to search, and says why.**
+**Fast nearest-neighbor search for dense vectors, on the CPU (Linux, macOS and Windows) and on Apple and NVIDIA
+GPUs. siann measures your data and machine, chooses how to search, and says why.**
 
 - **Fast.** Against FAISS on the same hardware: on a Mac, exact search in batches 2.3-39 times as fast, depending on
   the metric, and approximate search at the same recall 1.3-4.7 times FAISS's HNSW for single queries and 2.0-7.6
   times for large batches; on an NVIDIA T4, siann's IVF and graph 1.3-3.1 times FAISS's GPU IVF in batches.
   [How it compares](#how-it-compares) has every case, including those where FAISS is faster.
 - **The same everywhere.** Exact search, an IVF and CAGRA graphs (a graph index designed for GPUs), by L2, cosine,
-  inner product, L1 and L-infinity, each in siann's own code on every device: Rust on any CPU (Linux, macOS and
+  inner product, L1 and L-infinity, each in siann's own code on every device: Rust on the CPU (Linux, macOS and
   Windows; x86-64 and ARM), Metal on Apple's GPU, Triton on NVIDIA's. Every device finds the same neighbors, up to
-  near-ties, and an index saved on one machine loads on any other, in Python or in a Rust service. AMD GPUs should
+  near-ties, and an index saved on one machine loads on another, in Python or in a Rust service. AMD GPUs should
   work through PyTorch's ROCm builds, but are untested.
 - **It chooses, explains, and lets you override.** Give a recall target and siann calibrates how deep to search and
   picks the method and, for each batch size, the device, from timings on your data and machine; `index.plan` says
@@ -85,9 +85,8 @@ beat, on the CPU and on the GPU. Queries per second of siann divided by FAISS's 
 siann is faster: exact search returning the same neighbors, approximate search at matched recall.
 [BENCHMARKS](BENCHMARKS.md) has every measurement, siann's and FAISS's paths, and the scripts that reproduce them.
 
-The Mac numbers are from a dedicated Apple M3 Max; the NVIDIA numbers from a Tesla T4 rented on Kaggle. On Linux
-and Windows siann is tested on every commit; BENCHMARKS has Linux measurements too, from GitHub's shared 4-CPU
-runners, which are noisier.
+The Mac numbers are from a dedicated Apple M3 Max, the NVIDIA numbers from a Tesla T4 rented on Kaggle, and the
+Linux numbers from shared machines, which are noisier.
 
 **On a Mac** (an Apple M3 Max, FAISS 1.16):
 
@@ -129,6 +128,13 @@ Exact search on Gaussian vectors against FAISS's GPU brute force; approximate se
 against FAISS's GPU IVF (`GpuIndexIVFFlat`) with as many lists, at the recall siann's target reached; in brackets,
 siann's path (its CPU there: Kaggle's).
 
+**On Linux CPUs** siann's lead is smaller, and FAISS leads in more cases. On GitHub's shared 4-CPU runners
+(x86-64 and ARM; synthetic data, one pass each, which differ by up to about 30%), siann's exact search is 0.85-4.3
+times FAISS's for L2 and inner product, 1.7-3.0 times for L1 and 14-34 times for L-infinity. In approximate search
+there, siann's IVF is 3.1-4.1 times FAISS's IVF on single queries but 0.57-0.91 times from 10 queries, and FAISS's
+HNSW is 1.2-2.9 times as fast as siann's IVF. With siann's graph, on SIFT1M and Music-100 in a 4-CPU Linux
+container, siann is 0.78-1.78 times FAISS's HNSW. [BENCHMARKS](BENCHMARKS.md#on-linux) has the tables.
+
 ## Install
 
 ```sh
@@ -159,7 +165,7 @@ print(index.plan)                            # what siann chose, and why
 approx = siann.Index(xb, metric="cosine", recall=0.95, calibration_queries=xq)  # approximate
 ids = approx.add(xq)                         # add vectors; searches return their ids
 approx.remove(ids[:10])                      # remove them by id
-approx.save("approx.siann")                  # siann.Index.load("approx.siann"), on any machine
+approx.save("approx.siann")                  # siann.Index.load("approx.siann"), on another machine too
 ```
 
 Scores are each metric's natural value: the distance for L2 (not squared), L1 and L-infinity, the similarity for

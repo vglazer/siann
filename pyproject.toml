@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "siann"
-description = "Fast nearest-neighbor search on any CPU and on Apple and NVIDIA GPUs: exact, IVF and CAGRA graphs, few dependencies, and a Rust crate to serve the indexes"
+description = "Fast nearest-neighbor search on the CPU (Linux, macOS, Windows) and on Apple and NVIDIA GPUs: exact, IVF and CAGRA graphs, few dependencies, and a Rust crate to serve the indexes"
 readme = "README.md"
 license = "MIT"
 authors = [{ name = "Victor Glazer" }]

@@ -23,9 +23,9 @@ cells = [
     md(f"""
 # siann quickstart
 
-siann is fast nearest-neighbor search on any CPU and on Apple and NVIDIA GPUs, with few dependencies: exact
+siann is fast nearest-neighbor search on the CPU (Linux, macOS and Windows) and on Apple and NVIDIA GPUs, with few dependencies: exact
 search, an IVF and CAGRA graphs, with the same methods and neighbors on each, so an index you build on one
-machine is searched on any other, in Python or from Rust. By default it picks the method and, for each batch size, the device, from measurements on your
+machine is searched on another, in Python or from Rust. By default it picks the method and, for each batch size, the device, from measurements on your
 data and machine, and with a recall target it calibrates how deep to search; `index.plan` says what it chose.
 
 The sections:
@@ -257,7 +257,7 @@ fewer vectors than an IVF scans. Two kinds of graph are common:
   every vector has the same number of links, a GPU can search thousands of queries at once, all running the
   same steps; on the CPU it searches as fast as HNSW does.
 
-siann builds CAGRA graphs itself on any machine, for every metric. With a recall target, siann builds a graph
+siann builds CAGRA graphs itself wherever it runs, for every metric. With a recall target, siann builds a graph
 alongside the IVF, calibrates its search width to the target, and uses it for the batch sizes where it is
 faster. `search(..., ef=)` sets the graph's width for one search, as `nprobe=` sets the IVF's.
 

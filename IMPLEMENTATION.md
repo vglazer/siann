@@ -205,7 +205,7 @@ A graph index links each vector to some of its near neighbors and searches by wa
 candidates found, so a query touches far fewer vectors than an IVF scans. siann's graphs are CAGRA graphs: one
 level, 32 links per vector.
 
-**Building.** siann's builder runs on any machine, for every metric: each vector's 64 nearest, found roughly by the
+**Building.** siann's builder runs wherever siann does, on the CPU or a GPU, for every metric: each vector's 64 nearest, found roughly by the
 index's own IVF, then CAGRA's pruning in Rust, which keeps the 32 links with the fewest detours (other links that
 reach the same vector through a shorter path) and gives half of each list to reverse links, so that every vector
 can be reached. Ranks decide, not distances, so one builder serves every metric.

@@ -45,7 +45,7 @@ plug-in builds them, or to search them as it does. One chosen where it cannot ru
 A graph a plug-in built is saved in siann's own index file, its links beside the vectors, the IVF and the
 calibration, so it travels as any siann index does:
 
-- **On any CPU,** by siann's Rust search, called from Python on Linux, macOS or Windows or from a Rust service
+- **On the CPU,** by siann's Rust search, called from Python on Linux, macOS or Windows or from a Rust service
   through the [siann crate](crates/siann/README.md), which loads the same file: the same search either way, with
   the same neighbors (tested on graphs mlxvs built).
 - **On any GPU,** by siann's own search: Metal on Apple's GPU, Triton on NVIDIA's. A width not yet calibrated for
@@ -53,7 +53,7 @@ calibration, so it travels as any siann index does:
 - **Where the plug-in runs,** by its own search again, where installed.
 
 So a graph built once on a fast GPU, by cuVS on an NVIDIA GPU or by mlxvs on a Mac, can be served from a Rust
-service on any CPU, at the recall it was calibrated to. The other direction works too: cuVS searches siann's own
+service on the CPU, at the recall it was calibrated to. The other direction works too: cuVS searches siann's own
 graphs (siann hands them to it through `cagra.from_graph`).
 
 ## Graphs built elsewhere
@@ -68,7 +68,7 @@ index.save("graph.siann")                 # served from Rust like any index
 
 - **The file** is cuVS's (`cuvs.neighbors.cagra.save`), with the vectors (cuVS's default) or without them, then
   passed as `xb=` in the graph's order; or mlxvs's (`mlxvs.CagraIndex.save`, a safetensors file with the vectors).
-  siann reads both itself, on any machine, without cuVS or MLX. Vectors passed and stored must be equal; vectors
+  siann reads both itself, wherever it runs, without cuVS or MLX. Vectors passed and stored must be equal; vectors
   passed alone are checked against the graph (each vector's links far nearer than other vectors), so that vectors
   in another order are refused. A cuVS file that stores its vectors compressed is refused: save it without them
   and pass them.
