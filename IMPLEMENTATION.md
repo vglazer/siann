@@ -104,6 +104,10 @@ set, whichever is smaller:
   call's buffers for the next, so that searches keep their speed, and no more, so that a build does not hold
   gigabytes of buffers it has finished with.
 - An index whose GPU copy would take more than half the working set stays on the CPU; `index.plan` says so.
+- Routing makes and times every path, each with its copy of the vectors on the GPU; once it has chosen, the copies
+  of paths no batch size routes to are freed, and made again if a search asks for one (`device=` or `path=`).
+  `index.plan` says which. A DBpedia graph index (990,000 vectors of 1,536 dimensions) then holds 2.95 GiB on
+  the GPU instead of 14.4 (`benchmarks/build_memory.py`, `build_memory_dbpedia_graph.txt`).
 
 On the CPU the vectors are held once. An index keeps the array it was given, not a copy, where it is a C-contiguous
 float32 array, and siann's engine reads that array in place rather than copying it in; the array is made

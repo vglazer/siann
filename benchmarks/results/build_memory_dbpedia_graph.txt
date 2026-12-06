@@ -1,0 +1,56 @@
+dbpedia n=990,000 d=1536 graph cosine device=auto: vectors 5.66 GiB, built in 113.2 s
+
+event                                    footprint   malloc_in_use   python_traced untraced_in_use      mlx_active       mlx_cache
+vectors loaded                                5.70            5.68            5.67            0.01            0.00            0.00
+start _setup                                 11.37           11.35            5.67            5.68            0.00            0.00
+end _setup                                   11.37           11.35            5.67            5.68            0.00            0.00
+start _build_ivf                             11.37           11.35            5.67            5.68            0.00            0.00
+start build_lists                            11.37           11.35            5.67            5.68            0.00            0.00
+end build_lists                              11.99           11.40            5.70            5.70            0.00            0.37
+start _calibrate                             11.99           11.41            5.71            5.70            0.00            0.37
+end _calibrate                               20.92           11.40            5.71            5.70            8.52            0.77
+start _build_graph                           20.92           11.40            5.71            5.70            8.52            0.77
+start build_links                            20.92           11.40            5.71            5.70            8.52            0.77
+end build_links                              30.25           17.58            5.83           11.75            8.52            4.16
+start _calibrate_graph                       30.25           17.58            5.83           11.75            8.52            4.16
+start _calibrate                             30.25           17.58            5.83           11.75            8.52            4.16
+end _calibrate                               32.98           17.58            5.83           11.75           11.47            3.78
+start _calibrate                             32.98           17.58            5.83           11.75           11.47            3.78
+end _calibrate                               34.82           17.58            5.83           11.75           14.42            0.01
+start _calibrate                             34.82           17.58            5.83           11.75           14.42            0.01
+end _calibrate                               36.94           20.52            5.83           14.69           14.42            1.99
+end _calibrate_graph                         36.94           20.52            5.83           14.69           14.42            1.99
+end _build_graph                             36.94           20.52            5.83           14.69           14.42            1.99
+start _route                                 36.94           20.52            5.83           14.69           14.42            1.99
+start measure_routes                         36.94           20.57            5.87           14.70           14.42            1.99
+end measure_routes                           35.11           20.61            5.87           14.74           14.42            0.02
+end _route                                   23.75           20.56            5.83           14.73            2.95            0.00
+end _build_ivf                               23.75           20.56            5.83           14.73            2.95            0.00
+start _finish_plan                           23.75           20.56            5.83           14.73            2.95            0.00
+end _finish_plan                             23.75           20.56            5.83           14.73            2.95            0.00
+built                                        23.75           20.56            5.83           14.73            2.95            0.00
+after gc                                     23.75           20.56            5.83           14.73            2.95            0.00
+after searches                               23.67           20.56            5.83           14.73            2.95            0.06
+
+peaks while each phase ran (GiB):
+  build_lists                     9.2 s  footprint 14.13  malloc_in_use 13.66  python_traced 7.98  untraced_in_use 5.70  mlx_active 0.19  mlx_cache 0.37
+  _calibrate                      3.8 s  footprint 29.08  malloc_in_use 17.07  python_traced 11.37  untraced_in_use 5.70  mlx_active 14.19  mlx_cache 3.27
+  build_links                    73.9 s  footprint 33.11  malloc_in_use 22.13  python_traced 6.67  untraced_in_use 16.40  mlx_active 13.06  mlx_cache 4.45
+  _calibrate                      1.9 s  footprint 35.69  malloc_in_use 20.41  python_traced 8.66  untraced_in_use 11.75  mlx_active 11.48  mlx_cache 4.01
+  _calibrate                      1.9 s  footprint 41.61  malloc_in_use 17.58  python_traced 5.83  untraced_in_use 11.75  mlx_active 20.10  mlx_cache 3.79
+  _calibrate                      4.0 s  footprint 36.94  malloc_in_use 20.65  python_traced 6.06  untraced_in_use 14.71  mlx_active 15.47  mlx_cache 1.99
+  measure_routes                 16.6 s  footprint 39.02  malloc_in_use 20.63  python_traced 5.87  untraced_in_use 14.76  mlx_active 15.22  mlx_cache 3.88
+
+peak over the whole build: {'footprint': 41.61, 'malloc_in_use': 23.24, 'python_traced': 11.49, 'untraced_in_use': 16.4, 'mlx_active': 20.1, 'mlx_cache': 4.45}
+
+Python allocations alive after the searches (top 10 sites):
+   5.665 GiB        2 blocks  /Users/glazer/repos/siann/.venv/lib/python3.12/site-packages/h5py/_hl/dataset.py:872
+   0.118 GiB        2 blocks  /Users/glazer/repos/siann/python/siann/_graph_build.py:90
+   0.023 GiB        2 blocks  /Users/glazer/repos/siann/python/siann/kmeans.py:20
+   0.007 GiB        4 blocks  /Users/glazer/repos/siann/python/siann/_backends.py:116
+   0.006 GiB        2 blocks  /Users/glazer/repos/siann/python/siann/_index.py:737
+   0.002 GiB    20804 blocks  <frozen importlib._bootstrap_external>:757
+   0.002 GiB    13363 blocks  <frozen importlib._bootstrap>:488
+   0.001 GiB    10402 blocks  /Users/glazer/repos/siann/benchmarks/build_memory.py:53
+   0.000 GiB     1433 blocks  /Users/glazer/.local/share/uv/python/cpython-3.12.11-macos-aarch64-none/lib/python3.12/functools.py:58
+   0.000 GiB     4081 blocks  /Users/glazer/repos/siann/benchmarks/build_memory.py:66

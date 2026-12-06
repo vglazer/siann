@@ -127,3 +127,23 @@ def test_the_engine_reads_the_index_s_vectors_in_place():
     writable = x.copy()
     assert Core(writable, "l2")._vectors_address() != writable.ctypes.data      # a writable array is copied
     assert writable.flags.writeable
+
+
+@gpu_only
+def test_gpu_copies_no_batch_routes_to_are_freed_and_made_again():
+    x = clustered(20_000, 32, 3)
+    q = clustered(200, 32, 4)
+    index = siann.Index(x, "l2", recall=0.9, kind="graph", graph_builder="siann", graph_search="siann")
+    gpu_paths = [p for p in index.paths if p.startswith("gpu") and p != "gpu-plugin-graph"]
+    assert {"gpu-exact", "gpu-list", "gpu-graph"} <= set(gpu_paths)
+    before = {p: index.search(q, 10, path=p).indices for p in gpu_paths}
+    # every batch to the CPU's graph: no GPU copy is routed to
+    index._routes = {**index._routes, "table": [[b, ["cpu-graph"]] for b, _ in index._routes["table"]],
+                     "graph_from": 10 ** 9}
+    index._ivf_path(1, None)                                           # the routes as the router reads them now
+    assert {index._ivf_path(1 << i, None) for i in range(21)} == {"cpu-graph"}
+    freed = index._release_unrouted()
+    assert freed == ["exact search's", "the IVF's lists", "the graph's rows"]
+    assert "gpu" not in index._layouts and index._ivf._gpu is None and index._ivf.graph._dev is None
+    for p in gpu_paths:                                                # each made again when asked for
+        assert np.array_equal(index.search(q, 10, path=p).indices, before[p]), p

@@ -16,6 +16,8 @@ serving API) changes only with a new major version. Earlier releases are describ
   index over 400,000 vectors of 256 dimensions (0.38 GiB) holds 0.86 GiB after its build, the vectors and the IVF's
   lists. MLX's cache of freed buffers is capped at the GPU budget (4 GiB on a 64 GB Mac) instead of twice it: a
   SIFT1M graph build on the GPU peaks at 7.0 GiB instead of 10.5, at the same speed (`benchmarks/build_memory.py`).
+  Once routing has chosen, the GPU copies of the vectors that no batch size routes to are freed (made again if a
+  search asks for their path): a DBpedia graph index holds 23.7 GiB after its build instead of 35.2.
 - **The array an index is given becomes read-only** where it is a C-contiguous float32 array, which the index
   holds rather than copies: writing to it raises an error instead of changing the index unseen. Pass a copy to
   keep an array writable.

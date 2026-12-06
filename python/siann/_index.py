@@ -817,7 +817,35 @@ class Index:
             self._routes["table"] = [entry for entry in table if entry[1]]
             if not self._routes["table"]:
                 self._routes.pop("table")
-        return f"routing measured in {time.perf_counter() - t:.1f} s: {describe_routes(self._routes, on_gpu)}"
+        freed = self._release_unrouted()
+        return (f"routing measured in {time.perf_counter() - t:.1f} s: {describe_routes(self._routes, on_gpu)}"
+                + (f"; freed the GPU copies no batch size routes to ({', '.join(freed)}), made again if a search "
+                   "asks for them" if freed else ""))
+
+    def _release_unrouted(self) -> list[str]:
+        """Frees the GPU copies of the vectors that no batch size routes a search to: routing made and timed every
+        path, and a large index's copies on the GPU are gigabytes each (DBpedia's exact-search copy: 5.7 GB).
+        Each is made again, on first use, if a search asks for its path (device= or path=). Returns what was
+        freed, in the plan's words."""
+        if self._ivf is None or self._gpu is None:
+            return []
+        used = {self._ivf_path(1 << i, None) for i in range(21)}       # every batch size, 1 to a million
+        graph = self._ivf.graph
+        freed = []
+        # siann's graph search on PyTorch reads exact search's copy of the rows (_graph_rows)
+        rows_shared = self._gpu == "torch" and graph is not None and "gpu-graph" in used
+        if "gpu-exact" not in used and not rows_shared and self._layouts.pop("gpu", None) is not None:
+            freed.append("exact search's")
+        if not used & {"gpu-query", "gpu-list"} and self._ivf._gpu is not None:
+            self._ivf._gpu = None
+            freed.append("the IVF's lists")
+        if graph is not None and "gpu-graph" not in used and graph._dev is not None:
+            graph._dev = None
+            freed.append("the graph's rows")
+        if freed:
+            from ._ivf import clear_gpu_cache
+            clear_gpu_cache(self._gpu)                   # else MLX's cache keeps the freed buffers, up to its cap
+        return freed
 
     @_changing
     def save(self, path: str | os.PathLike[str]) -> None:
