@@ -20,7 +20,7 @@ use super::kernels::{
     L, QB, TopK, block_dists, block_dists_one, block_dists_one_direct, to_blocks,
 };
 use super::metric::{Kind, Metric, with_metric};
-use super::{Mat, Result};
+use super::{Mat, Result, ops};
 
 /// The thread pool for split queries of `threads` threads, made once and kept. Split queries run on
 /// a small pool of their own: on rayon's global pool (every core), a query injected into the pool
@@ -275,6 +275,50 @@ impl Ivf {
         how: Options,
         products: Option<Mat<'_, f32>>,
     ) -> Result<Vec<u32>> {
+        self.run(xq, k, nprobe, how, products, None)
+    }
+
+    /// As [`Ivf::search`], each query's k nearest then ranked by their exact scores against `exact` (the index's
+    /// float32 vectors, which the lists may round) by `kind`, as `ops::rank` ranks them, on the thread that
+    /// searched it: (rows, -1 for none; scores). Ranking afterwards reads rows cached in other cores.
+    #[allow(clippy::too_many_arguments)] // the search's and the ranking's
+    pub fn search_ranked(
+        &self,
+        xq: &[f32],
+        k: usize,
+        nprobe: usize,
+        how: Options,
+        products: Option<Mat<'_, f32>>,
+        exact: &[f32],
+        kind: Kind,
+    ) -> Result<(Vec<i64>, Vec<f32>)> {
+        if !exact.len().is_multiple_of(self.d) {
+            return Err("the exact vectors must be rows of d values".into());
+        }
+        let nq = xq.len() / self.d;
+        let mut ids = vec![-1i64; nq * k];
+        let mut scores = vec![0.0f32; nq * k];
+        self.run(
+            xq,
+            k,
+            nprobe,
+            how,
+            products,
+            Some((exact, kind, &mut ids, &mut scores)),
+        )?;
+        Ok((ids, scores))
+    }
+
+    #[allow(clippy::type_complexity)] // the optional ranking's inputs and outputs, together
+    fn run(
+        &self,
+        xq: &[f32],
+        k: usize,
+        nprobe: usize,
+        how: Options,
+        products: Option<Mat<'_, f32>>,
+        ranked: Option<(&[f32], Kind, &mut [i64], &mut [f32])>,
+    ) -> Result<Vec<u32>> {
         let Options {
             split,
             gprobe,
@@ -316,16 +360,30 @@ impl Ivf {
                     self.search_one::<M, _>(lists, q, k, Probe { nprobe, tasks: split, gprobe }, probe(i), o);
                 }
             });
+            // one query at a time over the pool: ranked here, after the batch, as ranking each costs no more
+            if let Some((x, kind, ids, scores)) = ranked {
+                for (((o, q), i), s) in out.chunks(k).zip(xq.chunks(d)).zip(ids.chunks_mut(k)).zip(scores.chunks_mut(k)) {
+                    ops::rank_one(x, d, kind, q, o, i, s);
+                }
+            }
         } else {
-            let batch = |out: &mut [u32]| {
-                out.par_chunks_mut(k)
+            let batch = |out: &mut [u32], ranked: Option<(&[f32], Kind, &mut [i64], &mut [f32])>| match ranked {
+                None => out.par_chunks_mut(k)
                     .zip(xq.par_chunks(d))
                     .enumerate()
-                    .for_each(|(i, (o, q))| self.search_one::<M, _>(lists, q, k, Probe { nprobe, tasks: 1, gprobe }, probe(i), o))
+                    .for_each(|(i, (o, q))| self.search_one::<M, _>(lists, q, k, Probe { nprobe, tasks: 1, gprobe }, probe(i), o)),
+                Some((x, kind, ids, scores)) => out.par_chunks_mut(k)
+                    .zip(xq.par_chunks(d))
+                    .zip(ids.par_chunks_mut(k).zip(scores.par_chunks_mut(k)))
+                    .enumerate()
+                    .for_each(|(i, ((o, q), (r, s)))| {
+                        self.search_one::<M, _>(lists, q, k, Probe { nprobe, tasks: 1, gprobe }, probe(i), o);
+                        ops::rank_one(x, d, kind, q, o, r, s);
+                    }),
             };
             match &batch_pool {
-                Some(bp) => bp.install(|| batch(&mut out)),
-                None => batch(&mut out),
+                Some(bp) => bp.install(|| batch(&mut out, ranked)),
+                None => batch(&mut out, ranked),
             }
         }));
         Ok(out)

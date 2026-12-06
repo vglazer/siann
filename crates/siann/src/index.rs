@@ -6,6 +6,7 @@
 //! package builds one from its parts ([`Index::new`], [`Index::set_ivf`], [`Index::set_graph`]), searches the CPU's
 //! paths through [`Index::rows`] and finishes every search, the GPU's included, through [`Index::finish`].
 
+use std::borrow::Cow;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
@@ -51,6 +52,8 @@ impl From<&str> for Error {
 pub const FORMAT: &str = "siann-index";
 /// Queries per coarse-step multiply through the BLAS: products of at most 2,048 x nlist floats.
 const COARSE_CHUNK: usize = 2048;
+/// Ranked rows and their scores, (nq x k) each.
+type Ranked = (Vec<i64>, Vec<f32>);
 /// The latest format version this crate reads.
 pub const FORMAT_VERSION: u64 = 3;
 
@@ -459,23 +462,18 @@ impl Index {
         let q = self.as_ranked(queries)?;
         let (path, width) = self.path(nq, method)?;
         let blas_coarse = matches!(path, SearchPath::QueryBlas | SearchPath::List);
-        let (rows, scores) = if path == SearchPath::Graph {
-            // ranked query by query on the threads that searched them, while their rows are in those cores' caches
-            let (g, _) = self
-                .approx
-                .as_ref()
-                .and_then(|a| a.graph.as_ref())
-                .ok_or("the index has no graph")?;
-            g.search_ranked(&q, kk, width.max(kk), &self.x, self.kernel)?
-        } else {
-            let rows = self.rows_on(&q, kk, path, width, blas_coarse)?;
-            self.rank_rows(&q, &rows, kk)?
+        let (rows, scores) = match self.ranked_on(&q, kk, path, width, blas_coarse)? {
+            Some(ranked) => ranked,
+            None => {
+                let rows = self.rows_on(&q, kk, path, width, blas_coarse)?;
+                self.rank_rows(&q, &rows, kk)?
+            }
         };
         Ok(self.label(rows, scores, nq, kk, k))
     }
 
     /// The queries as the index ranks them: normalized for cosine.
-    fn as_ranked(&self, queries: &[f32]) -> Result<Vec<f32>, Error> {
+    fn as_ranked<'a>(&self, queries: &'a [f32]) -> Result<Cow<'a, [f32]>, Error> {
         Ok(if self.metric == "cosine" {
             let (v, zeros) = ops::normalize(queries, self.d);
             if zeros > 0 {
@@ -483,9 +481,9 @@ impl Index {
                     "cosine is undefined for a zero vector, and the queries hold {zeros}"
                 )));
             }
-            v
+            Cow::Owned(v)
         } else {
-            queries.to_vec()
+            Cow::Borrowed(queries)
         })
     }
 
@@ -578,6 +576,83 @@ impl Index {
         self.rows_on(queries, k, route, width, blas_coarse)
     }
 
+    /// Each query's k nearest by `route`, ranked as they are found, on the threads that searched them (while their
+    /// rows are in those cores' caches), where the path searches query by query (the graph, the IVF's query-major
+    /// scan); None for the other paths, whose rows [`Index::rank_rows`] ranks.
+    fn ranked_on(
+        &self,
+        q: &[f32],
+        k: usize,
+        route: SearchPath,
+        width: usize,
+        blas_coarse: bool,
+    ) -> Result<Option<Ranked>, Error> {
+        Ok(match route {
+            SearchPath::Graph => {
+                let (g, _) = self
+                    .approx
+                    .as_ref()
+                    .and_then(|a| a.graph.as_ref())
+                    .ok_or("the index has no graph")?;
+                Some(g.search_ranked(q, k, width.max(k), &self.x, self.kernel)?)
+            }
+            SearchPath::Query | SearchPath::QueryBlas => {
+                let a = self.approx.as_ref().ok_or("the index has no IVF")?;
+                let how = Options {
+                    split: 1,
+                    gprobe: 0,
+                    threads: 0,
+                };
+                let scan = |qs: &[f32], p: Option<Mat<'_, f32>>| {
+                    a.ivf
+                        .search_ranked(qs, k, width.max(1), how, p, &self.x, self.kernel)
+                        .map_err(Error::from)
+                };
+                let (mut ids, mut scores) = (Vec::with_capacity(q.len() / self.d * k), Vec::new());
+                for (i, s) in self.ivf_chunks(a, q, blas_coarse, scan)? {
+                    ids.extend(i);
+                    scores.extend(s);
+                }
+                Some((ids, scores))
+            }
+            _ => None,
+        })
+    }
+
+    /// The IVF's `scan` of the queries `q`: with their coarse step's products through the BLAS where `blas_coarse`
+    /// (for L2 and inner product, where the BLAS is linked), COARSE_CHUNK queries at a time (each query's lists
+    /// depend on it alone), ranked in Rust as its own coarse step ranks distances; else in one call. Each call's
+    /// result, in order.
+    fn ivf_chunks<T>(
+        &self,
+        a: &Approx,
+        q: &[f32],
+        blas_coarse: bool,
+        scan: impl Fn(&[f32], Option<Mat<'_, f32>>) -> Result<T, Error>,
+    ) -> Result<Vec<T>, Error> {
+        if !(blas_coarse && blas::available() && matches!(a.metric, Kind::L2 | Kind::Ip)) {
+            return Ok(vec![scan(q, None)?]);
+        }
+        let nq = q.len() / self.d;
+        let nlist = a.centroids.len() / self.d;
+        let mut out = Vec::new();
+        let mut p = vec![0.0f32; COARSE_CHUNK.min(nq) * nlist];
+        for qs in q.chunks(COARSE_CHUNK * self.d) {
+            let rows = qs.len() / self.d;
+            let buf = &mut p[..rows * nlist];
+            blas::products(qs, &a.centroids, self.d, buf)?;
+            out.push(scan(
+                qs,
+                Some(Mat {
+                    data: buf,
+                    rows,
+                    cols: nlist,
+                }),
+            )?);
+        }
+        Ok(out)
+    }
+
     fn rows_on(
         &self,
         q: &[f32],
@@ -618,29 +693,7 @@ impl Index {
                         )?
                     })
                 };
-                if blas_coarse && blas::available() && matches!(a.metric, Kind::L2 | Kind::Ip) {
-                    // the coarse step's products through the BLAS, COARSE_CHUNK queries at a time (each query's
-                    // lists depend on it alone), ranked in Rust as its own coarse step ranks distances
-                    let nlist = a.centroids.len() / self.d;
-                    let mut out = Vec::with_capacity(nq * k);
-                    let mut p = vec![0.0f32; COARSE_CHUNK.min(nq) * nlist];
-                    for qs in q.chunks(COARSE_CHUNK * self.d) {
-                        let rows = qs.len() / self.d;
-                        let buf = &mut p[..rows * nlist];
-                        blas::products(qs, &a.centroids, self.d, buf)?;
-                        out.extend(scan(
-                            qs,
-                            Some(Mat {
-                                data: buf,
-                                rows,
-                                cols: nlist,
-                            }),
-                        )?);
-                    }
-                    out
-                } else {
-                    scan(q, None)?
-                }
+                self.ivf_chunks(a, q, blas_coarse, scan)?.concat()
             }
         };
         Ok(found

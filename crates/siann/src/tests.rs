@@ -367,3 +367,63 @@ fn a_graph_search_ranked_as_it_goes_ranks_as_ops_rank_does() {
         }
     }
 }
+
+#[test]
+fn an_ivf_search_ranked_as_it_goes_ranks_as_ops_rank_does() {
+    let (n, d, k, nlist, nq) = (3000, 12, 9, 31, 70);
+    // integer coordinates: many equal scores, so ties by row are exercised
+    let x: Vec<f32> = data(n, d, 41).iter().map(|v| (v * 3.0).round()).collect();
+    let q: Vec<f32> = data(nq, d, 42).iter().map(|v| (v * 3.0).round()).collect();
+    let cents = &x[..nlist * d];
+    // the queries' products with the centroids, as the BLAS gives them for the coarse step
+    let products: Vec<f32> = q
+        .chunks(d)
+        .flat_map(|qv| {
+            cents
+                .chunks(d)
+                .map(move |c| qv.iter().zip(c).map(|(a, b)| a * b).sum::<f32>())
+        })
+        .collect();
+    for kind in KINDS {
+        let ivf = Ivf::new(x.clone(), cents, d, kind, kind, Stored::F32, None).unwrap();
+        let with_products = matches!(kind, Kind::L2 | Kind::Ip);
+        for split in [1, 4] {
+            for given in [false, true] {
+                if given && !with_products {
+                    continue;
+                }
+                let p = given.then_some(Mat {
+                    data: &products[..],
+                    rows: nq,
+                    cols: nlist,
+                });
+                let how = Options {
+                    split,
+                    gprobe: 0,
+                    threads: 0,
+                };
+                let found: Vec<i64> = ivf
+                    .search(&q, k, 5, how, p)
+                    .unwrap()
+                    .iter()
+                    .map(|&r| if r == u32::MAX { -1 } else { r as i64 })
+                    .collect();
+                let im = Mat {
+                    data: &found[..],
+                    rows: nq,
+                    cols: k,
+                };
+                let want = ops::rank(mat(&x, n, d), mat(&q, nq, d), im, kind).unwrap();
+                let (ids, scores) = ivf.search_ranked(&q, k, 5, how, p, &x, kind).unwrap();
+                assert!(
+                    ids == want.0
+                        && scores
+                            .iter()
+                            .zip(&want.1)
+                            .all(|(a, b)| a.to_bits() == b.to_bits()),
+                    "split {split}, products {given}"
+                );
+            }
+        }
+    }
+}

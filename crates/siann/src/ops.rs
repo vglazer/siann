@@ -74,7 +74,7 @@ pub fn rank(
 }
 
 /// One query's results ranked as [`rank`] ranks them: `found` (rows of `x`, u32::MAX for none) scored against
-/// `q` into `scores` and sorted with them into `ids` (-1 for none). For the searches that rank each query on the
+/// `q` into `scores` and sorted with them into `ids` (-1 for none, as for a row beyond `x`). For the searches that rank each query on the
 /// thread that searched it, while its rows are in that core's cache.
 pub fn rank_one(
     x: &[f32],
@@ -90,8 +90,9 @@ pub fn rank_one(
     } else {
         f32::INFINITY
     };
+    let n = x.len().checked_div(d).unwrap_or(0);
     for ((&f, i), s) in found.iter().zip(ids.iter_mut()).zip(scores.iter_mut()) {
-        if f == u32::MAX {
+        if f as usize >= n {
             (*i, *s) = (-1, missing);
         } else {
             let r = f as usize;
