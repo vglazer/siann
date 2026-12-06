@@ -40,6 +40,11 @@ After any change to a kernel, also run every kernel and index against NumPy's ex
 cd benchmarks && uv run --group bench python check_kernels.py
 ```
 
+It stops with status 1 and every thread's traceback if one of its shapes runs for more than 5 minutes (each
+takes seconds): a Metal kernel whose compile time grows steeply with a compile-time constant such as k stalls in
+Apple's compiler (`MTLCompilerService`) rather than giving a wrong result. Stopping the script does not stop the
+compiler: `pkill -x MTLCompilerService` does, and macOS starts it again when needed.
+
 ## Scripts
 
 ```sh
@@ -55,8 +60,16 @@ in `benchmarks/`, run from there with `uv run --group bench python <script>`; it
 ## Releases
 
 The version is set in one place, `crates/siann-py/Cargo.toml`, which maturin also uses for the Python
-package. Before a release, run the tests and `check_kernels.py` on a Mac with Apple silicon, where the GPU
-tests run. Then commit the new version, push, and create a release on GitHub whose tag is `v` followed by
+package. CI cannot run the GPU code, so before a release run on a Mac with Apple silicon, with the optional
+packages installed so that the plug-in and PyTorch tests run too:
+
+```sh
+uv sync --group dev --group bench
+uv run python -X warn_default_encoding -m pytest -W error::EncodingWarning    # the GPU tests run here, not in CI
+cd benchmarks && uv run python check_kernels.py                                 # every kernel, k up to 64
+```
+
+Both must pass, with no Apple GPU, MLX, PyTorch or plug-in test skipped (the NVIDIA tests skip on a Mac; CI runs NVIDIA's code path through Triton's interpreter). Then commit the new version, push, and create a release on GitHub whose tag is `v` followed by
 the version (for example `v0.1.0`). The release workflow (`.github/workflows/release.yml`) checks that the
 tag matches the version, runs CI, builds a wheel (a built package, so that users need no Rust compiler)
 for each platform:

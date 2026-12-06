@@ -78,3 +78,16 @@ def test_each_gpu_search_s_recall_is_reported(data, monkeypatch):
     r = index.graph_recalls
     assert r["cpu"] == index.graph_recall and set(r) == {"cpu", "gpu-siann"}
     assert all(0 < v < 0.99 for v in r.values())
+
+
+def test_a_merge_that_leaves_the_graph_short_reports_it_kept(data, monkeypatch):
+    """A graph that reached the target at its build but whose CPU search falls short when a merge recalibrates it
+    is kept, as require_recall=False keeps one (an add neither raises nor drops it), and reported as kept."""
+    x, q = data
+    index = build(x, q)                                         # reaches 0.99 at the build
+    assert index.graph_recall is None
+    monkeypatch.setattr(siann._graph, "MAX_EF", 12)            # from now on too narrow for 0.99
+    index.add(np.random.default_rng(6).standard_normal((10_000, 24), dtype=np.float32))
+    assert index.kind == "graph" and 0 < index.graph_recall < 0.99
+    assert index.graph_recalls["cpu"] == index.graph_recall
+    assert f"CPU search reached recall@10 {index.graph_recall:.3f}" in str(index.plan)

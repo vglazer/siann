@@ -1,12 +1,17 @@
 """Checks siann's kernels against NumPy on small random data, for L1, L2 and L-infinity: the MLX kernels (knn_kernels.py), their
 PyTorch MPS port (torch_kernels.py), the Rust CPU kernels (rust_cpu, if built) and the GPU IVFs
 (ivf_torch.py, and ivf_gpu.py in a process of its own). The cases cover
-dimensions that are not multiples of the kernels' tiles (7, 37, 100) and k from 1 to 32. Exits with
+dimensions that are not multiples of the kernels' tiles (7, 37, 100) and k from 1 to 64. Exits with
 status 1 if any result differs. With --cpu, only the Rust kernels and IVF (through siann._cpu.Core).
+
+A shape whose checks take more than SHAPE_SECONDS (each takes seconds, kernels compiled included) stops the run
+with every thread's traceback and status 1: a Metal kernel whose compile time grows steeply with a compile-time
+constant such as k shows as a stall in Apple's compiler, not as a wrong result.
 
     uv run --group bench python check_kernels.py
     uv run --group bench python check_kernels.py --cpu
 """
+import faulthandler
 import subprocess
 import sys
 from pathlib import Path
@@ -29,6 +34,7 @@ except ImportError:
     print("siann._cpu not built (crates/siann-py): skipping the Rust kernels")
 
 GPU = "--cpu" not in sys.argv
+SHAPE_SECONDS = 300
 ok = True
 if widen_f16 is not None:
     # Every finite float16 (exponent below 31), including subnormals and both zeros, widened by the
@@ -43,7 +49,8 @@ if widen_f16 is not None:
 
 rng = np.random.default_rng(1)
 for n, d, nq, k in ((5000, 32, 9, 10), (20011, 128, 33, 1), (3000, 7, 5, 32), (3001, 37, 70, 10),
-                    (4000, 100, 20, 10)):
+                    (4000, 100, 20, 10), (2500, 16, 6, 64)):
+    faulthandler.dump_traceback_later(SHAPE_SECONDS, exit=True)     # a stall fails the run, at this shape
     x = rng.standard_normal((n, d), dtype=np.float32)
     q = rng.standard_normal((nq, d), dtype=np.float32)
     diff = np.abs(q[:, None, :] - x[None, :, :])
@@ -136,7 +143,13 @@ for n, d, nq, k in ((5000, 32, 9, 10), (20011, 128, 33, 1), (3000, 7, 5, 32), (3
     ok &= all(results.values())
     print(f"n={n} d={d} q={nq} k={k}: " + ", ".join(f"{name} {r}" for name, r in results.items())
           + "; tiled distance error " + ", ".join(f"{name} {e:.1e}" for name, e in errs.items()), flush=True)
-# MLX's IVF (ivf_gpu.py --check), in its own process.
+faulthandler.cancel_dump_traceback_later()
+# MLX's IVF (ivf_gpu.py --check), in its own process, held to the same limit per shape.
 if GPU:
-    ok &= subprocess.run([sys.executable, str(Path(__file__).with_name("ivf_gpu.py")), "--check"], check=False).returncode == 0
+    try:
+        ok &= subprocess.run([sys.executable, str(Path(__file__).with_name("ivf_gpu.py")), "--check"], check=False,
+                             timeout=3 * SHAPE_SECONDS).returncode == 0
+    except subprocess.TimeoutExpired:
+        print(f"ivf_gpu.py --check: still running after {3 * SHAPE_SECONDS} s (its 3 shapes), stopped", flush=True)
+        ok = False
 sys.exit(0 if ok else 1)

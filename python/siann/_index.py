@@ -691,22 +691,42 @@ class Index:
             g.builder, g.build_seconds = imported["builder"], imported["seconds"]
         g.cpu_rows = _graph_rows_choice(self._x, self._storage)
         self._ivf.graph = g
-        reached_gpu, reached_cpu = self._calibrate_graph(g, k1, dev)
-        self._graph_reached = self._graph_reached_all = None
-        if reached_cpu < self.recall and kind == "graph" and not self._require_recall:
-            self._set_graph_reached(reached_gpu, reached_cpu)     # kept at its widest search, short of the target
-            lines = self._leave_out_short(g, reached_gpu)
-            return [(f"a graph index kept below the target (require_recall=False): its widest search reached "
-                     f"recall@10 {reached_cpu:.3f}"), *lines]
-        if reached_cpu < self.recall:
+        keep_short = kind == "graph" and not self._require_recall     # kept at its widest search if it falls short
+        reached_cpu, lines = self._settle_graph(g, k1, dev, None if imported is None else imported["made"],
+                                                kept=keep_short)
+        if reached_cpu < self.recall and not keep_short:
             self._ivf.graph = None
             if kind == "graph":
                 raise RuntimeError(f"kind='graph', but the graph's widest search reached recall {reached_cpu:.3f}, "
                                    f"below the target {self.recall}")
             return [f"no graph index: its widest search reached recall@10 {reached_cpu:.3f}, below the target"]
-        lines = self._leave_out_short(g, reached_gpu)
-        return [self._graph_line(g, {s: r for s, r in (reached_gpu or {}).items() if s not in g.short}, reached_cpu,
-                                 None if imported is None else imported["made"]), *lines]
+        return lines
+
+    # The plan's lines on the graph, which _settle_graph writes: replaced together when a merge recalibrates it.
+    GRAPH_LINES = ("graph index: CAGRA", "a graph index kept below the target", "the graph's GPU search left out",
+                   "the graph's GPU search width calibrated here")
+
+    def _settle_graph(self, g, k1: int, dev: str, made: str | None = None, kept: bool = False):
+        """The graph's searches made ready, at its build and at every merge alike: their widths calibrated to the
+        target (_calibrate_graph), the GPU searches short of it left out (_leave_out_short), and with ``kept`` (a
+        graph whose CPU search falls short, kept all the same) its recalls recorded (graph_recall,
+        graph_recalls), else cleared. Returns the CPU search's recall and the plan's lines on the graph."""
+        reached_gpu, reached_cpu = self._calibrate_graph(g, k1, dev)
+        kept = kept and reached_cpu < self.recall
+        short = self._leave_out_short(g, reached_gpu)
+        usable = {s: r for s, r in (reached_gpu or {}).items() if s not in g.short}
+        lines = [self._graph_line(g, usable, reached_cpu, made), *short]
+        if kept:
+            self._set_graph_reached(reached_gpu, reached_cpu)
+            lines.insert(0, self._kept_line(reached_cpu))
+        else:
+            self._graph_reached = self._graph_reached_all = None
+        return reached_cpu, lines
+
+    @staticmethod
+    def _kept_line(reached_cpu: float) -> str:
+        return (f"a graph index kept below the target (require_recall=False): its widest CPU search reached "
+                f"recall@10 {reached_cpu:.3f}")
 
     def _leave_out_short(self, g, reached_gpu) -> list[str]:
         """Leaves out the graph's GPU searches whose widest search fell short of the target (siann's Metal search
@@ -1533,7 +1553,6 @@ class Index:
         else:
             k1 = min(10, len(self._x))
         self._nprobe, reached, _, _ = self._calibrate(self._ivf, self._cal_q, self._cal_ids, k1, self.recall, dev)
-        graph_reached = None
         if old_graph is not None:
             from ._graph import Graph
             on_gpu = self._gpu if self._gpu_usable() else None
@@ -1547,14 +1566,13 @@ class Index:
                 g = old_graph.grown(self._x, self._storage, on_gpu, self._graph_rows())
             g.cpu_rows = _graph_rows_choice(self._x, self._storage)
             self._ivf.graph = g
-            graph_reached = self._calibrate_graph(g, k1, dev)
-            graph_short = self._leave_out_short(g, graph_reached[0])   # as at the build: short GPU searches out
-            if self._graph_reached is not None:                    # a graph kept below the target: as it is now
-                self._set_graph_reached(*graph_reached)
+            # as at the build; a graph whose CPU search now falls short is kept (an add neither raises nor drops
+            # it) and reported as kept below the target
+            _, graph_lines = self._settle_graph(g, k1, dev, kept=True)
             # the GPU searches usable changed (one fell short, or reaches the target again): measure the routes
             searches_changed = (old_graph.on_gpu, old_graph.both) != (g.on_gpu, g.both)
         else:
-            graph_short, searches_changed = [], False
+            graph_lines, searches_changed = None, False
         self._last_merge = f"{why}; nprobe recalibrated"
         routing = self._route() if reason or searches_changed else None
 
@@ -1570,21 +1588,14 @@ class Index:
                 return self._storage_line("float", build_dev) + " (added vectors are not all bytes)"
             if routing and line.startswith("routing "):
                 return routing
-            if graph_reached is not None and line.startswith("graph index: CAGRA"):
-                g, (reached_gpu, reached_cpu) = self._ivf.graph, graph_reached
-                return self._graph_line(g, {s: r for s, r in (reached_gpu or {}).items() if s not in g.short},
-                                        reached_cpu)
-            if graph_reached is not None and line.startswith("a graph index kept below the target"):
-                return (f"a graph index kept below the target (require_recall=False): its widest search reached "
-                        f"recall@10 {graph_reached[1]:.3f}")
             return line
         lines = []
         for r in self._build_reasons:
-            if graph_reached is not None and r.startswith("the graph's GPU search left out"):
-                continue                                           # as the recalibration found, below
-            lines.append(now(r))
-            if graph_reached is not None and r.startswith(("graph index: CAGRA", "a graph index kept below")):
-                lines += graph_short
+            if graph_lines is not None and r.startswith(self.GRAPH_LINES):
+                lines += graph_lines                               # the graph's lines, as the merge found them
+                graph_lines = []
+            else:
+                lines.append(now(r))
         self._build_reasons = tuple(lines)
 
     def _to_empty(self) -> None:

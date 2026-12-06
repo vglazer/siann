@@ -37,10 +37,16 @@ serving API) changes only with a new major version. Earlier releases are describ
   The build leaves such a search out, but a merge that recalibrated the graph forgot it, and routing could then
   send large batches to it, below the target. A merge now leaves out the searches that fall short as the build
   does, measures the routes again when that changes which searches are usable, and the plan says so.
+- **A merge settles the graph as the build does.** Both make its searches ready through one step: widths
+  calibrated, GPU searches short of the target left out, the plan's graph lines written. A graph whose CPU search
+  falls short after a merge is kept and reported as kept below the target (`graph_recall`, `graph_recalls`), as
+  `require_recall=False` keeps one, where before it was kept without a word; an `add` neither raises nor drops it.
+  A graph kept below its target has its usual line in the plan, naming the GPU searches that reach the target.
 - **GPU kernels compile promptly at every k.** The GPU's selection and IVF scans keep each thread's best k in
   registers; the Metal compiler unrolled their insertion loop, and above k of about 20 some of them (by metric)
   took minutes and tens of GB of memory to compile. Above k = 16 that loop is no longer unrolled; at 16 and below
-  the kernels are unchanged.
+  the kernels are unchanged. `benchmarks/check_kernels.py` checks k up to 64, and stops with a traceback where a
+  shape runs for more than 5 minutes instead of waiting on the compiler.
 - **The array an index is given becomes read-only** where it is a C-contiguous float32 array, which the index
   holds rather than copies: writing to it raises an error instead of changing the index unseen. Pass a copy to
   keep an array writable.
