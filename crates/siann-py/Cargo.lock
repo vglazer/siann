@@ -303,7 +303,7 @@ dependencies = [
 
 [[package]]
 name = "siann"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "rayon",
  "serde_json",
@@ -311,7 +311,7 @@ dependencies = [
 
 [[package]]
 name = "siann-py"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "numpy",
  "pyo3",

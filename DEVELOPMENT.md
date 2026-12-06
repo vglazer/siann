@@ -69,10 +69,11 @@ uv run python -X warn_default_encoding -m pytest -W error::EncodingWarning    # 
 cd benchmarks && uv run python check_kernels.py                                 # every kernel, k up to 64
 ```
 
-Both must pass, with no Apple GPU, MLX, PyTorch or plug-in test skipped (the NVIDIA tests skip on a Mac; CI runs NVIDIA's code path through Triton's interpreter). Then commit the new version, push, and create a release on GitHub whose tag is `v` followed by
-the version (for example `v0.1.0`). The release workflow (`.github/workflows/release.yml`) checks that the
-tag matches the version, runs CI, builds a wheel (a built package, so that users need no Rust compiler)
-for each platform:
+Both must pass, with no Apple GPU, MLX, PyTorch or plug-in test skipped (the NVIDIA tests skip on a Mac; CI
+runs NVIDIA's code path through Triton's interpreter). Then commit the new version, push, and create a release
+on GitHub whose tag is `v` followed by the version (for example `v0.1.0`). The release workflow
+(`.github/workflows/release.yml`) checks that the tag matches the version, runs CI, builds a wheel (a built
+package, so that users need no Rust compiler) for each platform:
 
 | Platform | Wheel |
 | --- | --- |
