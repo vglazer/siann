@@ -739,7 +739,11 @@ class Index:
         ``graph`` ("gpu" or "cpu"), the graph's search width on that device instead of nprobe."""
         from ._graph import MAX_EF, MAX_ITOPK
         from ._ivf import CALIBRATION_K, calibrate
-        exact_search = self._search_gpu if dev == "gpu" else self._search_cpu
+        if dev == "gpu":
+            exact_search = self._search_gpu
+        else:          # the core of the IVF being calibrated, which may not be the index's yet: _core() would make
+            def exact_search(q, k):                       # a second one over the same vectors, kept for nothing
+                return ivf.core().rows(np.ascontiguousarray(q, dtype=np.float32), int(k), "cpu-exact")
         exact = exact_search(q, k1)                                       # the truth, and a warm-up
         t = time.perf_counter()
         exact_search(q, k1)

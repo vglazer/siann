@@ -100,7 +100,9 @@ set, whichever is smaller:
 
 - Large batches are searched in equal chunks, and every call is also sized to finish within about half a second
   (macOS ends GPU commands that run for seconds). Splitting never changes results.
-- MLX's cache of freed buffers is capped at twice the budget, unless the program set a lower cap.
+- MLX's cache of freed buffers is capped at the budget, unless the program set a lower cap: enough to keep one
+  call's buffers for the next, so that searches keep their speed, and no more, so that a build does not hold
+  gigabytes of buffers it has finished with.
 - An index whose GPU copy would take more than half the working set stays on the CPU; `index.plan` says so.
 
 ### Saving and loading

@@ -11,7 +11,6 @@ import functools
 GPU_BUDGET = 4 << 30      # a GPU call's working memory at most; larger calls are no faster (`gpu_chunks.py`)
 BUDGET_SHARE = 4          # and at most a quarter of the working set, on smaller machines
 FIT_SHARE = 2             # an index whose GPU copy exceeds half the working set stays on the CPU
-CACHE_SHARE = 2           # MLX's buffer cache: at most twice the budget
 
 
 @functools.cache
@@ -36,9 +35,12 @@ def fits(nbytes: int, backend: str) -> bool:
 @functools.cache
 def cap_mlx_cache() -> None:
     """Caps MLX's cache of freed buffers (by default as large as the working set, so one large search can leave
-    gigabytes held) at twice the budget, unless the program set a lower cap itself. Once per process."""
+    gigabytes held) at the budget, unless the program set a lower cap itself. Once per process. The budget is the
+    least that holds one GPU call's buffers for the next: below it the GPU IVF's large batches ran up to 1.7 times
+    slower (GloVe-100, batches of 10,000 at a 3 GB cap), at it every search kept its speed while a graph build held
+    a third less memory than at twice the budget (SIFT1M: a peak of 7.5 against 11.0 GB)."""
     import mlx.core as mx
-    cap = CACHE_SHARE * budget("mlx")
+    cap = budget("mlx")
     previous = mx.set_cache_limit(cap)
     if previous < cap:
         mx.set_cache_limit(previous)

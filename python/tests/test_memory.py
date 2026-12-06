@@ -104,6 +104,6 @@ def test_the_cache_cap_keeps_a_lower_one_of_the_programs():
         assert mx.set_cache_limit(1 << 20) == 1 << 20
         mx.set_cache_limit(1 << 50)                                   # a higher one is capped
         _memory.cap_mlx_cache.__wrapped__()
-        assert mx.set_cache_limit(1 << 50) == _memory.CACHE_SHARE * _memory.budget("mlx")
+        assert mx.set_cache_limit(1 << 50) == _memory.budget("mlx")
     finally:
         mx.set_cache_limit(previous)
