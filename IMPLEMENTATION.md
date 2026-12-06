@@ -204,9 +204,10 @@ flowchart TB
 
 Query-major is cheap for one query but reads a popular list once per query in a batch; list-major reads each list
 once for every query that probes it; a split query trades threads for latency. Which pays depends on the batch and
-nprobe, so each index measures it. Ties are broken by id, so every scan returns the same neighbors. For a batch by
-L2, cosine or inner product, the coarse step can be one BLAS multiply of the queries by the centroids, another
-route each index measures.
+nprobe, so each index measures it. Ties are broken by id, so the three scans of the same lists return the same
+neighbors. For a batch by L2, cosine or inner product, the coarse step can be one BLAS multiply of the queries by
+the centroids, another route each index measures; BLAS rounds distances differently, so a near-tie can fall the
+other way, as it can between float16 lists on the GPU and float32 ones on the CPU.
 
 **List storage.** A scan of many lists is limited by memory traffic, so lists can be stored smaller, with distances
 still computed in float32: float16 (half the bytes; exact on SIFT, recall within 0.001 elsewhere) or bytes, for
@@ -230,6 +231,12 @@ against 35.5 when 64 lists are probed (96% of the true ones), a graph 9% faster 
 build, 21.2 s (`graph_build.py --dataset sift --builder siann --knn-nprobe 64`, `graph_build_sift_nprobe64.txt`).
 On an NVIDIA GPU the step runs through the IVF's Triton scan: 213,478 vectors per second on a T4 against 19,657
 by exact search on the same GPU, 0.9 s against 10.2 s for 200,000 vectors (`nvidia_all_t4.txt`).
+
+Which scan finds the 64 nearest is timed when the graph is built: on the CPU with or without BLAS, or on the GPU.
+They find nearly the same neighbors, not always the same (near-ties, and the GPU's float16 lists), so a graph
+rebuilt over the same vectors can differ slightly when another scan wins the timing, as on a busy machine. With
+one scan named, `graph_knn_scan="cpu"`, `"cpu-blas"` or `"gpu"`, a build repeats exactly on the same machine; the
+plan and the saved index record the scan used either way.
 
 **Any metric.** By L1 on SIFT1M, at recall 0.95 the graph answers 242,482 queries per second on the CPU against
 siann's IVF's 38,920, 6.2 times as fast. By L-infinity, SIFT's integer coordinates make distances tie massively and

@@ -1,5 +1,5 @@
 """A graph index: a CAGRA graph (NVIDIA cuVS's graph, 32 links per vector), built by siann's own builder
-(siann._graph_build: on any machine) or by the GPU backend's plug-in (mlxvs on MLX, cuVS on NVIDIA GPUs: by
+(siann._graph_build: on any machine) or by the GPU backend's plug-in (cuVS on NVIDIA GPUs, mlxvs on MLX: by
 default where it is installed, for its faster builds), searched on the GPU by siann's own beam search
 (siann.graph_metal on Apple's GPU, siann.triton_graph on NVIDIA GPUs) and, where the plug-in is installed, by its
 search too, each calibrated to the target and routed to the batch sizes it is measured faster at; on the CPU by
@@ -20,8 +20,8 @@ MAX_ITOPK = 1024         # the widest GPU search calibration tries
 MAX_EF = 1024            # the widest CPU search
 METRICS = {"l2": "l2", "ip": "inner_product"}     # mlxvs's (and CAGRA's): cosine arrives as L2 on unit vectors
 ALL_METRICS = ("l1", "l2", "linf", "ip")         # siann's own builder and searches: any of siann's metrics
-CHOICES = ("auto", "siann", "mlxvs", "cuvs")     # graph_builder= and graph_search=
-PLUGIN_NAMES = {"mlxvs": "mlxvs", "cuvs": "cuVS"}
+CHOICES = ("auto", "siann", "cuvs", "mlxvs")     # graph_builder= and graph_search=
+PLUGIN_NAMES = {"cuvs": "cuVS", "mlxvs": "mlxvs"}
 
 
 @functools.cache
@@ -71,7 +71,7 @@ def cuvs_missing(metric: str, gpu_backend: str | None) -> str | None:
 
 
 def plugin_for(gpu_backend: str | None) -> str | None:
-    """The plug-in for the GPU backend: mlxvs on MLX, cuVS on PyTorch on an NVIDIA GPU, else none."""
+    """The plug-in for the GPU backend: cuVS on PyTorch on an NVIDIA GPU, mlxvs on MLX, else none."""
     if gpu_backend == "mlx":
         return "mlxvs"
     return "cuvs" if triton_search(gpu_backend) else None
@@ -87,7 +87,7 @@ def check_choices(builder: str, search: str, metric: str, gpu_backend: str | Non
     cannot run."""
     for name, value in (("graph_builder", builder), ("graph_search", search)):
         if value not in CHOICES:
-            raise ValueError(f"{name} must be 'auto', 'siann', 'mlxvs' or 'cuvs', not {value!r}")
+            raise ValueError(f"{name} must be 'auto', 'siann', 'cuvs' or 'mlxvs', not {value!r}")
         if value in PLUGIN_NAMES:
             reason = plugin_missing(value, "l2" if metric == "cosine" else metric, gpu_backend)
             if reason:
@@ -107,7 +107,7 @@ class Graph:
     """A CAGRA graph over ``x`` (the IVF's vectors), searched by ``metric`` (any of ALL_METRICS), its rows stored
     as bytes where the IVF's lists are, else as float16 on the GPU and float32 on the CPU. Built (unless ``links``
     (n, DEGREE) are given, as when loading, or ``cagra``, an mlxvs index already built) by the GPU backend's
-    plug-in (``plugin``: mlxvs on MLX, cuVS on NVIDIA GPUs) where ``builder`` names it, or is "auto" and the
+    plug-in (``plugin``: cuVS on NVIDIA GPUs, mlxvs on MLX) where ``builder`` names it, or is "auto" and the
     plug-in can (plugin_missing), otherwise by siann's own builder, which reuses ``ivf`` (the index's IVF over
     ``x``) for each vector's nearest, on ``gpu`` where given, else on the CPU; ``self.builder`` says which.
     ``gpu`` is also the backend that searches it on the GPU, by siann's search unless ``searcher`` names the
@@ -115,7 +115,8 @@ class Graph:
     siann's Triton search reads the rows ``rows()`` gives (exact search's copy of x, shared)."""
 
     def __init__(self, x: np.ndarray, metric: str, storage: str, links: np.ndarray | None = None, cagra=None,
-                 ivf=None, gpu: str | None = None, rows=None, builder: str = "auto", searcher: str = "auto"):
+                 ivf=None, gpu: str | None = None, rows=None, builder: str = "auto", searcher: str = "auto",
+                 knn_scan: str = "auto"):
         self.x, self.metric, self.storage = x, metric, storage
         self.gpu, self._rows, self.builder_choice, self.searcher = gpu, rows, builder, searcher
         self._dev = None                               # siann's GPU search: the rows, links and entries there
@@ -135,10 +136,11 @@ class Graph:
         self.build_seconds = 0.0
         self.extends, self.extend_seconds = 0, 0.0          # merges siann's extend linked new rows in at
         self.builder = f"mlxvs {mlxvs_version()}" if cagra is not None else None
+        self.knn_scan = None                           # siann's build: the scan that found each vector's nearest
         if cagra is None and links is None:
             t = time.perf_counter()
             by_plugin = self.plugin is not None and (builder == self.plugin or (
-                builder == "auto" and plugin_missing(self.plugin, metric, gpu) is None))
+                builder == "auto" and knn_scan == "auto" and plugin_missing(self.plugin, metric, gpu) is None))
             if by_plugin and self.plugin == "mlxvs":
                 import mlxvs
                 self._cagra = mlxvs.CagraIndex.build(x, graph_degree=DEGREE, metric=METRICS[metric],
@@ -151,9 +153,9 @@ class Graph:
                 self.builder = f"cuVS {cuvs_version()}"
             else:
                 from ._graph_build import build_links
-                self._links, _ = build_links(x, metric, DEGREE, INTERMEDIATE, device="gpu" if gpu else "cpu",
-                                             gpu=gpu, ivf=ivf)
-                self.builder = "siann"
+                self._links, times = build_links(x, metric, DEGREE, INTERMEDIATE, device="gpu" if gpu else "cpu",
+                                                 gpu=gpu, ivf=ivf, scan=knn_scan)
+                self.builder, self.knn_scan = "siann", times["scan"]
             self.build_seconds = time.perf_counter() - t
 
     @property
@@ -289,7 +291,7 @@ class Graph:
 
     def search(self, q: np.ndarray, k: int, itopk: int | None = None, using: str | None = None) -> np.ndarray:
         """The k nearest rows of x to each query on the GPU (int64, -1 where fewer than k were found), by
-        ``using`` ("siann", "mlxvs" or "cuvs"; ``gpu_search`` by default), searching ``itopk`` candidates wide
+        ``using`` ("siann", "cuvs" or "mlxvs"; ``gpu_search`` by default), searching ``itopk`` candidates wide
         (that search's calibrated width by default)."""
         using = using or self.gpu_search
         width = itopk or (self.itopk_plugin if using != "siann" and self.both else self.itopk) or 64
@@ -348,7 +350,7 @@ class Graph:
         links = extend_links(x, self.links(), self.metric)
         g = Graph(x, self.metric, storage, links=links, gpu=gpu, rows=rows, builder=self.builder_choice,
                   searcher=self.searcher)
-        g.builder, g.build_seconds = self.builder, self.build_seconds
+        g.builder, g.build_seconds, g.knn_scan = self.builder, self.build_seconds, self.knn_scan
         g.extends, g.extend_seconds = self.extends + 1, time.perf_counter() - t
         g.itopk, g.ef, g.itopk_plugin = self.itopk, self.ef, self.itopk_plugin
         return g

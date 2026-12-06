@@ -88,7 +88,7 @@ def main() -> None:
         t = time.perf_counter()
         links, times = build_links(xb, metric, **kw)
         graphs["siann"] = (links, time.perf_counter() - t,
-                           (f"IVF {times['IVF']:.1f} s, search {times['search']:.1f} s on {times['path']}, "
+                           (f"IVF {times['IVF']:.1f} s, search {times['search']:.1f} s by the {times['scan']} scan, "
                             f"optimize {times['optimize']:.1f} s"))
     if a.builder in ("both", "mlxvs"):
         try:

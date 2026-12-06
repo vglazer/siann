@@ -1,5 +1,5 @@
 //! Search of a proximity graph on the CPU: each vector linked to `degree` near ones (a CAGRA graph, built on
-//! the GPU by mlxvs or cuVS), searched best first from a spread set of entry vectors (as CAGRA starts from
+//! the GPU by cuVS or mlxvs), searched best first from a spread set of entry vectors (as CAGRA starts from
 //! many: a graph's clusters need not be linked to each other), keeping the `ef` nearest found so far,
 //! as HNSW searches its bottom layer. One thread per query; a query's visited vectors are marked in a
 //! per-thread array of epochs, so that nothing is cleared between queries.

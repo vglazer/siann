@@ -241,6 +241,17 @@ def _changing(method):
     return locked
 
 
+def _check_knn_scan(scan: str, metric: str, builder: str) -> None:
+    """Refuses a graph_knn_scan= that is not a scan, cannot run for the metric, or comes with a plug-in's build."""
+    from ._graph_build import KNN_SCANS
+    if scan != "auto" and scan not in KNN_SCANS:
+        raise ValueError(f"graph_knn_scan must be 'auto', {', '.join(map(repr, KNN_SCANS))}, not {scan!r}")
+    if scan == "cpu-blas" and metric not in ("l2", "cosine", "ip"):
+        raise ValueError("graph_knn_scan='cpu-blas' is for L2, cosine and inner product")
+    if scan != "auto" and builder not in ("auto", "siann"):
+        raise ValueError(f"graph_knn_scan={scan!r} chooses a scan for siann's builder, not {builder!r}'s")
+
+
 def _check_device(device: str) -> None:
     if device not in ("auto", "gpu", "cpu"):
         raise ValueError(f"device must be 'auto', 'gpu' or 'cpu', not {device!r}")
@@ -278,13 +289,19 @@ class Index:
     the CPU always runs siann's Rust code. Each device's copy of the vectors is built the first time a search needs it; an index too
     large for the GPU's memory stays on the CPU. ``index.plan`` says what was chosen and why.
 
-    Plug-ins: ``graph_builder`` and ``graph_search`` ("auto", "siann", "mlxvs" or "cuvs") choose what builds the
+    Plug-ins: ``graph_builder`` and ``graph_search`` ("auto", "siann", "cuvs" or "mlxvs") choose what builds the
     graph and what searches it on the GPU. "siann" is siann's own code (its builder; its search in Metal on
-    Apple's GPU and in Triton on NVIDIA GPUs). "mlxvs" (on MLX) and "cuvs" (NVIDIA's cuVS, on PyTorch on an
-    NVIDIA GPU) are the plug-ins, for L2, cosine and inner product, refused where they cannot run. "auto", the
+    Apple's GPU and in Triton on NVIDIA GPUs). "cuvs" (NVIDIA's cuVS, on PyTorch on an NVIDIA GPU) and "mlxvs"
+    (on MLX) are the plug-ins, for L2, cosine and inner product, refused where they cannot run. "auto", the
     default, builds with the GPU backend's plug-in where it is installed, for its faster builds, and searches with
     both siann's search and the plug-in's, each calibrated to the target and timed, routing each batch size to
     the faster.
+
+    ``graph_knn_scan`` chooses how siann's builder finds each vector's nearest: "auto" (the fastest, timed when the
+    graph is built), "cpu", "cpu-blas" (L2, cosine and inner product) or "gpu". The scans find nearly the same
+    neighbors, not always the same (BLAS rounds distances differently; the GPU reads float16 lists), so under
+    "auto" a rebuild can differ slightly with the machine's load; naming one repeats a build exactly on the same
+    machine. A scan other than "auto" means siann's builder. The plan and the saved index record the scan used.
 
     ``xb`` may be empty, of shape (0, d), for an index grown by ``add``: added vectors are searched exactly,
     and with a recall target, the choice between an IVF and exact search is made at the first merge and
@@ -292,13 +309,14 @@ class Index:
     """
 
     _require_recall = True     # see require_recall; loaded and imported indexes take these defaults
+    _knn_scan = "auto"         # see graph_knn_scan
     _graph_reached = None      # a kept graph's recall@10, below the target (require_recall=False)
 
     @renamed_gpu
     def __init__(self, xb: ArrayLike, metric: str = "l2", recall: float | None = None, *, device: str = "auto",
                  backend: str = "auto", profile: Profile | None = None, kind: str = "auto", nlist: int | None = None,
                  storage: str = "auto", calibration_queries: ArrayLike | None = None, graph_builder: str = "auto",
-                 graph_search: str = "auto", require_recall: bool = True) -> None:
+                 graph_search: str = "auto", require_recall: bool = True, graph_knn_scan: str = "auto") -> None:
         gpu = backend
         if metric not in METRICS:
             raise ValueError(f"metric must be one of {', '.join(METRICS)}, not {metric!r}")
@@ -312,6 +330,7 @@ class Index:
             raise ValueError("require_recall=False keeps a graph that falls short of the target: it needs kind='graph'")
         if storage not in ("auto", "float32", "float16", "uint8"):
             raise ValueError(f"storage must be 'auto', 'float32', 'float16' or 'uint8', not {storage!r}")
+        _check_knn_scan(graph_knn_scan, metric, graph_builder)
         _check_device(device)
         _check_profile(profile)
         x = _as_matrix(xb, "xb")
@@ -322,6 +341,7 @@ class Index:
                           profile if profile is not None else current_profile(), kind, nlist, storage)
         self._set_plugins(graph_builder, graph_search)
         self._require_recall = bool(require_recall)
+        self._knn_scan = graph_knn_scan
         if calibration_queries is not None:
             self._cal_given = self._checked_queries(calibration_queries)
         reasons = []
@@ -591,7 +611,8 @@ class Index:
 
     def _graph_line(self, g, reached_gpu, reached_cpu: float, built_by: str | None = None) -> str:
         from ._graph import DEGREE
-        made = built_by or f"built in {g.build_seconds:.1f} s by {g.builder}"
+        made = built_by or f"built in {g.build_seconds:.1f} s by {g.builder}" + (
+            f" (each vector's nearest by the {g.knn_scan} scan)" if g.knn_scan else "")
         if g.extends:
             made += (f", extended by siann at {g.extends} merge{'s' if g.extends > 1 else ''} "
                      f"({g.extend_seconds:.1f} s the last)")
@@ -635,7 +656,7 @@ class Index:
             return [reason] if self._ivf.metric in ("l2", "ip") else []
         imported, self._imported = getattr(self, "_imported", None), None     # from_cagra's links, used once
         g = Graph(self._x, self._ivf.metric, self._storage, ivf=self._ivf, gpu=on_gpu, rows=self._graph_rows(),
-                  builder=self._graph_builder, searcher=self._graph_search,
+                  builder=self._graph_builder, searcher=self._graph_search, knn_scan=self._knn_scan,
                   links=None if imported is None else imported["links"])
         if imported is not None:
             g.builder, g.build_seconds = imported["builder"], imported["seconds"]
@@ -810,7 +831,7 @@ class Index:
                 "calibration": None if self._ivf is None else ("own" if self._cal_ids is not None else "given"),
                 "clustered": list(self._clustered), "next_id": self._next_id,
                 "build_args": {"kind": self._kind_arg, "nlist": self._nlist_arg, "storage": self._storage_arg,
-                               "require_recall": self._require_recall,
+                               "require_recall": self._require_recall, "graph_knn_scan": self._knn_scan,
                                "graph_builder": self._graph_builder, "graph_search": self._graph_search},
                 "tested_n": self._tested_n}
         graph = self._ivf.graph if self._ivf is not None else None
@@ -820,7 +841,8 @@ class Index:
                              "builder": graph.builder or f"mlxvs {mlxvs_version()}", "plugin": graph.plugin,
                              "gpu_search": graph.gpu_search if graph.itopk is not None else None,
                              "itopk_plugin": graph.itopk_plugin, "short": sorted(graph.short),
-                             "rows": graph.cpu_rows, "reached_recall": self._graph_reached}
+                             "rows": graph.cpu_rows, "reached_recall": self._graph_reached,
+                             "knn_scan": graph.knn_scan}
         bytes_ok = self._storage == "uint8"                 # every coordinate an integer 0-255: stored as bytes
         arrays = {"meta": np.frombuffer(json.dumps(meta).encode("utf-8"), dtype=np.uint8),
                   "x": self._x.astype(np.uint8) if bytes_ok else self._x}
@@ -934,6 +956,7 @@ class Index:
         given_exact = any(r.startswith("exact search (kind='exact'") for r in meta["build_reasons"])
         self = cls.__new__(cls)
         self._require_recall = bool(args.get("require_recall", True))
+        self._knn_scan = args.get("graph_knn_scan", "auto")
         gpu = self._setup(np.ascontiguousarray(data["x"], dtype=np.float32), meta["metric"], meta["recall"], device,
                           gpu, profile if profile is not None else
                           (current_profile() if redo else Profile.from_dict(meta["profile"])),
@@ -984,7 +1007,7 @@ class Index:
                     widths[saved_plugin] = meta["graph"]["itopk_plugin"]
                 g.itopk, g.ef = widths.get(g.gpu_search), meta["graph"].get("ef")
                 g.itopk_plugin = widths.get(g.plugin) if g.both else None
-                g.builder = meta["graph"].get("builder")
+                g.builder, g.knn_scan = meta["graph"].get("builder"), meta["graph"].get("knn_scan")
                 self._ivf.graph = g
                 self._graph_reached = meta["graph"].get("reached_recall")
                 from ._ivf import CALIBRATION_K
@@ -1424,7 +1447,8 @@ class Index:
                 # rows gone or moved, or the lists re-clustered (the index doubled, or its lists grew lopsided): a
                 # new graph, which also bounds how far graphs extended merge after merge drift from a rebuilt one
                 g = Graph(self._x, self._ivf.metric, self._storage, ivf=self._ivf, gpu=on_gpu,
-                          rows=self._graph_rows(), builder=self._graph_builder, searcher=self._graph_search)
+                          rows=self._graph_rows(), builder=self._graph_builder, searcher=self._graph_search,
+                          knn_scan=self._knn_scan)
             else:                                                       # new rows linked in by siann's extend
                 g = old_graph.grown(self._x, self._storage, on_gpu, self._graph_rows())
             g.cpu_rows = _graph_rows_choice(self._x, self._storage)

@@ -13,13 +13,20 @@ KNN_K = 64                 # candidates per vector in the k-nearest-neighbor gra
 # lists each vector's search probes: a rough graph holding 78% of the true 64 nearest prunes to one about as good
 # as at 64 probes (SIFT1M, benchmarks/graph_build.py), in under half the time
 KNN_NPROBE = 16
+# graph_knn_scan=: the scans that can find each vector's nearest, by name. They find nearly the same neighbors, not
+# always the same: BLAS rounds distances differently (ties at the k-th decided otherwise), and the GPU reads float16
+# lists where the CPU reads float32. "auto" times them, so the graph can differ with the machine's load; naming one
+# makes a build repeat exactly on the same machine.
+KNN_SCANS = {"cpu": "cpu-query", "cpu-blas": "cpu-query-blas", "gpu": "gpu-query"}
+SCAN_NAMES = {path: name for name, path in KNN_SCANS.items()}
 
 
 def knn_graph(x: np.ndarray, metric: str, k: int = KNN_K, nprobe: int = KNN_NPROBE, device: str = "auto",
-              gpu: str | None = "mlx", ivf=None) -> tuple[np.ndarray, dict]:
+              gpu: str | None = "mlx", ivf=None, scan: str = "auto") -> tuple[np.ndarray, dict]:
     """Each row's ``k`` nearest other rows (n, k) int64, nearest first, -1 where fewer were found, by an IVF
     over ``x`` (``ivf``, or one built here) searching ``x`` itself; ``metric`` is the IVF's ("l1", "l2", "linf",
-    "ip"; cosine as "l2" on unit vectors). Returns the graph and the seconds each part took."""
+    "ip"; cosine as "l2" on unit vectors). ``scan`` is one of KNN_SCANS' names, or "auto": the fastest, timed here.
+    Returns the graph and the seconds each part took, with the scan used ("scan", one of KNN_SCANS' names)."""
     from ._ivf import IVF, default_nlist, default_storage
     x = np.ascontiguousarray(x, dtype=np.float32)
     n = len(x)
@@ -32,10 +39,17 @@ def knn_graph(x: np.ndarray, metric: str, k: int = KNN_K, nprobe: int = KNN_NPRO
                   ("torch" if on_gpu else "cpu"), gpu=gpu)
     times["IVF"] = time.perf_counter() - t
     kk, probes = min(k + 1, n), min(nprobe, ivf.nlist)
-    path = fastest_path(ivf, x, kk, probes, on_gpu)
+    if scan == "auto":
+        path = fastest_path(ivf, x, kk, probes, on_gpu)
+    else:
+        path = KNN_SCANS[scan]
+        if path == "gpu-query" and not on_gpu:
+            raise ValueError("graph_knn_scan='gpu', but the graph is built where no GPU is in use")
+        if path == "cpu-query-blas" and ivf.metric not in ("l2", "ip"):
+            raise ValueError("graph_knn_scan='cpu-blas' is for L2, cosine and inner product")
     t = time.perf_counter()
     found = ivf.search(x, kk, probes, path)
-    times["search"], times["path"] = time.perf_counter() - t, path
+    times["search"], times["scan"] = time.perf_counter() - t, SCAN_NAMES[path]
     from ._cpu import without_own
     out = np.asarray(without_own(np.ascontiguousarray(found, dtype=np.int64),
                                  np.arange(n, dtype=np.int64), min(k, n - 1)), dtype=np.int64)
@@ -64,11 +78,12 @@ def fastest_path(ivf, x: np.ndarray, k: int, nprobe: int, on_gpu: bool) -> str:
 
 
 def build_links(x: np.ndarray, metric: str, degree: int = 32, k: int = KNN_K, nprobe: int = KNN_NPROBE,
-                device: str = "auto", gpu: str | None = "mlx", ivf=None) -> tuple[np.ndarray, dict]:
+                device: str = "auto", gpu: str | None = "mlx", ivf=None, scan: str = "auto") -> tuple[np.ndarray, dict]:
     """A CAGRA graph's links over ``x`` (n, ``degree``) int32: the k-nearest-neighbor graph, then CAGRA's
-    optimization. Returns the links and the seconds each part took ("IVF", "search", "optimize")."""
+    optimization; ``scan`` as for knn_graph. Returns the links and the seconds each part took ("IVF", "search",
+    "optimize"), with the scan used ("scan")."""
     from ._cpu import optimize_graph
-    knn, times = knn_graph(x, metric, k, nprobe, device, gpu, ivf)
+    knn, times = knn_graph(x, metric, k, nprobe, device, gpu, ivf, scan)
     t = time.perf_counter()
     links = optimize_graph(np.ascontiguousarray(knn, dtype=np.int64), degree)
     times["optimize"] = time.perf_counter() - t
