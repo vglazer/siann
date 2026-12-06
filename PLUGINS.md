@@ -3,15 +3,15 @@
 *Part of the [siann documentation](README.md#documentation).*
 
 siann builds and searches its graphs itself, on every device, for every metric. A plug-in is another library's
-implementation of the same graphs, CAGRA, which siann can use beside its own: [mlxvs](https://github.com/mikepapadim/mlxvs)
-on Apple's GPU and [cuVS](https://github.com/rapidsai/cuvs) (NVIDIA's) on NVIDIA GPUs. Neither is required, and
+implementation of the same graphs, CAGRA, which siann can use beside its own: [cuVS](https://github.com/rapidsai/cuvs)
+(NVIDIA's) on NVIDIA GPUs and [mlxvs](https://github.com/mikepapadim/mlxvs) on Apple's GPU. Neither is required, and
 neither changes what siann can do; installed, each can build graphs faster, and its search joins siann's as one
 more path, measured and routed like the others.
 
 | Plug-in | Runs on | Install | Builds graphs | Searches graphs | Metrics |
 | --- | --- | --- | --- | --- | --- |
-| mlxvs | Apple's GPU, through MLX | `pip install siann[mlxvs]` | 2.4-3.3 times faster than siann's builder | on the GPU, faster than siann's own in batches of about 100 on some data | L2, cosine, inner product |
 | cuVS | NVIDIA GPUs, through PyTorch (`backend="torch"`) | `pip install cuvs-cu12 cupy-cuda12x --extra-index-url=https://pypi.nvidia.com` (or the CUDA 13 packages) | as fast as siann's at first, 0.9 s once warm in the same process (200,000 vectors on a T4) | on the GPU, level with siann's own in batches of 1,000, and taken for the largest batches | L2, cosine, inner product |
+| mlxvs | Apple's GPU, through MLX | `pip install siann[mlxvs]` | 2.4-3.3 times faster than siann's builder | on the GPU, faster than siann's own in batches of about 100 on some data | L2, cosine, inner product |
 
 ## What siann does with a plug-in
 
@@ -29,11 +29,11 @@ builds and searches, the plan saying why.
 
 ## Choosing explicitly
 
-`graph_builder=` and `graph_search=` take `"auto"`, `"siann"`, `"mlxvs"` or `"cuvs"`, together or apart:
+`graph_builder=` and `graph_search=` take `"auto"`, `"siann"`, `"cuvs"` or `"mlxvs"`, together or apart:
 
 ```python
-siann.Index(xb, "l2", recall=0.95, graph_builder="mlxvs", graph_search="siann")   # mlxvs builds, siann searches
 siann.Index(xb, "l2", recall=0.95, backend="torch", graph_builder="cuvs")         # cuVS builds; both searches timed
+siann.Index(xb, "l2", recall=0.95, graph_builder="mlxvs", graph_search="siann")   # mlxvs builds, siann searches
 siann.Index(xb, "l2", recall=0.95, graph_builder="siann", graph_search="siann")   # siann alone, plug-ins installed
 ```
 
@@ -93,6 +93,18 @@ Two things to know when building with cuVS directly:
 - **Scaled vectors stay scaled.** A file saved after scaling holds the scaled vectors, so queries must be scaled the
   same way, and L2 and inner-product scores come back scaled.
 
+## cuVS
+
+cuVS is NVIDIA's GPU library for vector search; CAGRA is its graph index. siann uses it through PyTorch's CUDA
+build. On a Tesla T4, 200,000 SIFT vectors (`benchmarks/colab/nvidia_cuvs.ipynb`, `nvidia_all_t4.txt`):
+
+- **Builds** take 3.8 s, as siann's do (3.9-4.0 s), and 0.9 s once cuVS is warm in the same process.
+- **Search:** siann's Triton search is 2.4-3.7 times cuVS's for single queries and 1.7-2.5 times in batches of
+  100; in batches of 1,000 the two are within 10%, siann's ahead at recall 0.95 and cuVS's at 0.99. With cuVS
+  installed, the largest batches (from 4,096 queries on a T4) go to its search.
+- siann searches with cuVS's `single_cta` algorithm: its `auto` choice depends on the batch size, and a width
+  calibrated through it did not hold at another size.
+
 ## mlxvs
 
 mlxvs runs NVIDIA cuVS's methods on MLX, on Apple silicon. On an M3 Max:
@@ -108,15 +120,3 @@ mlxvs runs NVIDIA cuVS's methods on MLX, on Apple silicon. On an M3 Max:
   mlxvs graph of SIFT's first 200,000 to 300,000 by ten merges, siann's extend gives a graph that searches 1.2-1.4
   times as fast at recall 0.95 as mlxvs's own extend (width 40 against 48), and 1.1-1.2 times at 0.99, in the same
   0.4 s per merge (`benchmarks/graph_extend.py --mlxvs`, `graph_extend_mlxvs.txt`).
-
-## cuVS
-
-cuVS is NVIDIA's GPU library for vector search; CAGRA is its graph index. siann uses it through PyTorch's CUDA
-build. On a Tesla T4, 200,000 SIFT vectors (`benchmarks/colab/nvidia_cuvs.ipynb`, `nvidia_all_t4.txt`):
-
-- **Builds** take 3.8 s, as siann's do (3.9-4.0 s), and 0.9 s once cuVS is warm in the same process.
-- **Search:** siann's Triton search is 2.4-3.7 times cuVS's for single queries and 1.7-2.5 times in batches of
-  100; in batches of 1,000 the two are within 10%, siann's ahead at recall 0.95 and cuVS's at 0.99. With cuVS
-  installed, the largest batches (from 4,096 queries on a T4) go to its search.
-- siann searches with cuVS's `single_cta` algorithm: its `auto` choice depends on the batch size, and a width
-  calibrated through it did not hold at another size.

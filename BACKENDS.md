@@ -26,7 +26,7 @@ each supports them, and of the speed of its built-in matrix multiply.
 ## Backends and plug-ins
 
 A backend is how siann's own GPU code reaches a GPU: the sections below. A plug-in is another library's
-implementation, mlxvs on MLX and cuVS on NVIDIA GPUs, which siann can use beside its own for graphs; siann is
+implementation, cuVS on NVIDIA GPUs and mlxvs on MLX, which siann can use beside its own for graphs; siann is
 complete without any ([PLUGINS](PLUGINS.md)).
 
 ## MLX

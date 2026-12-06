@@ -44,7 +44,7 @@ well calibration holds or how fast a graph grows, are with the features they des
 - **Timing:** each path pinned (`search(path=...)`), each query searched once, after a warm-up on others; repeating
   a few queries keeps their rows in the caches and flatters HNSW about twice as much as siann
   (`single_query_gap.py`). Repeated runs differ by up to 15% on the Mac, so smaller differences there are noise.
-- **siann's optional plug-ins** (mlxvs, cuVS) are not used: siann's own builder and search throughout. With
+- **siann's optional plug-ins** (cuVS, mlxvs) are not used: siann's own builder and search throughout. With
   and without them: [PLUGINS](PLUGINS.md).
 
 ### FAISS at its best

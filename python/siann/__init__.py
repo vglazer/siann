@@ -6,7 +6,7 @@ where they are faster, calibrated to that recall (``calibration_queries=`` at th
 later, calibrates on representative queries). Each search runs where it was measured fastest for its batch size:
 on the CPU (siann's Rust code, with a BLAS it calls) or on the GPU (siann's Metal kernels through MLX or
 PyTorch's MPS backend on Apple's GPU, its Triton kernels through PyTorch on NVIDIA GPUs; ``backend=`` chooses the
-framework). mlxvs and cuVS are optional plug-ins for building and searching graphs (``graph_builder=``,
+framework). cuVS and mlxvs are optional plug-ins for building and searching graphs (``graph_builder=``,
 ``graph_search=``). ``index.add``, ``index.remove`` and ``index.recluster`` change an index, which may start
 empty; ``index.save`` and ``siann.Index.load`` keep it, on any machine; ``index.plan`` says what was chosen and
 why. ``siann.tune`` measures a profile of where exact search runs on your hardware.
