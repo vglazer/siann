@@ -6,7 +6,7 @@ recall@10:
 - the path the index routes single queries to, through Index.search;
 - each single-query path forced through Index.search (the graph on the CPU and the GPU, the IVF split over 4
   threads and on one thread), so that routing's choice can be checked against them;
-- the CPU graph's raw Rust search (siann._cpu.GraphIndex) at the calibrated ef, and the ranking of its results
+- the CPU graph's raw Rust search (the index's siann._cpu.Core, its rows) at the calibrated ef, and the ranking of its results
   by exact score (siann._cpu.rank): Index.search less these is its overhead;
 - the raw Rust search at the narrowest ef reaching 0.95 on these test queries: what calibrating above the target
   costs;
@@ -127,8 +127,11 @@ def hnsw(xb, test, truth, metric, dataset, target, show) -> None:
 
 def graph_parts(index, g, test, truth, show) -> None:
     qn = test
-    raw = g._cpu_index()
-    us_raw, found = per_query(lambda q: raw.search(q, K, max(g.ef, K)), qn)
+    core = g._core()
+
+    def raw(q, ef):
+        return core.rows(q, K, "cpu-graph", ef)
+    us_raw, found = per_query(lambda q: raw(q, max(g.ef, K)), qn)
     show(f"raw Rust graph search, ef {g.ef}", us_raw, found)
     rows = np.ascontiguousarray(found, dtype=np.int64)
     t = time.perf_counter()
@@ -139,13 +142,13 @@ def graph_parts(index, g, test, truth, show) -> None:
 
     # the narrowest ef reaching 0.95 on these test queries, in batch (recall only), then timed one at a time
     def batch_recall(ef):
-        return recall(np.asarray(raw.search(qn, K, ef)).reshape(len(qn), K), truth)
+        return recall(raw(qn, ef), truth)
     lo, hi = K, max(g.ef, K)
     if batch_recall(hi) >= 0.95:
         while hi - lo > 1:
             mid = (lo + hi) // 2
             lo, hi = (lo, mid) if batch_recall(mid) >= 0.95 else (mid, hi)
-        us_t, found = per_query(lambda q: raw.search(q, K, hi), qn)
+        us_t, found = per_query(lambda q: raw(q, hi), qn)
         show(f"raw Rust graph search, ef {hi} (0.95 on these)", us_t, found)
     else:
         print(f"    the calibrated ef {g.ef} reaches {batch_recall(hi):.4f} on these queries, below 0.95", flush=True)

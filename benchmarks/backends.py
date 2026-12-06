@@ -134,11 +134,11 @@ def torch_custom(xb, xq: np.ndarray, k: int, metric: str) -> np.ndarray:
 def make_runner(backend: str, xb: np.ndarray, k: int, threads: int):
     """A function (queries, metric) -> neighbor indices, with the base vectors already on the device."""
     if backend == "siann-rust-cpu":
-        from siann._cpu import FlatIndex  # crates/siann-py, built with maturin
-        indexes = {m: FlatIndex(xb, xb.shape[1], m) for m in ("l1", "l2", "linf", "ip")}
+        import engine  # siann's Rust engine, through siann._cpu.Core
+        indexes = {m: engine.exact(xb, m) for m in ("l1", "l2", "linf", "ip")}
 
         def run(q, m):
-            return np.array(indexes[m].search(q, k), dtype=np.int64).reshape(len(q), k)
+            return indexes[m].rows(engine.f32(q), k, "cpu-exact", 0, "rust")
         return run, "siann_cpu (Rust)"
     if backend == "faiss-cpu":
         import faiss

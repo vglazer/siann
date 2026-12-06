@@ -93,18 +93,15 @@ struct List<T> {
     rows: Vec<T>,
 }
 
-/// The inverted lists, stored as f32, float16 or bytes.
+/// The inverted lists, stored as f32 or bytes.
 enum Lists {
     F32(Vec<List<f32>>),
-    F16(Vec<List<u16>>),
     U8(Vec<List<u8>>),
 }
 
-/// The vectors given for the lists, in their storage type: the base vectors themselves (f32), their
-/// float16 bits, or their bytes.
+/// The vectors given for the lists, in their storage type: the base vectors themselves (f32), or their bytes.
 pub enum Stored {
     F32,
-    F16(Vec<u16>),
     U8(Vec<u8>),
 }
 
@@ -113,40 +110,19 @@ macro_rules! with_lists {
     ($lists:expr, $l:ident => $body:expr) => {
         match $lists {
             Lists::F32($l) => $body,
-            Lists::F16($l) => $body,
             Lists::U8($l) => $body,
         }
     };
 }
 
-/// How one query is searched: lists to scan, parallel tasks (one: this thread), and groups for a
-/// two-level coarse step (zero: exact coarse step).
+/// The threads a split query is spread over (`Ivf::search` with `split`).
+pub const SPLIT: usize = 4;
+
+/// How one query is searched: lists to scan, and parallel tasks (one: this thread).
 #[derive(Clone, Copy)]
 struct Probe {
     nprobe: usize,
     tasks: usize,
-    gprobe: usize,
-}
-
-/// How a batch is searched query by query (`Ivf::search`): `split` above one, one query at a time, its
-/// coarse step and lists spread over a pool of that many threads; `gprobe` above zero, a two-level coarse
-/// step; `threads` above zero, a batch on a pool of that many threads of its own instead of all cores.
-#[derive(Clone, Copy)]
-pub struct Options {
-    pub split: usize,
-    pub gprobe: usize,
-    pub threads: usize,
-}
-
-/// The centroids clustered into groups, for a two-level coarse step: a query is compared with the
-/// groups' centers, then only with the centroids of its `gprobe` nearest groups.
-struct Groups {
-    /// The groups' centers, in blocks.
-    centers: Vec<[f32; L]>,
-    count: usize,
-    /// Each group's centroids, in blocks, and their ids.
-    blocks: Vec<Vec<[f32; L]>>,
-    ids: Vec<Vec<u32>>,
 }
 
 /// Each list's members (ids), in blocks.
@@ -175,8 +151,6 @@ pub struct Ivf {
     /// The centroids' squared norms, for a coarse step from BLAS products.
     cnorms: Vec<f32>,
     lists: Lists,
-    /// For a two-level coarse step (`set_coarse_groups`), the centroids clustered into groups.
-    groups: Option<Groups>,
 }
 
 impl Ivf {
@@ -194,17 +168,6 @@ impl Ivf {
     ) -> Result<Self> {
         match &stored {
             Stored::F32 => {}
-            Stored::F16(h) => {
-                if h.len() != xb.len() {
-                    return Err("stored must have the shape of xb".into());
-                }
-                if h.iter().any(|&b| (b >> 10) & 0x1f == 0x1f) {
-                    return Err(
-                        "stored holds infinity or NaN: values beyond float16's range (65504)"
-                            .into(),
-                    );
-                }
-            }
             Stored::U8(h) => {
                 if h.len() != xb.len() {
                     return Err("stored must have the shape of xb".into());
@@ -240,7 +203,6 @@ impl Ivf {
         }
         let lists = match &stored {
             Stored::F32 => Lists::F32(make_lists(members, &xb, d)),
-            Stored::F16(h) => Lists::F16(make_lists(members, h, d)),
             Stored::U8(h) => Lists::U8(make_lists(members, h, d)),
         };
         let cnorms = (0..nlist)
@@ -259,7 +221,6 @@ impl Ivf {
             centroids,
             cnorms,
             lists,
-            groups: None,
         })
     }
 
@@ -272,10 +233,10 @@ impl Ivf {
         xq: &[f32],
         k: usize,
         nprobe: usize,
-        how: Options,
+        split: bool,
         products: Option<Mat<'_, f32>>,
     ) -> Result<Vec<u32>> {
-        self.run(xq, k, nprobe, how, products, None)
+        self.run(xq, k, nprobe, split, products, None)
     }
 
     /// As [`Ivf::search`], each query's k nearest then ranked by their exact scores against `exact` (the index's
@@ -287,7 +248,7 @@ impl Ivf {
         xq: &[f32],
         k: usize,
         nprobe: usize,
-        how: Options,
+        split: bool,
         products: Option<Mat<'_, f32>>,
         exact: &[f32],
         kind: Kind,
@@ -302,7 +263,7 @@ impl Ivf {
             xq,
             k,
             nprobe,
-            how,
+            split,
             products,
             Some((exact, kind, &mut ids, &mut scores)),
         )?;
@@ -315,18 +276,10 @@ impl Ivf {
         xq: &[f32],
         k: usize,
         nprobe: usize,
-        how: Options,
+        split: bool,
         products: Option<Mat<'_, f32>>,
         ranked: Option<(&[f32], Kind, &mut [i64], &mut [f32])>,
     ) -> Result<Vec<u32>> {
-        let Options {
-            split,
-            gprobe,
-            threads,
-        } = how;
-        if gprobe > 0 && self.groups.is_none() {
-            return Err("gprobe needs set_coarse_groups first".into());
-        }
         if k == 0 || nprobe == 0 {
             return Err("need k > 0 and nprobe > 0".into());
         }
@@ -343,13 +296,8 @@ impl Ivf {
         };
         let per = nprobe.min(self.nlist);
         let probe = |i: usize| given.as_ref().map(|g| &g[i * per..(i + 1) * per]);
-        let pool = if split > 1 {
-            Some(split_pool(split)?)
-        } else {
-            None
-        };
-        let batch_pool = if split <= 1 && threads > 0 {
-            Some(split_pool(threads)?)
+        let pool = if split {
+            Some(split_pool(SPLIT)?)
         } else {
             None
         };
@@ -357,7 +305,7 @@ impl Ivf {
         with_lists!(&self.lists, lists => with_metric!(self.metric, M => if let Some(pool) = &pool {
             pool.install(|| {
                 for (i, (o, q)) in out.chunks_mut(k).zip(xq.chunks(d)).enumerate() {
-                    self.search_one::<M, _>(lists, q, k, Probe { nprobe, tasks: split, gprobe }, probe(i), o);
+                    self.search_one::<M, _>(lists, q, k, Probe { nprobe, tasks: SPLIT }, probe(i), o);
                 }
             });
             // one query at a time over the pool: ranked here, after the batch, as ranking each costs no more
@@ -371,20 +319,17 @@ impl Ivf {
                 None => out.par_chunks_mut(k)
                     .zip(xq.par_chunks(d))
                     .enumerate()
-                    .for_each(|(i, (o, q))| self.search_one::<M, _>(lists, q, k, Probe { nprobe, tasks: 1, gprobe }, probe(i), o)),
+                    .for_each(|(i, (o, q))| self.search_one::<M, _>(lists, q, k, Probe { nprobe, tasks: 1 }, probe(i), o)),
                 Some((x, kind, ids, scores)) => out.par_chunks_mut(k)
                     .zip(xq.par_chunks(d))
                     .zip(ids.par_chunks_mut(k).zip(scores.par_chunks_mut(k)))
                     .enumerate()
                     .for_each(|(i, ((o, q), (r, s)))| {
-                        self.search_one::<M, _>(lists, q, k, Probe { nprobe, tasks: 1, gprobe }, probe(i), o);
+                        self.search_one::<M, _>(lists, q, k, Probe { nprobe, tasks: 1 }, probe(i), o);
                         ops::rank_one(x, d, kind, q, o, r, s);
                     }),
             };
-            match &batch_pool {
-                Some(bp) => bp.install(|| batch(&mut out, ranked)),
-                None => batch(&mut out, ranked),
-            }
+            batch(&mut out, ranked);
         }));
         Ok(out)
     }
@@ -417,40 +362,6 @@ impl Ivf {
         )
     }
 
-    /// Clusters the centroids into groups for a two-level coarse step: `centers` (rows of `d`), the
-    /// groups' centers, and `assign` (one per centroid), each centroid's group.
-    pub fn set_coarse_groups(&mut self, centers: &[f32], assign: &[i64]) -> Result<()> {
-        let count = centers.len() / self.d;
-        if assign.len() != self.nlist || assign.iter().any(|&g| g < 0 || g as usize >= count) {
-            return Err("assign must give each centroid a group in range".into());
-        }
-        // Each centroid's coordinates, from the blocked layout.
-        let d = self.d;
-        let row = |i: usize| -> Vec<f32> {
-            (0..d)
-                .map(|j| self.centroids[(i / L) * d + j][i % L])
-                .collect()
-        };
-        let mut ids: Vec<Vec<u32>> = vec![Vec::new(); count];
-        for (i, &g) in assign.iter().enumerate() {
-            ids[g as usize].push(i as u32);
-        }
-        let blocks = ids
-            .iter()
-            .map(|members| {
-                let rows: Vec<Vec<f32>> = members.iter().map(|&i| row(i as usize)).collect();
-                to_blocks(rows.iter().map(|r| r.as_slice()), d)
-            })
-            .collect();
-        self.groups = Some(Groups {
-            centers: to_blocks(centers.chunks_exact(d), d),
-            count,
-            blocks,
-            ids,
-        });
-        Ok(())
-    }
-
     /// The number of vectors in each list.
     pub fn list_sizes(&self) -> Vec<usize> {
         with_lists!(&self.lists, lists => lists.iter().map(|l| l.ids.len()).collect())
@@ -458,39 +369,8 @@ impl Ivf {
 
     /// The distances from one query to every centroid, with their ids, in `tasks` parallel tasks
     /// (one: on this thread).
-    fn coarse<M: Metric>(&self, q: &[f32], tasks: usize, gprobe: usize) -> Vec<(f32, u32)> {
+    fn coarse<M: Metric>(&self, q: &[f32], tasks: usize) -> Vec<(f32, u32)> {
         let d = self.d;
-        if let (Some(g), true) = (&self.groups, gprobe > 0) {
-            // Two levels: the nearest gprobe groups, then their centroids only.
-            let mut near: Vec<(f32, u32)> = g
-                .centers
-                .chunks_exact(d)
-                .enumerate()
-                .flat_map(|(b, blk)| {
-                    block_dists_one::<M>(q, blk)
-                        .into_iter()
-                        .enumerate()
-                        .map(move |(l, v)| (v, (b * L + l) as u32))
-                })
-                .collect();
-            near.truncate(g.count);
-            let gprobe = gprobe.min(g.count);
-            if gprobe < near.len() {
-                near.select_nth_unstable_by(gprobe - 1, nearer_then_lower);
-            }
-            let mut out = Vec::new();
-            for &(_, gi) in &near[..gprobe] {
-                let (blocks, ids) = (&g.blocks[gi as usize], &g.ids[gi as usize]);
-                for (b, blk) in blocks.chunks_exact(d).enumerate() {
-                    for (l, v) in block_dists_one::<M>(q, blk).into_iter().enumerate() {
-                        if let Some(&c) = ids.get(b * L + l) {
-                            out.push((v, c));
-                        }
-                    }
-                }
-            }
-            return out;
-        }
         let block = |(b, blk): (usize, &[[f32; L]])| {
             block_dists_one::<M>(q, blk)
                 .into_iter()
@@ -563,24 +443,19 @@ impl Ivf {
         given: Option<&[u32]>,
         out: &mut [u32],
     ) {
-        let Probe {
-            nprobe,
-            tasks,
-            gprobe,
-        } = how;
+        let Probe { nprobe, tasks } = how;
         // Byte lists with an integer query take the exact integer path.
         let q8 = if M::INTEGER {
             T::integer_query(q)
         } else {
             None
         };
-        // The nearest nprobe centroids (among those the two-level step examined, with gprobe), unless
-        // the caller found them (a batch's coarse step through BLAS).
+        // The nearest nprobe centroids, unless the caller found them (a batch's coarse step through BLAS).
         let found: Vec<u32>;
         let probes: &[u32] = match given {
             Some(p) => p,
             None => {
-                let mut coarse = self.coarse::<M>(q, tasks, gprobe);
+                let mut coarse = self.coarse::<M>(q, tasks);
                 let nprobe = nprobe.min(coarse.len());
                 if nprobe < coarse.len() {
                     coarse.select_nth_unstable_by(nprobe - 1, nearer_then_lower);

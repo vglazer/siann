@@ -18,9 +18,9 @@ from pathlib import Path
 
 import siann
 from siann import _cuvs
-from siann._cpu import GraphIndex
 from siann._graph_build import build_links, extend_links, prune_links
 
+import engine
 import numpy as np
 from datasets import load
 
@@ -37,10 +37,10 @@ def recall(found: np.ndarray, truth: np.ndarray) -> float:
 
 
 def measure(name: str, x: np.ndarray, links: np.ndarray, cal, test, truth_cal, truth_test, say) -> dict:
-    gi = GraphIndex(x, np.ascontiguousarray(links, dtype=np.int64), x.shape[1], "l2")
+    gi = engine.graph(x, links, "l2")
 
     def search(q, ef):
-        return np.asarray(gi.search(q, K, ef), dtype=np.int64).reshape(len(q), K)
+        return gi.rows(engine.f32(q), K, "cpu-graph", ef)
 
     indeg = np.bincount(links[links >= 0], minlength=len(x))
     row = {"unreached": int((indeg == 0).sum())}

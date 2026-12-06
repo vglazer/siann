@@ -4,7 +4,7 @@
 vectors, the queries and the graph to DIR/<dataset>_cagra.npz, a file that needs neither the GPU nor mlxvs.
 
 --run DIR, on any machine: loads it and compares, on the CPU, siann's search of the graph
-(siann._cpu.GraphIndex), FAISS's search of the same graph (the graph loaded into a FAISS HNSW index as its
+(through siann._cpu.Core, its candidate rows), FAISS's search of the same graph (the graph loaded into a FAISS HNSW index as its
 only layer: the same graph, FAISS's code), siann's CPU IVF (siann.Index, its nprobe set by hand) and FAISS's
 own HNSW (M = 32, built here; on SIFT also with byte vectors, its fastest there). Each is set to the smallest
 ef or nprobe whose recall@10 on the queries reaches each target, then timed at batch sizes of 1, 10 and 100
@@ -22,7 +22,7 @@ import os
 import time
 
 import siann
-from siann._cpu import FlatIndex, GraphIndex, recall_of, scores
+from siann._cpu import Core, recall_of, scores
 
 import faiss
 import numpy as np
@@ -64,6 +64,21 @@ def faiss_from_graph(xb, graph, metric, entry):
     h.entry_point = entry
     h.max_level = 0
     return index
+
+
+def exact_truth(xb, xq, metric):
+    """Each query's K nearest by exact search in siann's own kernel (this script runs alone, without engine.py)."""
+    return Core(xb, metric).rows(xq, K, "cpu-exact", 0, "rust")
+
+
+def graph_core(xb, links, metric, uint8):
+    """siann's engine with the graph (its rows read as bytes where ``uint8``), as benchmarks/engine.py makes it: the
+    engine keeps a graph beside an IVF, so it is given one list, which no search here uses."""
+    core = Core(xb, metric)
+    core.set_ivf(np.ascontiguousarray(xb.mean(axis=0, keepdims=True), dtype=np.float32),
+                 np.zeros(len(xb), dtype=np.int64), metric, uint8, 1)
+    core.set_graph(np.ascontiguousarray(links, dtype=np.int64), 64, False)
+    return core
 
 
 def agreement(xb, xq, found, truth, metric):
@@ -120,18 +135,15 @@ def run(path, dataset, nq, only_graph=False, targets=TARGETS, float32=False):
     integer = data["xb"].dtype == np.uint8 and not float32
     metric = METRIC[dataset]
     n, d = xb.shape
-    truth = np.array(FlatIndex(xb, d, metric).search(xq, K), dtype=np.int64).reshape(-1, K)
+    truth = exact_truth(xb, xq, metric)
     rec = lambda found: agreement(xb, xq, found, truth, metric)
     print(f"{dataset}, {metric}: {n:,} vectors, {d} dimensions, {len(xq):,} queries, {cpus()} CPUs; graph "
           f"built on the Mac's GPU by mlxvs in {float(data['build_seconds']):.1f} s; queries per second")
     contenders = {}
     t = time.perf_counter()
-    stored = (data["xb"],) if integer else ()
-    g = GraphIndex(xb, np.ascontiguousarray(graph, dtype=np.int64), d, metric, *stored,
-                   **({"storage": "uint8"} if integer else {}))
+    g = graph_core(xb, graph, metric, integer)
     contenders["siann, CAGRA graph"] = (time.perf_counter() - t, "ef",
-                                        lambda q, p: np.asarray(g.search(q, K, p), dtype=np.int64).reshape(-1, K),
-                                        (K, 1024))
+                                        lambda q, p: g.rows(np.ascontiguousarray(q), K, "cpu-graph", p), (K, 1024))
     mean = xb.mean(axis=0)
     entry = int(np.argmin(((xb - mean) ** 2).sum(axis=1)))
     fg = faiss_from_graph(xb, graph, metric, entry)
@@ -201,7 +213,7 @@ def run_index(folder, dataset, queries=2000):
     xb = np.ascontiguousarray(index._x)
     metric = METRIC[dataset]
     d = xb.shape[1]
-    truth = np.array(FlatIndex(xb, d, metric).search(xq, K), dtype=np.int64).reshape(-1, K)
+    truth = exact_truth(xb, xq, metric)
     rec = lambda found: agreement(xb, xq, found, truth, metric)
     print(f"{dataset}: the index {'built here' if folder is None else 'built on the Mac, loaded here'} in "
           f"{loaded:.1f} s ({cpus()} CPUs); recall@10 on "

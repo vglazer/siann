@@ -6,9 +6,9 @@ PyTorch cannot share a process on macOS, so this runs on its own.
 """
 import argparse
 
-from siann._cpu import FlatIndex
 from siann.ivf_torch import TorchIVF
 
+import engine
 import numpy as np
 from backends import agreement
 from datasets import load
@@ -26,7 +26,7 @@ def main() -> None:
     a = p.parse_args()
     k = 10
     xb, xq = load(a.dataset, a.queries)
-    truth = np.array(FlatIndex(xb, xb.shape[1], a.metric).search(xq, k), dtype=np.int64).reshape(-1, k)
+    truth = engine.truth(xb, xq, k, a.metric)
     index = TorchIVF(xb, np.load(a.centroids), a.metric)
     small, full = xq[:a.small], xq
     for nprobe in map(int, a.nprobes.split(",")):

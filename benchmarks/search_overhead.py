@@ -1,6 +1,6 @@
 """Where a search's time goes on the CPU: siann.Index.search against the parts of it, at small batches, where
-Python's share is largest. For the path the index routes each batch to: the raw Rust search (siann._cpu's
-GraphIndex or IvfIndex), the same search through siann's Python wrapper (the IVF's or the graph's ``search``,
+Python's share is largest. For the path the index routes each batch to: the raw Rust search (the index's
+siann._cpu.Core, its candidate rows), the same search through siann's Python wrapper (the IVF's or the graph's ``search``,
 with its reshaping), the ranking of the results by their exact scores (siann._cpu.rank), and the rest of
 Index.search (its checks, the snapshot, picking the path). Each part the median of back-to-back calls (at least
 0.3 s and 20 calls), in microseconds per call.
@@ -56,13 +56,13 @@ def main() -> None:
         total = per_call(lambda q=q: index.search(q, K))
         if path == "cpu-graph":
             g = ivf.graph
-            raw = per_call(lambda: g._cpu_index().search(qn, K, max(g.ef, K)))
+            core = g._core()
+            raw = per_call(lambda: core.rows(qn, K, "cpu-graph", max(g.ef, K)))
             wrapped = per_call(lambda: g.search_cpu(qn, K))
             rows = g.search_cpu(qn, K)
         elif path.startswith("cpu-") and not path.endswith("exact"):
-            cpu = ivf.cpu()
-            split = 4 if path == "cpu-split" else 1
-            raw = (per_call(lambda: cpu.search(qn, K, index.nprobe, split=split)) if path in ("cpu-query", "cpu-split")
+            core = ivf.core("ivf")
+            raw = (per_call(lambda: core.rows(qn, K, path, index.nprobe, "rust")) if path in ("cpu-query", "cpu-split")
                    else float("nan"))
             wrapped = per_call(lambda: ivf.search(qn, K, index.nprobe, path))
             rows = ivf.search(qn, K, index.nprobe, path)

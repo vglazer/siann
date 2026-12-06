@@ -1,4 +1,4 @@
-"""Exact L2 search on the CPU: siann's own Rust kernel (siann._cpu.FlatIndex, what a build without a BLAS runs),
+"""Exact L2 search on the CPU: siann's own Rust kernel (siann._cpu.Core pinned to it, what a build without a BLAS runs),
 the products through NumPy's BLAS ranked by Rust (numpy_blas.siann_l2), and, where siann's Rust code links a BLAS
 (Accelerate on macOS, OpenBLAS with the openblas feature), the same tiles multiplied by it from Rust
 (siann._cpu.exact_blas, what siann runs). SIFT1M (or its first --n vectors), k = 10, queries per second at each batch
@@ -22,8 +22,9 @@ if not NUMPY_FIRST:
     os.environ.setdefault("OPENBLAS_THREAD_TIMEOUT", "4")       # read once, when NumPy's OpenBLAS loads
 
 import siann
-from siann._cpu import FlatIndex, blas_available, exact_blas, sq_norms
+from siann._cpu import blas_available, exact_blas, sq_norms
 
+import engine
 import numpy as np
 from datasets import load
 from numpy_blas import default_tiles, siann_l2
@@ -56,11 +57,11 @@ def main() -> None:
           f"first {len(xb):,}, k = {K}; {'NumPy imported first' if numpy_first else 'siann imported first'}"
           f"{', so OpenBLAS spins' if spins else ''}",
           flush=True)
-    flat = FlatIndex(xb, xb.shape[1], "l2")
+    flat = engine.exact(xb, "l2")
     norms = np.ascontiguousarray(sq_norms(xb), dtype=np.float32)
 
     def rust(q):
-        return np.asarray(flat.search(q, K), dtype=np.int64).reshape(len(q), K)
+        return flat.rows(engine.f32(q), K, "cpu-exact", 0, "rust")
 
     def blas(q):
         qtile, block = default_tiles(len(q))

@@ -15,9 +15,9 @@ import time
 
 import siann
 from siann import _index
-from siann._cpu import FlatIndex
 from siann._ivf import default_storage
 
+import engine
 import mlx.core as mx
 import mlxvs
 import numpy as np
@@ -84,7 +84,7 @@ def main() -> None:
     xb, xq = load(a.dataset, 10_000)
     xb, xq = np.ascontiguousarray(xb), np.ascontiguousarray(xq)
     cal, test = xq[:1000], xq[1000:]
-    truth = np.array(FlatIndex(xb, xb.shape[1], "l2").search(test, K), dtype=np.int64).reshape(-1, K)
+    truth = engine.truth(xb, test, K, "l2")
     print(f"{a.dataset}, L2: {len(xb):,} vectors; mlxvs {getattr(mlxvs, '__version__', '?')} IVF-Flat, "
           f"{a.nlist:,} lists; recall@10 on {len(test):,} queries; queries per second")
 

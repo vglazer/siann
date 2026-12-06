@@ -101,7 +101,7 @@ flowchart TB
     end
 
     subgraph cpu["CPU"]
-        rust["siann._cpu, Rust through PyO3<br/>FlatIndex: exact L1, L2, L-infinity<br/>IvfIndex: float32, float16, uint8 lists; split queries<br/>GraphIndex: graph search; optimize_graph: graph build<br/>L2TopK: ranks BLAS products"]
+        rust["siann._cpu, Rust through PyO3<br/>Core: the engine (siann::Index): exact search, the IVF (float32 or uint8 lists), the graph; every CPU search, and the ranking of every search<br/>optimize_graph, extend_graph, graph_candidates: graph build"]
         blas["BLAS called from Rust<br/>Accelerate (macOS), OpenBLAS (Linux, Windows):<br/>exact L2 and inner product, the IVF's coarse step"]
     end
 
@@ -144,7 +144,7 @@ flowchart TB
 | `python/siann/ivf_gpu.py` | The GPU IVF: query-major and list-major scans, float16 and uint8 lists |
 | `python/siann/torch_kernels.py`, `ivf_torch.py` | The same kernels on PyTorch MPS |
 | `crates/siann/` | The engine, a Rust crate with no Python types: the metrics (`metric.rs`), list storage (`elem.rs`), the blocked layout, distance loops and top-k (`kernels.rs`), exact search (`flat.rs`), the IVF (`ivf.rs`), the graph's search (`graph.rs`) and build (`graph_build.rs`), ranking BLAS products (`products.rs`), and scoring, ranking, merging and bookkeeping (`ops.rs`); its only `unsafe` code in `blas.rs` (the BLAS calls) and `half.rs` (float16 conversion by the processor's instruction); tested by `cargo test` (`tests.rs`) |
-| `crates/siann-py/` | The Python bindings, `siann._cpu`: `FlatIndex`, `IvfIndex`, `GraphIndex`, `L2TopK` and the functions, over the engine |
+| `crates/siann-py/` | The Python bindings, `siann._cpu`: `Core` (the engine's `siann::Index`, the one way the package searches), the graph build's functions, and a few kernels the benchmarks call directly (`exact_blas`, `L2TopK`) |
 | `benchmarks/check_kernels.py` | Every kernel and index against NumPy's exact search |
 | `benchmarks/` | The benchmarks against FAISS, their raw output in `results/` |
 

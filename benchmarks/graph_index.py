@@ -15,8 +15,8 @@ import argparse
 import time
 
 import siann
-from siann._cpu import FlatIndex
 
+import engine
 import faiss
 import mlx.core as mx
 import mlxvs
@@ -90,7 +90,7 @@ def main() -> None:
     cal, test = xq[:min(1000, len(xq) // 2)], xq[min(1000, len(xq) // 2):]
     batches = [b if b else len(test) for b in map(int, a.batches.split(",")) if b <= len(test)]
     n, d = xb.shape
-    truth = np.array(FlatIndex(xb, d, metric).search(test, K), dtype=np.int64).reshape(-1, K)
+    truth = engine.truth(xb, test, K, metric)
     rec = lambda found: agreement(xb, test, found, truth, metric)
     print(f"{a.dataset}, {metric}: {n:,} vectors, {d} dimensions; {len(cal):,} calibration queries, recall@10 "
           f"on {len(test):,} others; queries per second")

@@ -25,9 +25,9 @@ import subprocess
 import sys
 import tempfile
 
-from siann._cpu import FlatIndex
 from siann.ivf_build import Lists
 
+import engine
 import numpy as np
 from backends import agreement
 from datasets import load
@@ -230,7 +230,7 @@ def main() -> None:
     from siann.ivf_build import build_lists
     xb, xq = load(a.dataset, a.queries)
     built = build_lists(xb, a.nlist, a.metric, device="gpu")
-    truth = np.asarray(FlatIndex(xb, xb.shape[1], a.metric).search(xq, K), dtype=np.int64).reshape(-1, K)
+    truth = engine.truth(xb, xq, K, a.metric)
     with tempfile.TemporaryDirectory() as work:
         np.savez(os.path.join(work, "lists.npz"), centroids=built.centroids, assign=built.assign,
                  order=built.order, offsets=built.offsets)

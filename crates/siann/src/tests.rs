@@ -5,7 +5,7 @@
 use super::elem::widen_half;
 use super::flat::Flat;
 use super::graph::{Graph, Rows};
-use super::ivf::{Ivf, Options, Stored};
+use super::ivf::{Ivf, Stored};
 use super::kernels::TopK;
 use super::metric::{Kind, score};
 use super::{Mat, ops};
@@ -113,14 +113,9 @@ fn ivf_probing_every_list_is_exact() {
         let flat = Flat::new(&x, d, kind).search(&q, k, 32, true).unwrap();
         let ivf = Ivf::new(x.clone(), cents, d, kind, kind, Stored::F32, None).unwrap();
         assert_eq!(ivf.list_sizes().iter().sum::<usize>(), n);
-        let how = |split| Options {
-            split,
-            gprobe: 0,
-            threads: 0,
-        };
-        let query = ivf.search(&q, k, nlist, how(1), None).unwrap();
+        let query = ivf.search(&q, k, nlist, false, None).unwrap();
         same_up_to_rounding(&query, &flat, &x, &q, d, k, kind);
-        assert_eq!(ivf.search(&q, k, nlist, how(4), None).unwrap(), query);
+        assert_eq!(ivf.search(&q, k, nlist, true, None).unwrap(), query);
         let list = ivf.search_list_major(&q, k, nlist, None).unwrap();
         same_up_to_rounding(&list, &flat, &x, &q, d, k, kind);
     }
@@ -137,11 +132,6 @@ fn byte_lists_and_the_integer_path_agree_with_float_lists() {
     let bytes: Vec<u8> = x.iter().map(|&v| v as u8).collect();
     let cents = &x[..nlist * d];
     for kind in [Kind::L1, Kind::L2, Kind::Linf] {
-        let how = Options {
-            split: 1,
-            gprobe: 0,
-            threads: 0,
-        };
         let float = Ivf::new(x.clone(), cents, d, kind, kind, Stored::F32, None).unwrap();
         let u8s = Ivf::new(
             x.clone(),
@@ -155,8 +145,8 @@ fn byte_lists_and_the_integer_path_agree_with_float_lists() {
         .unwrap();
         // integer queries take the integer path, exact: the same neighbors, ties included
         assert_eq!(
-            u8s.search(&q, k, 5, how, None).unwrap(),
-            float.search(&q, k, 5, how, None).unwrap()
+            u8s.search(&q, k, 5, false, None).unwrap(),
+            float.search(&q, k, 5, false, None).unwrap()
         );
     }
     let mut wrong = bytes.clone();
@@ -387,7 +377,7 @@ fn an_ivf_search_ranked_as_it_goes_ranks_as_ops_rank_does() {
     for kind in KINDS {
         let ivf = Ivf::new(x.clone(), cents, d, kind, kind, Stored::F32, None).unwrap();
         let with_products = matches!(kind, Kind::L2 | Kind::Ip);
-        for split in [1, 4] {
+        for split in [false, true] {
             for given in [false, true] {
                 if given && !with_products {
                     continue;
@@ -397,13 +387,8 @@ fn an_ivf_search_ranked_as_it_goes_ranks_as_ops_rank_does() {
                     rows: nq,
                     cols: nlist,
                 });
-                let how = Options {
-                    split,
-                    gprobe: 0,
-                    threads: 0,
-                };
                 let found: Vec<i64> = ivf
-                    .search(&q, k, 5, how, p)
+                    .search(&q, k, 5, split, p)
                     .unwrap()
                     .iter()
                     .map(|&r| if r == u32::MAX { -1 } else { r as i64 })
@@ -414,7 +399,7 @@ fn an_ivf_search_ranked_as_it_goes_ranks_as_ops_rank_does() {
                     cols: k,
                 };
                 let want = ops::rank(mat(&x, n, d), mat(&q, nq, d), im, kind).unwrap();
-                let (ids, scores) = ivf.search_ranked(&q, k, 5, how, p, &x, kind).unwrap();
+                let (ids, scores) = ivf.search_ranked(&q, k, 5, split, p, &x, kind).unwrap();
                 assert!(
                     ids == want.0
                         && scores

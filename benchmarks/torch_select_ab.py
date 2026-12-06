@@ -19,8 +19,7 @@ import subprocess
 import sys
 import tempfile
 
-from siann._cpu import FlatIndex
-
+import engine
 import numpy as np
 from backends import agreement
 from datasets import load
@@ -64,7 +63,7 @@ def main() -> None:
                       f"{same[1]:.4f} (list-major)", flush=True)
         return
     xb, xq = load(a.dataset, a.queries)
-    truth = np.array(FlatIndex(xb, xb.shape[1], "l2").search(xq, K), dtype=np.int64).reshape(-1, K)
+    truth = engine.truth(xb, xq, K, "l2")
     small = xq[:a.small]
     out, rows = {}, []
     if a.part == "mlx":

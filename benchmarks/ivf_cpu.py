@@ -16,9 +16,9 @@ import tempfile
 import time
 from pathlib import Path
 
-from siann._cpu import FlatIndex, IvfIndex
 from siann.ivf_gpu import GpuIVF
 
+import engine
 import faiss
 import numpy as np
 from backends import agreement
@@ -53,7 +53,7 @@ def main() -> None:
           f"{a.threads} CPU threads; batches: 1 and 100 over {a.small:,} queries, {a.queries:,} at once")
 
     start = time.perf_counter()
-    truth = np.array(FlatIndex(xb, d, a.metric).search(xq, K), dtype=np.int64).reshape(-1, K)
+    truth = engine.truth(xb, xq, K, a.metric)
     print(f"exact neighbors (Rust flat): {time.perf_counter() - start:.1f} s")
 
     def recall(found: np.ndarray) -> float:
@@ -65,7 +65,7 @@ def main() -> None:
     centroids = np.ascontiguousarray(np.array(gpu.centroids), dtype=np.float32)
 
     start = time.perf_counter()
-    rust = IvfIndex(xb, centroids, d, a.metric)
+    rust = engine.ivf(xb, centroids, a.metric)
     print(f"Rust IVF built in {time.perf_counter() - start:.1f} s (from the same centroids)")
 
     start = time.perf_counter()
@@ -95,9 +95,9 @@ def main() -> None:
 
     for nprobe in map(int, a.nprobes.split(",")):
         row(f"Rust IVF, nprobe {nprobe}",
-            lambda q, n=nprobe: np.array(rust.search(q, K, n), dtype=np.int64).reshape(-1, K))
+            lambda q, n=nprobe: rust.rows(engine.f32(q), K, "cpu-query", n, "rust"))
         row(f"Rust IVF list-major, {nprobe}",
-            lambda q, n=nprobe: np.array(rust.search_list_major(q, K, n), dtype=np.int64).reshape(-1, K))
+            lambda q, n=nprobe: rust.rows(engine.f32(q), K, "cpu-list", n, "rust"))
         fivf.nprobe = nprobe
         row(f"FAISS IVF, nprobe {nprobe}", lambda q: fivf.search(q, K)[1])
 

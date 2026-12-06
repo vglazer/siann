@@ -16,8 +16,9 @@ import struct
 import tempfile
 
 import siann
-from siann._cpu import FlatIndex, recall_of, scores
+from siann._cpu import recall_of, scores
 
+import engine
 import numpy as np
 from mlxvs_import import write_siann_file
 
@@ -93,7 +94,7 @@ def main() -> None:
     for c, (_, i) in enumerate(lists):
         assign[i] = c
     nearest = np.argmin(((x[:, None, :] - centers[None, :, :]) ** 2).sum(-1), axis=1) if n <= 20_000 else \
-        np.array(FlatIndex(np.ascontiguousarray(centers), d, "l2").search(x, 1), dtype=np.int64)
+        engine.truth(centers, x, 1, "l2")[:, 0]
     print(f"  in the list of its nearest centroid: {(nearest == assign).mean():.4f}")
 
     # into a siann file, then siann's own search of cuVS's lists
@@ -105,7 +106,7 @@ def main() -> None:
     write_siann_file(path, x, centers, order, offsets, 0.9, cal, "cuVS (IVF-Flat, on an NVIDIA GPU)")
     index = siann.Index.load(path)
     index.calibrate(cal)
-    truth = np.array(FlatIndex(x, d, "l2").search(test, K), dtype=np.int64).reshape(-1, K)
+    truth = engine.truth(x, test, K, "l2")
     kth = scores(x, test, np.ascontiguousarray(truth[:, -1:]), "l2")[:, 0]
 
     def recall(found):

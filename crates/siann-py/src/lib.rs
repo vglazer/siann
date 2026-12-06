@@ -16,9 +16,7 @@ use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use siann::Mat;
 use siann::elem::widen_half;
-use siann::flat::Flat;
 use siann::graph::{Graph, Rows};
-use siann::ivf::{Ivf, Options, Stored};
 use siann::metric::Kind;
 use siann::ops::{self, Buffer, Changes};
 use siann::products::ListProducts;
@@ -58,242 +56,6 @@ fn mat<'a, T: numpy::Element>(a: &'a PyReadonlyArray2<'_, T>, what: &str) -> PyR
 fn vector<'a, T: numpy::Element>(a: &'a PyReadonlyArray1<'_, T>, what: &str) -> PyResult<&'a [T]> {
     a.as_slice()
         .map_err(|_| PyValueError::new_err(what.to_string()))
-}
-
-/// Exact search.
-#[pyclass]
-struct FlatIndex(Flat);
-
-#[pymethods]
-impl FlatIndex {
-    /// Build from a C-contiguous float32 array of shape (n, d); `metric` is "l1", "l2", "linf" or "ip" (inner product, largest first).
-    #[new]
-    #[pyo3(signature = (xb, d, metric = "l1"))]
-    fn py_new(py: Python<'_>, xb: &Bound<'_, PyAny>, d: usize, metric: &str) -> PyResult<Self> {
-        let kind = self::metric(metric)?;
-        let v = read(py, xb, d)?;
-        Ok(FlatIndex(py.detach(|| Flat::new(&v, d, kind))))
-    }
-
-    /// The indices of the k nearest base vectors to each query, flattened (nq * k), nearest first.
-    /// Each thread takes `chunk` queries at a time; with `split`, a batch of fewer chunks than threads
-    /// also divides the base among threads (the same results).
-    #[pyo3(signature = (xq, k, chunk = 32, split = true))]
-    fn search<'py>(
-        &self,
-        py: Python<'py>,
-        xq: &Bound<'_, PyAny>,
-        k: usize,
-        chunk: usize,
-        split: bool,
-    ) -> PyResult<Bound<'py, PyArray1<u32>>> {
-        let v = read(py, xq, self.0.d)?;
-        let out = py
-            .detach(|| self.0.search(&v, k, chunk, split))
-            .map_err(value_error)?;
-        Ok(out.into_pyarray(py))
-    }
-}
-
-/// Inverted lists over given centroids.
-#[pyclass]
-struct IvfIndex(Ivf);
-
-#[pymethods]
-impl IvfIndex {
-    /// Build from base vectors (n, d) and centroids (nlist, d), both C-contiguous float32. Each base
-    /// vector goes to the list of its nearest centroid in `assign` (by default `metric`, except for
-    /// inner product, whose lists are assigned by L2: by inner product, centroids pointing towards long
-    /// vectors attract much of the data), found by exact search; queries probe by `metric`. The lists
-    /// store `xb` itself (`storage="float32"`), or `stored`, the same vectors in a smaller type:
-    /// with "float16", rounded to float16 (a C-contiguous uint16 array of their bits, such as NumPy's
-    /// `xb.astype(np.float16).view(np.uint16)`), half the memory traffic; with "uint8", as bytes (a
-    /// uint8 array), a quarter, which needs every coordinate of `xb` to be an integer from 0 to 255,
-    /// so that nothing is lost. Distances are computed in f32 from the stored values. `lists`, if given
-    /// (int64, one list per base vector, as `siann.ivf_build` assigns them), replaces the assignment,
-    /// so that the CPU and GPU IVFs hold the same lists, near-ties included.
-    #[new]
-    #[pyo3(signature = (xb, centroids, d, metric = "l1", stored = None, storage = "float32", assign = None, lists = None))]
-    #[allow(clippy::too_many_arguments)] // PyO3 takes the keyword arguments as parameters
-    fn py_new(
-        py: Python<'_>,
-        xb: &Bound<'_, PyAny>,
-        centroids: &Bound<'_, PyAny>,
-        d: usize,
-        metric: &str,
-        stored: Option<&Bound<'_, PyAny>>,
-        storage: &str,
-        assign: Option<&str>,
-        lists: Option<PyReadonlyArray1<'_, i64>>,
-    ) -> PyResult<Self> {
-        let kind = self::metric(metric)?;
-        let assign_kind = match assign {
-            Some(a) => self::metric(a)?,
-            None if matches!(kind, Kind::Ip) => Kind::L2,
-            None => kind,
-        };
-        let xb = read(py, xb, d)?;
-        let copy = match (storage, stored) {
-            ("float32", None) => Stored::F32,
-            ("float16", Some(buf)) => Stored::F16(PyBuffer::<u16>::get(buf)?.to_vec(py)?),
-            ("uint8", Some(buf)) => Stored::U8(PyBuffer::<u8>::get(buf)?.to_vec(py)?),
-            _ => {
-                return Err(PyValueError::new_err(
-                    "storage is 'float32' (no stored), or 'float16' or 'uint8' with stored",
-                ));
-            }
-        };
-        let cents = read(py, centroids, d)?;
-        let given = match &lists {
-            Some(a) => Some(vector(a, "lists must be contiguous")?),
-            None => None,
-        };
-        let ivf = py
-            .detach(|| Ivf::new(xb, &cents, d, kind, assign_kind, copy, given))
-            .map_err(value_error)?;
-        Ok(IvfIndex(ivf))
-    }
-
-    /// The indices of the k nearest base vectors to each query among the lists of its `nprobe`
-    /// nearest centroids, flattened (nq * k), nearest first; u32::MAX where fewer than k were found.
-    /// One thread per query, or with `split` above one, one query at a time, its coarse step and
-    /// its lists spread over a pool of that many threads, kept for later calls: lower latency for
-    /// single queries, the same results.
-    /// With `gprobe` above zero (after `set_coarse_groups`), the coarse step is two-level: the
-    /// query's `gprobe` nearest groups of centroids, then the nearest `nprobe` of their centroids.
-    /// With `threads` above zero, a batch (one query per thread) runs on a pool of that many threads
-    /// of its own instead of rayon's global pool (all cores).
-    /// With `products` ((nq, nlist) float32, the queries' products with the centroids, as a BLAS
-    /// matrix multiply gives them for a batch), the coarse step ranks those instead of computing each
-    /// query's distances (L2 and inner product).
-    #[pyo3(signature = (xq, k, nprobe, split = 1, gprobe = 0, threads = 0, products = None))]
-    #[allow(clippy::too_many_arguments)]
-    fn search<'py>(
-        &self,
-        py: Python<'py>,
-        xq: &Bound<'_, PyAny>,
-        k: usize,
-        nprobe: usize,
-        split: usize,
-        gprobe: usize,
-        threads: usize,
-        products: Option<PyReadonlyArray2<'_, f32>>,
-    ) -> PyResult<Bound<'py, PyArray1<u32>>> {
-        let v = read(py, xq, self.0.d)?;
-        let p = match &products {
-            Some(p) => Some(mat(p, "products must be C-contiguous")?),
-            None => None,
-        };
-        let how = Options {
-            split,
-            gprobe,
-            threads,
-        };
-        let out = py
-            .detach(|| self.0.search(&v, k, nprobe, how, p))
-            .map_err(value_error)?;
-        Ok(out.into_pyarray(py))
-    }
-
-    /// The same search, list-major: queries are grouped by the lists they probe, and each list is
-    /// scanned once for all of them, `QB` queries at a time, so that it is read from memory once per
-    /// batch rather than once per query. For large batches. `products`, as for `search`.
-    #[pyo3(signature = (xq, k, nprobe, products = None))]
-    fn search_list_major<'py>(
-        &self,
-        py: Python<'py>,
-        xq: &Bound<'_, PyAny>,
-        k: usize,
-        nprobe: usize,
-        products: Option<PyReadonlyArray2<'_, f32>>,
-    ) -> PyResult<Bound<'py, PyArray1<u32>>> {
-        let v = read(py, xq, self.0.d)?;
-        let p = match &products {
-            Some(p) => Some(mat(p, "products must be C-contiguous")?),
-            None => None,
-        };
-        let out = py
-            .detach(|| self.0.search_list_major(&v, k, nprobe, p))
-            .map_err(value_error)?;
-        Ok(out.into_pyarray(py))
-    }
-
-    /// Clusters the centroids into groups for a two-level coarse step: `centers` (ngroups, d), the
-    /// groups' centers (C-contiguous float32), and `assign` (nlist,), each centroid's group.
-    fn set_coarse_groups(
-        &mut self,
-        py: Python<'_>,
-        centers: &Bound<'_, PyAny>,
-        assign: PyReadonlyArray1<'_, i64>,
-    ) -> PyResult<()> {
-        let c = read(py, centers, self.0.d)?;
-        let a = vector(&assign, "assign must be contiguous")?;
-        self.0.set_coarse_groups(&c, a).map_err(value_error)
-    }
-
-    /// The number of vectors in each list.
-    fn list_sizes(&self) -> Vec<usize> {
-        self.0.list_sizes()
-    }
-}
-
-/// A proximity graph (each vector's `degree` neighbors, as CAGRA builds them on a GPU), searched on the CPU.
-#[pyclass]
-struct GraphIndex(Graph);
-
-#[pymethods]
-impl GraphIndex {
-    /// From base vectors (n, d), C-contiguous float32, and `links` (n, degree) int64, each a row or -1. The
-    /// search reads `xb` itself (`storage="float32"`), or with "uint8" the same vectors as bytes (`stored`, a
-    /// uint8 array; every coordinate an integer from 0 to 255). `metric` is "l1", "l2", "linf" or "ip".
-    #[new]
-    #[pyo3(signature = (xb, links, d, metric = "l2", stored = None, storage = "float32"))]
-    fn py_new(
-        py: Python<'_>,
-        xb: &Bound<'_, PyAny>,
-        links: PyReadonlyArray2<'_, i64>,
-        d: usize,
-        metric: &str,
-        stored: Option<&Bound<'_, PyAny>>,
-        storage: &str,
-    ) -> PyResult<Self> {
-        let kind = self::metric(metric)?;
-        let x = read(py, xb, d)?;
-        let rows = match (storage, stored) {
-            ("float32", None) => Rows::F32(x.clone().into()),
-            ("float16", None) => Rows::half(&x).ok_or_else(|| {
-                PyValueError::new_err("float16 rows need every coordinate within float16's range")
-            })?,
-            ("uint8", Some(buf)) => Rows::U8(PyBuffer::<u8>::get(buf)?.to_vec(py)?),
-            _ => {
-                return Err(PyValueError::new_err(
-                    "storage is 'float32' or 'float16' (no stored), or 'uint8' with stored",
-                ));
-            }
-        };
-        let l = mat(&links, "links must be C-contiguous")?;
-        let g = py
-            .detach(|| Graph::new(&x, d, kind, rows, l.data, l.cols))
-            .map_err(value_error)?;
-        Ok(GraphIndex(g))
-    }
-
-    /// The indices of the k nearest found for each query, flattened (nq * k), nearest first; u32::MAX where
-    /// fewer were found. `ef` candidates are kept (at least k): more find more of the true neighbors, slower.
-    /// One thread per query.
-    fn search<'py>(
-        &self,
-        py: Python<'py>,
-        xq: &Bound<'_, PyAny>,
-        k: usize,
-        ef: usize,
-    ) -> PyResult<Bound<'py, PyArray1<u32>>> {
-        let v = read(py, xq, self.0.d)?;
-        let out = py
-            .detach(|| self.0.search(&v, k, ef))
-            .map_err(value_error)?;
-        Ok(out.into_pyarray(py))
-    }
 }
 
 /// The best k of each query's L2 distances, kept across blocks of base vectors, for exact L2 search
@@ -1160,7 +922,6 @@ fn _cpu(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(route_dips, m)?)?;
     m.add_function(wrap_pyfunction!(crossover_with_margin, m)?)?;
     m.add_class::<Core>()?;
-    m.add_class::<FlatIndex>()?;
     m.add_class::<L2TopK>()?;
     m.add_function(wrap_pyfunction!(widen_f16, m)?)?;
     m.add_function(wrap_pyfunction!(scores, m)?)?;
@@ -1176,6 +937,5 @@ fn _cpu(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(optimize_graph, m)?)?;
     m.add_function(wrap_pyfunction!(extend_graph, m)?)?;
     m.add_function(wrap_pyfunction!(graph_candidates, m)?)?;
-    m.add_class::<GraphIndex>()?;
-    m.add_class::<IvfIndex>()
+    Ok(())
 }

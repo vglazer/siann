@@ -74,7 +74,7 @@ class GpuIVF:
                select: str = "auto", merge: str = "kernel") -> np.ndarray:
         """The query-major scan: `threads` threads per query walk its lists (128 is fastest at every
         measured nprobe). `select` chooses each query's probes (probe_lists); "auto" is argpartition,
-        fastest for this scan at every nprobe (benchmarks/gpu_select_ab.py)."""
+        fastest for this scan at every nprobe (benchmarks/results/gpu_select_ab.txt)."""
         select = "argpartition" if select == "auto" else select
         q = mx.array(xq)
         dist = coarse_dist(q, self.centroids, self.cnorms, self.probe_metric)

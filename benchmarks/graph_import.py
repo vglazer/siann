@@ -13,9 +13,9 @@ from pathlib import Path
 
 import siann
 from siann import _cuvs
-from siann._cpu import GraphIndex
 from siann._graph_build import build_links, prune_links
 
+import engine
 import numpy as np
 from datasets import load
 
@@ -56,10 +56,10 @@ def main() -> None:
     out = {"n": n, "d": d, "built": built, "graphs": {}}
     lines = []
     for name, links in graphs.items():
-        gi = GraphIndex(x, np.ascontiguousarray(links, dtype=np.int64), d, "l2")
+        gi = engine.graph(x, links, "l2")
 
         def search(q, ef, gi=gi):
-            return np.asarray(gi.search(q, K, ef), dtype=np.int64).reshape(len(q), K)
+            return gi.rows(engine.f32(q), K, "cpu-graph", ef)
 
         row = {}
         for target in TARGETS:

@@ -15,7 +15,7 @@ use serde_json::Value;
 use super::blas;
 use super::flat::Flat;
 use super::graph::{Graph, Rows};
-use super::ivf::{Ivf, Options, Stored};
+use super::ivf::{Ivf, Stored};
 use super::metric::Kind;
 use super::npz::Npz;
 use super::products::{BLAS_FROM, exact_blas};
@@ -599,14 +599,9 @@ impl Index {
             }
             SearchPath::Query | SearchPath::QueryBlas => {
                 let a = self.approx.as_ref().ok_or("the index has no IVF")?;
-                let how = Options {
-                    split: 1,
-                    gprobe: 0,
-                    threads: 0,
-                };
                 let scan = |qs: &[f32], p: Option<Mat<'_, f32>>| {
                     a.ivf
-                        .search_ranked(qs, k, width.max(1), how, p, &self.x, self.kernel)
+                        .search_ranked(qs, k, width.max(1), false, p, &self.x, self.kernel)
                         .map_err(Error::from)
                 };
                 let (mut ids, mut scores) = (Vec::with_capacity(q.len() / self.d * k), Vec::new());
@@ -677,22 +672,12 @@ impl Index {
             SearchPath::Query | SearchPath::QueryBlas | SearchPath::Split | SearchPath::List => {
                 let a = self.approx.as_ref().ok_or("the index has no IVF")?;
                 let nprobe = width.max(1);
-                let split = if route == SearchPath::Split { 4 } else { 1 };
+                let split = route == SearchPath::Split;
                 let scan = |qs: &[f32], p: Option<Mat<'_, f32>>| -> Result<Vec<u32>, Error> {
                     Ok(if route == SearchPath::List {
                         a.ivf.search_list_major(qs, k, nprobe, p)?
                     } else {
-                        a.ivf.search(
-                            qs,
-                            k,
-                            nprobe,
-                            Options {
-                                split,
-                                gprobe: 0,
-                                threads: 0,
-                            },
-                            p,
-                        )?
+                        a.ivf.search(qs, k, nprobe, split, p)?
                     })
                 };
                 self.ivf_chunks(a, q, blas_coarse, scan)?.concat()
@@ -804,7 +789,11 @@ impl Index {
     /// Exact search, as the Python package's search on the CPU runs it: L2 and inner product through the BLAS
     /// from `BLAS_FROM` queries where one is linked, siann's own kernel otherwise.
     fn exact(&self, q: &[f32], nq: usize, k: usize, blas: bool) -> Result<Vec<u32>, Error> {
-        if blas && blas::available() && matches!(self.kernel, Kind::L2 | Kind::Ip) && nq >= BLAS_FROM {
+        if blas
+            && blas::available()
+            && matches!(self.kernel, Kind::L2 | Kind::Ip)
+            && nq >= BLAS_FROM
+        {
             let norms = self.norms.get_or_init(|| {
                 if matches!(self.kernel, Kind::L2) {
                     ops::sq_norms(&self.x, self.d)

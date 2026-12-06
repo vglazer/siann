@@ -359,7 +359,7 @@ queries and small batches (`numpy_gemm.py`, `faer_gemm/`, `gemm_*.txt`).
 - **Threads:** each thread scans the base in cache-sized tiles for 32 queries; a batch below 512 queries also
   divides the base among threads and merges the results in the order one thread keeps, so the neighbors are the
   same. On SIFT1M by L1 and L-infinity that is 1.6-10.5 times faster below 512 queries (single L1 queries: 212 per
-  second against 36) and level from 512 (`cpu_small_batch.py`, `cpu_small_batch_ab.txt`).
+  second against 36) and level from 512 (`cpu_small_batch_ab.txt`, from siann 2.0.0's `cpu_small_batch.py --ab`).
 - **The IVF:** query-major, one thread per query; list-major, each list with the exact kernel; a split single
   query on a thread pool of its own.
 - **Byte lists:** an integer query is compared in exact integer arithmetic over a row-major copy of the lists.

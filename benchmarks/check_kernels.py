@@ -2,9 +2,10 @@
 PyTorch MPS port (torch_kernels.py), the Rust CPU kernels (rust_cpu, if built) and the GPU IVFs
 (ivf_torch.py, and ivf_gpu.py in a process of its own). The cases cover
 dimensions that are not multiples of the kernels' tiles (7, 37, 100) and k from 1 to 32. Exits with
-status 1 if any result differs.
+status 1 if any result differs. With --cpu, only the Rust kernels and IVF (through siann._cpu.Core).
 
     uv run --group bench python check_kernels.py
+    uv run --group bench python check_kernels.py --cpu
 """
 import subprocess
 import sys
@@ -20,11 +21,14 @@ import torch
 from kernel_variants import knn_fused
 
 try:
-    from siann._cpu import FlatIndex, IvfIndex, widen_f16
-except ImportError:
-    FlatIndex = IvfIndex = widen_f16 = None
-    print("siann_cpu not built (crates/siann-py): skipping the Rust kernels")
+    from siann._cpu import widen_f16
 
+    import engine  # siann's Rust engine, through siann._cpu.Core
+except ImportError:
+    engine = widen_f16 = None
+    print("siann._cpu not built (crates/siann-py): skipping the Rust kernels")
+
+GPU = "--cpu" not in sys.argv
 ok = True
 if widen_f16 is not None:
     # Every finite float16 (exponent below 31), including subnormals and both zeros, widened by the
@@ -47,20 +51,21 @@ for n, d, nq, k in ((5000, 32, 9, 10), (20011, 128, 33, 1), (3000, 7, 5, 32), (3
              "ip": -(q.astype(np.float64) @ x.T.astype(np.float64))}
     want = {m: np.argsort(v, axis=1, kind="stable")[:, :k] for m, v in exact.items()}
     results_extra = {}
-    xm, qm = mx.array(x), mx.array(q)
-    xt, qt = torch.from_numpy(x).to("mps"), torch.from_numpy(q).to("mps")
     found = {m: {} for m in exact}
-    found["l1"]["mlx select_k"] = np.array(select_k(mx.array(exact["l1"]), k))
-    for m in ("l1", "linf"):
-        found[m][f"mlx {m} fused"] = np.array(knn_fused(qm, xm, k, m))
-        found[m][f"mlx {m} tiled"] = np.array(knn_tiled(qm, xm, k, m))
-        found[m][f"torch {m} tiled"] = tk.knn_tiled(qt, xt, k, m).cpu().numpy()
-    found["l2"]["mlx l2"] = np.array(l2_knn(qm, xm, mx.sum(xm * xm, axis=1), k))
-    found["l2"]["torch l2"] = tk.l2_knn(qt, xt, (xt * xt).sum(1), k).cpu().numpy()
-    found["ip"]["mlx ip"] = np.array(ip_knn(qm, xm, k))
-    if FlatIndex is not None:
+    if GPU:
+        xm, qm = mx.array(x), mx.array(q)
+        xt, qt = torch.from_numpy(x).to("mps"), torch.from_numpy(q).to("mps")
+        found["l1"]["mlx select_k"] = np.array(select_k(mx.array(exact["l1"]), k))
+        for m in ("l1", "linf"):
+            found[m][f"mlx {m} fused"] = np.array(knn_fused(qm, xm, k, m))
+            found[m][f"mlx {m} tiled"] = np.array(knn_tiled(qm, xm, k, m))
+            found[m][f"torch {m} tiled"] = tk.knn_tiled(qt, xt, k, m).cpu().numpy()
+        found["l2"]["mlx l2"] = np.array(l2_knn(qm, xm, mx.sum(xm * xm, axis=1), k))
+        found["l2"]["torch l2"] = tk.l2_knn(qt, xt, (xt * xt).sum(1), k).cpu().numpy()
+        found["ip"]["mlx ip"] = np.array(ip_knn(qm, xm, k))
+    if engine is not None:
         for m in exact:
-            found[m][f"rust {m}"] = np.array(FlatIndex(x, d, m).search(q, k)).reshape(nq, k)
+            found[m][f"rust {m}"] = engine.exact(x, m).rows(q, k, "cpu-exact", 0, "rust")
         # The BLAS path (numpy_blas.py): NumPy's products, Rust's top-k, over blocks of the base. It ranks
         # by |x|^2 - 2 q.x in float32, whose rounding differs from NumPy's (q - x)^2 sums, so it is
         # checked by the neighbors' exact distances rather than their order.
@@ -73,38 +78,20 @@ for n, d, nq, k in ((5000, 32, 9, 10), (20011, 128, 33, 1), (3000, 7, 5, 32), (3
         # IVF probing every list scans everything, so it must give the exact result. 37 centroids
         # (some lists may be empty) from rows of x.
         cents = np.ascontiguousarray(x[rng.choice(n, 37, replace=False)])
+        def scan(core, qq, path, p):
+            return core.rows(qq, k, path, p, "rust")
         for m, res in found.items():
-            ivf = IvfIndex(x, cents, d, m)
-            assert sum(ivf.list_sizes()) == n
-            res[f"rust ivf {m}"] = np.array(ivf.search(q, k, 37)).reshape(nq, k)
-            res[f"rust ivf list-major {m}"] = np.array(ivf.search_list_major(q, k, 37)).reshape(nq, k)
+            ivf = engine.ivf(x, cents, m)
+            res[f"rust ivf {m}"] = scan(ivf, q, "cpu-query", 37)
+            res[f"rust ivf list-major {m}"] = scan(ivf, q, "cpu-list", 37)
             # With fewer probes, both scans must agree with each other.
-            same = np.array_equal(ivf.search(q, k, 5), ivf.search_list_major(q, k, 5))
-            results_extra[f"rust ivf scans agree {m}"] = same
-            # A two-level coarse step probing every group sees every centroid, so it must return the
-            # exact coarse step's results (7 groups of the 37 centroids, assigned at random).
-            ivf.set_coarse_groups(np.ascontiguousarray(cents[:7]), rng.integers(0, 7, 37).astype(np.int64))
-            results_extra[f"rust ivf two-level, all groups {m}"] = all(
-                np.array_equal(ivf.search(q, k, p), ivf.search(q, k, p, gprobe=7)) for p in (1, 5, 37))
-            # A split query (spread over threads) must return exactly what one thread does.
+            results_extra[f"rust ivf scans agree {m}"] = np.array_equal(scan(ivf, q, "cpu-query", 5),
+                                                                        scan(ivf, q, "cpu-list", 5))
+            # A split query (spread over 4 threads) must return exactly what one thread does.
             results_extra[f"rust ivf split {m}"] = all(
-                np.array_equal(ivf.search(q, k, p), ivf.search(q, k, p, split=s)) for p in (1, 5, 37) for s in (2, 3, 16))
-            # float16 lists: probing every list must be exact search on the rounded vectors. Rounding
-            # makes exact ties possible (an L-infinity distance is one coordinate difference), so
-            # compare the neighbors' exact distances in order, letting tied neighbors swap.
-            x16 = x.astype(np.float16)
-            dr = np.abs(q[:, None, :] - x16.astype(np.float32)[None, :, :])
-            dm = {"l1": dr.sum(axis=2), "l2": (dr ** 2).sum(axis=2), "linf": dr.max(axis=2),
-                  "ip": -(q.astype(np.float64) @ x16.astype(np.float64).T)}[m]
-            want16 = np.take_along_axis(dm, np.argsort(dm, axis=1, kind="stable")[:, :k], 1)
-            ivf16 = IvfIndex(x, cents, d, m, x16.view(np.uint16), "float16")
-            for scan, fn in (("", ivf16.search), (" list-major", ivf16.search_list_major)):
-                got16 = np.array(fn(q, k, 37), dtype=np.int64).reshape(nq, k)
-                results_extra[f"rust ivf{scan} f16 {m}"] = np.array_equal(np.take_along_axis(dm, got16, 1), want16)
-            results_extra[f"rust ivf split f16 {m}"] = all(
-                np.array_equal(ivf16.search(q, k, p), ivf16.search(q, k, p, split=s)) for p in (1, 5, 37) for s in (2, 3, 16))
+                np.array_equal(scan(ivf, q, "cpu-query", p), scan(ivf, q, "cpu-split", p)) for p in (1, 5, 37))
             # uint8 lists need integer data: the same draws scaled to 0-255 and rounded, with the
-            # centroids taken from it, and ties compared the same way.
+            # centroids taken from it, and ties compared by the neighbors' exact distances in order.
             lo, hi = x.min(), x.max()
             xi = np.rint((x - lo) / (hi - lo) * 255).astype(np.float32)
             qi = np.rint((q - lo) / (hi - lo) * 255).astype(np.float32)
@@ -113,41 +100,43 @@ for n, d, nq, k in ((5000, 32, 9, 10), (20011, 128, 33, 1), (3000, 7, 5, 32), (3
                    "ip": -(qi.astype(np.float64) @ xi.astype(np.float64).T)}[m]
             want8 = np.take_along_axis(dm8, np.argsort(dm8, axis=1, kind="stable")[:, :k], 1)
             ci = np.ascontiguousarray(xi[rng.choice(n, 37, replace=False)])
-            ivf8 = IvfIndex(xi, ci, d, m, xi.astype(np.uint8), "uint8")
-            for scan, fn in (("", ivf8.search), (" list-major", ivf8.search_list_major)):
-                got8 = np.array(fn(qi, k, 37), dtype=np.int64).reshape(nq, k)
-                results_extra[f"rust ivf{scan} u8 {m}"] = np.array_equal(np.take_along_axis(dm8, got8, 1), want8)
+            ivf8 = engine.ivf(xi, ci, m, stored="uint8")
+            for name, path in (("", "cpu-query"), (" list-major", "cpu-list")):
+                got8 = scan(ivf8, qi, path, 37)
+                results_extra[f"rust ivf{name} u8 {m}"] = np.array_equal(np.take_along_axis(dm8, got8, 1), want8)
             # Integer queries on byte lists take the integer kernel, whose distances equal the float
             # path's exactly: a float32 index on the same integer data must return the same indices.
             # Queries that are not integers fall back to the float path, matching it too.
-            ivf32 = IvfIndex(xi, ci, d, m)
+            ivf32 = engine.ivf(xi, ci, m)
             qf = qi + 0.5
             results_extra[f"rust ivf u8 integer kernel = float {m}"] = all(
-                np.array_equal(ivf8.search(qq, k, p, split=s), ivf32.search(qq, k, p, split=s))
-                for qq in (qi, qf) for p in (1, 5, 37) for s in (1, 3))
+                np.array_equal(scan(ivf8, qq, path, p), scan(ivf32, qq, path, p))
+                for qq in (qi, qf) for p in (1, 5, 37) for path in ("cpu-query", "cpu-split"))
             # integer data ties often: split must still match one thread index for index
             results_extra[f"rust ivf split u8 {m}"] = all(
-                np.array_equal(ivf8.search(qi, k, p), ivf8.search(qi, k, p, split=s)) for p in (1, 5, 37) for s in (2, 3, 16))
+                np.array_equal(scan(ivf8, qi, "cpu-query", p), scan(ivf8, qi, "cpu-split", p)) for p in (1, 5, 37))
             try:
-                IvfIndex(x, cents, d, m, xi.astype(np.uint8), "uint8")
+                engine.ivf(x, cents, m, stored="uint8")
                 results_extra[f"rust u8 rejects non-integer data {m}"] = False
             except ValueError:
                 results_extra[f"rust u8 rejects non-integer data {m}"] = True
-            tivf = TorchIVF(x, cents, m)
-            res[f"torch ivf {m}"] = tivf.search(q, k, 37)
-            res[f"torch ivf list-major {m}"] = tivf.search_list_major(q, k, 37)
+            if GPU:
+                tivf = TorchIVF(x, cents, m)
+                res[f"torch ivf {m}"] = tivf.search(q, k, 37)
+                res[f"torch ivf list-major {m}"] = tivf.search_list_major(q, k, 37)
     results = {name: np.array_equal(got, want[m]) for m, res in found.items() for name, got in res.items()}
     results |= results_extra
     errs = {f"{lib} {m}": float(np.abs(fn(m) - exact[m]).max())
             for m in ("l1", "linf")
             for lib, fn in (("mlx", lambda m: np.array(dist(qm, xm, m))),
-                            ("torch", lambda m: tk.dist(qt, xt, m).cpu().numpy()))}
-    # L-infinity takes no sums, so its distances must be exact, not merely close.
-    exact_linf = errs["mlx linf"] == 0.0 and errs["torch linf"] == 0.0
-    results["linf distances exact"] = exact_linf
+                            ("torch", lambda m: tk.dist(qt, xt, m).cpu().numpy()))} if GPU else {}
+    if GPU:
+        # L-infinity takes no sums, so its distances must be exact, not merely close.
+        results["linf distances exact"] = errs["mlx linf"] == 0.0 and errs["torch linf"] == 0.0
     ok &= all(results.values())
     print(f"n={n} d={d} q={nq} k={k}: " + ", ".join(f"{name} {r}" for name, r in results.items())
           + "; tiled distance error " + ", ".join(f"{name} {e:.1e}" for name, e in errs.items()), flush=True)
 # MLX's IVF (ivf_gpu.py --check), in its own process.
-ok &= subprocess.run([sys.executable, str(Path(__file__).with_name("ivf_gpu.py")), "--check"], check=False).returncode == 0
+if GPU:
+    ok &= subprocess.run([sys.executable, str(Path(__file__).with_name("ivf_gpu.py")), "--check"], check=False).returncode == 0
 sys.exit(0 if ok else 1)

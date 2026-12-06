@@ -17,7 +17,8 @@ serving API) changes only with a new major version. Earlier releases are describ
 - **Graph and IVF searches on the CPU rank each query's neighbors on the thread that searched it**, while their
   vectors are in that core's cache, instead of in one pass afterwards, with the same results: on SIFT1M, batches
   of 10-100 queries through the graph take 1.01-1.08 times the bare search's time instead of 1.29-1.33, and
-  through the IVF 1.02-1.03 instead of 1.03-1.08 (`benchmarks/core_overhead.py`).
+  through the IVF 1.02-1.03 instead of 1.03-1.08 (`benchmarks/results/core_overhead_sift*.txt`, measured
+  against the per-structure bindings before they were removed).
 - **Less memory.** siann's engine reads the index's vectors in place instead of copying them, and a new IVF's
   calibration no longer leaves a second exact-search copy behind: two copies of the vectors fewer, so a CPU IVF
   index over 400,000 vectors of 256 dimensions (0.38 GiB) holds 0.86 GiB after its build, the vectors and the IVF's
@@ -25,6 +26,11 @@ serving API) changes only with a new major version. Earlier releases are describ
   SIFT1M graph build on the GPU peaks at 7.0 GiB instead of 10.5, at the same speed (`benchmarks/build_memory.py`).
   Once routing has chosen, the GPU copies of the vectors that no batch size routes to are freed (made again if a
   search asks for their path): a DBpedia graph index holds 23.7 GiB after its build instead of 35.2.
+- **One way into the engine.** The package searches only through the engine's `siann::Index` (`siann._cpu.Core`);
+  the per-structure bindings `FlatIndex`, `IvfIndex` and `GraphIndex`, which only benchmarks still used, are
+  gone, and with them engine options nothing reached: the two-level coarse step, float16 lists on the CPU (the
+  GPU's batch path keeps them), and split counts other than 4. The benchmarks call the engine through
+  `benchmarks/engine.py`; design probes no document cited were retired (the repository's history keeps them).
 - **The array an index is given becomes read-only** where it is a C-contiguous float32 array, which the index
   holds rather than copies: writing to it raises an error instead of changing the index unseen. Pass a copy to
   keep an array writable.

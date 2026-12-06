@@ -18,20 +18,15 @@ siann against FAISS, and siann's own measurements beside the features they descr
 | Script | What it measures | Where in the docs |
 | --- | --- | --- |
 | `backends.py` | Exact search every way it can run (FAISS, siann's GPU kernels on each backend and its Rust code, each framework's built-in operations), one process per backend | not in the docs (a design measurement) |
-| `core_overhead.py` | Per call, the engine's one binding (`Core.rows`, `Core.search`) against the per-structure bindings it replaces (exact, IVF, graph), SIFT1M, same neighbors checked | not in the docs (a design measurement) |
 | `blas_l2.py` | Exact L2 and inner product on the CPU through NumPy's BLAS and siann's Rust top-k, against FAISS | IMPLEMENTATION, On the CPU |
 | `build_memory.py` | Where an index's memory goes while it is built, by phase (macOS): the process's footprint, the engine's and Python's allocations, MLX's active and cached GPU memory; `--cache-cap` for MLX's cache limit, `--brief` for one line with search speed | CHANGELOG; the cache cap's docstring (`siann._memory`) |
 | `ivf_cpu.py` | siann's CPU and GPU IVFs against FAISS's IVF and HNSW, at single queries, batches of 100 and one large batch | not in the docs (a design measurement) |
 | `ivf_torch.py` | The PyTorch GPU IVF, run by `ivf_cpu.py` in a process of its own | not in the docs (a design measurement) |
-| `single_query.py` | Single-query latency: siann's IVF on one thread and split, against FAISS's HNSW and IVF | not in the docs (a design measurement) |
-| `fp16_lists.py` | float16 and uint8 lists against float32, and against FAISS's compressed IVF and HNSW | not in the docs (a design measurement) |
 | `faiss_metal.py` | FAISS's Metal GPU path (exact search, IVF-Flat), in stages from tiny to SIFT1M; exact-search calls kept to 1,000 queries | BENCHMARKS, FAISS at its best |
 | `x86_cpu.py` | siann's CPU path against FAISS on synthetic vectors, on any machine; run on GitHub's Linux runners (x86-64 and ARM) by the `x86_bench.yml` workflow, with a baseline x86-64 build alongside the published AVX2 one | BENCHMARKS, On Linux; DEVELOPMENT, the x86-64-v3 build |
 | `mac_exact.py` | Exact search against FAISS on a Mac, every path pinned (siann's CPU and GPU, FAISS's CPU and Metal GPU), at 1 query, 100 and 10,000, for L2, cosine, inner product, L1 and L-infinity | BENCHMARKS, Exact search on a Mac; README, How it compares |
 | `mac_faiss.py` | siann alone against FAISS's HNSW on a Mac, every path pinned, recall 0.95 and 0.99 | BENCHMARKS, Approximate search on a Mac; README, How it compares |
-| `mlxvs_compare.py` | siann's GPU paths beside mlxvs's (exact search, IVF-Flat, CAGRA) | not in the docs (a design measurement) |
 | `index_recall.py` | `siann.Index(recall=)` on the full datasets: recall on the real queries, what it chose, speed by batch size; `--gpu torch` on PyTorch | not in the docs (a design measurement) |
-| `graph_faiss.py` | A CAGRA graph built on the GPU, searched by FAISS's HNSW code, against FAISS's own HNSW | not in the docs (a design measurement) |
 | `nvidia_cuvs.py` | cuVS as siann's plug-in on an NVIDIA GPU: cuVS's and siann's graphs, searched by cuVS and by siann's Triton search, each pinned; cuVS's search algorithms; run by `colab/nvidia_cuvs.ipynb` and `colab/nvidia_all.ipynb` | PLUGINS, cuVS; README, How it compares |
 | `cpu_blas.py` | Exact L2 on the CPU: siann's Rust kernel, NumPy's BLAS with Rust's ranking, and the BLAS called from Rust; with siann or NumPy imported first | IMPLEMENTATION, On the CPU |
 | `metal_graph.py` | siann's graph search on Apple's GPU against mlxvs's, on the same graph and rows, at the same widths; `--spread` and `--slots` for the kernel's design choices | PLUGINS, mlxvs; IMPLEMENTATION, Graph |
@@ -63,13 +58,10 @@ siann against FAISS, and siann's own measurements beside the features they descr
 | `memory.py` | Peak memory of one search by path, batch size and index size, and of a merge | not in the docs (a design measurement) |
 | `gpu_chunks.py` | GPU searches split into chunks within a memory budget against one call: speed, memory, identical neighbors | not in the docs (a design measurement) |
 | `grow.py` | An index grown from empty by `add()`, against one built from scratch on the same vectors: recall, speed, the cost of adding | not in the docs (a design measurement) |
-| `kmeans_check.py` | siann's k-means against FAISS's, as the IVF's centroids | not in the docs (a design measurement) |
 | `ip_lists.py` | Inner-product lists assigned by L2 rather than by inner product | not in the docs (a design measurement) |
 | `coarse_blas.py` | A batch's coarse step on the CPU through BLAS against the Rust one: same neighbors (`--check`), speed by path and threads, and siann.Index against FAISS's IVF-Flat on the same lists (`--ab`) | not in the docs (a design measurement) |
-| `coarse_step.py` | The coarse step's share of a single query, and the two-level coarse step | not in the docs (a design measurement) |
-| `cpu_small_batch.py` | The Rust exact kernel on small batches, dividing the base among threads or not, with outputs checked bit for bit | IMPLEMENTATION, On the CPU |
+| `cpu_small_batch.py` | The Rust exact kernel on small batches, with outputs checked bit for bit (`cpu_small_batch_ab.txt`, dividing the base among threads or not, is from siann 2.0.0's version of it) | IMPLEMENTATION, On the CPU |
 | `compile_cost.py` | What a new batch size costs the GPU kernels (sizes passed at run time) | not in the docs (a design measurement) |
-| `gpu_select_ab.py` | The GPU IVF's probe selection and threads per query, before and after | not in the docs (a design measurement) |
 
 ## Ideas that do not pay
 
@@ -78,22 +70,15 @@ Ideas measured and not kept; each script's docstring says what it found.
 | Script | What it tried |
 | --- | --- |
 | `lsh_l1.py` | LSH for L1 (Cauchy random projections) on SIFT1M |
-| `blas_ivf.py` | BLAS in the CPU IVF's list-major scan |
 | `faer_gemm/`, `numpy_gemm.py` | A matrix multiply in safe Rust (faer) instead of BLAS, on exact L2 search's shapes (IMPLEMENTATION, On the CPU) |
-| `ip_reduction.py` | Reducing inner product to L2 for an IVF |
-| `fine_lists.py` | Finer partitions (16,000 lists) for small batches on the CPU |
-| `rust_cpu_sweep.py` | The Rust exact kernel's chunk size and vector instructions, including `f32::max` for L-infinity |
 | `kernel_variants.py` | A fused L1 kernel (distance and selection in one pass), checked by `check_kernels.py` |
-| `graph_cpu.py` | Searching GPU-built graphs through hnswlib, whose search is slow on Apple silicon (superseded by `graph_faiss.py`) |
 
 ## Profiling and analysis
 
 | Script | What it shows | Where in the docs |
 | --- | --- | --- |
 | `profile_l2.py` | Where exact L2 spends its time per tile, in MLX and PyTorch | not in the docs (a design measurement) |
-| `gpu_small_batch.py` | Where a GPU IVF call's time goes in small batches | not in the docs (a design measurement) |
-| `batch_profile.py` | Where a small batch's time goes in the Rust IVF | not in the docs (a design measurement) |
-| `profile_batch.py`, `samply_top.py` | A driver for the samply profiler, and a summary of its profile | not in the docs (a design measurement) |
+| `samply_top.py` | A summary of a samply profile | not in the docs (a design measurement) |
 | `dist_counts.py` | Distance computations per query at matched recall, IVF against HNSW | BENCHMARKS, Approximate search on a Mac |
 | `faiss_blas.py` | FAISS's BLAS threshold, which slows its L2 below 128 dimensions | not in the docs (a design measurement) |
 | `faiss_sq8_query.py` | Whether FAISS rounds the query for its byte lists | not in the docs (a design measurement) |
@@ -111,5 +96,6 @@ Ideas measured and not kept; each script's docstring says what it found.
 | `make_colab_*.py` | Write the notebooks in `colab/` (each finishing within 5 minutes with Run All, but `nvidia_all.ipynb`: the four NVIDIA notebooks in one, for a release candidate on TestPyPI, about 15-20 minutes), embedding the scripts they run so that the two cannot drift apart; `colab_cells.py` holds their shared cells |
 | `datasets.py` | Loads the datasets (shared) |
 | `exact.py` | FAISS's exact search and the MLX exact path, shared by the comparisons |
-| `numpy_blas.py` | Exact L2 through NumPy's BLAS ranked by siann's Rust top-k (shared by `blas_l2.py`, `blas_ivf.py`, `cpu_blas.py`, `check_kernels.py`) |
+| `engine.py` | siann's engine (`siann._cpu.Core`) as the benchmarks call it: exact search, an IVF over given lists, a graph over given links, each by one pinned CPU path (shared) |
+| `numpy_blas.py` | Exact L2 through NumPy's BLAS ranked by siann's Rust top-k (shared by `blas_l2.py`, `cpu_blas.py`, `check_kernels.py`) |
 | `timing.py` | Throughput measurement shared by the IVF comparisons |

@@ -1,20 +1,18 @@
-"""siann's Rust exact kernel (FlatIndex) on small batches: queries per second at batch sizes from 1 to 128
-on SIFT1M, by L1, L-infinity and L2 (median of 3 calls after a warm-up), and its outputs, saved with
---save and checked bit for bit with --compare, so that a change to how the kernel divides work among
-threads can be checked to return identical neighbors. --ab times the two ways of dividing it, in the same
-process and alternating (7 rounds, the median of each): one thread per 32 queries (`split=False`), and
-small batches also divided among threads by ranges of the base vectors (`split=True`, the default).
+"""siann's Rust exact kernel (through siann._cpu.Core, pinned to it) on small batches: queries per second at batch
+sizes from 1 to 1,024 on SIFT1M, by L1, L-infinity and L2 (median of 3 calls after a warm-up), and its outputs, saved
+with --save and checked bit for bit with --compare, so that a change to how the kernel divides work among threads can
+be checked to return identical neighbors. (results/cpu_small_batch_ab.txt, which times one thread per 32 queries
+against small batches also divided among threads by ranges of the base vectors, the way the kernel now always runs,
+was measured with this script's --ab before the per-structure bindings were removed: see the repository's history.)
 
     uv run --group bench python cpu_small_batch.py --save before.npz
     uv run --group bench python cpu_small_batch.py --compare before.npz
-    uv run --group bench python cpu_small_batch.py --ab
 """
 import argparse
 import os
 import time
 
-from siann._cpu import FlatIndex
-
+import engine
 import numpy as np
 from datasets import load
 
@@ -28,25 +26,21 @@ def main() -> None:
     p.add_argument("--metrics", default="l1,linf,l2")
     p.add_argument("--save", help="write every output here (.npz)")
     p.add_argument("--compare", help="check every output against this file (.npz)")
-    p.add_argument("--ab", action="store_true", help="split=False against split=True, alternating")
     a = p.parse_args()
     xb, xq = load(a.dataset, max(BATCHES))
-    if a.ab:
-        ab(xb, xq, a.metrics.split(","))
-        return
     print(f"{a.dataset}: {len(xb):,} x {xb.shape[1]}, {os.cpu_count()} CPU threads; queries per second")
     print(f"  {'metric':6s}" + "".join(f"{b:>9,}" for b in BATCHES))
     outputs = {}
     for m in a.metrics.split(","):
-        index = FlatIndex(xb, xb.shape[1], m)
+        index = engine.exact(xb, m)
         rates = []
         for b in BATCHES:
-            q = np.ascontiguousarray(xq[:b])
-            outputs[f"{m}_{b}"] = np.asarray(index.search(q, K), dtype=np.int64)
+            q = engine.f32(xq[:b])
+            outputs[f"{m}_{b}"] = index.rows(q, K, "cpu-exact", 0, "rust")
             times = []
             for _ in range(3):
                 t = time.perf_counter()
-                index.search(q, K)
+                index.rows(q, K, "cpu-exact", 0, "rust")
                 times.append(time.perf_counter() - t)
             rates.append(b / sorted(times)[1])
         print(f"  {m:6s}" + "".join(f"{r:9,.0f}" for r in rates), flush=True)
@@ -57,27 +51,6 @@ def main() -> None:
         bad = [key for key in outputs if not np.array_equal(outputs[key], ref[key])]
         print(f"\noutputs identical to {os.path.basename(a.compare)}: "
               f"{'all ' + str(len(outputs)) if not bad else 'NO, differ: ' + ', '.join(bad)}")
-
-
-def ab(xb: np.ndarray, xq: np.ndarray, metrics: list[str]) -> None:
-    print(f"{len(xb):,} x {xb.shape[1]}, {os.cpu_count()} CPU threads; queries per second, split=False / "
-          "split=True (ratio), median of 7 alternating rounds")
-    for m in metrics:
-        index = FlatIndex(xb, xb.shape[1], m)
-        cells = []
-        for b in BATCHES:
-            q = np.ascontiguousarray(xq[:b])
-            for split in (False, True):
-                index.search(q, K, split=split)
-            times = {False: [], True: []}
-            for _ in range(7):
-                for split in (False, True):
-                    t = time.perf_counter()
-                    index.search(q, K, split=split)
-                    times[split].append(time.perf_counter() - t)
-            off, on = (b / sorted(times[s])[3] for s in (False, True))
-            cells.append(f"{b:>5,}: {off:6,.0f} / {on:6,.0f} ({on / off:.2f})")
-        print(f"  {m}\n    " + "\n    ".join(cells), flush=True)
 
 
 if __name__ == "__main__":

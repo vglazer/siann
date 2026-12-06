@@ -30,7 +30,7 @@ import urllib.error
 import urllib.request
 
 import siann
-from siann._cpu import GraphIndex, optimize_graph
+from siann._cpu import Core, optimize_graph
 
 import numpy as np
 import torch
@@ -38,6 +38,16 @@ import triton
 import triton.language as tl
 
 K = 10
+
+
+def cpu_graph(xb, links):
+    """siann's engine with the graph, searched on the CPU by ``.rows(q, k, "cpu-graph", ef)``: the engine keeps a
+    graph beside an IVF, so it is given one list, which no search here uses (as benchmarks/engine.py makes it)."""
+    core = Core(np.ascontiguousarray(xb, dtype=np.float32), "l2")
+    core.set_ivf(np.ascontiguousarray(xb.mean(axis=0, keepdims=True), dtype=np.float32),
+                 np.zeros(len(xb), dtype=np.int64), "l2", False, 1)
+    core.set_graph(np.ascontiguousarray(links, dtype=np.int64), 64, False)
+    return core
 DEG = 32
 MAX_KEY = 0x7FFFFFFFFFFFFFFF
 TEXMEX_URL = "ftp://ftp.irisa.fr/local/texmex/corpus/sift.tar.gz"
@@ -147,13 +157,13 @@ def check() -> None:
     xq = rng.standard_normal((40, 16), dtype=np.float32)
     links = build_graph(xb, device)
     truth = siann.Index(xb, "l2").search(xq, K).indices
-    g = GraphIndex(xb, np.ascontiguousarray(links), 16, "l2")
+    g = cpu_graph(xb, links)
     x, lt = torch.from_numpy(xb).to(device), torch.from_numpy(links.astype(np.int32)).to(device)
     q = torch.from_numpy(xq).to(device)
     print(f"  on {device}: 3,000 x 16 Gaussian, 40 queries, {DEG} links per vector", flush=True)
     for itopk, p in ((32, 1), (32, 2), (64, 2)):
         found = beam_search(x, lt, q, torch.from_numpy(spread(len(xb), itopk)).to(device), itopk, p)
-        cpu = np.asarray(g.search(xq, K, itopk), dtype=np.int64).reshape(-1, K)
+        cpu = g.rows(xq, K, "cpu-graph", itopk)
         ok = all(len(set(r[r >= 0])) == (r >= 0).sum() for r in found)
         print(f"    itopk {itopk}, P {p}: recall@10 {recall(found, truth):.3f} (siann's CPU search at ef {itopk}: "
               f"{recall(cpu, truth):.3f}); no index twice in a row: {ok}", flush=True)
@@ -251,9 +261,9 @@ def bench(n: int, budget: float, gaussian: bool = False, queries: int = 5000) ->
         print(f"    {name:44s} recall {recall(found, truth):.3f} {cells[0]:>11,.0f} {cells[1]:>12,.0f}", flush=True)
 
     row("siann's exact search on the GPU", lambda qq: index.search(qq, K, device="gpu"), truth)
-    g = GraphIndex(xb, np.ascontiguousarray(links), xb.shape[1], "l2")
-    found = np.asarray(g.search(xq, K, 64), dtype=np.int64).reshape(-1, K)
-    row("siann's graph search on the CPU, ef 64", lambda qq: g.search(qq, K, 64), found)
+    g = cpu_graph(xb, links)
+    found = g.rows(xq, K, "cpu-graph", 64)
+    row("siann's graph search on the CPU, ef 64", lambda qq: g.rows(np.ascontiguousarray(qq), K, "cpu-graph", 64), found)
 
     def triton_rows(graph, label):
         for itopk in (32, 64, 128):

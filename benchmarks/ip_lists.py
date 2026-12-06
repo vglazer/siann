@@ -14,9 +14,9 @@ queries, query-major scan; one batch of --queries, list-major scan), median of t
 """
 import argparse
 
-from siann._cpu import FlatIndex
 from siann.ivf_gpu import GpuIVF
 
+import engine
 import numpy as np
 from backends import agreement
 from datasets import load
@@ -36,7 +36,7 @@ def main() -> None:
     p.add_argument("--variants", default="ip/ip,l2/ip,l2/l2", help="assign/probe pairs")
     a = p.parse_args()
     xb, xq = load(a.dataset, a.queries)
-    truth = np.array(FlatIndex(xb, xb.shape[1], "ip").search(xq, K), dtype=np.int64).reshape(-1, K)
+    truth = engine.truth(xb, xq, K, "ip")
     small = xq[:a.small]
     print(f"{a.dataset}, ip: {len(xb):,} vectors, {a.nlist} lists ({a.lists}); queries per second")
     for assign, probe in (v.split("/") for v in a.variants.split(",")):

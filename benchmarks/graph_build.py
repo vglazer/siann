@@ -1,5 +1,5 @@
 """siann's own CAGRA graph build against mlxvs's and cuVS's: the same 32 links per vector, each graph searched by
-siann's own CPU search (siann._cpu.GraphIndex) at a range of search widths (ef), recall@10 against exact search
+siann's own CPU search (through siann._cpu.Core) at a range of search widths (ef), recall@10 against exact search
 and queries per second on a batch of test queries (all cores, a thread per query), and the width and speed at
 which each graph reaches the recall target. siann's graph: each vector's 64 nearest by siann's IVF searching the
 base vectors (on the GPU), then CAGRA's optimization in Rust (siann._graph_build). mlxvs's: mlxvs.CagraIndex's
@@ -16,9 +16,9 @@ import time
 from pathlib import Path
 
 import siann
-from siann._cpu import GraphIndex
 from siann._graph_build import KNN_K, KNN_NPROBE, build_links, knn_graph
 
+import engine
 import numpy as np
 from datasets import load
 
@@ -33,14 +33,13 @@ def recall(found, truth):
 
 
 def curve(xb, links, metric, q, truth, stored):
-    d = xb.shape[1]
-    g = (GraphIndex(xb, np.ascontiguousarray(links, dtype=np.int64), d, metric, stored, "uint8") if stored is not None
-         else GraphIndex(xb, np.ascontiguousarray(links, dtype=np.int64), d, metric))
+    g = engine.graph(xb, links, metric, "uint8" if stored is not None else "float32")
+    q = engine.f32(q)
     out = []
     for ef in EFS:
-        g.search(q[:100], K, ef)                                       # warm-up
+        g.rows(q[:100], K, "cpu-graph", ef)                            # warm-up
         t = time.perf_counter()
-        found = np.asarray(g.search(q, K, ef), dtype=np.int64).reshape(len(q), K)
+        found = g.rows(q, K, "cpu-graph", ef)
         sec = time.perf_counter() - t
         out.append((ef, recall(found, truth), len(q) / sec))
     return out
