@@ -320,3 +320,50 @@ fn an_optimized_graph_keeps_its_rows_valid_and_finds_the_neighbors() {
     assert!(super::graph_build::optimize(&[0, 1, 2], 2, 2, 1).is_err()); // 3 values for 2 x 2
     assert!(super::graph_build::optimize(&[0, 5], 2, 1, 1).is_err()); // 5 is not a row
 }
+
+#[test]
+fn a_graph_search_ranked_as_it_goes_ranks_as_ops_rank_does() {
+    let (n, d, k) = (2000, 12, 9);
+    // integer coordinates: many equal scores, so ties by row are exercised
+    let x: Vec<f32> = data(n, d, 31).iter().map(|v| (v * 3.0).round()).collect();
+    let q: Vec<f32> = data(100, d, 32).iter().map(|v| (v * 3.0).round()).collect();
+    for kind in [Kind::L1, Kind::L2, Kind::Linf, Kind::Ip] {
+        let mut links = vec![-1i64; n * 16];
+        for (i, l) in links.chunks_mut(16).enumerate() {
+            for (j, v) in l.iter_mut().enumerate() {
+                *v = ((i * 7 + j * 131 + 1) % n) as i64;
+            }
+        }
+        let g = Graph::new(&x, d, kind, Rows::F32(x.clone().into()), &links, 16).unwrap();
+        for nq in [1, 5, 100] {
+            let qs = &q[..nq * d];
+            let found: Vec<i64> = g
+                .search(qs, k, 24)
+                .unwrap()
+                .iter()
+                .map(|&r| if r == u32::MAX { -1 } else { r as i64 })
+                .collect();
+            let want = ops::rank(
+                mat(&x, n, d),
+                mat(qs, nq, d),
+                Mat {
+                    data: &found[..],
+                    rows: nq,
+                    cols: k,
+                },
+                kind,
+            )
+            .unwrap();
+            let (ids, scores) = g.search_ranked(qs, k, 24, &x, kind).unwrap();
+            assert!(
+                ids == want.0
+                    && scores
+                        .iter()
+                        .zip(&want.1)
+                        .all(|(a, b)| a.to_bits() == b.to_bits()),
+                "{} queries",
+                nq
+            );
+        }
+    }
+}

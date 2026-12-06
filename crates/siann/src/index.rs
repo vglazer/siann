@@ -459,8 +459,19 @@ impl Index {
         let q = self.as_ranked(queries)?;
         let (path, width) = self.path(nq, method)?;
         let blas_coarse = matches!(path, SearchPath::QueryBlas | SearchPath::List);
-        let rows = self.rows_on(&q, kk, path, width, blas_coarse)?;
-        self.finish(&q, &rows, kk, k)
+        let (rows, scores) = if path == SearchPath::Graph {
+            // ranked query by query on the threads that searched them, while their rows are in those cores' caches
+            let (g, _) = self
+                .approx
+                .as_ref()
+                .and_then(|a| a.graph.as_ref())
+                .ok_or("the index has no graph")?;
+            g.search_ranked(&q, kk, width.max(kk), &self.x, self.kernel)?
+        } else {
+            let rows = self.rows_on(&q, kk, path, width, blas_coarse)?;
+            self.rank_rows(&q, &rows, kk)?
+        };
+        Ok(self.label(rows, scores, nq, kk, k))
     }
 
     /// The queries as the index ranks them: normalized for cosine.

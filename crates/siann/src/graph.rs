@@ -9,10 +9,10 @@ use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
-use super::Result;
 use super::elem::Elem;
 use super::ivf::split_pool;
 use super::metric::{Kind, Metric, with_metric};
+use super::{Result, ops};
 
 /// Lanes of running distances over a row: independent sums the compiler maps onto vector instructions.
 const LANES: usize = 16;
@@ -285,8 +285,39 @@ impl Graph {
         let nq = xq.len() / self.d;
         let mut out = vec![u32::MAX; nq * k];
         let mut none = vec![Counts::default(); nq];
-        self.run::<false>(xq, k, ef, &mut out, &mut none)?;
+        self.run::<false>(xq, k, ef, &mut out, &mut none, None)?;
         Ok(out)
+    }
+
+    /// As [`Graph::search`], each query's k nearest then ranked by their exact scores against `exact` (the index's
+    /// float32 vectors, which the graph's rows may round) by `kind`, as `ops::rank` ranks them, on the thread that
+    /// searched it: (rows, -1 for none; scores). Ranking afterwards, on one thread or many, reads rows that are in
+    /// other cores' caches, or wakes a pool whose threads have gone to sleep.
+    pub fn search_ranked(
+        &self,
+        xq: &[f32],
+        k: usize,
+        ef: usize,
+        exact: &[f32],
+        kind: Kind,
+    ) -> Result<(Vec<i64>, Vec<f32>)> {
+        if exact.len() != self.n * self.d {
+            return Err("the exact vectors must be the graph's, (n, d)".into());
+        }
+        let nq = xq.len() / self.d;
+        let mut out = vec![u32::MAX; nq * k];
+        let mut none = vec![Counts::default(); nq];
+        let mut ids = vec![-1i64; nq * k];
+        let mut scores = vec![0.0f32; nq * k];
+        self.run::<false>(
+            xq,
+            k,
+            ef,
+            &mut out,
+            &mut none,
+            Some((exact, kind, &mut ids, &mut scores)),
+        )?;
+        Ok((ids, scores))
     }
 
     /// As [`Graph::search`], counting each query's work: the vectors it expanded (hops), the distances it
@@ -296,7 +327,7 @@ impl Graph {
         let nq = xq.len() / self.d;
         let mut out = vec![u32::MAX; nq * k];
         let mut counts = vec![Counts::default(); nq];
-        self.run::<true>(xq, k, ef, &mut out, &mut counts)?;
+        self.run::<true>(xq, k, ef, &mut out, &mut counts, None)?;
         let hops = counts.iter().map(|c| c.hops).collect();
         let distances = counts.iter().map(|c| c.distances).collect();
         let mut found_at = vec![u32::MAX; nq * k];
@@ -320,7 +351,10 @@ impl Graph {
         })
     }
 
-    /// Searches every query of `xq` into `out` (k each), counting each one's work into `counts` where STATS.
+    /// Searches every query of `xq` into `out` (k each), counting each one's work into `counts` where STATS, and
+    /// where `ranked` is given, ranking each query's results into its ids and scores (`ops::rank_one`) by the exact
+    /// vectors and kind it names, on the same thread.
+    #[allow(clippy::type_complexity)] // the optional ranking's inputs and outputs, together
     fn run<const STATS: bool>(
         &self,
         xq: &[f32],
@@ -328,6 +362,7 @@ impl Graph {
         ef: usize,
         out: &mut [u32],
         counts: &mut [Counts],
+        ranked: Option<(&[f32], Kind, &mut [i64], &mut [f32])>,
     ) -> Result<()> {
         if k == 0 || ef < k {
             return Err("need k > 0 and ef >= k".into());
@@ -340,20 +375,40 @@ impl Graph {
                 Rows::F16(r) => self.one::<M, u16, STATS>(r, q, k, ef, o, c),
             })
         };
-        let batch = |out: &mut [u32], counts: &mut [Counts]| {
-            out.par_chunks_mut(k)
-                .zip(xq.par_chunks(self.d))
-                .zip(counts.par_iter_mut())
-                .for_each(|((o, q), c)| one(o, q, c))
+        let d = self.d;
+        let batch = |out: &mut [u32],
+                     counts: &mut [Counts],
+                     ranked: Option<(&[f32], Kind, &mut [i64], &mut [f32])>| {
+            match ranked {
+                None => out
+                    .par_chunks_mut(k)
+                    .zip(xq.par_chunks(d))
+                    .zip(counts.par_iter_mut())
+                    .for_each(|((o, q), c)| one(o, q, c)),
+                Some((x, kind, ids, scores)) => out
+                    .par_chunks_mut(k)
+                    .zip(xq.par_chunks(d))
+                    .zip(counts.par_iter_mut())
+                    .zip(ids.par_chunks_mut(k).zip(scores.par_chunks_mut(k)))
+                    .for_each(|(((o, q), c), (i, s))| {
+                        one(o, q, c);
+                        ops::rank_one(x, d, kind, q, o, i, s);
+                    }),
+            }
         };
         if nq == 1 {
-            one(out, xq, &mut counts[0]); // on this thread: handing one query to a pool costs a thread's wake-up
+            // on this thread: handing one query to a pool costs a thread's wake-up
+            one(out, xq, &mut counts[0]);
+            if let Some((x, kind, ids, scores)) = ranked {
+                ops::rank_one(x, d, kind, xq, out, ids, scores);
+            }
         } else if nq < SMALL_BATCH {
             // a pool of its own, as many threads as queries up to the cores: waking rayon's global pool costs
             // more than a small batch
-            split_pool(nq.min(rayon::current_num_threads()))?.install(|| batch(out, counts));
+            split_pool(nq.min(rayon::current_num_threads()))?
+                .install(|| batch(out, counts, ranked));
         } else {
-            batch(out, counts);
+            batch(out, counts, ranked);
         }
         Ok(())
     }

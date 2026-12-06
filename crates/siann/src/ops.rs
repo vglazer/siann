@@ -59,25 +59,7 @@ pub fn rank(
     let mut sv = scores(x, q, ids, kind)?;
     let mut iv = ids.data.to_vec();
     let larger = kind.similarity();
-    let sort_row = |(ir, sr): (&mut [i64], &mut [f32])| {
-        let mut pairs: Vec<(f32, i64)> = sr.iter().copied().zip(ir.iter().copied()).collect();
-        pairs.sort_by(|a, b| {
-            (a.1 < 0)
-                .cmp(&(b.1 < 0))
-                .then_with(|| {
-                    if larger {
-                        b.0.total_cmp(&a.0)
-                    } else {
-                        a.0.total_cmp(&b.0)
-                    }
-                })
-                .then(a.1.cmp(&b.1))
-        });
-        for (j, (v, i)) in pairs.into_iter().enumerate() {
-            sr[j] = v;
-            ir[j] = i;
-        }
-    };
+    let sort_row = |(ir, sr): (&mut [i64], &mut [f32])| sort_row(ir, sr, larger);
     // one thread for small batches: waking the pool costs more than sorting 10 values per row
     if nq * k < 1 << 16 {
         iv.chunks_mut(k.max(1))
@@ -89,6 +71,55 @@ pub fn rank(
             .for_each(sort_row);
     }
     Ok((iv, sv))
+}
+
+/// One query's results ranked as [`rank`] ranks them: `found` (rows of `x`, u32::MAX for none) scored against
+/// `q` into `scores` and sorted with them into `ids` (-1 for none). For the searches that rank each query on the
+/// thread that searched it, while its rows are in that core's cache.
+pub fn rank_one(
+    x: &[f32],
+    d: usize,
+    kind: Kind,
+    q: &[f32],
+    found: &[u32],
+    ids: &mut [i64],
+    scores: &mut [f32],
+) {
+    let missing = if kind.similarity() {
+        f32::NEG_INFINITY
+    } else {
+        f32::INFINITY
+    };
+    for ((&f, i), s) in found.iter().zip(ids.iter_mut()).zip(scores.iter_mut()) {
+        if f == u32::MAX {
+            (*i, *s) = (-1, missing);
+        } else {
+            let r = f as usize;
+            (*i, *s) = (f as i64, score(kind, q, &x[r * d..(r + 1) * d]));
+        }
+    }
+    sort_row(ids, scores, kind.similarity());
+}
+
+/// One query's results sorted as [`rank`] sorts them: best score first, ties by id, -1 last.
+fn sort_row(ir: &mut [i64], sr: &mut [f32], larger: bool) {
+    let mut pairs: Vec<(f32, i64)> = sr.iter().copied().zip(ir.iter().copied()).collect();
+    pairs.sort_by(|a, b| {
+        (a.1 < 0)
+            .cmp(&(b.1 < 0))
+            .then_with(|| {
+                if larger {
+                    b.0.total_cmp(&a.0)
+                } else {
+                    a.0.total_cmp(&b.0)
+                }
+            })
+            .then(a.1.cmp(&b.1))
+    });
+    for (j, (v, i)) in pairs.into_iter().enumerate() {
+        sr[j] = v;
+        ir[j] = i;
+    }
 }
 
 /// Added vectors not yet merged into an index: `x` (nb, d), each query's candidates among them `rows`
