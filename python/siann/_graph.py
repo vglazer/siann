@@ -3,7 +3,7 @@
 default where it is installed, for its faster builds), searched on the GPU by siann's own beam search
 (siann.graph_metal on Apple's GPU, siann.triton_graph on NVIDIA GPUs) and, where the plug-in is installed, by its
 search too, each calibrated to the target and routed to the batch sizes it is measured faster at; on the CPU by
-siann's own graph search (siann._cpu.GraphIndex) anywhere. ``graph_builder=`` and ``graph_search=`` choose either explicitly. An IVF index
+siann's own graph search (through the IVF's core, siann._cpu.Core) anywhere. ``graph_builder=`` and ``graph_search=`` choose either explicitly. An IVF index
 keeps one alongside its lists and routes to it the batch sizes it measured faster. The search widths (on the GPU,
 ``itopk``; on the CPU, ``ef``) are calibrated to the recall target as nprobe is. A saved index keeps the graph."""
 from __future__ import annotations
@@ -130,7 +130,7 @@ class Graph:
         self.plugin = plugin_for(gpu)
         self._cuvs = None                              # cuVS's index (siann._cuvs.Cagra), built or from the links
         self._links = None if links is None else np.ascontiguousarray(links, dtype=np.int32)
-        self._cagra, self._cpu = cagra, None
+        self._cagra = cagra
         self._core = None                              # the IVF's core, once the graph belongs to an IVF
         self._lock = threading.Lock()
         self.build_seconds = 0.0
@@ -211,22 +211,6 @@ class Graph:
                     rows = mx.contiguous(mx.array(x).astype(getattr(mx, self.dtype)))
                     self._cagra = mlxvs.CagraIndex(rows, mx.array(self.links()), METRICS[self.metric])
         return self._cagra
-
-    def _cpu_index(self):
-        if self._cpu is None:
-            with self._lock:
-                if self._cpu is None:
-                    from ._cpu import GraphIndex
-                    links = np.ascontiguousarray(self.links(), dtype=np.int64)
-                    d = self.x.shape[1]
-                    if self.storage == "uint8":
-                        self._cpu = GraphIndex(self.x, links, d, self.metric,
-                                               np.ascontiguousarray(self.x.astype(np.uint8)), "uint8")
-                    elif self.cpu_rows == "float16":
-                        self._cpu = GraphIndex(self.x, links, d, self.metric, None, "float16")
-                    else:
-                        self._cpu = GraphIndex(self.x, links, d, self.metric)
-        return self._cpu
 
     def _on_device(self):
         """siann's GPU search's arrays: the rows (exact search's copy on CUDA where given, else bytes or float16),
@@ -332,12 +316,9 @@ class Graph:
         (the calibrated number by default); -1 where fewer than k were found. Through the IVF's core where the graph
         belongs to one (siann._ivf.IVF.graph), as every CPU search runs."""
         width = max(int(ef or self.ef or 64), k)
-        if self._core is not None:
-            return self._core().rows(np.ascontiguousarray(q, dtype=np.float32), k, "cpu-graph", width)
-        found = np.asarray(self._cpu_index().search(np.ascontiguousarray(q, dtype=np.float32), k, width),
-                           dtype=np.int64).reshape(len(q), k)
-        found[found >= len(self.x)] = -1
-        return found
+        if self._core is None:
+            raise RuntimeError("a graph searches on the CPU through its IVF's core: set it as an IVF's graph first")
+        return self._core().rows(np.ascontiguousarray(q, dtype=np.float32), k, "cpu-graph", width)
 
     def grown(self, x: np.ndarray, storage: str, gpu: str | None, rows=None) -> Graph:
         """A new graph over ``x``, which is this graph's vectors followed by new ones, the new ones linked in by

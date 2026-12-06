@@ -84,7 +84,7 @@ def test_selection_kernel_orders_by_distance_then_column(k):
 @pytest.mark.parametrize("metric", ["l2", "ip", "l1", "linf"])
 def test_graph_kernel_finds_what_the_cpu_graph_search_finds(metric):
     from siann import triton_graph
-    from siann._cpu import GraphIndex
+    from siann._cpu import graph_candidates
     from siann._graph_build import build_links
 
     import torch
@@ -96,8 +96,7 @@ def test_graph_kernel_finds_what_the_cpu_graph_search_finds(metric):
     dev = torch_backend.device()
     found = triton_graph.search(torch.from_numpy(xb).to(dev), torch.from_numpy(links).to(dev),
                                 triton_graph.entries(len(xb), 40, dev), xq, 10, 40, metric)
-    cpu = np.asarray(GraphIndex(xb, np.ascontiguousarray(links, dtype=np.int64), 12, metric).search(xq, 10, 40),
-                     dtype=np.int64).reshape(-1, 10)
+    cpu = graph_candidates(xb, np.ascontiguousarray(links, dtype=np.int64), metric, xq, 10, 40)
 
     def recall(f):
         return np.mean([len(set(a) & set(t)) / 10 for a, t in zip(f, truth, strict=True)])

@@ -52,10 +52,10 @@ class IVF:
         t = time.perf_counter()
         self.built = built if built is not None else build_lists(x, nlist, metric, device=device_for_build)
         self.build_seconds = time.perf_counter() - t
-        self._gpu = self._cpu = self._coarse = None
+        self._gpu = self._coarse = None
         self._graph = None                             # a CAGRA graph (siann._graph), if built
         self._lock = threading.Lock()                  # each device's copy is made once, by the first search to need it
-        self._centroid_flat = None                     # the centroids in Rust's exact kernel, for nearest_lists
+        self._centroid_core = None                     # the centroids in siann's exact kernel, for nearest_lists
         self._core = None                              # siann's CPU core (siann._cpu.Core), made on first use
         self.serve_as = (metric, None)                 # the core's metric and ids: the index's (siann.Index sets them)
 
@@ -110,20 +110,6 @@ class IVF:
         lists = "uint8" if self.storage == "uint8" else "float16"      # float16 for GPU batches
         return _backends.get(self.gpu_backend).ivf(self.x, self.built, self.metric, lists)
 
-    def cpu(self):
-        if self._cpu is None:
-            with self._lock:
-                if self._cpu is None:
-                    from ._cpu import IvfIndex
-                    d = self.x.shape[1]
-                    if self.storage == "uint8":
-                        self._cpu = IvfIndex(self.x, self.built.centroids, d, self.metric,
-                                             np.ascontiguousarray(self.x.astype(np.uint8)), "uint8",
-                                             lists=self.built.assign)
-                    else:
-                        self._cpu = IvfIndex(self.x, self.built.centroids, d, self.metric, lists=self.built.assign)
-        return self._cpu
-
     def nearest_lists(self, x: np.ndarray, device: str) -> np.ndarray:
         """Each vector's list: its nearest centroid by the metric the lists were assigned by. Below
         FEW_ON_CPU vectors, or without a GPU, siann's Rust exact kernel on the centroids (kept), faster for a
@@ -132,12 +118,11 @@ class IVF:
         metric = assign_metric(self.metric)
         if device != "cpu" and len(x) >= FEW_ON_CPU:
             return nearest(x, self.built.centroids, metric, device)
-        if self._centroid_flat is None:
-            from ._cpu import FlatIndex
-            c = self.centroids()
-            self._centroid_flat = FlatIndex(c, c.shape[1], metric)
-        return np.asarray(self._centroid_flat.search(np.ascontiguousarray(x, dtype=np.float32), 1),
-                          dtype=np.int64)
+        if self._centroid_core is None:
+            from ._cpu import Core
+            self._centroid_core = Core(self.centroids(), metric)
+        # siann's own exact kernel ("rust"), whatever the batch: its nearest are the lists' own, near-ties included
+        return self._centroid_core.rows(np.ascontiguousarray(x, dtype=np.float32), 1, "cpu-exact", 0, "rust")[:, 0]
 
     def centroids(self) -> np.ndarray:
         """The centroids as C-contiguous float32, for the coarse step's matrix multiply."""

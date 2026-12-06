@@ -465,7 +465,7 @@ impl Index {
         let (rows, scores) = match self.ranked_on(&q, kk, path, width, blas_coarse)? {
             Some(ranked) => ranked,
             None => {
-                let rows = self.rows_on(&q, kk, path, width, blas_coarse)?;
+                let rows = self.rows_on(&q, kk, path, width, blas_coarse, true)?;
                 self.rank_rows(&q, &rows, kk)?
             }
         };
@@ -549,7 +549,8 @@ impl Index {
     /// numbers, nq x k, -1 where fewer were found, nearest first by the path's own distances. `queries` are as the
     /// index ranks them (normalized already for cosine). `coarse` is how the IVF's batch paths find each query's
     /// lists: "auto" (as the path says: "cpu-query-blas" and "cpu-list" through the BLAS, for L2 and inner product,
-    /// where one is linked), "blas" or "rust" (siann's own coarse step).
+    /// where one is linked), "blas" or "rust" (siann's own coarse step); for "cpu-exact", "rust" keeps it in siann's
+    /// own kernel, which the others leave for the BLAS from a few queries (L2 and inner product).
     #[doc(hidden)] // the Python package's: it builds the index from its parts; not part of the crate's API
     pub fn rows(
         &self,
@@ -573,7 +574,7 @@ impl Index {
                 )));
             }
         };
-        self.rows_on(queries, k, route, width, blas_coarse)
+        self.rows_on(queries, k, route, width, blas_coarse, coarse != "rust")
     }
 
     /// Each query's k nearest by `route`, ranked as they are found, on the threads that searched them (while their
@@ -660,10 +661,11 @@ impl Index {
         route: SearchPath,
         width: usize,
         blas_coarse: bool,
+        exact_blas: bool,
     ) -> Result<Vec<i64>, Error> {
         let nq = q.len() / self.d;
         let found: Vec<u32> = match route {
-            SearchPath::Exact => self.exact(q, nq, k)?,
+            SearchPath::Exact => self.exact(q, nq, k, exact_blas)?,
             SearchPath::Graph => {
                 let (g, _) = self
                     .approx
@@ -801,8 +803,8 @@ impl Index {
 
     /// Exact search, as the Python package's search on the CPU runs it: L2 and inner product through the BLAS
     /// from `BLAS_FROM` queries where one is linked, siann's own kernel otherwise.
-    fn exact(&self, q: &[f32], nq: usize, k: usize) -> Result<Vec<u32>, Error> {
-        if blas::available() && matches!(self.kernel, Kind::L2 | Kind::Ip) && nq >= BLAS_FROM {
+    fn exact(&self, q: &[f32], nq: usize, k: usize, blas: bool) -> Result<Vec<u32>, Error> {
+        if blas && blas::available() && matches!(self.kernel, Kind::L2 | Kind::Ip) && nq >= BLAS_FROM {
             let norms = self.norms.get_or_init(|| {
                 if matches!(self.kernel, Kind::L2) {
                     ops::sq_norms(&self.x, self.d)

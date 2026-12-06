@@ -2,7 +2,7 @@
 graph's own rows keeping their forward links; the extended graph as good as one rebuilt over all the vectors, and
 the same every time. benchmarks/graph_extend.py measures it on SIFT."""
 import siann
-from siann._cpu import GraphIndex
+from siann._cpu import graph_candidates
 from siann._graph_build import build_links, extend_links
 
 import numpy as np
@@ -10,8 +10,7 @@ import pytest
 
 
 def recall(x, links, q, truth, ef):
-    found = np.asarray(GraphIndex(x, np.ascontiguousarray(links, dtype=np.int64), x.shape[1], "l2").search(q, 10, ef),
-                       dtype=np.int64).reshape(len(q), 10)
+    found = graph_candidates(x, np.ascontiguousarray(links, dtype=np.int64), "l2", q, 10, ef)
     return np.mean([len(set(f) & set(t)) / 10 for f, t in zip(found, truth, strict=True)])
 
 

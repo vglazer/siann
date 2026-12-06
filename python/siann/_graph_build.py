@@ -118,17 +118,15 @@ def extend_links(x: np.ndarray, links: np.ndarray, metric: str, k: int = KNN_K) 
     (siann._cpu.extend_graph). Each graph vector a new one links to keeps the first half of its links (its
     pruned forward links) and gets, in the second half, the nearest of its reverse links and the new vectors that
     link to it. Returns (n + new, degree) int32; ``links`` is left as it was."""
-    from ._cpu import GraphIndex, extend_graph, rank, without_own
+    from ._cpu import extend_graph, graph_candidates, rank, without_own
     x = np.ascontiguousarray(x, dtype=np.float32)
     links = np.ascontiguousarray(links, dtype=np.int64)
     n, degree = links.shape
-    m, d = len(x) - n, x.shape[1]
+    m = len(x) - n
     if m <= 0:
         return links.astype(np.int32)
     new = np.ascontiguousarray(x[n:])
-    found = np.asarray(GraphIndex(x[:n], links, d, metric).search(new, min(k, n), max(EXTEND_EF, k)),
-                       dtype=np.int64).reshape(m, min(k, n))
-    found[found >= n] = -1                                            # u32::MAX: fewer found
+    found = graph_candidates(x[:n], links, metric, new, min(k, n), max(EXTEND_EF, k))     # -1: fewer found
     inner = _exact_knn(new, metric, min(k + 1, m)) + n                # each among the new ones, itself included
     both = np.ascontiguousarray(np.concatenate([found, np.where(inner >= n, inner, -1)], axis=1))
     ranked, _ = rank(x, new, both, metric)

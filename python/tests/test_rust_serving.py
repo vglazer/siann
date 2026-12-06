@@ -151,11 +151,13 @@ def test_float16_graph_rows(metric, tmp_path):
 
 
 def test_float16_rows_need_float16_range():
-    from siann._cpu import GraphIndex
+    from siann._cpu import Core
     x = data(500, 8, 11) * 1e5                       # past 65,504
     links = np.zeros((500, 32), dtype=np.int64) - 1
+    core = Core(x, "l2")
+    core.set_ivf(np.ascontiguousarray(x[:1]), np.zeros(500, dtype=np.int64), "l2", False, 1)
     with pytest.raises(ValueError, match="float16's range"):
-        GraphIndex(x, links, 8, "l2", None, "float16")
+        core.set_graph(links, 64, True)
 
 
 def test_float16_graph_rows_by_default_from_256_dimensions(tmp_path):

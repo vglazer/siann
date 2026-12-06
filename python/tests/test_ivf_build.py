@@ -1,6 +1,6 @@
 """siann's k-means and the IVF's shared lists: the same lists for every backend."""
 import siann
-from siann._cpu import IvfIndex
+from siann._cpu import Core
 from siann.ivf_build import assign_metric, build_lists, nearest
 from siann.kmeans import kmeans
 
@@ -44,10 +44,10 @@ def test_lists(metric):
 @pytest.mark.parametrize("metric", ["l1", "l2", "linf", "ip"])
 def test_rust_ivf_takes_the_shared_lists(metric):
     built = build_lists(X, 32, metric, device="cpu")
-    shared = IvfIndex(X, built.centroids, 24, metric, lists=built.assign)
-    assert list(shared.list_sizes()) == list(built.sizes())
-    own = IvfIndex(X, built.centroids, 24, metric)      # its own assignment, the same metric
-    assert list(own.list_sizes()) == list(built.sizes())
-    assert np.array_equal(shared.search(Q, 10, 4), own.search(Q, 10, 4))
+    centroids = np.ascontiguousarray(built.centroids, dtype=np.float32)
+    core = Core(X, metric)
+    core.set_ivf(centroids, np.ascontiguousarray(built.assign, dtype=np.int64), metric, False, 4)
+    # every list probed: every vector in exactly one list, so the IVF finds exact search's neighbors
+    assert np.array_equal(core.rows(Q, 10, "cpu-query", 32, "rust"), core.rows(Q, 10, "cpu-exact", 0, "rust"))
     with pytest.raises(ValueError, match="lists"):
-        IvfIndex(X, built.centroids, 24, metric, lists=np.full(len(X), 99, dtype=np.int64))
+        Core(X, metric).set_ivf(centroids, np.full(len(X), 99, dtype=np.int64), metric, False, 4)

@@ -412,6 +412,51 @@ fn extend_graph<'py>(
     PyArray1::from_vec(py, out).reshape([m, degree])
 }
 
+/// Each query's `k` nearest found by searching the graph `links` (n, degree; rows or -1) over `x` (n, d, its
+/// float32 rows) by `metric` ("l1", "l2", "linf" or "ip"), `ef` candidates wide: rows (nq, k), nearest first, -1
+/// where fewer were found. For extending a graph (siann._graph_build.extend_links): the candidates of the vectors
+/// added to it, found in the graph as it was built.
+#[pyfunction]
+fn graph_candidates<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray2<'_, f32>,
+    links: PyReadonlyArray2<'_, i64>,
+    metric: &str,
+    xq: PyReadonlyArray2<'_, f32>,
+    k: usize,
+    ef: usize,
+) -> PyResult<Bound<'py, PyArray2<i64>>> {
+    let kind = self::metric(metric)?;
+    let (xm, l, q) = (
+        mat(&x, "x must be C-contiguous")?,
+        mat(&links, "links must be C-contiguous")?,
+        mat(&xq, "xq must be C-contiguous")?,
+    );
+    if q.cols != xm.cols {
+        return Err(PyValueError::new_err("xq must have x's columns"));
+    }
+    let found = py
+        .detach(|| {
+            let rows: siann::vectors::Shared = xm.data.to_vec().into();
+            Graph::new(
+                &rows,
+                xm.cols,
+                kind,
+                Rows::F32(rows.clone()),
+                l.data,
+                l.cols,
+            )?
+            .search(q.data, k, ef.max(k))
+        })
+        .map_err(value_error)?;
+    let n = xm.rows;
+    let out: Vec<i64> = found
+        .iter()
+        .map(|&r| if (r as usize) < n { i64::from(r) } else { -1 })
+        .collect();
+    PyArray1::from_vec(py, out).reshape([q.rows, k])
+}
+
 #[pyfunction]
 fn scores<'py>(
     py: Python<'py>,
@@ -1130,6 +1175,7 @@ fn _cpu(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(without_own, m)?)?;
     m.add_function(wrap_pyfunction!(optimize_graph, m)?)?;
     m.add_function(wrap_pyfunction!(extend_graph, m)?)?;
+    m.add_function(wrap_pyfunction!(graph_candidates, m)?)?;
     m.add_class::<GraphIndex>()?;
     m.add_class::<IvfIndex>()
 }

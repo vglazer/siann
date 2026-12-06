@@ -15,7 +15,7 @@ pytestmark = pytest.mark.skipif(not has_mlx, reason="no Apple GPU (MLX)")
 @pytest.mark.parametrize("dtype", ["float32", "float16", "uint8"])
 def test_metal_graph_search(metric, dtype):
     from siann import graph_metal
-    from siann._cpu import GraphIndex
+    from siann._cpu import graph_candidates
     from siann._graph_build import build_links
 
     import mlx.core as mx
@@ -33,8 +33,7 @@ def test_metal_graph_search(metric, dtype):
     width = 48
     e = graph_metal.entries(len(xb), width)
     found = graph_metal.mlx_search(mx.array(rows), mx.array(links), mx.array(e), xq, 10, width, metric)
-    cpu = np.asarray(GraphIndex(xb, np.ascontiguousarray(links, dtype=np.int64), 20, metric).search(xq, 10, width),
-                     dtype=np.int64).reshape(-1, 10)
+    cpu = graph_candidates(xb, np.ascontiguousarray(links, dtype=np.int64), metric, xq, 10, width)
 
     def recall(f):
         return np.mean([len(set(a) & set(t)) / 10 for a, t in zip(f, truth, strict=True)])
