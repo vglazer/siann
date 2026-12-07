@@ -1,5 +1,6 @@
 """Index.graph_stats: the CPU graph search with its work counted. Its neighbors are search(path="cpu-graph")'s, and
-its counts are consistent: every neighbor reached at a hop the search took, each distance computed once."""
+its counts are consistent: every neighbor reached at a hop the search took, each distance computed once, and at
+least as many hops as the width it reports, which is the calibrated one by default."""
 import siann
 
 import numpy as np
@@ -29,6 +30,9 @@ def test_the_neighbors_are_the_cpu_graph_search_s(metric):
         assert st.hops.shape == st.distances.shape == (len(q),) and st.found_at.shape == (len(q), 10)
         assert (st.hops >= 1).all() and (st.distances <= len(x)).all()
         assert ((st.found_at >= 0) & (st.found_at <= st.hops[:, None])).all()
+        assert st.ef == (ef or st.ef) and (st.hops >= st.ef).all()
+        if ef is None:                                   # the calibrated width, as search uses it by default
+            assert np.array_equal(index.search(q, 10, path="cpu-graph", ef=st.ef).indices, want.indices)
 
 
 def test_a_wider_search_does_more_work():

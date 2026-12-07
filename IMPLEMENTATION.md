@@ -263,8 +263,10 @@ the distances equal those of the rows widened; the finish scores results from th
 (1,536 dimensions) that is 1.16 times faster for single queries and 1.55 times in batches of 100.
 `index.graph_stats(xq, k, ef=)` runs the same search with its work counted, for studying how hard a graph is to
 search: for each query the vectors it expanded (hops) and the distances it computed, and for each neighbor the hop
-at which the search first reached it. Its neighbors are the search's; the counting is compiled out of ordinary
-searches.
+at which the search first reached it, with the width it ran at. The search stops only once every vector among its
+best (as many as its width) has been expanded, so its hops are at least its width; the hops beyond it, vectors
+expanded and then dropped for nearer ones, the distances and the hops at which neighbors are reached are what
+tell graphs apart. Its neighbors are the search's; the counting is compiled out of ordinary searches.
 
 **Searching on the GPU** is siann's own beam search, the same design in Metal (Apple) and Triton (NVIDIA). Each
 query keeps its best candidates, expands the nearest not yet expanded, and merges in the distances of its links.

@@ -51,13 +51,19 @@ class GraphStats:
     """A graph search with its work counted (``Index.graph_stats``): each query's k best neighbors, best first,
     ``indices`` and ``scores`` as ``SearchResult`` has them; per query, ``hops`` (the vectors the search expanded,
     each its links followed once) and ``distances`` (the distances it computed, its entry vectors' included: each
-    vector's at most once); and per neighbor ``found_at``, the hop at which the search first reached it (0 for one
-    of its entry vectors, -1 where ``indices`` is)."""
+    vector's at most once); per neighbor ``found_at``, the hop at which the search first reached it (0 for one
+    of its entry vectors, -1 where ``indices`` is); and ``ef``, the width the search ran at.
+
+    The search stops only once every vector among its ``ef`` best has been expanded, so it makes at least ``ef``
+    hops wherever it finds that many vectors: ``hops - ef`` are the vectors it expanded and then dropped for
+    nearer ones, what the graph adds to the width. To compare graphs, ``distances`` and ``found_at`` say more
+    than ``hops``, which mostly repeats the width."""
     indices: np.ndarray
     scores: np.ndarray
     hops: np.ndarray
     distances: np.ndarray
     found_at: np.ndarray
+    ef: int
 
 
 @dataclass(frozen=True)
@@ -1203,8 +1209,8 @@ class Index:
     def graph_stats(self, xq: ArrayLike, k: int = 10, *, ef: int | None = None) -> GraphStats:
         """The graph's search on the CPU, as ``search(xq, k, path="cpu-graph", ef=ef)`` runs it and with the same
         neighbors, its work counted for each query: the hops it took, the distances it computed, and the hop at
-        which it reached each neighbor (``GraphStats``). ``ef`` is the search's width, the calibrated one by
-        default. For studying how hard a graph is to search; the counting costs a little, so ``search`` does not
+        which it reached each neighbor, and the width it ran at (``GraphStats``). ``ef`` is the search's width, the
+        calibrated one by default. For studying how hard a graph is to search; the counting costs a little, so ``search`` does not
         count. Vectors added or removed since the last merge are merged first, as ``save`` does, so that the
         graph searched is the whole index."""
         with self._lock:
@@ -1229,7 +1235,7 @@ class Index:
         if graph is None:
             raise ValueError(f"graph_stats counts a graph's search, and this index has none (its kind: {self.kind})")
         width = int(ef or graph.ef or 64)
-        return GraphStats(*self._ivf.core("graph").graph_stats(q, int(k), width))
+        return GraphStats(*self._ivf.core("graph").graph_stats(q, int(k), width), ef=width)
 
     @property
     def paths(self) -> tuple[str, ...]:

@@ -4,6 +4,12 @@ siann's releases, newest first. From 1.0.0 the API (the names `siann` exports, a
 serving API) changes only with a new major version. Earlier releases are described on
 [GitHub](https://github.com/vglazer/siann/releases).
 
+## 2.2.0
+
+- **`siann.GraphStats.ef`**: the width `index.graph_stats` searched at (the calibrated one by default), so that
+  the hops beyond it (`hops - ef`) can be read without siann's internals. The search makes at least as many hops
+  as its width; `GraphStats` documents what the counts measure.
+
 ## 2.1.0
 
 ### Studying graphs
