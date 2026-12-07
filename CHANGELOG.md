@@ -10,8 +10,8 @@ serving API) changes only with a new major version. Earlier releases are describ
   the hops beyond it (`hops - ef`) can be read without siann's internals. The search makes at least as many hops
   as its width; `GraphStats` documents what the counts measure.
 - **`index.graph_stats(xq, k, expanded=True)`** also records the vectors each query's search expanded, in order
-  (`GraphStats.expanded`, query i's by `expanded_by(i)`): with the graph's links, it tells a true neighbor the
-  search reached and then dropped for nearer ones from one it never reached.
+  (`GraphStats.expanded`, query i's by `expanded_by(i)`): with the graph's links, the vectors it saw, and so how
+  near it came to a true neighbor it missed.
 
 ## 2.1.0
 

@@ -266,8 +266,9 @@ search: for each query the vectors it expanded (hops) and the distances it compu
 at which the search first reached it, with the width it ran at. The search stops only once every vector among its
 best (as many as its width) has been expanded, so its hops are at least its width; the hops beyond it, vectors
 expanded and then dropped for nearer ones, the distances and the hops at which neighbors are reached are what
-tell graphs apart. With `expanded=True` it also records the vectors each query expanded, in order, so that a
-missed neighbor can be told apart as reached and dropped (a vector expanded links to it) or never reached. Its
+tell graphs apart. With `expanded=True` it also records the vectors each query expanded, in order: with the links,
+the vectors whose distances it computed, and so how near it came to a neighbor it missed (one it saw is kept,
+with exact distances and a width of at least k, since fewer than k vectors are nearer). Its
 neighbors are the search's; the counting is compiled out of ordinary searches.
 
 **Searching on the GPU** is siann's own beam search, the same design in Metal (Apple) and Triton (NVIDIA). Each

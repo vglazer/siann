@@ -55,9 +55,10 @@ class GraphStats:
     of its entry vectors, -1 where ``indices`` is); ``ef``, the width the search ran at; and where asked for
     (``graph_stats(..., expanded=True)``), ``expanded``, the ids of the vectors each query expanded in the order it
     did, one query's after another's (``expanded_by(i)`` gives query i's ``hops[i]``), else None. A neighbor found
-    at hop h > 0 is linked from ``expanded_by(i)[h - 1]``; a true neighbor the search missed was reached (its
-    distance computed, then dropped for nearer ones) if a vector it expanded links to it, and never reached if none
-    does.
+    at hop h > 0 is linked from ``expanded_by(i)[h - 1]``. The vectors the search saw (computed the distance of) are
+    its entries and those linked from the ones it expanded; with exact distances and ``ef`` at least k, a true
+    neighbor it saw is never dropped (fewer than k vectors are nearer), so a neighbor it missed is one it never saw,
+    and the links from what it saw to that neighbor say how near it came.
 
     The search stops only once every vector among its ``ef`` best has been expanded, so it makes at least ``ef``
     hops wherever it finds that many vectors: ``hops - ef`` are the vectors it expanded and then dropped for
