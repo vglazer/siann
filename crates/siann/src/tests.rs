@@ -252,8 +252,34 @@ fn counting_a_graph_search_changes_nothing_it_finds() {
             .collect();
         let g = Graph::new(&x, d, kind, Rows::F32(x.clone().into()), &links, deg).unwrap();
         for ef in [k, 16, 64] {
-            let st = g.search_stats(&q, k, ef).unwrap();
+            let st = g.search_stats(&q, k, ef, false).unwrap();
             assert_eq!(st.nearest, g.search(&q, k, ef).unwrap());
+            assert!(st.expanded.is_empty());
+            // recorded, the same search: as many expanded as hops, each once, and each neighbor found at a hop
+            // after 0 linked from the vector expanded at that hop
+            let rec = g.search_stats(&q, k, ef, true).unwrap();
+            assert_eq!(rec.nearest, st.nearest);
+            assert_eq!(rec.hops, st.hops);
+            assert_eq!(
+                rec.expanded.len(),
+                st.hops.iter().map(|&h| h as usize).sum::<usize>()
+            );
+            let mut at = 0;
+            for i in 0..60 {
+                let mine = &rec.expanded[at..at + st.hops[i] as usize];
+                at += mine.len();
+                let mut once = mine.to_vec();
+                once.sort_unstable();
+                once.dedup();
+                assert_eq!(once.len(), mine.len());
+                for j in 0..k {
+                    let (v, hop) = (st.nearest[i * k + j], st.found_at[i * k + j]);
+                    if hop >= 1 && hop != u32::MAX {
+                        let from = mine[hop as usize - 1] as usize;
+                        assert!(links[from * deg..(from + 1) * deg].contains(&(v as i64)));
+                    }
+                }
+            }
             for i in 0..60 {
                 assert!(st.hops[i] >= 1 && st.distances[i] as usize <= n);
                 for j in 0..k {

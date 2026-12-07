@@ -35,6 +35,36 @@ def test_the_neighbors_are_the_cpu_graph_search_s(metric):
             assert np.array_equal(index.search(q, 10, path="cpu-graph", ef=st.ef).indices, want.indices)
 
 
+@pytest.mark.parametrize("ids", [False, True])
+def test_the_expanded_vectors_are_the_search_s(ids):
+    """Recorded, the search finds the same: one vector expanded for each hop, each once, every neighbor found at a
+    hop after 0 linked from the vector expanded at that hop, and by id where the index has its own."""
+    x, q = clustered(4000, 24, 13), clustered(80, 24, 14)
+    if ids:                                                # 1,000 added with ids of their own, merged first
+        index = graph_index(x[:3000], "l2")
+        index.add(x[3000:], ids=np.arange(3000, 4000) + 10_000)
+    else:
+        index = graph_index(x, "l2")
+    plain = index.graph_stats(q, 10, ef=40)
+    st = index.graph_stats(q, 10, ef=40, expanded=True)
+    assert plain.expanded is None and st.ef == plain.ef == 40
+    assert not ids or (st.expanded >= 10_000).any()
+    for field in ("indices", "scores", "hops", "distances", "found_at"):
+        assert np.array_equal(getattr(st, field), getattr(plain, field)), field
+    assert len(st.expanded) == st.hops.sum()
+    links = index._ivf.graph.links()                       # internal: rows, as the index holds them
+    def row(v: int) -> int:                                # the index's rows: its first 3,000, then the added
+        return v - 10_000 if v >= 10_000 else v
+    for i in range(len(q)):
+        mine = st.expanded_by(i)
+        assert len(mine) == st.hops[i] and len(set(mine.tolist())) == len(mine)
+        for v, hop in zip(st.indices[i], st.found_at[i], strict=True):
+            if hop > 0:
+                assert row(int(v)) in links[row(int(mine[hop - 1]))], (i, v, hop)
+    with pytest.raises(ValueError, match="expanded=True"):
+        plain.expanded_by(0)
+
+
 def test_a_wider_search_does_more_work():
     x, q = clustered(5000, 16, 3), clustered(200, 16, 4)
     index = graph_index(x, "l2")

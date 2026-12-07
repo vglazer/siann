@@ -52,7 +52,12 @@ class GraphStats:
     ``indices`` and ``scores`` as ``SearchResult`` has them; per query, ``hops`` (the vectors the search expanded,
     each its links followed once) and ``distances`` (the distances it computed, its entry vectors' included: each
     vector's at most once); per neighbor ``found_at``, the hop at which the search first reached it (0 for one
-    of its entry vectors, -1 where ``indices`` is); and ``ef``, the width the search ran at.
+    of its entry vectors, -1 where ``indices`` is); ``ef``, the width the search ran at; and where asked for
+    (``graph_stats(..., expanded=True)``), ``expanded``, the ids of the vectors each query expanded in the order it
+    did, one query's after another's (``expanded_by(i)`` gives query i's ``hops[i]``), else None. A neighbor found
+    at hop h > 0 is linked from ``expanded_by(i)[h - 1]``; a true neighbor the search missed was reached (its
+    distance computed, then dropped for nearer ones) if a vector it expanded links to it, and never reached if none
+    does.
 
     The search stops only once every vector among its ``ef`` best has been expanded, so it makes at least ``ef``
     hops wherever it finds that many vectors: ``hops - ef`` are the vectors it expanded and then dropped for
@@ -64,6 +69,14 @@ class GraphStats:
     distances: np.ndarray
     found_at: np.ndarray
     ef: int
+    expanded: np.ndarray | None = None
+
+    def expanded_by(self, i: int) -> np.ndarray:
+        """The ids of the vectors query i expanded, in the order it did (``graph_stats(..., expanded=True)``)."""
+        if self.expanded is None:
+            raise ValueError("the expanded vectors were not recorded: graph_stats(..., expanded=True)")
+        ends = np.cumsum(self.hops, dtype=np.int64)
+        return self.expanded[ends[i] - self.hops[i]:ends[i]]
 
 
 @dataclass(frozen=True)
@@ -1206,21 +1219,23 @@ class Index:
             view = self._snapshot()
         return view._search(xq, k, device, nprobe, path, ef)
 
-    def graph_stats(self, xq: ArrayLike, k: int = 10, *, ef: int | None = None) -> GraphStats:
+    def graph_stats(self, xq: ArrayLike, k: int = 10, *, ef: int | None = None,
+                    expanded: bool = False) -> GraphStats:
         """The graph's search on the CPU, as ``search(xq, k, path="cpu-graph", ef=ef)`` runs it and with the same
         neighbors, its work counted for each query: the hops it took, the distances it computed, and the hop at
         which it reached each neighbor, and the width it ran at (``GraphStats``). ``ef`` is the search's width, the
-        calibrated one by default. For studying how hard a graph is to search; the counting costs a little, so ``search`` does not
-        count. Vectors added or removed since the last merge are merged first, as ``save`` does, so that the
+        calibrated one by default (and at least k). ``expanded`` also records the vectors each query expanded
+        (``GraphStats.expanded``): a vector id for each hop. For studying how hard a graph is to search; the
+        counting costs a little, so ``search`` does not count. Vectors added or removed since the last merge are merged first, as ``save`` does, so that the
         graph searched is the whole index."""
         with self._lock:
             if self._buf is not None or self._dead is not None:
                 self._merge("graph statistics were asked for")
                 self._refresh_plan()
             view = self._snapshot()
-        return view._graph_stats(xq, k, ef)
+        return view._graph_stats(xq, k, ef, expanded)
 
-    def _graph_stats(self, xq, k: int, ef: int | None) -> GraphStats:
+    def _graph_stats(self, xq, k: int, ef: int | None, expanded: bool = False) -> GraphStats:
         q = np.asarray(xq)
         if q.ndim == 1:
             q = q[None, :]
@@ -1235,7 +1250,10 @@ class Index:
         if graph is None:
             raise ValueError(f"graph_stats counts a graph's search, and this index has none (its kind: {self.kind})")
         width = int(ef or graph.ef or 64)
-        return GraphStats(*self._ivf.core("graph").graph_stats(q, int(k), width), ef=width)
+        ids, scores, hops, distances, found_at, steps = self._ivf.core("graph").graph_stats(q, int(k), width,
+                                                                                           bool(expanded))
+        return GraphStats(ids, scores, hops, distances, found_at, ef=max(width, min(int(k), self.n)),
+                          expanded=steps)
 
     @property
     def paths(self) -> tuple[str, ...]:

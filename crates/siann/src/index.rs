@@ -143,13 +143,16 @@ struct Approx {
 
 /// A graph search with its work counted ([`Index::graph_stats`]): the neighbors, and for each query the vectors the
 /// search expanded (hops), the distances it computed (its entry vectors' included), and for each neighbor the hop at
-/// which the search first reached it (0 for an entry vector, -1 where padded), flattened as the neighbors are.
+/// which the search first reached it (0 for an entry vector, -1 where padded), flattened as the neighbors are;
+/// where asked for, the vectors each query expanded, by id, in the order it did, one query's after another's
+/// (query i's `hops[i]` of them), else empty.
 #[doc(hidden)]
 pub struct GraphStats {
     pub neighbors: Neighbors,
     pub hops: Vec<u32>,
     pub distances: Vec<u32>,
     pub found_at: Vec<i64>,
+    pub expanded: Vec<i64>,
 }
 
 /// An index searched on the CPU: loaded from a file the siann Python package saved, or built from its parts.
@@ -488,14 +491,15 @@ impl Index {
     }
 
     /// Each query's k nearest by the graph's search on the CPU, `ef` candidates wide (the calibrated width where
-    /// None), with the search's work counted ([`GraphStats`]). The neighbors are those of
-    /// `search_with(queries, k, Method::Graph { ef })`.
+    /// None), with the search's work counted ([`GraphStats`]), and where `expanded`, the vectors each query
+    /// expanded. The neighbors are those of `search_with(queries, k, Method::Graph { ef })`.
     #[doc(hidden)] // the Python package's Index.graph_stats; not part of the crate's API
     pub fn graph_stats(
         &self,
         queries: &[f32],
         k: usize,
         ef: Option<usize>,
+        expanded: bool,
     ) -> Result<GraphStats, Error> {
         if k == 0 {
             return Err("k must be positive".into());
@@ -517,7 +521,7 @@ impl Index {
         let nq = queries.len() / self.d;
         let kk = k.min(self.n);
         let q = self.as_ranked(queries)?;
-        let st = g.search_stats(&q, kk, ef.unwrap_or(*calibrated).max(kk))?;
+        let st = g.search_stats(&q, kk, ef.unwrap_or(*calibrated).max(kk), expanded)?;
         let rows: Vec<i64> = st
             .nearest
             .iter()
@@ -536,11 +540,17 @@ impl Index {
                 }
             }
         }
+        let expanded = st
+            .expanded
+            .iter()
+            .map(|&r| self.ids.as_ref().map_or(r as i64, |own| own[r as usize]))
+            .collect();
         Ok(GraphStats {
             neighbors: self.label(ranked, scores, nq, kk, k),
             hops: st.hops,
             distances: st.distances,
             found_at,
+            expanded,
         })
     }
 

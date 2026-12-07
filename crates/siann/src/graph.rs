@@ -28,22 +28,27 @@ const TOUCH_ALL_BYTES: usize = 32 * 1024;
 pub const MAX_DEGREE: usize = 128;
 
 /// One query's work in a graph search ([`Graph::search_stats`]): the vectors it expanded, the distances it
-/// computed, and each vector that entered its best `ef` with the hop at which it did.
+/// computed, each vector that entered its best `ef` with the hop at which it did, and where `record`, the vectors
+/// it expanded in the order it did.
 #[derive(Clone, Default)]
 pub struct Counts {
     pub hops: u32,
     pub distances: u32,
     pub reached: Vec<(u32, u32)>,
+    pub record: bool,
+    pub expanded: Vec<u32>,
 }
 
 /// The graph's search with its work counted ([`Graph::search_stats`]): each query's k nearest (flattened, as
 /// [`Graph::search`] returns them), the vectors it expanded, the distances it computed, and the hop at which each
-/// of its nearest was first reached (flattened as `nearest`).
+/// of its nearest was first reached (flattened as `nearest`); where asked for, the vectors each query expanded, in
+/// the order it did, one query's after another's (query i's `hops[i]` of them), else empty.
 pub struct Stats {
     pub nearest: Vec<u32>,
     pub hops: Vec<u32>,
     pub distances: Vec<u32>,
     pub found_at: Vec<u32>,
+    pub expanded: Vec<u32>,
 }
 
 /// The vectors as the graph's search reads them: rows of f32 (shared, as the serving index's own copy is), of
@@ -322,11 +327,16 @@ impl Graph {
 
     /// As [`Graph::search`], counting each query's work: the vectors it expanded (hops), the distances it
     /// computed (its entry vectors' included), and for each of its k nearest the hop at which it was first
-    /// reached (0 for an entry vector; u32::MAX where fewer were found).
-    pub fn search_stats(&self, xq: &[f32], k: usize, ef: usize) -> Result<Stats> {
+    /// reached (0 for an entry vector; u32::MAX where fewer were found); where `expanded`, also the vectors each
+    /// query expanded ([`Stats`]).
+    pub fn search_stats(&self, xq: &[f32], k: usize, ef: usize, expanded: bool) -> Result<Stats> {
         let nq = xq.len() / self.d;
         let mut out = vec![u32::MAX; nq * k];
-        let mut counts = vec![Counts::default(); nq];
+        let start = Counts {
+            record: expanded,
+            ..Counts::default()
+        };
+        let mut counts = vec![start; nq];
         self.run::<true>(xq, k, ef, &mut out, &mut counts, None)?;
         let hops = counts.iter().map(|c| c.hops).collect();
         let distances = counts.iter().map(|c| c.distances).collect();
@@ -343,11 +353,16 @@ impl Graph {
                 }
             }
         }
+        let expanded = counts
+            .iter()
+            .flat_map(|c| c.expanded.iter().copied())
+            .collect();
         Ok(Stats {
             nearest: out,
             hops,
             distances,
             found_at,
+            expanded,
         })
     }
 
@@ -487,6 +502,9 @@ impl Graph {
                 }
                 if STATS {
                     counts.hops += 1;
+                    if counts.record {
+                        counts.expanded.push(c.1);
+                    }
                 }
                 // the unvisited neighbors, then their distances, GROUP rows at a time
                 let mut m = 0;
