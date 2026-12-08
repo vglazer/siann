@@ -4,7 +4,7 @@
 
 use super::elem::widen_half;
 use super::flat::Flat;
-use super::graph::{Graph, Rows};
+use super::graph::{ENTRIES, FEW_ENTRIES, Graph, Rows};
 use super::ivf::{Ivf, Stored};
 use super::kernels::TopK;
 use super::metric::{Kind, score};
@@ -228,11 +228,31 @@ fn graph_search_on_a_nearest_neighbor_graph_is_exact() {
             .chunks(deg + 1)
             .flat_map(|r| r[1..].iter().map(|&i| i as i64))
             .collect();
-        let g = Graph::new(&x, d, kind, Rows::F32(x.clone().into()), &links, deg).unwrap();
+        let g = Graph::new(
+            &x,
+            d,
+            kind,
+            Rows::F32(x.clone().into()),
+            &links,
+            deg,
+            ENTRIES,
+        )
+        .unwrap();
         let found = g.search(&q, k, 64).unwrap();
         same_up_to_rounding(&found, &brute(&x, &q, d, k, kind), &x, &q, d, k, kind);
     }
-    assert!(Graph::new(&x, d, Kind::L2, Rows::F32(x.clone().into()), &[0; 3], 2).is_err());
+    assert!(
+        Graph::new(
+            &x,
+            d,
+            Kind::L2,
+            Rows::F32(x.clone().into()),
+            &[0; 3],
+            2,
+            ENTRIES
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -250,7 +270,16 @@ fn counting_a_graph_search_changes_nothing_it_finds() {
             .chunks(deg + 1)
             .flat_map(|r| r[1..].iter().map(|&i| i as i64))
             .collect();
-        let g = Graph::new(&x, d, kind, Rows::F32(x.clone().into()), &links, deg).unwrap();
+        let g = Graph::new(
+            &x,
+            d,
+            kind,
+            Rows::F32(x.clone().into()),
+            &links,
+            deg,
+            ENTRIES,
+        )
+        .unwrap();
         for ef in [k, 16, 64] {
             let st = g.search_stats(&q, k, ef, false).unwrap();
             assert_eq!(st.nearest, g.search(&q, k, ef).unwrap());
@@ -322,7 +351,16 @@ fn an_optimized_graph_keeps_its_rows_valid_and_finds_the_neighbors() {
             into.iter().filter(|&&c| c == 0).count() < n / 100,
             "vectors no link reaches"
         );
-        let g = Graph::new(&x, d, kind, Rows::F32(x.clone().into()), &links, deg).unwrap();
+        let g = Graph::new(
+            &x,
+            d,
+            kind,
+            Rows::F32(x.clone().into()),
+            &links,
+            deg,
+            ENTRIES,
+        )
+        .unwrap();
         let found = g.search(&q, k, 48).unwrap();
         let truth = brute(&x, &q, d, k, kind);
         let hits: usize = found
@@ -350,7 +388,16 @@ fn a_graph_search_ranked_as_it_goes_ranks_as_ops_rank_does() {
                 *v = ((i * 7 + j * 131 + 1) % n) as i64;
             }
         }
-        let g = Graph::new(&x, d, kind, Rows::F32(x.clone().into()), &links, 16).unwrap();
+        let g = Graph::new(
+            &x,
+            d,
+            kind,
+            Rows::F32(x.clone().into()),
+            &links,
+            16,
+            ENTRIES,
+        )
+        .unwrap();
         for nq in [1, 5, 100] {
             let qs = &q[..nq * d];
             let found: Vec<i64> = g
@@ -437,4 +484,31 @@ fn an_ivf_search_ranked_as_it_goes_ranks_as_ops_rank_does() {
             }
         }
     }
+}
+
+#[test]
+fn a_graph_starts_from_the_entry_vectors_it_is_given() {
+    // no links: a search computes the distances to its entry vectors and nothing else
+    let (n, d) = (1000, 8);
+    let x = data(n, d, 41);
+    let q = data(3, d, 42);
+    let links = vec![-1i64; n * 4];
+    let count = |entries: usize| {
+        let g = Graph::new(
+            &x,
+            d,
+            Kind::L2,
+            Rows::F32(x.clone().into()),
+            &links,
+            4,
+            entries,
+        )
+        .unwrap();
+        g.search_stats(&q, 1, 1, false).unwrap().distances[0] as usize
+    };
+    // the vector nearest the mean, and every ceil(n / (entries - 1))-th row (it may be one of them)
+    assert!((1000 / 4..=1000 / 4 + 1).contains(&count(ENTRIES)));
+    assert!((15..=16).contains(&count(FEW_ENTRIES)));
+    assert_eq!(count(1), 1);
+    assert!(Graph::new(&x, d, Kind::L2, Rows::F32(x.clone().into()), &links, 4, 0).is_err());
 }

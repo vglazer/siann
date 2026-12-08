@@ -99,14 +99,14 @@ Linux numbers from shared machines, which are noisier.
 | Exact, inner product | **1.78x** (GPU exact) | **4.56x** (GPU exact) | **3.60x** (GPU exact) |
 | Exact, L1 | **1.83x** (CPU exact) | **14.2x** (GPU exact) | **17.9x** (GPU exact) |
 | Exact, L-infinity | **8.87x** (CPU exact) | **29.8x** (GPU exact) | **38.6x** (GPU exact) |
-| SIFT1M, recall 0.95 | **1.30x** (CPU graph) | 0.91x (CPU graph) | **5.77x** (GPU graph) |
-| SIFT1M, recall 0.99 | **1.64x** (CPU graph) | **1.20x** (CPU graph) | **6.59x** (GPU graph) |
-| Music-100, recall 0.95 | **1.29x** (CPU IVF) | **1.10x** (CPU graph) | **4.85x** (GPU graph) |
-| Music-100, recall 0.99 | **3.59x** (CPU IVF) | **2.34x** (CPU graph) | **4.74x** (GPU IVF) |
-| GloVe, recall 0.95 | **4.73x** (CPU IVF) | **3.61x** (GPU IVF) | **7.58x** (GPU IVF) |
-| GloVe, recall 0.99 | **2.14x†** (CPU IVF) | **2.53x†** (GPU IVF) | **3.41x†** (GPU IVF) |
-| DBpedia, recall 0.95 | 0.96x (CPU graph) | **1.63x** (GPU graph) | **2.00x** (GPU IVF) |
-| DBpedia, recall 0.99 | **1.73x** (CPU graph) | **1.65x** (CPU graph) | **2.26x** (GPU IVF) |
+| SIFT1M, recall 0.95 | **1.55x** (CPU graph) | **1.45x** (CPU graph) | **6.20x** (GPU graph) |
+| SIFT1M, recall 0.99 | **1.63x** (CPU graph) | **1.54x** (CPU graph) | **6.43x** (GPU graph) |
+| Music-100, recall 0.95 | **1.32x** (CPU graph) | **1.35x** (CPU graph) | **4.65x** (GPU graph) |
+| Music-100, recall 0.99 | **2.24x** (CPU graph) | **2.10x** (CPU graph) | **3.61x** (GPU graph) |
+| GloVe, recall 0.95 | **4.65x** (CPU IVF) | **3.32x** (GPU IVF) | **7.27x** (GPU IVF) |
+| GloVe, recall 0.99 | **2.04x†** (CPU IVF) | **2.29x†** (GPU IVF) | **3.12x†** (GPU IVF) |
+| DBpedia, recall 0.95 | **1.08x** (CPU graph) | **1.85x** (GPU graph) | **1.95x** (GPU IVF) |
+| DBpedia, recall 0.99 | **1.79x** (CPU graph) | **1.73x** (CPU graph) | **2.97x** (GPU IVF) |
 
 In brackets, the device and method siann searched by. Large batches: 9,000 queries for approximate search, 10,000
 for exact search. Exact search runs on SIFT (L2, L1), GloVe (cosine), Music-100 (inner product) and 200,000

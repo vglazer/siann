@@ -1,136 +1,137 @@
 {
  "0.95": {
   "siann": {
-   "built": 18.599677291989792,
+   "built": 20.436268499994185,
+   "kind": "graph",
    "nprobe": 25,
-   "ef": 60,
+   "ef": 56,
    "itopk": 65,
    "rows": [
     {
      "batch": 1,
      "path": "cpu-graph",
      "label": "graph, CPU",
-     "recall": 0.9549888888888889,
-     "qps": 18189.91784033769
+     "recall": 0.9517333333333333,
+     "qps": 20580.660464059332
     },
     {
      "batch": 1,
      "path": "gpu-graph",
      "label": "graph, GPU",
      "recall": 0.9541444444444445,
-     "qps": 1182.741761011483
+     "qps": 1340.6289197563221
     },
     {
      "batch": 1,
      "path": "cpu-split",
      "label": "IVF, CPU, split over threads",
      "recall": 0.9468777777777778,
-     "qps": 19700.43496590547
+     "qps": 18161.859943951455
     },
     {
      "batch": 1,
      "path": "cpu-query",
      "label": "IVF, CPU, query-major",
      "recall": 0.9468777777777778,
-     "qps": 17877.243054919436
+     "qps": 17479.92843127848
     },
     {
      "batch": 1,
      "path": "gpu-query",
      "label": "IVF, GPU, query-major",
      "recall": 0.9464888888888889,
-     "qps": 2476.2692308456517
+     "qps": 2504.755413965383
     },
     {
      "batch": 100,
      "path": "cpu-graph",
      "label": "graph, CPU",
-     "recall": 0.9549888888888889,
-     "qps": 147660.55916397457
+     "recall": 0.9517333333333333,
+     "qps": 174794.5219096775
     },
     {
      "batch": 100,
      "path": "gpu-graph",
      "label": "graph, GPU",
      "recall": 0.9541444444444445,
-     "qps": 87478.27731046843
+     "qps": 90910.7070627123
     },
     {
      "batch": 100,
      "path": "cpu-query",
      "label": "IVF, CPU, query-major",
      "recall": 0.9468777777777778,
-     "qps": 120546.92586552328
+     "qps": 139735.17811173864
     },
     {
      "batch": 100,
      "path": "cpu-query-blas",
      "label": "IVF, CPU, query-major, BLAS coarse step",
      "recall": 0.9468777777777778,
-     "qps": 95897.94527870572
+     "qps": 110012.18452082183
     },
     {
      "batch": 100,
      "path": "cpu-list",
      "label": "IVF, CPU, list-major",
      "recall": 0.9468777777777778,
-     "qps": 77190.3968584118
+     "qps": 75754.7707031367
     },
     {
      "batch": 100,
      "path": "gpu-query",
      "label": "IVF, GPU, query-major",
      "recall": 0.9464888888888889,
-     "qps": 140488.1093396596
+     "qps": 142203.70554849948
     },
     {
      "batch": 100,
      "path": "gpu-list",
      "label": "IVF, GPU, list-major",
      "recall": 0.9464888888888889,
-     "qps": 98654.66217187485
+     "qps": 96619.55722331225
     },
     {
      "batch": "all",
      "path": "cpu-graph",
      "label": "graph, CPU",
-     "recall": 0.9549888888888889,
-     "qps": 250521.04895436333
+     "recall": 0.9517333333333333,
+     "qps": 269556.2455982997
     },
     {
      "batch": "all",
      "path": "gpu-graph",
      "label": "graph, GPU",
      "recall": 0.9541444444444445,
-     "qps": 1008153.8348838397
+     "qps": 914223.7636047917
     },
     {
      "batch": "all",
      "path": "cpu-query-blas",
      "label": "IVF, CPU, query-major, BLAS coarse step",
      "recall": 0.9468777777777778,
-     "qps": 234799.45529087982
+     "qps": 221666.45764458706
     },
     {
      "batch": "all",
      "path": "cpu-list",
      "label": "IVF, CPU, list-major",
      "recall": 0.9468777777777778,
-     "qps": 178967.3582304173
+     "qps": 174839.4664263219
     },
     {
      "batch": "all",
      "path": "gpu-query",
      "label": "IVF, GPU, query-major",
      "recall": 0.9464888888888889,
-     "qps": 616171.0818929962
+     "qps": 596321.0569502901
     },
     {
      "batch": "all",
      "path": "gpu-list",
      "label": "IVF, GPU, list-major",
      "recall": 0.9464888888888889,
-     "qps": 416223.4661637289
+     "qps": 386707.9871023726
     }
    ]
   },
@@ -140,183 +141,184 @@
     "storage": "float32",
     "ef": 52,
     "recall": 0.9470111111111111,
-    "qps": 15315.33092077692,
-    "built": 8.184042459004559
+    "qps": 15554.384180544506,
+    "built": 9.018135541991796
    },
    {
     "batch": 100,
     "storage": "float32",
     "ef": 52,
     "recall": 0.9470111111111111,
-    "qps": 133683.58869706537,
-    "built": 8.184042459004559
+    "qps": 129494.59138388849,
+    "built": 9.018135541991796
    },
    {
     "batch": "all",
     "storage": "float32",
     "ef": 52,
     "recall": 0.9470111111111111,
-    "qps": 207878.5990063166,
-    "built": 8.184042459004559
+    "qps": 196432.0303887721,
+    "built": 9.018135541991796
    },
    {
     "batch": 1,
     "storage": "float16",
     "ef": 52,
     "recall": 0.9465111111111111,
-    "qps": 7825.870043791806,
-    "built": 19.773641083971597
+    "qps": 7692.872066850467,
+    "built": 20.436718916986138
    },
    {
     "batch": 100,
     "storage": "float16",
     "ef": 52,
     "recall": 0.9465111111111111,
-    "qps": 71300.07097838336,
-    "built": 19.773641083971597
+    "qps": 69717.57547744652,
+    "built": 20.436718916986138
    },
    {
     "batch": "all",
     "storage": "float16",
     "ef": 52,
     "recall": 0.9465111111111111,
-    "qps": 97140.38563583013,
-    "built": 19.773641083971597
+    "qps": 93907.2859182135,
+    "built": 20.436718916986138
    }
   ]
  },
  "0.99": {
   "siann": {
-   "built": 22.280240790976677,
+   "built": 24.926862958003767,
+   "kind": "graph",
    "nprobe": 231,
-   "ef": 301,
+   "ef": 247,
    "itopk": 405,
    "rows": [
     {
      "batch": 1,
      "path": "cpu-graph",
      "label": "graph, CPU",
-     "recall": 0.9917888888888889,
-     "qps": 5697.134030923636
+     "recall": 0.9887777777777778,
+     "qps": 6906.1016458204795
     },
     {
      "batch": 1,
      "path": "gpu-graph",
      "label": "graph, GPU",
      "recall": 0.9927777777777778,
-     "qps": 279.1508474325744
+     "qps": 279.3611313575062
     },
     {
      "batch": 1,
      "path": "cpu-split",
      "label": "IVF, CPU, split over threads",
      "recall": 0.9915333333333334,
-     "qps": 7115.851497714242
+     "qps": 6360.310733557571
     },
     {
      "batch": 1,
      "path": "cpu-query",
      "label": "IVF, CPU, query-major",
      "recall": 0.9915333333333334,
-     "qps": 4465.316591124604
+     "qps": 4238.785301154708
     },
     {
      "batch": 1,
      "path": "gpu-query",
      "label": "IVF, GPU, query-major",
      "recall": 0.9910222222222222,
-     "qps": 769.9227399204485
+     "qps": 751.3382953688294
     },
     {
      "batch": 100,
      "path": "cpu-graph",
      "label": "graph, CPU",
-     "recall": 0.9917888888888889,
-     "qps": 49042.94360158419
+     "recall": 0.9887777777777778,
+     "qps": 61856.339467018086
     },
     {
      "batch": 100,
      "path": "gpu-graph",
      "label": "graph, GPU",
      "recall": 0.9927777777777778,
-     "qps": 21607.344077747188
+     "qps": 15742.229106474351
     },
     {
      "batch": 100,
      "path": "cpu-query",
      "label": "IVF, CPU, query-major",
      "recall": 0.9915333333333334,
-     "qps": 12382.009444074261
+     "qps": 11893.912170751944
     },
     {
      "batch": 100,
      "path": "cpu-query-blas",
      "label": "IVF, CPU, query-major, BLAS coarse step",
      "recall": 0.9915333333333334,
-     "qps": 12637.289958620298
+     "qps": 12362.736421974927
     },
     {
      "batch": 100,
      "path": "cpu-list",
      "label": "IVF, CPU, list-major",
      "recall": 0.9915333333333334,
-     "qps": 17333.651117579833
+     "qps": 17428.787634648055
     },
     {
      "batch": 100,
      "path": "gpu-query",
      "label": "IVF, GPU, query-major",
      "recall": 0.9910222222222222,
-     "qps": 43402.448224186104
+     "qps": 41776.44437772755
     },
     {
      "batch": 100,
      "path": "gpu-list",
      "label": "IVF, GPU, list-major",
      "recall": 0.9910222222222222,
-     "qps": 37690.04243914355
+     "qps": 34983.968381124025
     },
     {
      "batch": "all",
      "path": "cpu-graph",
      "label": "graph, CPU",
-     "recall": 0.9917888888888889,
-     "qps": 69246.34965157694
+     "recall": 0.9887777777777778,
+     "qps": 82797.70351350553
     },
     {
      "batch": "all",
      "path": "gpu-graph",
      "label": "graph, GPU",
      "recall": 0.9927777777777778,
-     "qps": 55843.82342436764
+     "qps": 127569.70206901366
     },
     {
      "batch": "all",
      "path": "cpu-query-blas",
      "label": "IVF, CPU, query-major, BLAS coarse step",
      "recall": 0.9915333333333334,
-     "qps": 13861.237707997787
+     "qps": 13299.852186818638
     },
     {
      "batch": "all",
      "path": "cpu-list",
      "label": "IVF, CPU, list-major",
      "recall": 0.9915333333333334,
-     "qps": 26935.879085889417
+     "qps": 26510.165026840135
     },
     {
      "batch": "all",
      "path": "gpu-query",
      "label": "IVF, GPU, query-major",
      "recall": 0.9910222222222222,
-     "qps": 113786.0195441568
+     "qps": 107740.9373391887
     },
     {
      "batch": "all",
      "path": "gpu-list",
      "label": "IVF, GPU, list-major",
      "recall": 0.9910222222222222,
-     "qps": 115980.50236943325
+     "qps": 109129.5449228459
     }
    ]
   },
@@ -324,50 +326,50 @@
    {
     "batch": 1,
     "storage": "float32",
-    "ef": 447,
-    "recall": 0.9910444444444444,
-    "qps": 1983.2772092190778,
-    "built": 8.184042459004559
+    "ef": 312,
+    "recall": 0.9887777777777778,
+    "qps": 3087.2338679890795,
+    "built": 9.018135541991796
    },
    {
     "batch": 100,
     "storage": "float32",
-    "ef": 447,
-    "recall": 0.9910444444444444,
-    "qps": 20943.66513242689,
-    "built": 8.184042459004559
+    "ef": 312,
+    "recall": 0.9887777777777778,
+    "qps": 29461.080455225976,
+    "built": 9.018135541991796
    },
    {
     "batch": "all",
     "storage": "float32",
-    "ef": 447,
-    "recall": 0.9910444444444444,
-    "qps": 24454.97117279285,
-    "built": 8.184042459004559
+    "ef": 312,
+    "recall": 0.9887777777777778,
+    "qps": 35321.29551374187,
+    "built": 9.018135541991796
    },
    {
     "batch": 1,
     "storage": "float16",
-    "ef": 482,
-    "recall": 0.9910222222222222,
-    "qps": 1051.767842610023,
-    "built": 19.773641083971597
+    "ef": 329,
+    "recall": 0.9887888888888889,
+    "qps": 1536.2736077653412,
+    "built": 20.436718916986138
    },
    {
     "batch": 100,
     "storage": "float16",
-    "ef": 482,
-    "recall": 0.9910222222222222,
-    "qps": 11230.601210812345,
-    "built": 19.773641083971597
+    "ef": 329,
+    "recall": 0.9887888888888889,
+    "qps": 16007.9420582048,
+    "built": 20.436718916986138
    },
    {
     "batch": "all",
     "storage": "float16",
-    "ef": 482,
-    "recall": 0.9910222222222222,
-    "qps": 12858.340666565775,
-    "built": 19.773641083971597
+    "ef": 329,
+    "recall": 0.9887888888888889,
+    "qps": 18182.315606518107,
+    "built": 20.436718916986138
    }
   ]
  }

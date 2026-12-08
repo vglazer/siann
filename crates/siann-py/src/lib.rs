@@ -207,6 +207,7 @@ fn graph_candidates<'py>(
                 Rows::F32(rows.clone()),
                 l.data,
                 l.cols,
+                siann::graph::ENTRIES,
             )?
             .search(q.data, k, ef.max(k))
         })
@@ -564,19 +565,20 @@ impl Core {
     }
 
     /// Adds the graph (siann::Index::set_graph): links (n, degree) int64; its CPU search reads float16 copies of
-    /// the rows where `half`.
-    #[pyo3(signature = (links, ef, half = false))]
+    /// the rows where `half`, and starts from about `entries` entry vectors.
+    #[pyo3(signature = (links, ef, half = false, entries = siann::graph::ENTRIES))]
     fn set_graph(
         &self,
         py: Python<'_>,
         links: PyReadonlyArray2<'_, i64>,
         ef: usize,
         half: bool,
+        entries: usize,
     ) -> PyResult<()> {
         let l = mat(&links, "links must be C-contiguous")?;
         py.detach(|| {
             self.get_mut()?
-                .set_graph(l.data, l.cols, ef, half)
+                .set_graph(l.data, l.cols, ef, half, entries)
                 .map_err(core_error)
         })
     }
@@ -916,6 +918,8 @@ fn _cpu(m: &Bound<'_, PyModule>) -> PyResult<()> {
         routes.set_item(name, from)?;
     }
     m.add("DEFAULT_ROUTES", routes)?;
+    m.add("GRAPH_ENTRIES", siann::graph::ENTRIES)?;
+    m.add("GRAPH_FEW_ENTRIES", siann::graph::FEW_ENTRIES)?;
     m.add("FORMAT", siann::FORMAT)?;
     m.add("FORMAT_VERSION", siann::FORMAT_VERSION)?;
     m.add_class::<Routes>()?;

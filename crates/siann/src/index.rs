@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use super::blas;
 use super::flat::Flat;
-use super::graph::{Graph, Rows};
+use super::graph::{ENTRIES, Graph, Rows};
 use super::ivf::{Ivf, Stored};
 use super::metric::Kind;
 use super::npz::Npz;
@@ -256,8 +256,9 @@ impl Index {
         Ok(())
     }
 
-    /// Adds the graph to the IVF: `links` (n x `degree`, rows or -1), searched `ef` candidates wide by default;
-    /// its search reads float16 copies of the rows where `half` (bytes where the IVF stores bytes, else f32).
+    /// Adds the graph to the IVF: `links` (n x `degree`, rows or -1), searched `ef` candidates wide by default
+    /// from about `entries` entry vectors; its search reads float16 copies of the rows where `half` (bytes where
+    /// the IVF stores bytes, else f32).
     #[doc(hidden)] // the Python package's: it builds the index from its parts; not part of the crate's API
     pub fn set_graph(
         &mut self,
@@ -265,6 +266,7 @@ impl Index {
         degree: usize,
         ef: usize,
         half: bool,
+        entries: usize,
     ) -> Result<(), Error> {
         let x = self.x.clone();
         let d = self.d;
@@ -279,7 +281,10 @@ impl Index {
         } else {
             Rows::F32(x.clone())
         };
-        a.graph = Some((Graph::new(&x, d, a.metric, rows, links, degree)?, ef));
+        a.graph = Some((
+            Graph::new(&x, d, a.metric, rows, links, degree, entries)?,
+            ef,
+        ));
         Ok(())
     }
 
@@ -346,7 +351,11 @@ impl Index {
                     .and_then(Value::as_u64)
                     .ok_or("the graph has no calibrated ef")? as usize;
                 let half = g.get("rows").and_then(Value::as_str) == Some("float16");
-                index.set_graph(&links, degree, ef, half)?;
+                let entries = g
+                    .get("entries")
+                    .and_then(Value::as_u64)
+                    .map_or(ENTRIES, |e| e as usize);
+                index.set_graph(&links, degree, ef, half, entries)?;
             }
             index.set_routes(meta.get("routes").unwrap_or(&Value::Null));
         }

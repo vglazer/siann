@@ -4,6 +4,16 @@ siann's releases, newest first. From 1.0.0 the API (the names `siann` exports, a
 serving API) changes only with a new major version. Earlier releases are described on
 [GitHub](https://github.com/vglazer/siann/releases).
 
+## 2.3.0
+
+- **The CPU graph search starts from fewer entry vectors where that is enough.** Calibration tries about 16 entry
+  vectors besides the default 256 and keeps them where they reach the recall target with at least 10% fewer
+  distances; the saved index keeps the choice, and the plan says which. At recall 0.95 that searches SIFT1M
+  1.07-1.08 times as fast, its first 10,000 vectors 1.16-1.17 times, and Music-100 1.04-1.07 times; a graph of
+  separate clusters, and GloVe-100, keep 256. Files saved before start from 256, as they did.
+- **The Mac comparison with FAISS's HNSW measured again** with this release: siann now leads in all 24 cases,
+  1.1-7.3 times, at the same or higher recall ([BENCHMARKS](BENCHMARKS.md#approximate-search-on-a-mac)).
+
 ## 2.2.0
 
 - **`siann.GraphStats.ef`**: the width `index.graph_stats` searched at (the calibrated one by default), so that

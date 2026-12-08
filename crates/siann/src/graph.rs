@@ -18,8 +18,12 @@ use super::{Result, ops};
 const LANES: usize = 16;
 /// Batches below this many queries run on a pool of their own, a thread per query up to the cores.
 const SMALL_BATCH: usize = 64;
-/// Entry vectors every search starts from: the one nearest the mean, and the rest spread evenly through the rows.
-const ENTRIES: usize = 256;
+/// Entry vectors a search starts from by default: the one nearest the mean, and the rest spread evenly through
+/// the rows. Fewer ([`FEW_ENTRIES`]) save their distances on every query where the graph lets every search reach its
+/// neighbors from them; the Python package's calibration chooses, per graph.
+pub const ENTRIES: usize = 256;
+/// The fewer entry vectors calibration tries: on a graph that is one connected mass, as many as needed.
+pub const FEW_ENTRIES: usize = 16;
 /// Rows a node's neighbors span, at most, for the search to touch every cache line of each before computing
 /// distances: within a first-level data cache (32-128 KB on current processors). Above it (1,536-dimension
 /// float32 rows at 32 links), touching only each row's first line is 1.45 times faster.
@@ -214,10 +218,9 @@ pub struct Graph {
 }
 
 impl Graph {
-    /// From the vectors `x` (n rows of `d`, used to find the entries: the vector nearest their mean and others
-    /// spread evenly through them), the rows the
-    /// search reads (`rows`: x itself, or the same as bytes), and the links (n x `degree`, each below n, or -1
-    /// for none).
+    /// From the vectors `x` (n rows of `d`, used to find the entries: the vector nearest their mean and every
+    /// ceil(n / (`entries` - 1))-th row, about `entries` in all), the rows the search reads (`rows`: x itself,
+    /// or the same as bytes), and the links (n x `degree`, each below n, or -1 for none).
     pub fn new(
         x: &[f32],
         d: usize,
@@ -225,12 +228,16 @@ impl Graph {
         rows: Rows,
         links: &[i64],
         degree: usize,
+        entries: usize,
     ) -> Result<Self> {
         let n = x.len() / d;
         if n == 0 || degree == 0 || degree > MAX_DEGREE || links.len() != n * degree {
             return Err(format!(
                 "links must be (n, degree), n > 0, degree at most {MAX_DEGREE}"
             ));
+        }
+        if entries == 0 {
+            return Err("a graph search needs at least one entry vector".into());
         }
         if links.iter().any(|&l| l < -1 || l >= n as i64) {
             return Err("each link must be -1 or a row of x".into());
@@ -264,10 +271,13 @@ impl Graph {
             .map(|(i, row)| Near(row_dist::<super::metric::L2, f32>(&mean, row), i as u32))
             .min()
             .map_or(0, |b| b.1);
-        let step = n.div_ceil(ENTRIES - 1).max(1);
-        let mut entries: Vec<u32> = std::iter::once(entry)
-            .chain((0..n).step_by(step).map(|i| i as u32))
-            .collect();
+        let spread: Vec<u32> = if entries > 1 {
+            let step = n.div_ceil(entries - 1).max(1);
+            (0..n).step_by(step).map(|i| i as u32).collect()
+        } else {
+            Vec::new()
+        };
+        let mut entries: Vec<u32> = std::iter::once(entry).chain(spread).collect();
         entries.sort_unstable();
         entries.dedup();
         Ok(Graph {

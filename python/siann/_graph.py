@@ -18,6 +18,10 @@ DEGREE = 32              # links per vector, pruned from INTERMEDIATE, as in mlx
 INTERMEDIATE = 64
 MAX_ITOPK = 1024         # the widest GPU search calibration tries
 MAX_EF = 1024            # the widest CPU search
+# The CPU search's entry vectors: siann's default number, and the fewer calibration tries, kept only where they reach
+# the target and save at least FEW_ENTRIES_GAIN of the distances (on a graph that is one connected mass; on one of
+# separate clusters, fewer would leave most clusters without an entry vector)
+FEW_ENTRIES_GAIN = 0.1
 METRICS = {"l2": "l2", "ip": "inner_product"}     # mlxvs's (and CAGRA's): cosine arrives as L2 on unit vectors
 ALL_METRICS = ("l1", "l2", "linf", "ip")         # siann's own builder and searches: any of siann's metrics
 CHOICES = ("auto", "siann", "cuvs", "mlxvs")     # graph_builder= and graph_search=
@@ -122,6 +126,8 @@ class Graph:
         self._dev = None                               # siann's GPU search: the rows, links and entries there
         self.dtype = "uint8" if storage == "uint8" else "float16"
         self.itopk = self.ef = None                    # the GPU's and the CPU's calibrated search widths
+        from ._cpu import GRAPH_ENTRIES
+        self.entries = GRAPH_ENTRIES                   # how many entry vectors the CPU's search starts from
         self.itopk_plugin = None                       # the plug-in's, where both search on the GPU
         self.short: set[str] = set()                   # GPU searches whose widest falls short of the recall target
         # what the CPU's search reads: the rows as float32, or float16 copies (half the memory per distance); bytes
@@ -333,6 +339,6 @@ class Graph:
                   searcher=self.searcher)
         g.builder, g.build_seconds, g.knn_scan = self.builder, self.build_seconds, self.knn_scan
         g.extends, g.extend_seconds = self.extends + 1, time.perf_counter() - t
-        g.itopk, g.ef, g.itopk_plugin = self.itopk, self.ef, self.itopk_plugin
+        g.itopk, g.ef, g.itopk_plugin, g.entries = self.itopk, self.ef, self.itopk_plugin, self.entries
         return g
 

@@ -672,7 +672,7 @@ class Index:
                                              for s, r in reached_gpu.items()) + "; "
         rows = ", over float16 copies of the rows" if g.cpu_rows == "float16" and self._storage != "uint8" else ""
         return (f"graph index: CAGRA ({DEGREE} links per vector), {made}; {gpu}on the CPU{rows}, ef {g.ef} reaches "
-                f"{reached_cpu:.3f} (target {self.recall}, on the same sample)")
+                f"{reached_cpu:.3f} (target {self.recall}, on the same sample) from about {g.entries} entry vectors")
 
     def _calibrate_graph(self, g, k1: int, dev: str):
         """The graph's search widths for the target: on the GPU, by each search that runs there (siann's, the
@@ -687,9 +687,32 @@ class Index:
             if g.both:
                 g.itopk_plugin, reached_gpu[g.plugin], _, _ = self._calibrate(
                     self._ivf, self._cal_q, self._cal_ids, k1, self.recall, "gpu", graph="gpu-plugin")
+        from ._cpu import GRAPH_ENTRIES
+        g.entries = GRAPH_ENTRIES
         g.ef, reached_cpu, _, _ = self._calibrate(self._ivf, self._cal_q, self._cal_ids, k1, self.recall, dev,
                                                   graph="cpu")
+        if reached_cpu >= self.recall:
+            reached_cpu = self._fewer_entries(g, k1, dev, reached_cpu)
         return reached_gpu, reached_cpu
+
+    def _fewer_entries(self, g, k1: int, dev: str, reached: float) -> float:
+        """The CPU search calibrated again from fewer entry vectors (GRAPH_FEW_ENTRIES), kept where it reaches the
+        target with at least FEW_ENTRIES_GAIN fewer distances per calibration query than from the default number
+        (a graph of separate clusters keeps them: from fewer, most clusters have none). Returns the recall reached."""
+        from ._cpu import GRAPH_ENTRIES, GRAPH_FEW_ENTRIES
+        from ._graph import FEW_ENTRIES_GAIN
+
+        def work(ef: int) -> float:
+            return float(np.mean(self._ivf.core("graph").graph_stats(self._cal_q, k1, ef)[3]))
+        many_ef, many_work = g.ef, work(g.ef)
+        g.entries = GRAPH_FEW_ENTRIES
+        few_ef, few_reached, _, _ = self._calibrate(self._ivf, self._cal_q, self._cal_ids, k1, self.recall, dev,
+                                                    graph="cpu")
+        if few_reached >= self.recall and work(few_ef) <= (1 - FEW_ENTRIES_GAIN) * many_work:
+            g.ef = few_ef
+            return few_reached
+        g.entries, g.ef = GRAPH_ENTRIES, many_ef
+        return reached
 
     def _build_graph(self, kind: str, k1: int, dev: str) -> list[str]:
         """With kind "auto" or "graph": a CAGRA graph alongside the IVF's lists, its search width calibrated to the
@@ -944,7 +967,7 @@ class Index:
                              "itopk_plugin": graph.itopk_plugin, "short": sorted(graph.short),
                              "rows": graph.cpu_rows, "reached_recall": self._graph_reached,
                              "reached_recalls": self._graph_reached_all,
-                             "knn_scan": graph.knn_scan}
+                             "knn_scan": graph.knn_scan, "entries": graph.entries}
         bytes_ok = self._storage == "uint8"                 # every coordinate an integer 0-255: stored as bytes
         arrays = {"meta": np.frombuffer(json.dumps(meta).encode("utf-8"), dtype=np.uint8),
                   "x": self._x.astype(np.uint8) if bytes_ok else self._x}
@@ -1110,6 +1133,7 @@ class Index:
                 g.itopk, g.ef = widths.get(g.gpu_search), meta["graph"].get("ef")
                 g.itopk_plugin = widths.get(g.plugin) if g.both else None
                 g.builder, g.knn_scan = meta["graph"].get("builder"), meta["graph"].get("knn_scan")
+                g.entries = meta["graph"].get("entries", g.entries)    # files from before the choice: the default
                 self._ivf.graph = g
                 self._graph_reached = meta["graph"].get("reached_recall")
                 self._graph_reached_all = meta["graph"].get("reached_recalls")

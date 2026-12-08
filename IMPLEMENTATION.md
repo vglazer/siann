@@ -255,9 +255,18 @@ siann's IVF's 38,920, 6.2 times as fast. By L-infinity, SIFT's integer coordinat
 neither reaches 0.95 in the widths tried; at matched recall (around 0.77) the graph is again about 6 times the IVF
 (`graph_build.py --dataset sift --metric l1|linf --ivf`, `graph_build_sift_l1.txt`, `graph_build_sift_linf.txt`).
 
-**Searching on the CPU.** A best-first search in Rust keeps the `ef` nearest found so far, starting from 256 entry
-vectors spread through the collection, and computes its neighbors' distances four rows at a time in vector
-instructions. From 256 dimensions it reads float16 copies of the rows, converted by the processor's own
+**Searching on the CPU.** A best-first search in Rust keeps the `ef` nearest found so far, starting from entry
+vectors spread through the collection (the vector nearest the mean and others evenly through the rows), and
+computes its neighbors' distances four rows at a time in vector instructions. Every query pays for the distances to
+its entry vectors before its first step. By default there are about 256; calibration also tries about 16 and keeps
+them where they reach the recall target with at least 10% fewer distances on the calibration sample, as on a graph
+that is one connected mass, and the saved index keeps the choice (files from before it start from 256). A graph of
+separate clusters keeps 256: from 16, most clusters would have no entry vector and their queries no way in (recall
+0.28 against a target of 0.9 on 60 clusters, where 256 reach 1.0). At recall 0.95, on a Mac (M3 Max, the two sets
+of indexes timed alternately in one process), about 16 entry vectors search SIFT1M 1.07-1.08 times as fast as 256
+(single queries and batches of 100 and 9,000), its first 100,000 vectors 1.08-1.13 times and 10,000 1.16-1.17
+times, and Music-100 (inner product) 1.04-1.07 times; GloVe-100 keeps 256 (16 save too little), unchanged
+(`graph_entries.py --ab`, `graph_entries_ab.json`). From 256 dimensions it reads float16 copies of the rows, converted by the processor's own
 instruction inside the distance loop (`fcvtl` on ARM, F16C on x86-64) with the arithmetic in the same order, so
 the distances equal those of the rows widened; the finish scores results from the float32 vectors. On DBpedia
 (1,536 dimensions) that is 1.16 times faster for single queries and 1.55 times in batches of 100.

@@ -88,10 +88,11 @@ class IVF:
                 c.set_ivf(self.centroids(), np.ascontiguousarray(self.built.assign, dtype=np.int64), self.metric,
                           self.storage == "uint8", 1)
                 st["lists"] = True
-            if need == "graph" and self._graph is not None and st["graph"] != (self._graph, self._graph.cpu_rows):
-                c.set_graph(np.ascontiguousarray(self._graph.links(), dtype=np.int64), self._graph.ef or 64,
-                            self._graph.cpu_rows == "float16")
-                st["graph"] = (self._graph, self._graph.cpu_rows)
+            g = self._graph
+            if need == "graph" and g is not None and st["graph"] != (g, g.cpu_rows, g.entries):
+                c.set_graph(np.ascontiguousarray(g.links(), dtype=np.int64), g.ef or 64, g.cpu_rows == "float16",
+                            g.entries)
+                st["graph"] = (g, g.cpu_rows, g.entries)
             return c
 
     @property
