@@ -82,6 +82,35 @@ pub fn products(a: &[f32], b: &[f32], d: usize, out: &mut [f32]) -> Result<()> {
     sgemm_nt(a, b, m, n, d, out)
 }
 
+/// [`products`], with the rows of `a` split over rayon's threads where the BLAS runs none of its own (OpenBLAS,
+/// built single-threaded); in one call where it does (Accelerate). The same products either way.
+pub fn products_threaded(a: &[f32], b: &[f32], d: usize, out: &mut [f32]) -> Result<()> {
+    if THREADED {
+        return products(a, b, d, out);
+    }
+    products_split(a, b, d, out, rayon::current_num_threads())
+}
+
+/// [`products`] in up to `parts` calls on rayon's threads, each taking a contiguous share of the rows of `a` and of
+/// `out` (one call for a single row: the matrix-vector product). Each row of `out` is that row of `a` times `b`.
+pub fn products_split(a: &[f32], b: &[f32], d: usize, out: &mut [f32], parts: usize) -> Result<()> {
+    use rayon::prelude::*;
+    if d == 0 || !a.len().is_multiple_of(d) || !b.len().is_multiple_of(d) {
+        return Err("a and b must hold rows of d values".into());
+    }
+    let (m, n) = (a.len() / d, b.len() / d);
+    if m < 2 || n == 0 || parts < 2 {
+        return products(a, b, d, out);
+    }
+    if out.len() != m * n {
+        return Err("out must hold m x n values".into());
+    }
+    let rows = m.div_ceil(parts);
+    out.par_chunks_mut(rows * n)
+        .zip(a.par_chunks(rows * d))
+        .try_for_each(|(o, part)| products(part, b, d, o))
+}
+
 #[cfg(any(target_os = "macos", feature = "openblas"))]
 #[allow(unsafe_code)]
 fn sgemm_nt(a: &[f32], b: &[f32], m: usize, n: usize, d: usize, out: &mut [f32]) -> Result<()> {

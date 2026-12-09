@@ -6,6 +6,16 @@ serving API) changes only with a new major version. Earlier releases are describ
 
 ## 2.3.1
 
+- **The IVF's coarse step uses every thread on Linux and Windows.** Its multiply, through the single-threaded
+  OpenBLAS built into those wheels, ran on one thread since 1.0, while NumPy's OpenBLAS had used all of them: on 4
+  Linux CPUs, Music-100's IVF searched batches of 100 queries a third slower than with 0.6. Each batch's multiply
+  is now split over the threads: 1.45 times faster in batches of 100 and 1.58 times in batches of 1,000 there,
+  the same neighbors. macOS is unchanged (Accelerate runs its own threads).
+- **Routing times single queries as a stream of searches gets them.** It timed each path's calls back to back,
+  which kept idle threads awake, so the IVF split over 4 threads looked as fast as one thread (17,800 against
+  18,100 single queries per second on 4 Linux CPUs) but ran at 9,200 against 17,000 when called through
+  `Index.search`; routing chose it about half the time. Routing now pauses 50 microseconds between the CPU calls
+  it times, as a caller's own work does. On the Mac the routed searches are as fast as before (within 2%).
 - **No PyTorch warning on read-only arrays.** On an NVIDIA GPU, building an IVF or graph index warned once that
   "the given NumPy array is not writable": k-means and the graph's scan give the index's own vectors, read-only
   since 2.1.0, to PyTorch. siann only reads them, and copies them to the GPU; every conversion now goes through

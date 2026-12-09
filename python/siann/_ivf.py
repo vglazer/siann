@@ -209,6 +209,7 @@ ROUTE_BATCHES = (1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096)
 CPU_GIVE_UP = 0.3        # seconds: a CPU call this slow at one batch size is not timed at larger ones
 MIN_TIMED = 0.02         # seconds each path is timed for at each batch size (at most MAX_CALLS calls)
 MAX_CALLS = 100          # distinct batches each path is timed on: a graph's cost varies from query to query
+CALL_GAP = 50e-6         # seconds between timed CPU calls, outside their time: a caller's own work between searches
 
 
 
@@ -224,6 +225,13 @@ def crossover_with_margin(a: dict[int, float], b: dict[int, float], default: int
 def rate_list(rates: dict) -> list:
     """The rates {(path, batch): rate} as Rust takes them: (path, batch, rate), in the order measured."""
     return [(p, b, r) for (p, b), r in rates.items()]
+
+
+def pause(seconds: float) -> None:
+    """Busy for ``seconds``, as a caller's own work between searches is."""
+    end = time.perf_counter() + seconds
+    while time.perf_counter() < end:
+        pass
 
 
 def measure_routes(ivf: IVF, q: np.ndarray, nprobe: int, gpu: bool, k: int = CALIBRATION_K,
@@ -258,7 +266,11 @@ def measure_routes(ivf: IVF, q: np.ndarray, nprobe: int, gpu: bool, k: int = CAL
         Linux CPUs against 13,600/s searched, though not wholly for that reason; dips are retimed instead, below).
         Each call takes the next ``b`` queries (the same
         sequence for every path): repeating one batch keeps its rows in the caches, which flattered the graph at
-        one query (Music-100 on 4 Linux CPUs: the graph routed at 12,600/s against the IVF's 15,700)."""
+        one query (Music-100 on 4 Linux CPUs: the graph routed at 12,600/s against the IVF's 15,700). After each
+        CPU call, a pause of CALL_GAP, untimed, as a caller's own work between searches gives: threads left idle
+        that long go to sleep, and a path that wakes several of them for one query pays for it (the IVF split
+        over 4 threads on 4 Linux CPUs: 17,800 single queries per second back to back, 9,200 through
+        Index.search, against 17,000 on one thread)."""
         span = max(1, len(q) - b + 1)
         batches = [q[(i * b) % span:(i * b) % span + b] for i in range(MAX_CALLS + 1)]
         rates, slowest = {}, {}
@@ -272,6 +284,8 @@ def measure_routes(ivf: IVF, q: np.ndarray, nprobe: int, gpu: bool, k: int = CAL
                 start = time.perf_counter()
                 run(batches[len(times)])
                 times.append(time.perf_counter() - start)
+                if not path.startswith("gpu"):
+                    pause(CALL_GAP)
             rates[path], slowest[path] = b * len(times) / sum(times), max(times)
         return rates, slowest
 

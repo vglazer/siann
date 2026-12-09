@@ -512,3 +512,28 @@ fn a_graph_starts_from_the_entry_vectors_it_is_given() {
     assert_eq!(count(1), 1);
     assert!(Graph::new(&x, d, Kind::L2, Rows::F32(x.clone().into()), &links, 4, 0).is_err());
 }
+
+#[test]
+fn products_split_over_threads_match_one_call() {
+    // the coarse step's multiply split by rows over threads (as with OpenBLAS, built single-threaded): each row of
+    // the result is the same row's products, whatever the number of rows and of parts
+    let (d, n) = (20, 37);
+    let b = data(n, d, 3);
+    for m in [1, 2, 3, 7, 100] {
+        let a = data(m, d, 4 + m as u64);
+        let mut one = vec![0.0f32; m * n];
+        super::blas::products(&a, &b, d, &mut one).unwrap();
+        for parts in [1, 2, 3, 4, 8, 200] {
+            let mut split = vec![f32::NAN; m * n];
+            super::blas::products_split(&a, &b, d, &mut split, parts).unwrap();
+            for (x, y) in one.iter().zip(&split) {
+                assert!(
+                    (x - y).abs() <= 1e-5 * (1.0 + x.abs()),
+                    "m {m}, parts {parts}: {x} against {y}"
+                );
+            }
+        }
+    }
+    let mut out = vec![0.0f32; 4];
+    assert!(super::blas::products_split(&data(2, d, 5), &b, d, &mut out, 2).is_err());
+}

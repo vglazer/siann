@@ -636,8 +636,8 @@ impl Index {
 
     /// The IVF's `scan` of the queries `q`: with their coarse step's products through the BLAS where `blas_coarse`
     /// (for L2 and inner product, where the BLAS is linked), COARSE_CHUNK queries at a time (each query's lists
-    /// depend on it alone), ranked in Rust as its own coarse step ranks distances; else in one call. Each call's
-    /// result, in order.
+    /// depend on it alone), each chunk's multiply split over the threads where the BLAS is single-threaded, ranked
+    /// in Rust as its own coarse step ranks distances; else in one call. Each call's result, in order.
     fn ivf_chunks<T>(
         &self,
         a: &Approx,
@@ -655,7 +655,7 @@ impl Index {
         for qs in q.chunks(COARSE_CHUNK * self.d) {
             let rows = qs.len() / self.d;
             let buf = &mut p[..rows * nlist];
-            blas::products(qs, &a.centroids, self.d, buf)?;
+            blas::products_threaded(qs, &a.centroids, self.d, buf)?;
             out.push(scan(
                 qs,
                 Some(Mat {
