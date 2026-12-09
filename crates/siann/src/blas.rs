@@ -63,8 +63,30 @@ pub fn available() -> bool {
 pub const THREADED: bool = cfg!(target_os = "macos");
 
 /// `out` (m x n) = `a` (m x d) times `b` (n x d) transposed, all row-major: each query's products with each base
-/// vector, as NumPy's `a @ b.T` computes them.
+/// vector, as NumPy's `a @ b.T` computes them. Kept for the crate's users; it now runs [`products_threaded`].
+#[deprecated(
+    since = "2.3.1",
+    note = "use products_threaded, or products_in_job inside a rayon job that owns its share of the work"
+)]
 pub fn products(a: &[f32], b: &[f32], d: usize, out: &mut [f32]) -> Result<()> {
+    products_threaded(a, b, d, out)
+}
+
+/// [`products_threaded`] in one BLAS call, for a caller already on one of rayon's threads in a job that owns its
+/// share of the work (exact search's blocks of the base), or where the BLAS runs its own threads (Accelerate). A
+/// single-threaded BLAS called anywhere else runs on one thread while the others wait: the coarse step's loss
+/// before 2.3.1. So where the BLAS is single-threaded, a call from outside rayon's threads is an error.
+pub fn products_in_job(a: &[f32], b: &[f32], d: usize, out: &mut [f32]) -> Result<()> {
+    if !THREADED && rayon::current_thread_index().is_none() {
+        return Err(
+            "a single-threaded BLAS called outside rayon's threads: use products_threaded".into(),
+        );
+    }
+    multiply(a, b, d, out)
+}
+
+/// The one BLAS call, shapes checked; the public functions decide which thread it runs on.
+fn multiply(a: &[f32], b: &[f32], d: usize, out: &mut [f32]) -> Result<()> {
     if d == 0 || !a.len().is_multiple_of(d) || !b.len().is_multiple_of(d) {
         return Err("a and b must hold rows of d values".into());
     }
@@ -82,17 +104,18 @@ pub fn products(a: &[f32], b: &[f32], d: usize, out: &mut [f32]) -> Result<()> {
     sgemm_nt(a, b, m, n, d, out)
 }
 
-/// [`products`], with the rows of `a` split over rayon's threads where the BLAS runs none of its own (OpenBLAS,
-/// built single-threaded); in one call where it does (Accelerate). The same products either way.
+/// `out` (m x n) = `a` (m x d) times `b` (n x d) transposed, all row-major: each query's products with each base
+/// vector, as NumPy's `a @ b.T` computes them, from any thread: the rows of `a` split over rayon's threads where
+/// the BLAS runs none of its own (OpenBLAS, built single-threaded), one call where it does (Accelerate).
 pub fn products_threaded(a: &[f32], b: &[f32], d: usize, out: &mut [f32]) -> Result<()> {
     if THREADED {
-        return products(a, b, d, out);
+        return multiply(a, b, d, out);
     }
     products_split(a, b, d, out, rayon::current_num_threads())
 }
 
-/// [`products`] in up to `parts` calls on rayon's threads, each taking a contiguous share of the rows of `a` and of
-/// `out` (one call for a single row: the matrix-vector product). Each row of `out` is that row of `a` times `b`.
+/// The product of [`products_threaded`] in up to `parts` BLAS calls on rayon's threads, each taking a contiguous
+/// share of the rows of `a` and of `out` (one call for a single row: the matrix-vector product).
 pub fn products_split(a: &[f32], b: &[f32], d: usize, out: &mut [f32], parts: usize) -> Result<()> {
     use rayon::prelude::*;
     if d == 0 || !a.len().is_multiple_of(d) || !b.len().is_multiple_of(d) {
@@ -100,7 +123,7 @@ pub fn products_split(a: &[f32], b: &[f32], d: usize, out: &mut [f32], parts: us
     }
     let (m, n) = (a.len() / d, b.len() / d);
     if m < 2 || n == 0 || parts < 2 {
-        return products(a, b, d, out);
+        return multiply(a, b, d, out);
     }
     if out.len() != m * n {
         return Err("out must hold m x n values".into());
@@ -108,7 +131,7 @@ pub fn products_split(a: &[f32], b: &[f32], d: usize, out: &mut [f32], parts: us
     let rows = m.div_ceil(parts);
     out.par_chunks_mut(rows * n)
         .zip(a.par_chunks(rows * d))
-        .try_for_each(|(o, part)| products(part, b, d, o))
+        .try_for_each(|(o, part)| multiply(part, b, d, o))
 }
 
 #[cfg(any(target_os = "macos", feature = "openblas"))]
@@ -117,7 +140,7 @@ fn sgemm_nt(a: &[f32], b: &[f32], m: usize, n: usize, d: usize, out: &mut [f32])
     if m == 1 {
         // one query: a matrix-vector product, which BLAS libraries take a faster path for (OpenBLAS's sgemm with
         // one row ran 2.5 times slower than its sgemv on 200,000 x 128)
-        // SAFETY: `products` checked that b holds n rows of d values, a (one row) d values and out n, and that n
+        // SAFETY: `multiply` checked that b holds n rows of d values, a (one row) d values and out n, and that n
         // and d fit in i32. Row-major, no transpose, lda = d: reads exactly b's n x d elements and a's d, writes
         // exactly out's n; the slices are borrowed for the call, out exclusively, and no pointer outlives it.
         unsafe {
@@ -138,7 +161,7 @@ fn sgemm_nt(a: &[f32], b: &[f32], m: usize, n: usize, d: usize, out: &mut [f32])
         }
         return Ok(());
     }
-    // SAFETY: `products` checked that a holds m rows of d values, b n rows of d, and out m x n, and that m, n
+    // SAFETY: `multiply` checked that a holds m rows of d values, b n rows of d, and out m x n, and that m, n
     // and d fit in i32. Row-major with lda = d, ldb = d (b transposed) and ldc = n reads exactly those elements
     // of a and b and writes exactly those of out; the slices are borrowed for the call, out exclusively, and
     // cblas_sgemm keeps no pointer after it returns. OpenBLAS built with USE_LOCKING=1 may be called from several
@@ -189,7 +212,7 @@ mod tests {
         let a: Vec<f32> = (0..m * d).map(|i| ((i * 7 % 11) as f32) - 5.0).collect();
         let b: Vec<f32> = (0..n * d).map(|i| ((i * 3 % 13) as f32) * 0.5).collect();
         let mut out = vec![0.0; m * n];
-        products(&a, &b, d, &mut out).unwrap();
+        products_threaded(&a, &b, d, &mut out).unwrap();
         for i in 0..m {
             for j in 0..n {
                 let want: f32 = (0..d).map(|t| a[i * d + t] * b[j * d + t]).sum();
@@ -198,12 +221,17 @@ mod tests {
         }
         // one query: the matrix-vector path
         let mut one = vec![0.0; n];
-        products(&a[..d], &b, d, &mut one).unwrap();
+        products_threaded(&a[..d], &b, d, &mut one).unwrap();
         for j in 0..n {
             let want: f32 = (0..d).map(|t| a[t] * b[j * d + t]).sum();
             assert!((one[j] - want).abs() < 1e-4, "{j}");
         }
-        assert!(products(&a, &b, 4, &mut out).is_err());
-        assert!(products(&a, &b, d, &mut out[..5]).is_err());
+        assert!(products_threaded(&a, &b, 4, &mut out).is_err());
+        assert!(products_threaded(&a, &b, d, &mut out[..5]).is_err());
+        // one call outside rayon's threads only where the BLAS runs its own; inside a rayon job, the same products
+        let mut job = vec![0.0; m * n];
+        assert_eq!(products_in_job(&a, &b, d, &mut job).is_ok(), THREADED);
+        rayon::scope(|_| products_in_job(&a, &b, d, &mut job)).unwrap();
+        assert!(job.iter().zip(&out).all(|(x, y)| (x - y).abs() < 1e-4));
     }
 }

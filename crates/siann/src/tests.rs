@@ -525,7 +525,7 @@ fn products_split_over_threads_match_one_call() {
     for m in [1, 2, 3, 7, 100] {
         let a = data(m, d, 4 + m as u64);
         let mut one = vec![0.0f32; m * n];
-        super::blas::products(&a, &b, d, &mut one).unwrap();
+        super::blas::products_split(&a, &b, d, &mut one, 1).unwrap();
         for parts in [1, 2, 3, 4, 8, 200] {
             let mut split = vec![f32::NAN; m * n];
             super::blas::products_split(&a, &b, d, &mut split, parts).unwrap();

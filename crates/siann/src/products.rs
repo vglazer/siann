@@ -133,7 +133,7 @@ pub fn exact_blas(x: &[f32], norms: &[f32], d: usize, q: &[f32], k: usize) -> Re
             for b in (0..n).step_by(block) {
                 let e = (b + block).min(n);
                 let buf = &mut p[..rows * (e - b)];
-                crate::blas::products(qs, &x[b * d..e * d], d, buf)?;
+                crate::blas::products_in_job(qs, &x[b * d..e * d], d, buf)?;
                 top.push_l2(buf, &norms[b..e], b)?;
             }
             out.extend(top.result());
@@ -160,7 +160,7 @@ pub fn exact_blas(x: &[f32], norms: &[f32], d: usize, q: &[f32], k: usize) -> Re
                 |(mut p, mut tops), &b| -> Result<(Vec<f32>, Vec<TopK>)> {
                     let e = (b + block).min(n);
                     p.resize(rows * (e - b), 0.0);
-                    crate::blas::products(qs, &x[b * d..e * d], d, &mut p)?;
+                    crate::blas::products_in_job(qs, &x[b * d..e * d], d, &mut p)?;
                     for (top, row) in tops.iter_mut().zip(p.chunks(e - b)) {
                         for (j, (&pv, &nv)) in row.iter().zip(&norms[b..e]).enumerate() {
                             top.push(nv - 2.0 * pv, (b + j) as u32);

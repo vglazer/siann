@@ -20,6 +20,13 @@ serving API) changes only with a new major version. Earlier releases are describ
   "the given NumPy array is not writable": k-means and the graph's scan give the index's own vectors, read-only
   since 2.1.0, to PyTorch. siann only reads them, and copies them to the GPU; every conversion now goes through
   one function that says so.
+- **Rust crate: `blas::products` is deprecated** (it now runs `blas::products_threaded`, the same products). The
+  crate's BLAS calls go through `products_threaded`, from any thread, or `products_in_job`, inside one of rayon's
+  jobs, which returns an error where the BLAS is single-threaded and the caller is not on one of rayon's threads:
+  a multiply on one thread, as the coarse step's was, now fails the tests instead of going unnoticed.
+- **`benchmarks/release_compare.py`** times releases against each other on one machine (each from PyPI, or a wheel
+  built there, in its own environment): the index's build, and every CPU path and routing at 1, 100 and 1,000
+  queries per search.
 - **Every comparison with FAISS measured again** (with 2.3.0; on Linux with 2.3.1) (the README's [How it
   compares](https://github.com/vglazer/siann#how-it-compares)): exact search on a Mac, the T4 on Kaggle (exact
   search, the IVF and the graph against FAISS's GPU IVF, and against cuVS), GitHub's Linux runners and the graph on
