@@ -392,17 +392,13 @@ does:
   exact query is a matrix-vector product over every row, bound by memory, and FAISS's Metal path reads it a little
   faster; from 100 queries siann's GPU leads 2.3 times ([Exact search on a
   Mac](BENCHMARKS.md#exact-search-on-a-mac)).
-- **Its HNSW on byte vectors, in SIFT batches of about 100 at recall 0.95** (siann's CPU graph, also on bytes,
-  0.91 times); at recall 0.99 siann leads 1.20 times.
-- **Its float16 HNSW for single queries on 1,536-dimension embeddings at recall 0.95** (siann 0.96 times): both
-  read float16 rows; at recall 0.99 siann leads 1.73 times.
 - **On 4-CPU Linux machines,** on synthetic data: its HNSW leads siann's IVF at every batch size, and its IVF
-  leads siann's from 10 queries ([On Linux](BENCHMARKS.md#on-linux)); siann's graph there is in [The graph on
+  leads siann's from 10 queries on ARM and is level with it on x86-64 ([On Linux](BENCHMARKS.md#on-linux)); siann's graph there is in [The graph on
   Linux CPUs](BENCHMARKS.md#the-graph-on-linux-cpus).
-- **Its GPU brute force on NVIDIA, for L2, inner product and cosine, up to batches of about 100** (0.77-0.93
-  times): both use cuBLAS's multiply, and FAISS's selection is the faster there; from 1,000 queries siann leads
-  ([Exact search on NVIDIA GPUs](BENCHMARKS.md#exact-search-on-nvidia-gpus)).
-- **Its GPU IVF for single queries on NVIDIA** (0.47-0.50 times): FAISS answers 6,500-7,900 single queries per
+- **Its GPU brute force on NVIDIA, for L2, inner product and cosine, up to batches of about 100** (0.75-0.91
+  times): both use cuBLAS's multiply, and FAISS's selection is the faster there; at 1,000 queries siann leads for
+  L2 and trails by 3-4% for inner product and cosine ([Exact search on NVIDIA GPUs](BENCHMARKS.md#exact-search-on-nvidia-gpus)).
+- **Its GPU IVF for single queries on NVIDIA** (0.48 times): FAISS answers 6,500-7,600 single queries per
   second on a T4, siann's GPU IVF about 2,100, its fixed cost per call spread over one query, and its CPU IVF
-  3,100-4,000 on Kaggle's CPU. siann's graph on the CPU leads there (1.04-1.53 times), and from 100 queries its GPU
+  3,100-3,600 on Kaggle's CPU. siann's graph on the CPU leads there (1.12-1.68 times), and from 100 queries its GPU
   IVF does ([The IVF on NVIDIA GPUs](BENCHMARKS.md#the-ivf-on-nvidia-gpus)).

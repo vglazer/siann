@@ -1,8 +1,8 @@
 """Writes benchmarks/colab/nvidia_all.ipynb, for Kaggle or Colab with a T4 GPU: the NVIDIA notebooks in one, for a
 release candidate's runs. siann installed once (from TestPyPI where --siann-test names a build, otherwise as for
 nvidia_exact.ipynb), FAISS's GPU package, then nvidia_exact.py, nvidia_ivf.py and nvidia_graph.py, each within its
-own budget; then, optionally, cuVS installed where missing and nvidia_cuvs.py. The scripts are embedded here, so
-that the notebook and the scripts cannot drift apart. About 15 minutes, 20 with cuVS.
+own budget; then cuVS installed where missing and nvidia_cuvs.py. The scripts are embedded here, so
+that the notebook and the scripts cannot drift apart. About 20 minutes.
 
     python make_colab_nvidia_all.py --siann-test 1.0.0.dev16
 """
@@ -53,7 +53,7 @@ def main() -> None:
 # siann on an NVIDIA GPU, against FAISS: exact search, the IVF and the graph
 
 Run on Kaggle (Settings, Accelerator, GPU T4) or Colab (Runtime, Change runtime type, T4 GPU), with the internet
-on, then Run all: about 15 minutes, 20 with the optional cuVS steps at the end. It installs siann
+on, then Run all: about 20 minutes. It installs siann
 ({f"the release candidate {a.siann_test}, from TestPyPI" if a.siann_test else "its latest wheel, with the main branch's Python files"})
 and FAISS's GPU package, downloads SIFT (about 170 MB), and runs nvidia_exact.py, nvidia_ivf.py and
 nvidia_graph.py one after another, each within {RUN_BUDGET // 60} minutes, at single queries and batches of 100 and 1,000;
@@ -66,8 +66,8 @@ then cuVS as siann's plug-in (nvidia_cuvs.py). Copy the whole output back.
     s.shell("Exact search against FAISS", 4, f"python -u nvidia_exact.py --budget {RUN_BUDGET}")
     s.shell("The IVF against FAISS", 4, f"python -u nvidia_ivf.py --budget {RUN_BUDGET}")
     s.shell("The graph against FAISS", 4, f"python -u nvidia_graph.py --budget {RUN_BUDGET}")
-    s.code("Install cuVS", 2, CUVS, optional=True)
-    s.shell("cuVS as siann's plug-in", 4, f"python -u nvidia_cuvs.py --budget {RUN_BUDGET}", optional=True)
+    s.code("Install cuVS", 2, CUVS)
+    s.shell("cuVS as siann's plug-in", 4, f"python -u nvidia_cuvs.py --budget {RUN_BUDGET}")
     out = HERE / "colab" / "nvidia_all.ipynb"
     out.write_text(json.dumps(notebook(s.cells(), "GPU"), indent=1) + "\n", encoding="utf-8")
     print(out)

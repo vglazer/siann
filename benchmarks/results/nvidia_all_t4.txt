@@ -1,59 +1,74 @@
-Kaggle, Tesla T4, 2026-12-02: benchmarks/colab/nvidia_all.ipynb (as committed in e03f4c3, siann 1.0.0.dev16 from TestPyPI)
+Kaggle, 2 x Tesla T4 (each benchmark on one), 2026-12-08: benchmarks/colab/nvidia_all.ipynb (regenerated for this run: siann 2.3.0 from PyPI with main's Python files at e3212c2; PyTorch 2.11.0+cu130, Python 3.13, faiss-gpu-cu12)
 
-step 7 of 11: Exact search against FAISS, about 4 min: started, 0.4 min into the notebook's 20
-siann 1.0.0.dev16, PyTorch (CUDA) on Tesla T4; 200,000 Gaussian vectors, 128 dimensions, k = 10
+step 1 of 11: Which GPU, seconds: started, 0.0 min into the notebook's 20
+name, memory.total [MiB]
+Tesla T4, 15360 MiB
+Tesla T4, 15360 MiB
+step 1 of 11: Which GPU: done in 0.0 min; next: step 2 of 11, Install siann and FAISS
+step 2 of 11: Install siann and FAISS, about 2 min: started, 0.0 min into the notebook's 20
+--upgrade siann installed
+siann's Python files from main at e3212c2 laid over its latest release in /usr/local/lib/python3.13/dist-packages/siann
+siann 2.3.0
+PyTorch 2.11.0+cu130 for CUDA 13.0
+faiss-gpu-cu13 not installed: ERROR: No matching distribution found for faiss-gpu-cu13
+faiss-gpu-cu12 installed
+h5py installed
+step 2 of 11: Install siann and FAISS: done in 0.5 min; next: step 3 of 11, Write nvidia_exact.py
+
+step 7 of 11: Exact search against FAISS, about 4 min: started, 0.5 min into the notebook's 20
+siann 2.3.0, PyTorch (CUDA) on Tesla T4; 200,000 Gaussian vectors, 128 dimensions, k = 10
 
   the check: siann's neighbors on the GPU against its CPU's, 200 queries
-    l2      identical on 100% of queries (6.9 s)
-    l1      identical on 100% of queries (3.2 s)
-    linf    identical on 100% of queries (2.9 s)
-    cosine  identical on 100% of queries (1.5 s)
-    ip      identical on 100% of queries (0.3 s)
+    l2      identical on 100% of queries (7.6 s)
+    l1      identical on 100% of queries (3.0 s)
+    linf    identical on 100% of queries (2.8 s)
+    cosine  identical on 100% of queries (1.3 s)
+    ip      identical on 100% of queries (0.1 s)
 
   queries per second, on the GPU
     metric   batch      siann
-    l2           1        757
-    l2         100     29,607
-    l2       1,000     49,598
-    l1           1        410
-    l1         100      9,922
-    l1       1,000     16,057
-    linf         1        411
-    linf       100      9,955
-    linf     1,000     15,568
-    cosine       1        968
-    cosine     100     26,933
-    cosine   1,000     48,260
-    ip           1        982
-    ip         100     27,460
-    ip       1,000     49,120
+    l2           1        761
+    l2         100     28,190
+    l2       1,000     47,955
+    l1           1        394
+    l1         100      9,771
+    l1       1,000     15,234
+    linf         1        397
+    linf       100      9,428
+    linf     1,000     14,808
+    cosine       1        965
+    cosine     100     25,872
+    cosine   1,000     44,228
+    ip           1        958
+    ip         100     26,258
+    ip       1,000     44,049
 
   where L2's time goes, milliseconds per batch (the GPU synchronized)
      batch  product    addmm     topk   Triton  Index.search
-         1     0.48     0.48     0.13     0.50          1.04
-       100     1.21     1.75     2.56     1.76          3.55
-     1,000    14.92    22.50    23.87     6.24         21.00
+         1     0.47     0.48     0.12     0.48          1.08
+       100     1.18     1.78     2.58     1.93          3.81
+     1,000    12.33    22.78    24.71     6.54         21.26
 
   against FAISS 1.14.1's GPU brute force (GpuIndexFlat): queries per second, and the share of its neighbors siann finds
     metric   batch      siann      FAISS   ratio  shared
-    l2           1        757        817   0.93x  1.0000
-    l2         100     29,607     34,615   0.86x  1.0000
-    l2       1,000     49,598     44,313   1.12x  1.0000
-    ip           1        982      1,085   0.91x  1.0000
-    ip         100     27,460     35,163   0.78x  1.0000
-    ip       1,000     49,120     45,783   1.07x  1.0000
-    cosine       1        968      1,097   0.88x  1.0000
-    cosine     100     26,933     35,031   0.77x  1.0000
-    cosine   1,000     48,260     46,328   1.04x  1.0000
-    l1           1        410        326   1.26x  1.0000
-    l1         100      9,922      8,769   1.13x  1.0000
-    l1       1,000     16,057     10,909   1.47x  1.0000
-    linf         1        411        326   1.26x  1.0000
-    linf       100      9,955      8,690   1.15x  1.0000
-    linf     1,000     15,568     10,841   1.44x  1.0000
-step 7 of 11: Exact search against FAISS: done in 0.7 min; next: step 8 of 11, The IVF against FAISS
+    l2           1        761        837   0.91x  1.0000
+    l2         100     28,190     34,124   0.83x  1.0000
+    l2       1,000     47,955     44,092   1.09x  1.0000
+    ip           1        958      1,066   0.90x  1.0000
+    ip         100     26,258     34,643   0.76x  1.0000
+    ip       1,000     44,049     45,816   0.96x  1.0000
+    cosine       1        965      1,079   0.89x  1.0000
+    cosine     100     25,872     34,448   0.75x  1.0000
+    cosine   1,000     44,228     45,546   0.97x  1.0000
+    l1           1        394        314   1.26x  1.0000
+    l1         100      9,771      8,433   1.16x  1.0000
+    l1       1,000     15,234     10,501   1.45x  1.0000
+    linf         1        397        312   1.27x  1.0000
+    linf       100      9,428      8,365   1.13x  1.0000
+    linf     1,000     14,808     10,429   1.42x  1.0000
+step 7 of 11: Exact search against FAISS: done in 0.8 min; next: step 8 of 11, The IVF against FAISS
 
-step 8 of 11: The IVF against FAISS, about 4 min: started, 1.1 min into the notebook's 20
+step 8 of 11: The IVF against FAISS, about 4 min: started, 1.3 min into the notebook's 20
   check on cuda: 3,000 x 20 Gaussian, 40 queries, 40 lists
     l2   k 10 nprobe  5 triton: the CPU IVF's neighbors 1.0000
     l2   k 10 nprobe  5 torch : the CPU IVF's neighbors 1.0000
@@ -71,160 +86,170 @@ step 8 of 11: The IVF against FAISS, about 4 min: started, 1.1 min into the note
     linf k 10 nprobe  5 torch : the CPU IVF's neighbors 1.0000
     linf k 33 nprobe 40 triton: the CPU IVF's neighbors 1.0000
     linf k 33 nprobe 40 torch : the CPU IVF's neighbors 1.0000
-  downloaded ftp://ftp.irisa.fr/local/texmex/corpus/sift.tar.gz in 7 s
+  downloaded ftp://ftp.irisa.fr/local/texmex/corpus/sift.tar.gz in 12 s
 
-Tesla T4: SIFT's first 200,000 vectors, 9,000 test queries, 1,000 for calibration (13 s so far)
+Tesla T4: SIFT's first 200,000 vectors, 9,000 test queries, 1,000 for calibration (17 s so far)
+/usr/local/lib/python3.13/dist-packages/siann/triton_kernels.py:196: UserWarning: The given NumPy array is not writable, and PyTorch does not support non-writable tensors. This means writing to this tensor will result in undefined behavior. You may want to copy the array to protect its data or make it writable before converting it to a tensor. This type of warning will be suppressed for the rest of this program. (Triggered internally at /pytorch/torch/csrc/utils/tensor_numpy.cpp:213.)
+  q = torch.from_numpy(np.ascontiguousarray(xq, dtype=np.float32)).to(x.device)
 
-  siann.Index at recall=0.95, kind='ivf': built in 6.0 s, nprobe 36 of 1,789 lists; on the GPU (uint8) in 0.1 s
-    siann's IVF on the GPU, triton scan (nprobe 36)          recall 0.953        2,147      153,107      257,216
-    siann's IVF on the GPU, torch scan (nprobe 36)           recall 0.953        1,309        4,257        4,357
-    siann's IVF on the CPU (nprobe 36)                       recall 0.953        3,957       13,898       15,277
+  siann.Index at recall=0.95, kind='ivf': built in 5.8 s, nprobe 36 of 1,789 lists; on the GPU (uint8) in 0.1 s
+    siann's IVF on the GPU, triton scan (nprobe 36)          recall 0.953        2,133      147,919      247,573
+    siann's IVF on the GPU, torch scan (nprobe 36)           recall 0.953        1,277        4,266        4,353
+    siann's IVF on the CPU (nprobe 36)                       recall 0.953        3,605       14,534       15,102
 
   FAISS 1.14.1
   FAISS's GPU IVF: 1,789 lists, trained and filled in 1.0 s
-    FAISS's GPU IVF (GpuIndexIVFFlat), nprobe 36 (siann's 0.953) recall 0.954        7,862       84,717       94,177
+    FAISS's GPU IVF (GpuIndexIVFFlat), nprobe 36 (siann's 0.953) recall 0.954        7,561       84,090       93,079
 
-  siann.Index at recall=0.99, kind='ivf': built in 2.9 s, nprobe 84 of 1,789 lists; on the GPU (uint8) in 0.1 s
-    siann's IVF on the GPU, triton scan (nprobe 84)          recall 0.990        2,119       97,365      129,999
-    siann's IVF on the GPU, torch scan (nprobe 84)           recall 0.990          971        1,860        1,873
-    siann's IVF on the CPU (nprobe 84)                       recall 0.990        3,073        8,023        8,347
-    FAISS's GPU IVF (GpuIndexIVFFlat), nprobe 82 (siann's 0.990) recall 0.990        6,538       40,602       42,631
+  siann.Index at recall=0.99, kind='ivf': built in 2.8 s, nprobe 84 of 1,789 lists; on the GPU (uint8) in 0.1 s
+    siann's IVF on the GPU, triton scan (nprobe 84)          recall 0.990        2,150       93,034      121,359
+    siann's IVF on the GPU, torch scan (nprobe 84)           recall 0.990          964        1,841        1,853
+    siann's IVF on the CPU (nprobe 84)                       recall 0.990        3,138        8,390        8,279
+    FAISS's GPU IVF (GpuIndexIVFFlat), nprobe 82 (siann's 0.990) recall 0.990        6,484       39,888       41,933
 
-  the graph build's step, each of 20,000 base vectors' 64 nearest (k = 65): Triton IVF scan at nprobe 16 213,478/s (holding 0.793 of the true ones), exact search on the GPU 19,657/s; for all 200,000: 0.9 s against 10.2 s
-    FAISS's GPU brute force (GpuIndexFlatL2)                 recall 1.000        1,025       35,691       47,421
+  the graph build's step, each of 20,000 base vectors' 64 nearest (k = 65): Triton IVF scan at nprobe 16 196,978/s (holding 0.793 of the true ones), exact search on the GPU 18,614/s; for all 200,000: 1.0 s against 10.7 s
+    FAISS's GPU brute force (GpuIndexFlatL2)                 recall 1.000          997       33,195       43,522
 
   recall@10 and queries per second;                                           batch 1    batch 100  batch 1,000
-    siann's IVF on the GPU, triton scan (nprobe 36)          recall 0.953        2,147      153,107      257,216
-    siann's IVF on the GPU, torch scan (nprobe 36)           recall 0.953        1,309        4,257        4,357
-    siann's IVF on the CPU (nprobe 36)                       recall 0.953        3,957       13,898       15,277
-    FAISS's GPU IVF (GpuIndexIVFFlat), nprobe 36 (siann's 0.953) recall 0.954        7,862       84,717       94,177
-    siann's IVF on the GPU, triton scan (nprobe 84)          recall 0.990        2,119       97,365      129,999
-    siann's IVF on the GPU, torch scan (nprobe 84)           recall 0.990          971        1,860        1,873
-    siann's IVF on the CPU (nprobe 84)                       recall 0.990        3,073        8,023        8,347
-    FAISS's GPU IVF (GpuIndexIVFFlat), nprobe 82 (siann's 0.990) recall 0.990        6,538       40,602       42,631
+    siann's IVF on the GPU, triton scan (nprobe 36)          recall 0.953        2,133      147,919      247,573
+    siann's IVF on the GPU, torch scan (nprobe 36)           recall 0.953        1,277        4,266        4,353
+    siann's IVF on the CPU (nprobe 36)                       recall 0.953        3,605       14,534       15,102
+    FAISS's GPU IVF (GpuIndexIVFFlat), nprobe 36 (siann's 0.953) recall 0.954        7,561       84,090       93,079
+    siann's IVF on the GPU, triton scan (nprobe 84)          recall 0.990        2,150       93,034      121,359
+    siann's IVF on the GPU, torch scan (nprobe 84)           recall 0.990          964        1,841        1,853
+    siann's IVF on the CPU (nprobe 84)                       recall 0.990        3,138        8,390        8,279
+    FAISS's GPU IVF (GpuIndexIVFFlat), nprobe 82 (siann's 0.990) recall 0.990        6,484       39,888       41,933
 
-  the graph build's step, each of 20,000 base vectors' 64 nearest (k = 65): Triton IVF scan at nprobe 16 213,478/s (holding 0.793 of the true ones), exact search on the GPU 19,657/s; for all 200,000: 0.9 s against 10.2 s
-    FAISS's GPU brute force (GpuIndexFlatL2)                 recall 1.000        1,025       35,691       47,421
-step 8 of 11: The IVF against FAISS: done in 1.0 min; next: step 9 of 11, The graph against FAISS
+  the graph build's step, each of 20,000 base vectors' 64 nearest (k = 65): Triton IVF scan at nprobe 16 196,978/s (holding 0.793 of the true ones), exact search on the GPU 18,614/s; for all 200,000: 1.0 s against 10.7 s
+    FAISS's GPU brute force (GpuIndexFlatL2)                 recall 1.000          997       33,195       43,522
+step 8 of 11: The IVF against FAISS: done in 1.1 min; next: step 9 of 11, The graph against FAISS
 
-step 9 of 11 (rerun, the notebook as committed in 1359a6d: siann's builder and search pinned), started 2.2 min into the notebook's 20
-Tesla T4: SIFT's first 200,000 vectors, 9,000 test queries, 1,000 for calibration; siann 1.0.0.dev16 (8 s so far)
-    siann's exact search on the GPU                          recall 1.000          947       28,668       48,849
+step 9 of 11: The graph against FAISS, about 4 min: started, 2.4 min into the notebook's 20
+Tesla T4: SIFT's first 200,000 vectors, 9,000 test queries, 1,000 for calibration; siann 2.3.0 (7 s so far)
+    siann's exact search on the GPU                          recall 1.000          905       25,709       43,442
+/usr/local/lib/python3.13/dist-packages/siann/triton_kernels.py:196: UserWarning: The given NumPy array is not writable, and PyTorch does not support non-writable tensors. This means writing to this tensor will result in undefined behavior. You may want to copy the array to protect its data or make it writable before converting it to a tensor. This type of warning will be suppressed for the rest of this program. (Triggered internally at /pytorch/torch/csrc/utils/tensor_numpy.cpp:213.)
+  q = torch.from_numpy(np.ascontiguousarray(xq, dtype=np.float32)).to(x.device)
 
-  siann.Index at recall=0.95, kind='graph': built in 10.0 s
-      kind: ivf
+  siann.Index at recall=0.95, kind='graph': built in 10.6 s
+      kind: graph
       device: auto
-      approximate search: an IVF of 1,789 lists (about 4 sqrt(n)), built in 0.8 s (siann's k-means, 10 iterations)
+      approximate search: an IVF of 1,789 lists (about 4 sqrt(n)), built in 0.9 s (siann's k-means, 10 iterations)
       lists stored as bytes (every coordinate an integer 0-255: lossless)
       calibrated: nprobe 36 reaches recall@10 0.951 (target 0.95) on 1,000 of the given calibration queries
-      IVF chosen: 3.0 ms for 1,000 calibration queries on the GPU, against 15.5 ms for exact search (kind='graph' given)
-      graph index: CAGRA (32 links per vector), built in 4.0 s by siann; on the GPU, siann's Triton search width 27 reaches recall@10 0.950; on the CPU, ef 27 reaches 0.950 (target 0.95, on the same sample)
-      routing measured in 2.3 s: queries per search 1-15: the CPU, through the graph; 16 and up: the GPU, through the graph
+      IVF chosen: 3.6 ms for 1,000 calibration queries on the GPU, against 15.1 ms for exact search (kind='graph' given)
+      graph index: CAGRA (32 links per vector), built in 4.0 s by siann (each vector's nearest by the gpu scan); on the GPU, siann's Triton search width 27 reaches recall@10 0.950; on the CPU, ef 27 reaches 0.951 (target 0.95, on the same sample) from about 16 entry vectors
+      routing measured in 2.4 s: queries per search 1-15: the CPU, through the graph; 16 and up: the GPU, through the graph; freed the GPU copies no batch size routes to (the IVF's lists), made again if a search asks for them
       GPU found: approximate searches routed as above
       backend: PyTorch (CUDA) (backend='torch' given)
       memory: 98 MB of vectors, copied to the GPU when a search first needs them; each GPU call works within 3.6 GB (the GPU can use 14.6 GB)
       neighbors depend on the path: each path (the graph on the CPU or the GPU, the IVF) is calibrated to the recall target on its own, and they find different neighbors
-    siann's graph on the GPU (target 0.95, width 27)         recall 0.951        2,368      116,856      211,005
-    siann's graph on the CPU (target 0.95, ef 27)            recall 0.951       11,937       36,529       41,885
+    siann's graph on the GPU (target 0.95, width 27)         recall 0.951        2,375      124,936      224,418
+    siann's graph on the CPU (target 0.95, ef 27)            recall 0.951       12,887       42,644       46,645
 
   FAISS 1.14.1
   FAISS's GPU IVF: 1,789 lists, trained and filled in 1.0 s
-    FAISS's GPU IVF (GpuIndexIVFFlat), nprobe 35 (siann's 0.951) recall 0.952        7,823       86,940       97,304
+    FAISS's GPU IVF (GpuIndexIVFFlat), nprobe 35 (siann's 0.951) recall 0.952        7,691       83,918       93,183
 
-  siann.Index at recall=0.99, kind='graph': built in 9.5 s
-      kind: ivf
+  siann.Index at recall=0.99, kind='graph': built in 10.2 s
+      kind: graph
       device: auto
       approximate search: an IVF of 1,789 lists (about 4 sqrt(n)), built in 0.8 s (siann's k-means, 10 iterations)
       lists stored as bytes (every coordinate an integer 0-255: lossless)
       calibrated: nprobe 84 reaches recall@10 0.990 (target 0.99) on 1,000 of the given calibration queries
-      IVF chosen: 7.2 ms for 1,000 calibration queries on the GPU, against 15.8 ms for exact search (kind='graph' given)
-      graph index: CAGRA (32 links per vector), built in 3.9 s by siann; on the GPU, siann's Triton search width 63 reaches recall@10 0.990; on the CPU, ef 64 reaches 0.990 (target 0.99, on the same sample)
-      routing measured in 2.7 s: queries per search 1-15: the CPU, through the graph; 16 and up: the GPU, through the graph
+      IVF chosen: 9.1 ms for 1,000 calibration queries on the GPU, against 15.5 ms for exact search (kind='graph' given)
+      graph index: CAGRA (32 links per vector), built in 3.9 s by siann (each vector's nearest by the gpu scan); on the GPU, siann's Triton search width 63 reaches recall@10 0.990; on the CPU, ef 63 reaches 0.990 (target 0.99, on the same sample) from about 16 entry vectors
+      routing measured in 2.8 s: queries per search 1-15: the CPU, through the graph; 16 and up: the GPU, through the graph; freed the GPU copies no batch size routes to (the IVF's lists), made again if a search asks for them
       GPU found: approximate searches routed as above
       backend: PyTorch (CUDA) (backend='torch' given)
       memory: 98 MB of vectors, copied to the GPU when a search first needs them; each GPU call works within 3.6 GB (the GPU can use 14.6 GB)
       neighbors depend on the path: each path (the graph on the CPU or the GPU, the IVF) is calibrated to the recall target on its own, and they find different neighbors
-    siann's graph on the GPU (target 0.99, width 63)         recall 0.990        1,454       82,055      135,808
-    siann's graph on the CPU (target 0.99, ef 64)            recall 0.990        6,722       21,253       23,276
-    FAISS's GPU IVF (GpuIndexIVFFlat), nprobe 81 (siann's 0.990) recall 0.990        6,462       41,162       43,470
-    FAISS's GPU brute force (GpuIndexFlatL2)                 recall 1.000        1,029       37,006       51,523
+    siann's graph on the GPU (target 0.99, width 63)         recall 0.990        1,453       84,160      140,474
+    siann's graph on the CPU (target 0.99, ef 63)            recall 0.990        7,344       24,350       26,094
+    FAISS's GPU IVF (GpuIndexIVFFlat), nprobe 81 (siann's 0.990) recall 0.990        6,550       40,345       42,469
+    FAISS's GPU brute force (GpuIndexFlatL2)                 recall 1.000          990       33,539       44,367
 
   recall@10 and queries per second;                                           batch 1    batch 100  batch 1,000
-    siann's exact search on the GPU                          recall 1.000          947       28,668       48,849
-    siann's graph on the GPU (target 0.95, width 27)         recall 0.951        2,368      116,856      211,005
-    siann's graph on the CPU (target 0.95, ef 27)            recall 0.951       11,937       36,529       41,885
-    FAISS's GPU IVF (GpuIndexIVFFlat), nprobe 35 (siann's 0.951) recall 0.952        7,823       86,940       97,304
-    siann's graph on the GPU (target 0.99, width 63)         recall 0.990        1,454       82,055      135,808
-    siann's graph on the CPU (target 0.99, ef 64)            recall 0.990        6,722       21,253       23,276
-    FAISS's GPU IVF (GpuIndexIVFFlat), nprobe 81 (siann's 0.990) recall 0.990        6,462       41,162       43,470
-    FAISS's GPU brute force (GpuIndexFlatL2)                 recall 1.000        1,029       37,006       51,523
-step 9 of 11: The graph against FAISS: done in 0.8 min
+    siann's exact search on the GPU                          recall 1.000          905       25,709       43,442
+    siann's graph on the GPU (target 0.95, width 27)         recall 0.951        2,375      124,936      224,418
+    siann's graph on the CPU (target 0.95, ef 27)            recall 0.951       12,887       42,644       46,645
+    FAISS's GPU IVF (GpuIndexIVFFlat), nprobe 35 (siann's 0.951) recall 0.952        7,691       83,918       93,183
+    siann's graph on the GPU (target 0.99, width 63)         recall 0.990        1,453       84,160      140,474
+    siann's graph on the CPU (target 0.99, ef 63)            recall 0.990        7,344       24,350       26,094
+    FAISS's GPU IVF (GpuIndexIVFFlat), nprobe 81 (siann's 0.990) recall 0.990        6,550       40,345       42,469
+    FAISS's GPU brute force (GpuIndexFlatL2)                 recall 1.000          990       33,539       44,367
+step 9 of 11: The graph against FAISS: done in 0.8 min; next: step 10 of 11 (optional), Install cuVS
 
-step 10 of 11 (optional): Install cuVS, about 2 min: started, 5.8 min into the notebook's 20
+step 10 of 11 (optional): Install cuVS, about 2 min: started, 3.2 min into the notebook's 20
 cuVS works
-step 10 of 11: Install cuVS: done in 0.0 min
+step 10 of 11: Install cuVS: done in 0.0 min; next: step 11 of 11 (optional), cuVS as siann's plug-in
 
-step 11 of 11 (optional): cuVS as siann's plug-in, about 4 min: started, 6.0 min into the notebook's 20
-Tesla T4: siann 1.0.0.dev16, cuVS 26.06.00
+step 11 of 11 (optional): cuVS as siann's plug-in, about 4 min: started, 3.7 min into the notebook's 20
+Tesla T4: siann 2.3.0, cuVS 26.06.00
   check: 5,000 x 32 Gaussian, 100 calibration queries, 200 test queries, target 0.9
-    l2     built by cuVS 26.06.00  searched by cuVS (built), width 25: recall 0.926
+/usr/local/lib/python3.13/dist-packages/siann/triton_kernels.py:196: UserWarning: The given NumPy array is not writable, and PyTorch does not support non-writable tensors. This means writing to this tensor will result in undefined behavior. You may want to copy the array to protect its data or make it writable before converting it to a tensor. This type of warning will be suppressed for the rest of this program. (Triggered internally at /pytorch/torch/csrc/utils/tensor_numpy.cpp:213.)
+  q = torch.from_numpy(np.ascontiguousarray(xq, dtype=np.float32)).to(x.device)
+    l2     built by cuVS 26.06.00  searched by cuVS (built), width 25: recall 0.922
     l2     built by siann          searched by cuVS (from_graph), width 26: recall 0.928
-    ip     built by cuVS 26.06.00  searched by cuVS (built), width 24: recall 0.906
+    ip     built by cuVS 26.06.00  searched by cuVS (built), width 24: recall 0.910
     ip     built by siann          searched by cuVS (from_graph), width 26: recall 0.917
-    cosine built by cuVS 26.06.00  searched by cuVS (built), width 20: recall 0.903
+    cosine built by cuVS 26.06.00  searched by cuVS (built), width 22: recall 0.911
     cosine built by siann          searched by cuVS (from_graph), width 24: recall 0.910
 
-  recall=0.95, graph_builder='auto': built in 8.7 s, the graph by cuVS 26.06.00 in 3.8 s
-      IVF chosen: 3.2 ms for 1,000 calibration queries on the GPU, against 15.2 ms for exact search (kind='graph' given)
-      graph index: CAGRA (32 links per vector), built in 3.8 s by cuVS 26.06.00; on the GPU, siann's Triton search width 30 reaches recall@10 0.951, cuVS's search width 30 reaches recall@10 0.950; on the CPU, ef 30 reaches 0.950 (target 0.95, on the same sample)
-      routing measured in 2.9 s: queries per search 1-7: the CPU, through the graph; 8-4,095: the GPU, through the graph; 4,096 and up: the GPU, through the graph by its plug-in's search (mlxvs, cuVS)
+  recall=0.95, graph_builder='auto': built in 9.5 s, the graph by cuVS 26.06.00 in 4.0 s
+      kind: graph
+      IVF chosen: 3.2 ms for 1,000 calibration queries on the GPU, against 15.6 ms for exact search (kind='graph' given)
+      graph index: CAGRA (32 links per vector), built in 4.0 s by cuVS 26.06.00; on the GPU, siann's Triton search width 31 reaches recall@10 0.952, cuVS's search width 33 reaches recall@10 0.955; on the CPU, ef 31 reaches 0.952 (target 0.95, on the same sample) from about 16 entry vectors
+      routing measured in 3.2 s: queries per search 1-15: the CPU, through the graph; 16-4,095: the GPU, through the graph; 4,096 and up: the GPU, through the graph by its plug-in's search (cuVS, mlxvs); freed the GPU copies no batch size routes to (the IVF's lists), made again if a search asks for them
       neighbors depend on the path: each path (the graph on the CPU or the GPU, the IVF) is calibrated to the recall target on its own, and they find different neighbors
-    siann's Triton search, width 30                          recall 0.951        2,765      186,299      339,035
-    cuVS's search, width 30                                  recall 0.950          792       75,233      311,004
-    cuVS's search alone, algo multi_cta, width 30            recall 0.953          783       64,256      213,736
-    cuVS's search alone, algo auto, width 30                 recall 0.950          771       75,683      309,002
+    siann's Triton search, width 31                          recall 0.953        2,753      176,942      279,289
+    cuVS's search, width 33                                  recall 0.959          760       72,582      274,958
+    cuVS's search alone, algo multi_cta, width 33            recall 0.989          735       59,571      131,451
+    cuVS's search alone, algo auto, width 33                 recall 0.959          769       72,743      272,454
 
-  recall=0.95, graph_builder='siann': built in 8.8 s, the graph by siann in 4.0 s
-      IVF chosen: 3.2 ms for 1,000 calibration queries on the GPU, against 14.5 ms for exact search (kind='graph' given)
-      graph index: CAGRA (32 links per vector), built in 4.0 s by siann; on the GPU, siann's Triton search width 27 reaches recall@10 0.950, cuVS's search width 27 reaches recall@10 0.952; on the CPU, ef 27 reaches 0.950 (target 0.95, on the same sample)
-      routing measured in 3.0 s: queries per search 1-15: the CPU, through the graph; 16-4,095: the GPU, through the graph; 4,096 and up: the GPU, through the graph by its plug-in's search (mlxvs, cuVS)
+  recall=0.95, graph_builder='siann': built in 9.5 s, the graph by siann in 4.0 s
+      kind: graph
+      IVF chosen: 3.7 ms for 1,000 calibration queries on the GPU, against 15.2 ms for exact search (kind='graph' given)
+      graph index: CAGRA (32 links per vector), built in 4.0 s by siann (each vector's nearest by the gpu scan); on the GPU, siann's Triton search width 27 reaches recall@10 0.950, cuVS's search width 27 reaches recall@10 0.952; on the CPU, ef 27 reaches 0.951 (target 0.95, on the same sample) from about 16 entry vectors
+      routing measured in 3.1 s: queries per search 1-15: the CPU, through the graph; 16-4,095: the GPU, through the graph; 4,096 and up: the GPU, through the graph by its plug-in's search (cuVS, mlxvs); freed the GPU copies no batch size routes to (the IVF's lists), made again if a search asks for them
       neighbors depend on the path: each path (the graph on the CPU or the GPU, the IVF) is calibrated to the recall target on its own, and they find different neighbors
-    siann's Triton search, width 27                          recall 0.951        2,923      195,055      344,410
-    cuVS's search, width 27                                  recall 0.950          795       76,718      327,182
+    siann's Triton search, width 27                          recall 0.951        2,850      182,738      293,165
+    cuVS's search, width 27                                  recall 0.950          787       76,248      304,862
 
-  recall=0.99, graph_builder='auto': built in 8.1 s, the graph by cuVS 26.06.00 in 0.9 s
-      IVF chosen: 7.0 ms for 1,000 calibration queries on the GPU, against 14.3 ms for exact search (kind='graph' given)
-      graph index: CAGRA (32 links per vector), built in 0.9 s by cuVS 26.06.00; on the GPU, siann's Triton search width 70 reaches recall@10 0.990, cuVS's search width 69 reaches recall@10 0.990; on the CPU, ef 70 reaches 0.990 (target 0.99, on the same sample)
-      routing measured in 3.6 s: queries per search 1-15: the CPU, through the graph; 16-4,095: the GPU, through the graph; 4,096 and up: the GPU, through the graph by its plug-in's search (mlxvs, cuVS)
+  recall=0.99, graph_builder='auto': built in 9.2 s, the graph by cuVS 26.06.00 in 1.0 s
+      kind: graph
+      IVF chosen: 10.0 ms for 1,000 calibration queries on the GPU, against 16.0 ms for exact search (kind='graph' given)
+      graph index: CAGRA (32 links per vector), built in 1.0 s by cuVS 26.06.00; on the GPU, siann's Triton search width 71 reaches recall@10 0.990, cuVS's search width 71 reaches recall@10 0.990; on the CPU, ef 71 reaches 0.990 (target 0.99, on the same sample) from about 16 entry vectors
+      routing measured in 3.9 s: queries per search 1-15: the CPU, through the graph; 16-2,047: the GPU, through the graph; 2,048 and up: the GPU, through the graph by its plug-in's search (cuVS, mlxvs); freed the GPU copies no batch size routes to (the IVF's lists), made again if a search asks for them
       neighbors depend on the path: each path (the graph on the CPU or the GPU, the IVF) is calibrated to the recall target on its own, and they find different neighbors
-    siann's Triton search, width 70                          recall 0.990        1,569       99,125      146,314
-    cuVS's search, width 69                                  recall 0.990          606       56,687      155,572
-    cuVS's search alone, algo multi_cta, width 69            recall 0.995          759       54,305      108,227
-    cuVS's search alone, algo auto, width 69                 recall 0.990          755       56,129      155,770
+    siann's Triton search, width 71                          recall 0.991        1,541       95,241      120,512
+    cuVS's search, width 71                                  recall 0.991          593       55,457      143,662
+    cuVS's search alone, algo multi_cta, width 71            recall 0.996          733       53,201      101,965
+    cuVS's search alone, algo auto, width 71                 recall 0.991          741       55,246      144,615
 
-  recall=0.99, graph_builder='siann': built in 9.5 s, the graph by siann in 3.9 s
-      IVF chosen: 7.2 ms for 1,000 calibration queries on the GPU, against 15.0 ms for exact search (kind='graph' given)
-      graph index: CAGRA (32 links per vector), built in 3.9 s by siann; on the GPU, siann's Triton search width 63 reaches recall@10 0.990, cuVS's search width 63 reaches recall@10 0.990; on the CPU, ef 64 reaches 0.990 (target 0.99, on the same sample)
-      routing measured in 3.4 s: queries per search 1-15: the CPU, through the graph; 16-4,095: the GPU, through the graph; 4,096 and up: the GPU, through the graph by its plug-in's search (mlxvs, cuVS)
+  recall=0.99, graph_builder='siann': built in 10.0 s, the graph by siann in 3.9 s
+      kind: graph
+      IVF chosen: 8.8 ms for 1,000 calibration queries on the GPU, against 15.8 ms for exact search (kind='graph' given)
+      graph index: CAGRA (32 links per vector), built in 3.9 s by siann (each vector's nearest by the gpu scan); on the GPU, siann's Triton search width 63 reaches recall@10 0.990, cuVS's search width 63 reaches recall@10 0.990; on the CPU, ef 63 reaches 0.990 (target 0.99, on the same sample) from about 16 entry vectors
+      routing measured in 3.5 s: queries per search 1-15: the CPU, through the graph; 16-2,047: the GPU, through the graph; 2,048 and up: the GPU, through the graph by its plug-in's search (cuVS, mlxvs); freed the GPU copies no batch size routes to (the IVF's lists), made again if a search asks for them
       neighbors depend on the path: each path (the graph on the CPU or the GPU, the IVF) is calibrated to the recall target on its own, and they find different neighbors
-    siann's Triton search, width 63                          recall 0.990        1,593      109,712      181,369
-    cuVS's search, width 63                                  recall 0.990          659       64,167      189,979
+    siann's Triton search, width 63                          recall 0.990        1,565      105,575      158,732
+    cuVS's search, width 63                                  recall 0.990          656       62,258      183,016
 
   SIFT's first 200,000: recall@10 and queries per second;                       batch 1    batch 100  batch 1,000
-  target 0.95, the graph by cuVS 26.06.00 (3.8 s)
-    siann's Triton search, width 30                          recall 0.951        2,765      186,299      339,035
-    cuVS's search, width 30                                  recall 0.950          792       75,233      311,004
-    cuVS's search alone, algo multi_cta, width 30            recall 0.953          783       64,256      213,736
-    cuVS's search alone, algo auto, width 30                 recall 0.950          771       75,683      309,002
+  target 0.95, the graph by cuVS 26.06.00 (4.0 s)
+    siann's Triton search, width 31                          recall 0.953        2,753      176,942      279,289
+    cuVS's search, width 33                                  recall 0.959          760       72,582      274,958
+    cuVS's search alone, algo multi_cta, width 33            recall 0.989          735       59,571      131,451
+    cuVS's search alone, algo auto, width 33                 recall 0.959          769       72,743      272,454
   target 0.95, the graph by siann (4.0 s)
-    siann's Triton search, width 27                          recall 0.951        2,923      195,055      344,410
-    cuVS's search, width 27                                  recall 0.950          795       76,718      327,182
-  target 0.99, the graph by cuVS 26.06.00 (0.9 s)
-    siann's Triton search, width 70                          recall 0.990        1,569       99,125      146,314
-    cuVS's search, width 69                                  recall 0.990          606       56,687      155,572
-    cuVS's search alone, algo multi_cta, width 69            recall 0.995          759       54,305      108,227
-    cuVS's search alone, algo auto, width 69                 recall 0.990          755       56,129      155,770
+    siann's Triton search, width 27                          recall 0.951        2,850      182,738      293,165
+    cuVS's search, width 27                                  recall 0.950          787       76,248      304,862
+  target 0.99, the graph by cuVS 26.06.00 (1.0 s)
+    siann's Triton search, width 71                          recall 0.991        1,541       95,241      120,512
+    cuVS's search, width 71                                  recall 0.991          593       55,457      143,662
+    cuVS's search alone, algo multi_cta, width 71            recall 0.996          733       53,201      101,965
+    cuVS's search alone, algo auto, width 71                 recall 0.991          741       55,246      144,615
   target 0.99, the graph by siann (3.9 s)
-    siann's Triton search, width 63                          recall 0.990        1,593      109,712      181,369
-    cuVS's search, width 63                                  recall 0.990          659       64,167      189,979
-step 11 of 11: cuVS as siann's plug-in: done in 1.9 min
+    siann's Triton search, width 63                          recall 0.990        1,565      105,575      158,732
+    cuVS's search, width 63                                  recall 0.990          656       62,258      183,016
+step 11 of 11: cuVS as siann's plug-in: done in 1.9 min; that was the last step

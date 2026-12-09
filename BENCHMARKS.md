@@ -19,9 +19,10 @@ well calibration holds or how fast a graph grows, are with the features they des
 - **Exact search on a Mac:** siann leads from 100 queries, 2.3-5.4 times for L2, cosine and inner product; for L1
   and L-infinity, which FAISS has no fast path for, 1.8-39 times at every batch size. FAISS's GPU leads on single L2
   queries (0.85 times) ([Exact search on a Mac](#exact-search-on-a-mac)).
-- **On an NVIDIA GPU (a T4):** siann's IVF and graph lead FAISS's GPU IVF 1.3-3.1 times in batches, and siann's
-  CPU graph leads it on single queries; in exact search FAISS leads for L2, cosine and inner product up to batches
-  of 100, siann from 1,000 and for L1 and L-infinity throughout ([On NVIDIA GPUs](#on-nvidia-gpus)).
+- **On an NVIDIA GPU (a T4):** siann's IVF and graph lead FAISS's GPU IVF 1.5-3.3 times in batches, and siann's
+  CPU graph leads it on single queries; in exact search FAISS leads for L2 up to batches of 100 and for cosine and
+  inner product at every batch size measured (by 3-4% at 1,000), siann for L2 from 1,000 and for L1 and
+  L-infinity throughout ([On NVIDIA GPUs](#on-nvidia-gpus)).
 - **On 4 Linux CPUs:** siann's exact search leads at small batches and for L1 and L-infinity; for approximate
   search FAISS's HNSW leads siann's IVF, and siann's graph and FAISS's HNSW trade places by dataset and batch size
   ([On Linux](#on-linux)).
@@ -152,7 +153,7 @@ fastest in bold, and the ratio of the two (`mac_exact_*.txt`):
 `nvidia_ivf.py` and `nvidia_graph.py`.*
 
 `backend="torch"` on a Tesla T4 (Kaggle), against FAISS 1.14 on the GPU, k = 10, queries per second, distinct
-queries in each call (`nvidia_all_t4.txt`, siann 1.0.0).
+queries in each call (`nvidia_all_t4.txt`, siann 2.3.0).
 
 ### Exact search on NVIDIA GPUs
 
@@ -161,16 +162,16 @@ queries in each call (`nvidia_all_t4.txt`, siann 1.0.0).
 
 | Metric | 1 query | Batches of 100 | Batches of 1,000 |
 | --- | --- | --- | --- |
-| L2 | 757 / 817: 0.93x | 29,607 / 34,615: 0.86x | 49,598 / 44,313: **1.12x** |
-| Inner product | 982 / 1,085: 0.91x | 27,460 / 35,163: 0.78x | 49,120 / 45,783: **1.07x** |
-| Cosine | 968 / 1,097: 0.88x | 26,933 / 35,031: 0.77x | 48,260 / 46,328: **1.04x** |
-| L1 | 410 / 326: **1.26x** | 9,922 / 8,769: **1.13x** | 16,057 / 10,909: **1.47x** |
-| L-infinity | 411 / 326: **1.26x** | 9,955 / 8,690: **1.15x** | 15,568 / 10,841: **1.44x** |
+| L2 | 761 / 837: 0.91x | 28,190 / 34,124: 0.83x | 47,955 / 44,092: **1.09x** |
+| Inner product | 958 / 1,066: 0.90x | 26,258 / 34,643: 0.76x | 44,049 / 45,816: 0.96x |
+| Cosine | 965 / 1,079: 0.89x | 25,872 / 34,448: 0.75x | 44,228 / 45,546: 0.97x |
+| L1 | 394 / 314: **1.26x** | 9,771 / 8,433: **1.16x** | 15,234 / 10,501: **1.45x** |
+| L-infinity | 397 / 312: **1.27x** | 9,428 / 8,365: **1.13x** | 14,808 / 10,429: **1.42x** |
 
 - **L1 and L-infinity lead at every batch size,** through siann's Triton kernel, which keeps each query's best k in
   registers, so no distance matrix is written.
 - **L2, inner product and cosine** are cuBLAS's matrix multiply on both sides, then each side's selection: FAISS's
-  leads up to batches of 100, siann's from 1,000. The same neighbors: siann's GPU results equal its CPU's and hold
+  leads up to batches of 100; at 1,000 siann's leads for L2 and trails by 3-4% for inner product and cosine. The same neighbors: siann's GPU results equal its CPU's and hold
   every one of FAISS's.
 
 ### The IVF on NVIDIA GPUs
@@ -181,16 +182,16 @@ queries in each call (`nvidia_all_t4.txt`, siann 1.0.0).
 
 | Search | Recall | 1 query | Batches of 100 | Batches of 1,000 |
 | --- | ---: | ---: | ---: | ---: |
-| siann's IVF on the GPU, nprobe 36 | 0.953 | 2,147 | **153,107** | **257,216** |
-| siann's IVF on the CPU, nprobe 36 | 0.953 | 3,957 | 13,898 | 15,277 |
-| FAISS's GPU IVF, nprobe 36 | 0.954 | **7,862** | 84,717 | 94,177 |
-| siann's IVF on the GPU, nprobe 84 | 0.990 | 2,119 | **97,365** | **129,999** |
-| siann's IVF on the CPU, nprobe 84 | 0.990 | 3,073 | 8,023 | 8,347 |
-| FAISS's GPU IVF, nprobe 82 | 0.990 | **6,538** | 40,602 | 42,631 |
+| siann's IVF on the GPU, nprobe 36 | 0.953 | 2,133 | **147,919** | **247,573** |
+| siann's IVF on the CPU, nprobe 36 | 0.953 | 3,605 | 14,534 | 15,102 |
+| FAISS's GPU IVF, nprobe 36 | 0.954 | **7,561** | 84,090 | 93,079 |
+| siann's IVF on the GPU, nprobe 84 | 0.990 | 2,150 | **93,034** | **121,359** |
+| siann's IVF on the CPU, nprobe 84 | 0.990 | 3,138 | 8,390 | 8,279 |
+| FAISS's GPU IVF, nprobe 82 | 0.990 | **6,484** | 39,888 | 41,933 |
 
-- **In batches siann leads:** 1.81x and 2.73x at recall 0.95, 2.40x and 3.05x at 0.99, in batches of 100 and
+- **In batches siann leads:** 1.76x and 2.66x at recall 0.95, 2.33x and 2.89x at 0.99, in batches of 100 and
   1,000.
-- **Single queries are FAISS's** (0.47-0.50x): siann's GPU IVF pays a call's fixed cost over one query, and its
+- **Single queries are FAISS's** (0.48x): siann's GPU IVF pays a call's fixed cost over one query, and its
   CPU IVF runs on Kaggle's CPU. siann's graph on the CPU leads there (below).
 
 ### Graphs on NVIDIA GPUs
@@ -201,15 +202,15 @@ search reached:
 
 | Search | Recall | 1 query | Batches of 100 | Batches of 1,000 |
 | --- | ---: | ---: | ---: | ---: |
-| siann's graph on the GPU, target 0.95 (width 27) | 0.951 | 2,368 | **116,856** | **211,005** |
-| siann's graph on the CPU, target 0.95 (ef 27) | 0.951 | **11,937** | 36,529 | 41,885 |
-| FAISS's GPU IVF, nprobe 35 | 0.952 | 7,823 | 86,940 | 97,304 |
-| siann's graph on the GPU, target 0.99 (width 63) | 0.990 | 1,454 | **82,055** | **135,808** |
-| siann's graph on the CPU, target 0.99 (ef 64) | 0.990 | **6,722** | 21,253 | 23,276 |
-| FAISS's GPU IVF, nprobe 81 | 0.990 | 6,462 | 41,162 | 43,470 |
+| siann's graph on the GPU, target 0.95 (width 27) | 0.951 | 2,375 | **124,936** | **224,418** |
+| siann's graph on the CPU, target 0.95 (ef 27) | 0.951 | **12,887** | 42,644 | 46,645 |
+| FAISS's GPU IVF, nprobe 35 | 0.952 | 7,691 | 83,918 | 93,183 |
+| siann's graph on the GPU, target 0.99 (width 63) | 0.990 | 1,453 | **84,160** | **140,474** |
+| siann's graph on the CPU, target 0.99 (ef 63) | 0.990 | **7,344** | 24,350 | 26,094 |
+| FAISS's GPU IVF, nprobe 81 | 0.990 | 6,550 | 40,345 | 42,469 |
 
-- **siann leads at every batch size:** 1.34x and 2.17x at 0.95, 1.99x and 3.12x at 0.99 in batches of 100 and
-  1,000 on the GPU; single queries on the CPU, 1.53x and 1.04x. The lead grows with recall, as an IVF's work does
+- **siann leads at every batch size:** 1.49x and 2.41x at 0.95, 2.09x and 3.31x at 0.99 in batches of 100 and
+  1,000 on the GPU; single queries on the CPU, 1.68x and 1.12x. The lead grows with recall, as an IVF's work does
   faster than a graph's.
 - **siann routes accordingly:** batches below 16 queries to the graph on the CPU, larger ones to the GPU.
 
@@ -230,10 +231,10 @@ every case), by batch size:
 
 | Metric | x86-64: 1 | 10 | 100 | 1,000 | ARM: 1 | 10 | 100 | 1,000 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| L2 | 4.28 | 1.77 | 1.22 | 1.01 | 3.47 | 1.71 | 1.30 | 1.10 |
-| inner product | 2.49 | 1.52 | 1.05 | 0.85 | 2.48 | 1.39 | 1.07 | 0.94 |
-| L1 | 2.05 | 3.02 | 2.65 | 2.90 | 1.97 | 1.94 | 1.68 | 2.11 |
-| L-infinity | 19 | 28 | 30 | 34 | 16 | 17 | 14 | 18 |
+| L2 | 4.15 | 1.26 | 1.04 | 1.04 | 3.87 | 1.16 | 1.06 | 0.88 |
+| inner product | 3.27 | 0.95 | 0.86 | 0.86 | 2.83 | 0.95 | 0.94 | 0.81 |
+| L1 | 1.96 | 2.47 | 2.46 | 2.69 | 1.61 | 1.75 | 1.40 | 1.83 |
+| L-infinity | 21 | 27 | 28 | 31 | 19 | 20 | 16 | 20 |
 
 Approximate search by L2 through siann's IVF: `siann.Index(recall=0.95, kind="ivf")`, calibrated on 1,000 separate
 queries, reaches recall 0.962 at nprobe 9; FAISS's IVF-Flat on as many lists 0.972 at nprobe 10, and its HNSW
@@ -242,12 +243,12 @@ multiple of each:
 
 | Against | x86-64: 1 | 10 | 100 | 1,000 | ARM: 1 | 10 | 100 | 1,000 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| FAISS IVF-Flat | 4.06 | 0.84 | 0.69 | 0.91 | 3.10 | 0.67 | 0.57 | 0.60 |
-| FAISS HNSW | 0.47 | 0.44 | 0.62 | 0.81 | 0.38 | 0.34 | 0.39 | 0.46 |
+| FAISS IVF-Flat | 6.07 | 0.97 | 1.03 | 0.93 | 4.71 | 0.85 | 0.68 | 0.64 |
+| FAISS HNSW | 0.64 | 0.48 | 0.64 | 0.77 | 0.39 | 0.36 | 0.38 | 0.37 |
 
-On these 4-thread machines siann's IVF leads FAISS's on single queries, 3.1-4.1 times, and trails it from 10
-queries (0.57-0.91); these vectors suit a graph more than SIFT does, and FAISS's HNSW leads siann's IVF 1.2-2.9
-times.
+On these 4-thread machines siann's IVF leads FAISS's on single queries, 4.7-6.1 times, and from 10 queries is
+level with it on x86-64 (0.93-1.03) and trails it on ARM (0.64-0.85); these vectors suit a graph more than SIFT
+does, and FAISS's HNSW leads siann's IVF 1.3-2.8 times (siann 2.3.0, FAISS 1.16.1).
 
 ### The graph on Linux CPUs
 

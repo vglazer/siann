@@ -13,8 +13,8 @@
 GPUs. siann measures your data and machine, chooses how to search, and says why.**
 
 - **Fast.** Against FAISS on the same hardware: on a Mac, exact search in batches 2.3-39 times as fast, depending on
-  the metric, and approximate search at the same recall 1.3-4.7 times FAISS's HNSW for single queries and 2.0-7.6
-  times for large batches; on an NVIDIA T4, siann's IVF and graph 1.3-3.1 times FAISS's GPU IVF in batches.
+  the metric, and approximate search at the same recall 1.1-4.7 times FAISS's HNSW for single queries and 1.9-7.3
+  times for large batches; on an NVIDIA T4, siann's IVF and graph 1.5-3.3 times FAISS's GPU IVF in batches.
   [How it compares](#how-it-compares) has every case, including those where FAISS is faster.
 - **The same everywhere.** Exact search, an IVF and CAGRA graphs (a graph index designed for GPUs), by L2, cosine,
   inner product, L1 and L-infinity, each in siann's own code on every device: Rust on the CPU (Linux, macOS and
@@ -120,24 +120,25 @@ at higher recall.
 
 | Search | 1 query | 100 queries | 1,000 queries |
 | --- | --- | --- | --- |
-| Exact, L1 and L-infinity | **1.26x** (GPU exact) | **1.13-1.15x** (GPU exact) | **1.44-1.47x** (GPU exact) |
-| Exact, L2 | 0.93x (GPU exact) | 0.86x (GPU exact) | **1.12x** (GPU exact) |
-| Exact, inner product and cosine | 0.88-0.91x (GPU exact) | 0.77-0.78x (GPU exact) | **1.04-1.07x** (GPU exact) |
-| IVF, recall 0.95 / 0.99 | 0.50x / 0.47x (CPU IVF) | **1.81x** / **2.40x** (GPU IVF) | **2.73x** / **3.05x** (GPU IVF) |
-| Graph, recall 0.95 / 0.99 | **1.53x** / **1.04x** (CPU graph) | **1.34x** / **1.99x** (GPU graph) | **2.17x** / **3.12x** (GPU graph) |
+| Exact, L1 and L-infinity | **1.26-1.27x** (GPU exact) | **1.13-1.16x** (GPU exact) | **1.42-1.45x** (GPU exact) |
+| Exact, L2 | 0.91x (GPU exact) | 0.83x (GPU exact) | **1.09x** (GPU exact) |
+| Exact, inner product and cosine | 0.89-0.90x (GPU exact) | 0.75-0.76x (GPU exact) | 0.96-0.97x (GPU exact) |
+| IVF, recall 0.95 / 0.99 | 0.48x / 0.48x (CPU IVF) | **1.76x** / **2.33x** (GPU IVF) | **2.66x** / **2.89x** (GPU IVF) |
+| Graph, recall 0.95 / 0.99 | **1.68x** / **1.12x** (CPU graph) | **1.49x** / **2.09x** (GPU graph) | **2.41x** / **3.31x** (GPU graph) |
 
 Exact search on Gaussian vectors against FAISS's GPU brute force; approximate search on SIFT's first 200,000
 against FAISS's GPU IVF (`GpuIndexIVFFlat`) with as many lists, at the recall siann's target reached; in brackets,
 siann's path (its CPU there: Kaggle's). FAISS's graph index on NVIDIA GPUs (`GpuIndexCagra`) runs cuVS's CAGRA
-search, which siann was measured against directly on the same T4: siann's search is 2.4-3.7 times as fast for
-single queries and 1.7-2.5 times in batches of 100, the two are within 10% at 1,000, and cuVS's is faster from
-4,096 queries, where siann sends those batches to it if cuVS is installed ([PLUGINS](PLUGINS.md#cuvs)).
+search, which siann was measured against directly on the same T4: siann's search is 2.4-3.6 times as fast for
+single queries and 1.7-2.4 times in batches of 100; at 1,000 the two are within 4% at recall 0.95 and cuVS's is
+15-19% faster at 0.99, and siann sends batches from 2,048-4,096 queries (as measured at the build) to cuVS's
+search if cuVS is installed ([PLUGINS](PLUGINS.md#cuvs)).
 
 **On Linux CPUs** siann's lead is smaller, and FAISS leads in more cases. On GitHub's shared 4-CPU runners
-(x86-64 and ARM; synthetic data, one pass each, which differ by up to about 30%), siann's exact search is 0.85-4.3
-times FAISS's for L2 and inner product, 1.7-3.0 times for L1 and 14-34 times for L-infinity. In approximate search
-there, siann's IVF is 3.1-4.1 times FAISS's IVF on single queries but 0.57-0.91 times from 10 queries, and FAISS's
-HNSW is 1.2-2.9 times as fast as siann's IVF. With siann's graph, on SIFT1M and Music-100 in a 4-CPU Linux
+(x86-64 and ARM; synthetic data, one pass each, which differ by up to about 30%), siann's exact search is 0.81-4.2
+times FAISS's for L2 and inner product, 1.4-2.7 times for L1 and 16-31 times for L-infinity. In approximate search
+there, siann's IVF is 4.7-6.1 times FAISS's IVF on single queries and 0.64-1.03 times from 10 queries, and
+FAISS's HNSW is 1.3-2.8 times as fast as siann's IVF. With siann's graph, on SIFT1M and Music-100 in a 4-CPU Linux
 container, siann is 0.78-1.78 times FAISS's HNSW. [BENCHMARKS](BENCHMARKS.md#on-linux) has the tables.
 
 ## Install
