@@ -4,6 +4,20 @@ siann's releases, newest first. From 1.0.0 the API (the names `siann` exports, a
 serving API) changes only with a new major version. Earlier releases are described on
 [GitHub](https://github.com/vglazer/siann/releases).
 
+## 2.3.1
+
+- **No PyTorch warning on read-only arrays.** On an NVIDIA GPU, building an IVF or graph index warned once that
+  "the given NumPy array is not writable": k-means and the graph's scan give the index's own vectors, read-only
+  since 2.1.0, to PyTorch. siann only reads them, and copies them to the GPU; every conversion now goes through
+  one function that says so.
+- **Every comparison with FAISS measured again with 2.3.0** (the README's [How it
+  compares](https://github.com/vglazer/siann#how-it-compares)): exact search on a Mac, the T4 on Kaggle (exact
+  search, the IVF and the graph against FAISS's GPU IVF, and against cuVS), GitHub's Linux runners and the graph on
+  4 Linux CPUs. Exact search on a Mac and the IVF on the T4 stay within 7% of before; the graph gains (on the T4
+  1.49-3.31 times FAISS's GPU IVF in batches, 1.12-1.68 times on single queries; on 4 Linux CPUs 0.92-1.30 times
+  FAISS's HNSW, from 0.78-1.78). On the T4, exact search by inner product and cosine in batches of 1,000 now
+  trails FAISS by 3-4%, and cuVS's search is 15-19% faster than siann's in batches of 1,000 at recall 0.99.
+
 ## 2.3.0
 
 - **The CPU graph search starts from fewer entry vectors where that is enough.** Calibration tries about 16 entry
