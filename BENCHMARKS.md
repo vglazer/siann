@@ -16,15 +16,15 @@ well calibration holds or how fast a graph grows, are with the features they des
 - **Approximate search on a Mac:** siann leads FAISS's HNSW in all 24 cases, 1.1-7.3 times, at the same or
   higher recall; large batches go to the GPU, 1.9-7.3 times
   ([Approximate search on a Mac](#approximate-search-on-a-mac)).
-- **Exact search on a Mac:** siann leads from 100 queries, 2.3-5.4 times for L2, cosine and inner product; for L1
-  and L-infinity, which FAISS has no fast path for, 1.8-39 times at every batch size. FAISS's GPU leads on single L2
+- **Exact search on a Mac:** siann leads from 100 queries, 2.3-5.3 times for L2, cosine and inner product; for L1
+  and L-infinity, which FAISS has no fast path for, 1.8-38 times at every batch size. FAISS's GPU leads on single L2
   queries (0.85 times) ([Exact search on a Mac](#exact-search-on-a-mac)).
 - **On an NVIDIA GPU (a T4):** siann's IVF and graph lead FAISS's GPU IVF 1.5-3.3 times in batches, and siann's
   CPU graph leads it on single queries; in exact search FAISS leads for L2 up to batches of 100 and for cosine and
   inner product at every batch size measured (by 3-4% at 1,000), siann for L2 from 1,000 and for L1 and
   L-infinity throughout ([On NVIDIA GPUs](#on-nvidia-gpus)).
 - **On 4 Linux CPUs:** siann's exact search leads at small batches and for L1 and L-infinity; for approximate
-  search FAISS's HNSW leads siann's IVF, and siann's graph and FAISS's HNSW trade places by dataset and batch size
+  search FAISS's HNSW leads siann's IVF, and siann's graph is 0.92-1.30 times FAISS's HNSW, ahead in 5 of 6 cases
   ([On Linux](#on-linux)).
 - **The speed is siann's own code, not the framework it runs on:** written with MLX's or PyTorch's built-in
   operations, every GPU backend is slower than FAISS on the CPU ([IMPLEMENTATION](IMPLEMENTATION.md#each-path-is-fast)).
@@ -121,31 +121,31 @@ GloVe (efSearch 1,024), siann 0.989-0.990: there siann is faster at higher recal
 own: `--sides faiss-gpu`).*
 
 `siann.Index(xb, metric)`, each path pinned, against FAISS 1.16's flat index on the CPU and, for L2 and inner
-product, on the GPU through Metal. siann's neighbors match FAISS's in every case. Queries per second, each side's
+product, on the GPU through Metal (siann 2.3.0). siann's neighbors match FAISS's in every case. Queries per second, each side's
 fastest in bold, and the ratio of the two (`mac_exact_*.txt`):
 
 | Case | Batch | siann CPU | siann GPU | FAISS CPU | FAISS GPU | Ratio |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| SIFT1M, L2 | 1 | **192** | 152 | 116 | **227** | 0.85x |
-|  | 100 | 3,323 | **8,932** | 685 | **3,916** | 2.28x |
-|  | 10,000 | 4,579 | **22,259** | 2,913 | **4,150** | 5.36x |
-| GloVe, cosine | 1 | **214** | 158 | 116 | **212** | 1.01x |
-|  | 100 | 2,682 | **8,385** | 701 | **3,550** | 2.36x |
-|  | 10,000 | 4,208 | **18,890** | 2,518 | **3,743** | 5.05x |
-| Music-100, inner product | 1 | 275 | **482** | **271** | 248 | 1.78x |
-|  | 100 | 3,159 | **17,893** | 1,136 | **3,924** | 4.56x |
-|  | 10,000 | 4,949 | **23,547** | **6,538** | 4,439 | 3.60x |
-| SIFT1M, L1 | 1 | **214** | 194 | **117** |  | 1.83x |
-|  | 100 | 1,751 | **9,024** | **634** |  | 14.2x |
-|  | 10,000 | 2,069 | **11,592** | **646** |  | 17.9x |
-| 200,000 Gaussian, L-infinity | 1 | **928** | 691 | **105** |  | 8.87x |
-|  | 100 | 5,969 | **32,578** | **1,095** |  | 29.8x |
-|  | 10,000 | 6,902 | **44,092** | **1,142** |  | 38.6x |
+| SIFT1M, L2 | 1 | **196** | 151 | 118 | **230** | 0.85x |
+|  | 100 | 3,372 | **8,959** | 836 | **3,948** | 2.27x |
+|  | 10,000 | 4,680 | **22,243** | 2,841 | **4,199** | 5.30x |
+| GloVe, cosine | 1 | **214** | 159 | 121 | **214** | 1.00x |
+|  | 100 | 2,633 | **8,514** | 774 | **3,536** | 2.41x |
+|  | 10,000 | 4,337 | **18,875** | 2,517 | **3,623** | 5.21x |
+| Music-100, inner product | 1 | 276 | **483** | **267** | 252 | 1.81x |
+|  | 100 | 3,688 | **18,090** | 1,138 | **4,220** | 4.29x |
+|  | 10,000 | 5,125 | **23,460** | **6,507** | 4,540 | 3.61x |
+| SIFT1M, L1 | 1 | **213** | 196 | **117** |  | 1.81x |
+|  | 100 | 1,737 | **9,046** | **679** |  | 13.3x |
+|  | 10,000 | 2,041 | **11,638** | **674** |  | 17.3x |
+| 200,000 Gaussian, L-infinity | 1 | **930** | 704 | **105** |  | 8.86x |
+|  | 100 | 5,997 | **32,080** | **1,097** |  | 29.3x |
+|  | 10,000 | 6,727 | **44,179** | **1,148** |  | 38.5x |
 
-- **FAISS leads on single L2 queries** (0.85x) through its GPU, and the two are level on cosine (1.01x): a single
+- **FAISS leads on single L2 queries** (0.85x) through its GPU, and the two are level on cosine (1.00x): a single
   exact query is a matrix-vector product over a million rows, bound by memory.
 - **L1 and L-infinity** have no fast path in FAISS (no matrix-multiply form, no Metal kernel): siann's own kernels
-  lead 1.8-39 times. FAISS's L-infinity is three times its own L1's time.
+  lead 1.8-38 times. FAISS's L-infinity is three times its own L1's time.
 
 ## On NVIDIA GPUs
 
@@ -255,16 +255,15 @@ does, and FAISS's HNSW leads siann's IVF 1.3-2.8 times (siann 2.3.0, FAISS 1.16.
 *Reproduce with `OPENBLAS_THREAD_TIMEOUT=4 cpu_graph.py --dataset sift|music100 --build-index` (on Linux).*
 
 On 4 Linux CPUs (a Docker container on the M3 Max, no GPU), siann's index and graph built there, against FAISS's
-HNSW there; queries per second, siann / FAISS (`cpu_graph_built_linux.txt`):
+HNSW there (siann 2.3.0, FAISS 1.16.1); queries per second, siann / FAISS (`cpu_graph_built_linux.txt`):
 
 | Dataset | 1 query | Batches of 10 | Batches of 100 |
 | --- | ---: | ---: | ---: |
-| SIFT1M (FAISS's HNSW on bytes) | 17,728 / 15,339 (**1.16x**) | 35,841 / 42,819 (0.84x) | 53,096 / 53,796 (0.99x) |
-| Music-100 | 13,751 / 17,642 (0.78x) | 40,953 / 43,756 (0.94x) | 93,370 / 52,392 (**1.78x**) |
+| SIFT1M (FAISS's HNSW on bytes) | 21,047 / 16,735 (**1.26x**) | 40,424 / 44,155 (0.92x) | 62,005 / 55,393 (**1.12x**) |
+| Music-100 | 21,067 / 18,032 (**1.17x**) | 42,118 / 40,076 (**1.05x**) | 73,439 / 56,343 (**1.30x**) |
 
-On Music-100 single queries go to the graph, which the IVF's single-threaded scan beats on that machine (15,700
-against 12,600 per second, `search_overhead.py`): routing's timing of single queries there does not match what a
-stream of different queries gets.
+siann's recall is 0.959 on SIFT (FAISS's 0.961) and 0.947 on Music-100 (FAISS's 0.948), every batch size through
+siann's graph.
 
 ## Reproducing
 

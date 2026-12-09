@@ -12,7 +12,7 @@
 **Fast nearest-neighbor search for dense vectors, on the CPU (Linux, macOS and Windows) and on Apple and NVIDIA
 GPUs. siann measures your data and machine, chooses how to search, and says why.**
 
-- **Fast.** Against FAISS on the same hardware: on a Mac, exact search in batches 2.3-39 times as fast, depending on
+- **Fast.** Against FAISS on the same hardware: on a Mac, exact search in batches 2.3-38 times as fast, depending on
   the metric, and approximate search at the same recall 1.1-4.7 times FAISS's HNSW for single queries and 1.9-7.3
   times for large batches; on an NVIDIA T4, siann's IVF and graph 1.5-3.3 times FAISS's GPU IVF in batches.
   [How it compares](#how-it-compares) has every case, including those where FAISS is faster.
@@ -94,11 +94,11 @@ Linux numbers from shared machines, which are noisier.
 
 | Search | 1 query | 100 queries | Large batches |
 | --- | --- | --- | --- |
-| Exact, L2 | 0.85x (CPU exact) | **2.28x** (GPU exact) | **5.36x** (GPU exact) |
-| Exact, cosine | **1.01x** (CPU exact) | **2.36x** (GPU exact) | **5.05x** (GPU exact) |
-| Exact, inner product | **1.78x** (GPU exact) | **4.56x** (GPU exact) | **3.60x** (GPU exact) |
-| Exact, L1 | **1.83x** (CPU exact) | **14.2x** (GPU exact) | **17.9x** (GPU exact) |
-| Exact, L-infinity | **8.87x** (CPU exact) | **29.8x** (GPU exact) | **38.6x** (GPU exact) |
+| Exact, L2 | 0.85x (CPU exact) | **2.27x** (GPU exact) | **5.30x** (GPU exact) |
+| Exact, cosine | 1.00x (CPU exact) | **2.41x** (GPU exact) | **5.21x** (GPU exact) |
+| Exact, inner product | **1.81x** (GPU exact) | **4.29x** (GPU exact) | **3.61x** (GPU exact) |
+| Exact, L1 | **1.81x** (CPU exact) | **13.3x** (GPU exact) | **17.3x** (GPU exact) |
+| Exact, L-infinity | **8.86x** (CPU exact) | **29.3x** (GPU exact) | **38.5x** (GPU exact) |
 | SIFT1M, recall 0.95 | **1.55x** (CPU graph) | **1.45x** (CPU graph) | **6.20x** (GPU graph) |
 | SIFT1M, recall 0.99 | **1.63x** (CPU graph) | **1.54x** (CPU graph) | **6.43x** (GPU graph) |
 | Music-100, recall 0.95 | **1.32x** (CPU graph) | **1.35x** (CPU graph) | **4.65x** (GPU graph) |
@@ -139,7 +139,7 @@ search if cuVS is installed ([PLUGINS](PLUGINS.md#cuvs)).
 times FAISS's for L2 and inner product, 1.4-2.7 times for L1 and 16-31 times for L-infinity. In approximate search
 there, siann's IVF is 4.7-6.1 times FAISS's IVF on single queries and 0.64-1.03 times from 10 queries, and
 FAISS's HNSW is 1.3-2.8 times as fast as siann's IVF. With siann's graph, on SIFT1M and Music-100 in a 4-CPU Linux
-container, siann is 0.78-1.78 times FAISS's HNSW. [BENCHMARKS](BENCHMARKS.md#on-linux) has the tables.
+container, siann is 0.92-1.30 times FAISS's HNSW. [BENCHMARKS](BENCHMARKS.md#on-linux) has the tables.
 
 ## Install
 

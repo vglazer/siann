@@ -1,7 +1,7 @@
-glove: 1,183,514 x 100, l2; siann 1.0.0, FAISS 1.16.0; timing faiss-gpu
-    batch      1: FAISS GPU           212 queries/s
-    batch    100: FAISS GPU         3,550 queries/s
-    batch 10,000: FAISS GPU         3,743 queries/s
-  batch 1: siann's fastest (siann CPU) / FAISS's fastest (FAISS GPU): 0.97x
-  batch 100: siann's fastest (siann GPU) / FAISS's fastest (FAISS GPU): 2.44x
-  batch 10,000: siann's fastest (siann GPU) / FAISS's fastest (FAISS GPU): 5.23x
+glove: 1,183,514 x 100, l2; siann 2.3.0, FAISS 1.16.0; timing faiss-gpu
+    batch      1: FAISS GPU           214 queries/s
+    batch    100: FAISS GPU         3,536 queries/s
+    batch 10,000: FAISS GPU         3,623 queries/s
+  batch 1: siann's fastest (siann CPU) / FAISS's fastest (FAISS GPU): 1.00x
+  batch 100: siann's fastest (siann GPU) / FAISS's fastest (FAISS GPU): 2.41x
+  batch 10,000: siann's fastest (siann GPU) / FAISS's fastest (FAISS GPU): 5.21x

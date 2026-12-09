@@ -388,7 +388,7 @@ queries and small batches (`numpy_gemm.py`, `faer_gemm/`, `gemm_*.txt`).
 The README's [How it compares](README.md#how-it-compares) has how much each side leads; the reasons where FAISS
 does:
 
-- **Its GPU flat index for single L2 queries on a Mac** (siann's CPU 0.85 times; level on cosine, 1.01): a single
+- **Its GPU flat index for single L2 queries on a Mac** (siann's CPU 0.85 times; level on cosine, 1.00): a single
   exact query is a matrix-vector product over every row, bound by memory, and FAISS's Metal path reads it a little
   faster; from 100 queries siann's GPU leads 2.3 times ([Exact search on a
   Mac](BENCHMARKS.md#exact-search-on-a-mac)).
