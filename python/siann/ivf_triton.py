@@ -17,6 +17,7 @@ import torch
 import triton
 import triton.language as tl
 
+from ._backends import to_torch
 from .triton_graph import METRIC_CODES
 
 BLOCK_N = 64             # vectors per step of a list
@@ -82,13 +83,12 @@ class CudaIVF:
     def __init__(self, xb: np.ndarray, built, metric: str, lists: str = "float16", device: str = "cuda"):
         self.metric, self.built, self.nlist = metric, built, built.nlist
         self.device = torch.device(device)
-        self.centroids = torch.from_numpy(np.ascontiguousarray(built.centroids, dtype=np.float32)).to(device)
+        self.centroids = to_torch(np.ascontiguousarray(built.centroids, dtype=np.float32), device)
         self.cnorms = (self.centroids * self.centroids).sum(1)
-        self.ids = torch.from_numpy(np.ascontiguousarray(built.order, dtype=np.int64)).to(device)
+        self.ids = to_torch(np.ascontiguousarray(built.order, dtype=np.int64), device)
         rows = np.ascontiguousarray(xb[built.order])
-        self.x = torch.from_numpy(rows.astype(np.uint8) if lists == "uint8" else rows.astype(np.float32)).to(
-            device).to(TORCH_TYPE[lists])
-        self.offsets = torch.from_numpy(built.offsets.astype(np.int64)).to(device)
+        self.x = to_torch(rows.astype(np.uint8) if lists == "uint8" else rows.astype(np.float32), device).to(TORCH_TYPE[lists])
+        self.offsets = to_torch(built.offsets.astype(np.int64), device)
         sms = torch.cuda.get_device_properties(self.device).multi_processor_count if self.device.type == "cuda" else 2
         self.programs = 8 * sms                     # programs that fill the GPU: about eight per multiprocessor
 
@@ -106,7 +106,7 @@ class CudaIVF:
         """Each query's k nearest base ids (int64, nearest first; -1 where fewer than k were found), probing
         nprobe lists."""
         nprobe = min(nprobe, self.nlist)
-        q = torch.from_numpy(np.ascontiguousarray(xq, dtype=np.float32)).to(self.device)
+        q = to_torch(np.ascontiguousarray(xq, dtype=np.float32), self.device)
         if len(q) == 0:
             return np.empty((0, k), dtype=np.int64)
         probes = self.probe_lists(q, nprobe)

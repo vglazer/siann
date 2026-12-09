@@ -9,6 +9,7 @@ import numpy as np
 import torch
 
 from . import torch_kernels as tk
+from ._backends import to_torch
 from ._metal import COMBINE, list_scan, scan, scan_merged
 from .ivf_build import build_lists
 
@@ -36,13 +37,13 @@ class TorchIVF:
         if built is None:
             built = build_lists(xb, len(centroids), metric, centroids=centroids, device="cpu")
         self.built = built
-        self.centroids = torch.from_numpy(built.centroids).to(dev)
+        self.centroids = to_torch(built.centroids, dev)
         self.cnorms = (self.centroids * self.centroids).sum(1)
         self.nlist = built.nlist
-        self.ids = torch.from_numpy(built.order).to(dev)
+        self.ids = to_torch(built.order, dev)
         self.rows = self.ids.to(torch.int32)                       # each position's row, for the scans' ties
-        self.x = torch.from_numpy(np.ascontiguousarray(xb[built.order])).to(dev).to(TORCH_TYPE[lists])
-        self.offsets = torch.from_numpy(built.offsets.astype(np.int32)).to(dev)
+        self.x = to_torch(np.ascontiguousarray(xb[built.order]), dev).to(TORCH_TYPE[lists])
+        self.offsets = to_torch(built.offsets.astype(np.int32), dev)
 
     def _to_ids(self, local: torch.Tensor) -> np.ndarray:
         """Positions in the lists to base ids; -1 (fewer than k found) stays -1."""
@@ -73,7 +74,7 @@ class TorchIVF:
         """The query-major scan: `threads` threads per query walk its lists. select "auto" is the unordered
         selection; merge "kernel" merges each query's candidates in the scan kernel (for threads a power of
         two up to 256), "separate" with torch.topk over every thread's candidates."""
-        q = torch.from_numpy(xq).to("mps")
+        q = to_torch(xq, "mps")
         nq, d = q.shape
         probes = self.probe_lists(q, nprobe, "argpartition" if select == "auto" else select)
         if merge == "kernel" and threads <= 256 and threads & (threads - 1) == 0 and threads * k * 8 <= 32768:
@@ -94,7 +95,7 @@ class TorchIVF:
     def search_list_major(self, xq: np.ndarray, k: int, nprobe: int, select: str = "auto") -> np.ndarray:
         """The list-major scan: queries grouped by list on the GPU, one threadgroup per list. select "auto" is
         the ordered selection up to nprobe 16 (faster for large batches) and the unordered one above."""
-        q = torch.from_numpy(xq).to("mps")
+        q = to_torch(xq, "mps")
         nq, d = q.shape
         lanes = 16
         if select == "auto":

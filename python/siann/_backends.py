@@ -197,10 +197,9 @@ class Torch(Backend):
     def nearest(self, x, c, metric, tile):
         if self.device() != "mps":
             return super().nearest(x, c, metric, tile)
-        import torch
 
         from .torch_kernels import torch_knn
-        ct = torch.from_numpy(np.ascontiguousarray(c, dtype=np.float32)).to("mps")
+        ct = to_torch(np.ascontiguousarray(c, dtype=np.float32), "mps")
         norms = (ct * ct).sum(1) if metric == "l2" else None
         return np.concatenate([torch_knn(ct, norms, x[s:s + tile], 1, metric, tile=tile)[:, 0]
                                for s in range(0, len(x), tile)])

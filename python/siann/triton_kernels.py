@@ -19,6 +19,8 @@ import torch
 import triton
 import triton.language as tl
 
+from ._backends import to_torch
+
 MAX_KEY = 0x7FFFFFFFFFFFFFFF
 MERGE = {"BLOCK_Q": 32, "BLOCK_N": 128, "num_warps": 4}   # the T4's fastest (benchmarks/triton_probe.py)
 MERGE_MAX_K = 64           # above this k, each query's kept keys would crowd the registers: distances via torch
@@ -179,7 +181,6 @@ def dense_knn(x: torch.Tensor, norms: torch.Tensor | None, q: torch.Tensor, k: i
 def copy(x: np.ndarray, metric: str, device: str) -> dict:
     """The collection on ``device`` as exact search by ``metric`` reads it: the rows and their squared norms
     for L2, the rows for inner product, the rows transposed (d x n) for L1 and L-infinity."""
-    from ._backends import to_torch
     xt = to_torch(np.ascontiguousarray(x, dtype=np.float32), device)
     out = {"x": xt, "n": len(x)}
     if metric == "l2":
@@ -193,7 +194,7 @@ def knn(c: dict, xq: np.ndarray, k: int, metric: str) -> np.ndarray:
     """Each query's k nearest rows of the copied collection ``c``, int64, nearest first; -1 in the slots past
     the collection's size."""
     x = c["x"]
-    q = torch.from_numpy(np.ascontiguousarray(xq, dtype=np.float32)).to(x.device)
+    q = to_torch(np.ascontiguousarray(xq, dtype=np.float32), x.device)
     kk = min(k, c["n"])
     if metric in ("l1", "linf") and kk <= MERGE_MAX_K:
         r = merge_knn(c["xt"], q, kk, metric)

@@ -122,3 +122,35 @@ def test_the_ivf_on_the_gpu_breaks_ties_by_row_as_the_cpu():
         cpu = index.search(q, 10, path="cpu-query").indices
         for path in ("gpu-query", "gpu-list"):
             np.testing.assert_array_equal(index.search(q, 10, path=path).indices, cpu)
+
+
+
+READ_ONLY = """
+import warnings
+import numpy as np
+import siann
+import siann.ivf_build
+rng = np.random.default_rng(3)
+xb, xq = rng.standard_normal((5000, 16), dtype=np.float32), rng.standard_normal((200, 16), dtype=np.float32)
+xb.flags.writeable = xq.flags.writeable = False
+with warnings.catch_warnings(record=True) as seen:
+    warnings.simplefilter("always")
+    if STEP == "k-means":                 # its step: the index's own vectors as queries
+        siann.ivf_build.nearest(xb, xb[:50], "l2", device="torch")
+    else:
+        extra = {} if STEP == "exact" else {"recall": 0.9, "kind": STEP, "calibration_queries": xq}
+        siann.Index(xb, "l2", backend="torch", **extra).search(xq, 10, device="gpu")
+print(sum("not writable" in str(w.message) for w in seen))
+"""
+
+
+@torch_only
+@pytest.mark.parametrize("step", ["k-means", "exact", "ivf", "graph"])
+def test_read_only_vectors_and_queries_raise_no_warning(step):
+    """PyTorch warns when given a read-only array (the index's own vectors are read-only, and queries may be):
+    siann only reads them, so its builds and searches on MPS raise no such warning. Each step in a process of its
+    own, as PyTorch shows the warning once a process, and a conversion that silences it uses up that once."""
+    out = subprocess.run([sys.executable, "-c", f"STEP = {step!r}" + READ_ONLY], capture_output=True, text=True,
+                         encoding="utf-8", check=True)
+    assert out.stdout.split()[-1] == "0", out.stdout + out.stderr
+    assert "not writable" not in out.stderr

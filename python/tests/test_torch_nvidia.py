@@ -152,3 +152,34 @@ def test_graph_saved_and_loaded_keeps_its_gpu_width(graph_index, tmp_path):
     assert back._ivf.graph.gpu_search == "siann" and back._ivf.graph.itopk == index._ivf.graph.itopk
     assert "calibrated here" not in str(back.plan)
     assert np.array_equal(back.search(xq[:6], 10, device="gpu").indices, index.search(xq[:6], 10, device="gpu").indices)
+
+
+
+READ_ONLY = """
+import warnings
+import numpy as np
+import siann, siann._graph_build, siann._ivf
+siann._ivf.ROUTE_BATCHES = (1, 2, 4)
+siann._graph_build.fastest_path = lambda *a: "cpu-query"
+rng = np.random.default_rng(3)
+xb, xq = rng.standard_normal((2000, 16), dtype=np.float32), rng.standard_normal((24, 16), dtype=np.float32)
+xb.flags.writeable = xq.flags.writeable = False
+extra = {} if KIND == "exact" else {"recall": 0.9, "kind": KIND, "calibration_queries": xq}
+with warnings.catch_warnings(record=True) as seen:
+    warnings.simplefilter("always")
+    siann.Index(xb, "l2", backend="torch", **extra).search(xq, 10, device="gpu")
+print(sum("not writable" in str(w.message) for w in seen))
+"""
+
+
+@pytest.mark.parametrize("kind", ["exact", "ivf", "graph"])
+def test_read_only_vectors_and_queries_raise_no_warning(kind):
+    """PyTorch warns when given a read-only array (the index's own vectors are read-only, and queries may be):
+    siann only reads them, so its builds and searches raise no such warning. Each kind in a process of its own,
+    as PyTorch shows the warning once a process, and a conversion that silences it uses up that once."""
+    import subprocess
+    import sys
+    out = subprocess.run([sys.executable, "-c", f"KIND = {kind!r}" + READ_ONLY], capture_output=True, text=True,
+                         encoding="utf-8", check=True)
+    assert out.stdout.split()[-1] == "0", out.stdout + out.stderr
+    assert "not writable" not in out.stderr

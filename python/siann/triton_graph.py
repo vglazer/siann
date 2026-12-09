@@ -19,6 +19,8 @@ import torch
 import triton
 import triton.language as tl
 
+from ._backends import to_torch
+
 METRIC_CODES = {"l2": 0, "ip": 1, "l1": 2, "linf": 3}
 DCH = 32                 # coordinates per step of a distance computation
 WARPS = 4
@@ -111,7 +113,7 @@ def entries(n: int, width: int, device) -> torch.Tensor:
     """``width`` entry vectors spread evenly through the base (fewer, each once, where n is smaller), -1 in the
     slots past them, as the kernel's kept set is wide."""
     from ._cpu import graph_entries
-    return torch.from_numpy(graph_entries(n, width, blocks(width))).to(device)
+    return to_torch(graph_entries(n, width, blocks(width)), device)
 
 
 def search(x: torch.Tensor, links: torch.Tensor, ent: torch.Tensor, q: np.ndarray, k: int, width: int,
@@ -122,7 +124,7 @@ def search(x: torch.Tensor, links: torch.Tensor, ent: torch.Tensor, q: np.ndarra
     nq, d = q.shape
     out = torch.empty((nq, k), dtype=torch.int32, device=x.device)
     if nq:
-        qt = torch.from_numpy(np.ascontiguousarray(q, dtype=np.float32)).to(x.device)
+        qt = to_torch(np.ascontiguousarray(q, dtype=np.float32), x.device)
         _beam[(nq,)](qt, x, links, ent, out, d, width, 10 * blocks(width), ITOPK=blocks(width),
                      DEG=links.shape[1], K=k, METRIC=METRIC_CODES[metric], DCH=DCH, num_warps=WARPS)
     return out.cpu().numpy().astype(np.int64)             # synchronizes: a call's time is its GPU work's

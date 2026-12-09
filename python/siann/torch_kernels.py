@@ -8,6 +8,7 @@ survivors uses torch.topk where knn_kernels uses MLX's argpartition.
 import numpy as np
 import torch
 
+from ._backends import to_torch
 from ._metal import COMBINE, SELECT, SELECT_BY_ROW, TILED
 
 _HEADER = "#include <metal_stdlib>\nusing namespace metal;\n"
@@ -117,7 +118,7 @@ def torch_knn(x: torch.Tensor, norms: torch.Tensor | None, xq: np.ndarray, k: in
     from ._pace import paced
 
     def call(start, stop):
-        q = torch.from_numpy(np.ascontiguousarray(xq[start:stop])).to(x.device)
+        q = to_torch(np.ascontiguousarray(xq[start:stop]), x.device)
         if metric == "l2":
             r = l2_knn(q, x, norms, k)
         elif metric == "ip":

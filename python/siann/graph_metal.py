@@ -8,6 +8,7 @@ import functools
 
 import numpy as np
 
+from ._backends import to_torch
 from ._metal import COMBINE, LANES, graph_search
 
 METAL_TYPE = {"float32": "float", "float16": "half", "uint8": "uchar"}
@@ -114,6 +115,6 @@ def torch_search(x, links, ent, q: np.ndarray, k: int, width: int, metric: str, 
     out = torch.empty(nq * k, dtype=torch.int32, device="mps")
     lib = tk._lib(COMBINE[metric] + LANES[metric] + graph_search(METAL_TYPE[x_type]).torch_source(), D=d, K=k, WMAX=w,
                  HS=hs(w, d))
-    lib.graph_beam(torch.from_numpy(np.ascontiguousarray(q, dtype=np.float32)).to("mps"), x, links, ent,
+    lib.graph_beam(to_torch(np.ascontiguousarray(q, dtype=np.float32), "mps"), x, links, ent,
                    tk.sz(nq, width, 10 * w), out, threads=[32 * nq], group_size=[32])
     return out.cpu().numpy().astype(np.int64).reshape(nq, k)

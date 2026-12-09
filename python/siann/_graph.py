@@ -14,6 +14,8 @@ import time
 
 import numpy as np
 
+from ._backends import to_torch
+
 DEGREE = 32              # links per vector, pruned from INTERMEDIATE, as in mlxvs's and cuVS's defaults
 INTERMEDIATE = 64
 MAX_ITOPK = 1024         # the widest GPU search calibration tries
@@ -230,7 +232,6 @@ class Graph:
                         dev = {"x": mx.array(x), "links": mx.array(self.links())}
                         mx.eval(dev["x"], dev["links"])
                     else:
-                        import torch
 
                         from . import _backends
                         device = _backends.get("torch").device()
@@ -238,7 +239,7 @@ class Graph:
                             rows = self._rows()
                         else:
                             rows = _backends.to_torch(np.ascontiguousarray(x), device)
-                        dev = {"x": rows, "links": torch.from_numpy(self.links()).to(device)}
+                        dev = {"x": rows, "links": to_torch(self.links(), device)}
                     dev["entries"] = {}
                     self._dev = dev
         return self._dev
@@ -267,8 +268,7 @@ class Graph:
                     import mlx.core as mx
                     ent = mx.array(e)
                 else:
-                    import torch
-                    ent = torch.from_numpy(e).to("mps")
+                    ent = to_torch(e, "mps")
                 dev["entries"][width] = ent
             if self.gpu == "mlx":
                 def call(a, b):
