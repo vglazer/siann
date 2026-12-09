@@ -1,8 +1,9 @@
 """siann's releases against each other on one machine: each installed from PyPI (or a wheel built here) into its own
-virtual environment, an index built from the same vectors in each (IVF and graph, recall target 0.95), and every
-CPU path timed pinned, and routing, at 1, 100 and 1,000 queries per search. For a change to a library or backend
-under siann (a BLAS, a framework, a build flag), whose loss can hide in one path at one batch size: OpenBLAS's
-coarse step ran on one thread from 1.0 to 2.3.0, a third slower in batches of 100 on 4 Linux CPUs.
+virtual environment, an index built from the same vectors in each (kind="auto": IVF and graph, recall target 0.95,
+routed as by default), and every CPU path timed pinned, and routing, at 1, 100 and 1,000 queries per search. For a
+change to a library or backend under siann (a BLAS, a framework, a build flag), whose loss can hide in one path at
+one batch size: OpenBLAS's coarse step ran on one thread from 1.0 to 2.3.0, a third slower in batches of 100 on 4
+Linux CPUs.
 
 Run where the release's wheels run, e.g. in the Linux container with the repository at /src:
 
@@ -39,7 +40,7 @@ def worker(dataset: str, queries: int, rounds: int) -> dict:
 
     xb, xq0 = load(dataset, queries + 1000)
     calib, xq = xq0[:1000], np.ascontiguousarray(xq0[1000:], dtype=np.float32)
-    options = {"kind": "graph", "calibration_queries": calib, "graph_knn_scan": "cpu"}
+    options = {"kind": "auto", "calibration_queries": calib, "graph_knn_scan": "cpu"}
     t = time.perf_counter()
     while True:
         try:

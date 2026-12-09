@@ -1,32 +1,36 @@
-release_compare.py --releases 2.3.0 --wheel (2.3.1, built in the container) --dataset music100: 4 ARM CPUs (Docker on an M-series Mac)
+release_compare.py --releases 2.3.0 --wheel (2.3.1, built in the container) --dataset music100: 4 ARM CPUs (Docker on an M-series Mac).
+routed@1: routing chooses between near-tied paths for single queries differently from build to build, in both releases (graph or IVF, up to about 7% apart: two builds each, 2.3.0 picked the IVF once and the graph once); the row is that, not a change between them.
+
+
+
 music100 (ip, recall target 0.95), 2,000 queries, queries per second
-  siann 2.3.0: built in 53.0 s
+  siann 2.3.0: built in 56.4 s
     calibrated: nprobe 24 reaches recall@10 0.950 (target 0.95) on 1,000 of the given calibration queries
-    graph index: CAGRA (32 links per vector), built in 28.7 s by siann (each vector's nearest by the cpu scan); on the CPU, ef 56 reaches 0.952 (target 0.95, on the same sample) from about 16 entry vectors
-    routing measured in 3.4 s: queries per search 1 and up: the CPU, through the graph
-  siann 2.3.1: built in 53.2 s
+    graph index: CAGRA (32 links per vector), built in 29.2 s by siann (each vector's nearest by the cpu scan); on the CPU, ef 56 reaches 0.952 (target 0.95, on the same sample) from about 16 entry vectors
+    routing measured in 6.3 s: queries per search 1: the CPU, through the graph; 2-7: the CPU, query-major; 8 and up: the CPU, through the graph
+  siann 2.3.1: built in 56.1 s
     calibrated: nprobe 24 reaches recall@10 0.950 (target 0.95) on 1,000 of the given calibration queries
-    graph index: CAGRA (32 links per vector), built in 29.1 s by siann (each vector's nearest by the cpu scan); on the CPU, ef 56 reaches 0.952 (target 0.95, on the same sample) from about 16 entry vectors
-    routing measured in 3.2 s: queries per search 1 and up: the CPU, through the graph
+    graph index: CAGRA (32 links per vector), built in 29.2 s by siann (each vector's nearest by the cpu scan); on the CPU, ef 56 reaches 0.952 (target 0.95, on the same sample) from about 16 entry vectors
+    routing measured in 6.0 s: queries per search 1: the CPU, query-major (coarse step through BLAS); 2-3: the CPU, query-major; 4-31: the CPU, through the graph; 32-1,023: the CPU, query-major (coarse step through BLAS); 1,024 and up: the CPU, list-major
             path@batch       2.3.0       2.3.1    /2.3.0
-              routed@1      17,785      17,860      1.00
-           cpu-exact@1         279         283      1.01
-           cpu-split@1       9,112       9,026      0.99
-           cpu-query@1      16,230      15,879      0.98
-      cpu-query-blas@1      16,353      16,370      1.00
-            cpu-list@1       7,168       7,090      0.99
-           cpu-graph@1      16,954      16,963      1.00
-            routed@100      69,618      69,509      1.00
-         cpu-exact@100       1,492       1,500      1.01
-         cpu-split@100      13,252      12,870      0.97
-         cpu-query@100      60,512      60,835      1.01
-    cpu-query-blas@100      63,775      92,981      1.46
-          cpu-list@100      46,479      59,136      1.27
-         cpu-graph@100      70,241      69,650      0.99
-           routed@1000      76,264      76,311      1.00
-        cpu-exact@1000       1,580       1,584      1.00
-        cpu-split@1000      13,142      12,935      0.98
-        cpu-query@1000      64,640      64,864      1.00
-   cpu-query-blas@1000      70,160     111,237      1.59
-         cpu-list@1000      57,143      81,624      1.43
-        cpu-graph@1000      72,605      72,925      1.00
+              routed@1      17,710      15,273      0.86
+           cpu-exact@1         282         285      1.01
+           cpu-split@1       9,189       8,879      0.97
+           cpu-query@1      16,070      15,503      0.96
+      cpu-query-blas@1      16,268      16,201      1.00
+            cpu-list@1       7,214       7,218      1.00
+           cpu-graph@1      16,698      16,733      1.00
+            routed@100      68,574      87,572      1.28
+         cpu-exact@100       1,485       1,503      1.01
+         cpu-split@100      13,069      12,660      0.97
+         cpu-query@100      59,059      59,956      1.02
+    cpu-query-blas@100      61,393      92,922      1.51
+          cpu-list@100      45,605      58,227      1.28
+         cpu-graph@100      68,661      67,225      0.98
+           routed@1000      74,560     103,114      1.38
+        cpu-exact@1000       1,563       1,591      1.02
+        cpu-split@1000      13,257      12,565      0.95
+        cpu-query@1000      63,732      63,938      1.00
+   cpu-query-blas@1000      69,925     113,080      1.62
+         cpu-list@1000      56,996      81,052      1.42
+        cpu-graph@1000      73,488      73,443      1.00
