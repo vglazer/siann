@@ -517,6 +517,9 @@ fn a_graph_starts_from_the_entry_vectors_it_is_given() {
 fn products_split_over_threads_match_one_call() {
     // the coarse step's multiply split by rows over threads (as with OpenBLAS, built single-threaded): each row of
     // the result is the same row's products, whatever the number of rows and of parts
+    if !super::blas::available() {
+        return; // nothing to split where no BLAS is linked (the callers use siann's own kernels)
+    }
     let (d, n) = (20, 37);
     let b = data(n, d, 3);
     for m in [1, 2, 3, 7, 100] {
