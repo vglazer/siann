@@ -11,8 +11,9 @@ serving API) changes only with a new major version. Earlier releases are describ
   distances; the saved index keeps the choice, and the plan says which. At recall 0.95 that searches SIFT1M
   1.07-1.08 times as fast, its first 10,000 vectors 1.16-1.17 times, and Music-100 1.04-1.07 times; a graph of
   separate clusters, and GloVe-100, keep 256. Files saved before start from 256, as they did.
-- **The Mac comparison with FAISS's HNSW measured again** with this release: siann now leads in all 24 cases,
-  1.1-7.3 times, at the same or higher recall ([BENCHMARKS](BENCHMARKS.md#approximate-search-on-a-mac)).
+- **Approximate search on a Mac measured again against FAISS's HNSW** with this release: siann now leads in all 24
+  cases (4 datasets, 2 recall targets, 3 batch sizes), 1.1-7.3 times, at the same or higher recall
+  ([BENCHMARKS](BENCHMARKS.md#approximate-search-on-a-mac)); exact search was not measured again.
 
 ## 2.2.0
 
