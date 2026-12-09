@@ -1,6 +1,7 @@
 """siann's CPU path against FAISS on any machine, x86-64 included, with nothing but NumPy, FAISS and siann
 installed: exact search by L2, inner product, L1 and L-infinity, and approximate search (siann's IVF at a
-recall target against FAISS's IVF-Flat and HNSW at matched recall), at batch sizes from 1 to 1,000, on
+recall target against FAISS's IVF-Flat and HNSW at matched recall), at batch sizes from 1 to 1,000, and
+single queries by each of the IVF's CPU paths against the one routing chose, on
 synthetic vectors of low intrinsic dimension (the datasets are too large for a CI runner). siann's
 neighbors are checked against FAISS's exact search. The workflow x86_bench.yml runs it on GitHub's
 Linux runners; on x86-64, once per build of siann (x86-64-v3, with AVX2 and FMA, as the published wheels
@@ -54,6 +55,27 @@ def rate(search, xq: np.ndarray, batch: int) -> float:
         run()
         times.append(time.perf_counter() - t)
     return len(q) / sorted(times)[1]
+
+
+def single_queries(index, xq: np.ndarray, rounds: int = 5) -> None:
+    """Routing's choice for one query against each CPU path of the IVF pinned: a stream of single queries
+    through Index.search (each query a call, as a caller makes them), the paths interleaved over ``rounds``
+    rounds of all of xq, the median round of each."""
+    paths = [p for p in ("cpu-split", "cpu-query", "cpu-query-blas", "cpu-list") if p in index.paths]
+    runs = {p: [] for p in paths}
+    for p in paths:
+        index.search(xq[:50], K, path=p)                                 # warm-up
+    for _ in range(rounds):
+        for p in paths:
+            t = time.perf_counter()
+            for i in range(len(xq)):
+                index.search(xq[i:i + 1], K, path=p)
+            runs[p].append(len(xq) / (time.perf_counter() - t))
+    rates = {p: sorted(r)[len(r) // 2] for p, r in runs.items()}
+    routed, best = index._ivf_path(1, "cpu"), max(rates, key=rates.get)
+    print(f"  single queries, each path pinned (median of {rounds} interleaved streams of {len(xq):,}): "
+          + ", ".join(f"{p} {r:,.0f}" for p, r in rates.items())
+          + f"; routed to {routed}, {rates[routed] / rates[best]:.2f} of the fastest ({best})", flush=True)
 
 
 def recall(found: np.ndarray, truth: np.ndarray) -> float:
@@ -111,6 +133,7 @@ def main() -> None:
             print(f"  {line}")
     print("  " + "".join(f"{b:>10,}" for b in BATCHES))
     print("  " + "".join(f"{r:10,.0f}" for r in ours), flush=True)
+    single_queries(index, xq)
     if a.siann_only:
         return
 
