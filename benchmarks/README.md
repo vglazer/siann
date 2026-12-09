@@ -99,4 +99,4 @@ Ideas measured and not kept; each script's docstring says what it found.
 | `exact.py` | FAISS's exact search and the MLX exact path, shared by the comparisons |
 | `engine.py` | siann's engine (`siann._cpu.Core`) as the benchmarks call it: exact search, an IVF over given lists, a graph over given links, each by one pinned CPU path (shared) |
 | `numpy_blas.py` | Exact L2 through NumPy's BLAS ranked by siann's Rust top-k (shared by `blas_l2.py`, `cpu_blas.py`, `check_kernels.py`) |
-| `timing.py` | Throughput measurement shared by the IVF comparisons |
+| `timing.py` | `interleaved`, the way the benchmarks compare candidates (every candidate in every round, the order reversed every other round, other inputs each round; medians and spreads), and `throughput`, shared by the IVF comparisons |

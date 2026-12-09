@@ -143,7 +143,8 @@ fn defaults() -> Thresholds {
 }
 
 /// The table: at each batch size measured, its paths fastest first (a stable order: ties keep the order measured),
-/// the default path first unless another is MARGIN times faster.
+/// the default path first unless another is MARGIN times faster (at one query, the CPU's graph where there is
+/// one).
 pub fn route_table(
     rates: &[Rate],
     batches: &[u64],
@@ -162,7 +163,14 @@ pub fn route_table(
         }
         let mut order: Vec<(&str, f64)> = here.clone();
         order.sort_by(|x, y| y.1.total_cmp(&x.1));
-        let default = routed_path(&defaults(), b, graph_gpu, graph_cpu);
+        // one query: the graph where there is one (it searched single queries fastest wherever measured, and the
+        // IVF split over 4 threads, the default without it, kept within MARGIN of the graph routed Music-100's
+        // single queries 13% slower on a Mac)
+        let default = if b == 1 && graph_cpu {
+            "cpu-graph"
+        } else {
+            routed_path(&defaults(), b, graph_gpu, graph_cpu)
+        };
         if let Some(&(_, dr)) = here.iter().find(|x| x.0 == default)
             && order[0].1 < MARGIN * dr
         {
@@ -613,6 +621,30 @@ mod tests {
             ("gpu-graph".into(), 64, 1050.0),
         ];
         assert_eq!(route_table(&close, &[64], true, true)[0].1[0], "gpu-query");
+        // one query: the CPU's graph is the default where there is one, the split taking it only 10% faster
+        let one = |split: f64| -> Vec<Rate> {
+            vec![
+                ("cpu-split".into(), 1, split),
+                ("cpu-query".into(), 1, 1000.0),
+                ("cpu-graph".into(), 1, 1000.0),
+            ]
+        };
+        assert_eq!(
+            route_table(&one(1090.0), &[1], false, true)[0].1[0],
+            "cpu-graph"
+        );
+        assert_eq!(
+            route_table(&one(1110.0), &[1], false, true)[0].1[0],
+            "cpu-split"
+        );
+        let no_graph: Vec<Rate> = one(1050.0)
+            .into_iter()
+            .filter(|r| r.0 != "cpu-graph")
+            .collect();
+        assert_eq!(
+            route_table(&no_graph, &[1], false, false)[0].1[0],
+            "cpu-split"
+        );
         let json_table =
             json!({"table": table.iter().map(|(b, p)| json!([b, p])).collect::<Vec<_>>()});
         let r = Routes::parse(&json_table);

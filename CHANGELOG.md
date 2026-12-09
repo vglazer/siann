@@ -21,7 +21,11 @@ serving API) changes only with a new major version. Earlier releases are describ
   queries went through an IVF path in 3 builds of 4, at about 16,500 a second against the graph's 17,600-19,000.
   Routing now times them interleaved, over 500 queries, and through the same call `Index.search` makes (it
   timed the IVF's paths without the finishing step, 2-5% of their time, while the graph's cost the same either
-  way): the graph chosen in 5 builds of 6, the other an IVF path within 5% of it.
+  way); and where the index has a graph, the graph is the default for one query, which another path takes over
+  only 10% faster (the IVF split over 4 threads, the default before, held single queries on a Mac within that
+  margin of the graph, 13% slower). Music-100's single queries routed: 1.41 times 2.3.0's on 4 Linux CPUs, the
+  graph chosen in each build; 1.07 times on a Mac, where the graph and the IVF's coarse step through BLAS come
+  within the timings' spread (`benchmarks/release_compare.py`, 2 builds of each release).
 - **No PyTorch warning on read-only arrays.** On an NVIDIA GPU, building an IVF or graph index warned once that
   "the given NumPy array is not writable": k-means and the graph's scan give the index's own vectors, read-only
   since 2.1.0, to PyTorch. siann only reads them, and copies them to the GPU; every conversion now goes through
@@ -32,7 +36,9 @@ serving API) changes only with a new major version. Earlier releases are describ
   a multiply on one thread, as the coarse step's was, now fails the tests instead of going unnoticed.
 - **`benchmarks/release_compare.py`** times releases against each other on one machine (each from PyPI, or a wheel
   built there, in its own environment): the index's build, and every CPU path and routing at 1, 100 and 1,000
-  queries per search.
+  queries per search, over several builds of each. **`benchmarks/timing.py`'s `interleaved`** is the benchmarks'
+  way to compare candidates: every candidate in every round, the order reversed every other round, other inputs
+  each round, medians and spreads.
 - **Every comparison with FAISS measured again** (with 2.3.0; on Linux with 2.3.1) (the README's [How it
   compares](https://github.com/vglazer/siann#how-it-compares)): exact search on a Mac, the T4 on Kaggle (exact
   search, the IVF and the graph against FAISS's GPU IVF, and against cuVS), GitHub's Linux runners and the graph on

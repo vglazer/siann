@@ -9,10 +9,13 @@ Run where the release's wheels run, e.g. in the Linux container with the reposit
 
     python benchmarks/release_compare.py --releases 2.3.0 --wheel /tmp/dist/siann-2.3.1-*.whl --dataset music100
 
-Each environment is made once in --envs and reused (a wheel's is reinstalled each run). Each search is timed as the
-median of 5 rounds, the paths interleaved within each round; each environment's index is calibrated on its own,
-so each line states its settings (a difference there, rather than in the engine, can explain a difference in
-speed). Prints a table per dataset: queries per second per release, and each against the first named."""
+Each environment is made once in --envs and reused (a wheel's is reinstalled each run). Within a build, every path
+and batch size is timed interleaved (timing.interleaved: --rounds rounds, other queries each round); each release's
+index is built --builds times, the releases alternating (A B B A ...), since routing and the graph differ from build
+to build. Each build is calibrated on its own, so its settings and routes are printed (a difference there, rather
+than in the engine, can explain a difference in speed). Prints a table per dataset: queries per second per release
+(the median over builds of each build's median), each against the first named, and the spread (the widest range
+of any release's rounds and builds, as a share of its median: differences within it are noise)."""
 from __future__ import annotations
 
 import argparse
@@ -37,6 +40,7 @@ def worker(dataset: str, queries: int, rounds: int) -> dict:
     import numpy as np
     sys.path.insert(0, str(HERE))
     from datasets import load
+    from timing import interleaved
 
     xb, xq0 = load(dataset, queries + 1000)
     calib, xq = xq0[:1000], np.ascontiguousarray(xq0[1000:], dtype=np.float32)
@@ -56,9 +60,11 @@ def worker(dataset: str, queries: int, rounds: int) -> dict:
             if line.strip().startswith(("calibrated", "graph index", "routing"))]
     paths = [p for p in getattr(index, "paths", CPU_PATHS) if p.startswith("cpu")]
 
-    def run(path, b):
-        q = xq[:max(b, min(len(xq), 200 * b))]
+    def run(path, b, r=0):
+        n = max(b, min(len(xq), 200 * b))
+        q = xq[(max(r, 0) * n + np.arange(n)) % len(xq)]                 # other queries each round
         kw = {} if path is None else {"path": path}
+        index.search(q[:b], 10, **kw)       # untimed: a routed batch may run on the GPU, slow just after the CPU's
         t = time.perf_counter()
         for s in range(0, len(q), b):
             index.search(q[s:s + b], 10, **kw)
@@ -71,15 +77,11 @@ def worker(dataset: str, queries: int, rounds: int) -> dict:
             usable.append(p)
         except (TypeError, ValueError):
             pass
-    cases = [(p, b) for b in BATCHES for p in [None, *usable]]
-    for c in cases:
-        run(*c)                                                            # warm each path and batch size
-    times = {c: [] for c in cases}
-    for _ in range(rounds):
-        for c in cases:
-            times[c].append(run(*c))
+    cases = {f"{p or 'routed'}@{b}": (lambda r, p=p, b=b: run(p, b, r)) for b in BATCHES for p in [None, *usable]}
+    stats = interleaved(cases, rounds)
     return {"version": siann.__version__, "built": built, "plan": plan,
-            "qps": {f"{p or 'routed'}@{b}": statistics.median(v) for (p, b), v in times.items()}}
+            "qps": {c: s.median for c, s in stats.items()}, "low": {c: s.low for c, s in stats.items()},
+            "high": {c: s.high for c, s in stats.items()}}
 
 
 def environment(envs: Path, release: str | None, wheel: str | None) -> Path:
@@ -107,6 +109,7 @@ def main() -> None:
     ap.add_argument("--dataset", nargs="+", default=["music100"], choices=sorted(METRICS))
     ap.add_argument("--queries", type=int, default=2000, help="timed queries (another 1,000 calibrate)")
     ap.add_argument("--rounds", type=int, default=5)
+    ap.add_argument("--builds", type=int, default=2, help="builds of each release's index, alternating")
     ap.add_argument("--envs", type=Path, default=Path("/tmp/release-compare"))
     ap.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args()
@@ -120,27 +123,39 @@ def main() -> None:
     if a.wheel:
         pythons.append(environment(a.envs, None, a.wheel))
     for dataset in a.dataset:
-        found = []
-        for python in pythons:
-            out = subprocess.run([str(python), __file__, "--worker", "--dataset", dataset, "--queries",
-                                  str(a.queries), "--rounds", str(a.rounds)],
-                                 check=True, capture_output=True, text=True, encoding="utf-8").stdout
-            found.append(json.loads(out.strip().splitlines()[-1]))
-        print(f"\n{dataset} ({METRICS[dataset]}, recall target 0.95), {a.queries:,} queries, queries per second")
-        for f in found:
-            print(f"  siann {f['version']}: built in {f['built']:.1f} s")
-            for line in f["plan"]:
-                print(f"    {line}")
-        names = [f["version"] for f in found]
-        keys = list(dict.fromkeys(k for f in found for k in f["qps"]))
+        builds = [[] for _ in pythons]                          # each release's builds, in the order run
+        for i in range(a.builds):
+            for j in (range(len(pythons)) if i % 2 == 0 else reversed(range(len(pythons)))):
+                out = subprocess.run([str(pythons[j]), __file__, "--worker", "--dataset", dataset, "--queries",
+                                      str(a.queries), "--rounds", str(a.rounds)],
+                                     check=True, capture_output=True, text=True, encoding="utf-8").stdout
+                builds[j].append(json.loads(out.strip().splitlines()[-1]))
+        print(f"\n{dataset} ({METRICS[dataset]}, recall target 0.95), {a.queries:,} queries, queries per second; "
+              f"{a.builds} builds each, {a.rounds} rounds each")
+        for runs in builds:
+            for n, f in enumerate(runs, 1):
+                print(f"  siann {f['version']}, build {n}: built in {f['built']:.1f} s")
+                for line in f["plan"]:
+                    print(f"    {line}")
+        names = [runs[0]["version"] for runs in builds]
+        keys = list(dict.fromkeys(k for runs in builds for f in runs for k in f["qps"]))
         print(f"{'path@batch':>22}" + "".join(f"{n:>12}" for n in names)
-              + "".join(f"{'/' + names[0]:>10}" for n in names[1:]))
+              + "".join(f"{'/' + names[0]:>10}" for n in names[1:]) + f"{'spread':>9}")
         for key in keys:
-            row = [f["qps"].get(key) for f in found]
+            row, spread = [], 0.0
+            for runs in builds:
+                got = [f for f in runs if key in f["qps"]]
+                if not got:
+                    row.append(None)
+                    continue
+                med = statistics.median(f["qps"][key] for f in got)
+                low, high = min(f["low"][key] for f in got), max(f["high"][key] for f in got)
+                row.append(med)
+                spread = max(spread, (high - low) / med if med else 0.0)
             line = f"{key:>22}" + "".join(f"{v:>12,.0f}" if v else f"{'-':>12}" for v in row)
             for v in row[1:]:
                 line += f"{v / row[0]:>10.2f}" if v and row[0] else f"{'-':>10}"
-            print(line, flush=True)
+            print(line + f"{spread:>8.0%}", flush=True)
 
 
 if __name__ == "__main__":

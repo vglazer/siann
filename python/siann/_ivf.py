@@ -254,7 +254,7 @@ def measure_routes(ivf: IVF, q: np.ndarray, nprobe: int, gpu: bool, k: int = CAL
     them, and routed to (``exact_from``) from the batch size where it beats the approximate path routed there
     at every larger size measured: it meets any recall target. The routes also hold ``table``: at each batch
     size measured, the paths measured there, fastest first (the default path first unless another is 10%
-    faster); a search takes the entry of the largest measured batch size at or below its own, and in it the first
+    faster; at one query the CPU's graph, where there is one); a search takes the entry of the largest measured batch size at or below its own, and in it the first
     path it may use. The table is what siann routes by; the thresholds remain for profiles and for files saved
     without a table. A GPU IVF without a list-major scan (NVIDIA's: one scan) is timed by its query-major one."""
 
