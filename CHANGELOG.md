@@ -16,6 +16,12 @@ serving API) changes only with a new major version. Earlier releases are describ
   18,100 single queries per second on 4 Linux CPUs) but ran at 9,200 against 17,000 when called through
   `Index.search`; routing chose it about half the time. Routing now pauses 50 microseconds between the CPU calls
   it times, as a caller's own work does. On the Mac the routed searches are as fast as before (within 2%).
+- **Routing chooses single queries' path more reliably.** The CPU's paths there come within about 10% of one
+  another, and 100 queries timed path after path left the choice to chance: on 4 Linux CPUs, Music-100's single
+  queries went through an IVF path in 3 builds of 4, at about 16,500 a second against the graph's 17,600-19,000.
+  Routing now times them interleaved, over 500 queries, and through the same call `Index.search` makes (it
+  timed the IVF's paths without the finishing step, 2-5% of their time, while the graph's cost the same either
+  way): the graph chosen in 5 builds of 6, the other an IVF path within 5% of it.
 - **No PyTorch warning on read-only arrays.** On an NVIDIA GPU, building an IVF or graph index warned once that
   "the given NumPy array is not writable": k-means and the graph's scan give the index's own vectors, read-only
   since 2.1.0, to PyTorch. siann only reads them, and copies them to the GPU; every conversion now goes through

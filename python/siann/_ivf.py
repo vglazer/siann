@@ -210,6 +210,7 @@ CPU_GIVE_UP = 0.3        # seconds: a CPU call this slow at one batch size is no
 MIN_TIMED = 0.02         # seconds each path is timed for at each batch size (at most MAX_CALLS calls)
 MAX_CALLS = 100          # distinct batches each path is timed on: a graph's cost varies from query to query
 CALL_GAP = 50e-6         # seconds between timed CPU calls, outside their time: a caller's own work between searches
+SINGLE_ROUNDS = 5        # rounds the CPU's paths are timed in, interleaved, at one query (MAX_CALLS calls each)
 
 
 
@@ -258,7 +259,8 @@ def measure_routes(ivf: IVF, q: np.ndarray, nprobe: int, gpu: bool, k: int = CAL
     without a table. A GPU IVF without a list-major scan (NVIDIA's: one scan) is timed by its query-major one."""
 
     def time_paths(b, paths):
-        """Each path's rate at batch b and its slowest call. Each path is timed by itself, its calls back to
+        """Each path's rate at batch b and its slowest call. Each path is timed by itself (but the CPU's at one
+        query, below), its calls back to
         back as in a stream of searches (between calls on the other device, a GPU call can run 40% slower):
         a warm-up call, then calls until there are at least 5 (3 from 64 queries) taking MIN_TIMED in all (at
         most MAX_CALLS calls); the rate is from their mean, what a stream of searches gets (the median ignored the
@@ -274,8 +276,44 @@ def measure_routes(ivf: IVF, q: np.ndarray, nprobe: int, gpu: bool, k: int = CAL
         span = max(1, len(q) - b + 1)
         batches = [q[(i * b) % span:(i * b) % span + b] for i in range(MAX_CALLS + 1)]
         rates, slowest = {}, {}
+
+        def runner(path):
+            if exact and path in exact:
+                return exact[path]
+            if path.startswith("cpu"):
+                # as Index.search runs it: one call to the core, which also finishes the results; timed through
+                # IVF.search instead, the IVF's paths skipped work the graph's did not (Music-100 on 4 Linux CPUs:
+                # query-major 17,200 single queries a second against 16,300 searched, the graph 17,200 both ways)
+                core = ivf.core("graph" if path == "cpu-graph" else "ivf")
+                width = int(ivf.graph.ef or 64) if path == "cpu-graph" else int(nprobe)
+                return lambda x: core.search(x, k, path, width)
+            return lambda x: ivf.search(x, k, nprobe, path)
+
+        if b == 1:
+            # single queries: the CPU's approximate paths come within about 10% of one another, and 100 queries
+            # timed path after path left routing's choice to chance (Music-100 on 4 Linux CPUs: an IVF path chosen
+            # in 3 builds of 4, searched at about 16,500/s, against the graph's 17,600-19,000). They are timed
+            # interleaved instead, in SINGLE_ROUNDS rounds of MAX_CALLS queries (other queries each round), the
+            # order reversed every other round; exact search, far slower, as before
+            cpu = [p for p in paths if not p.startswith("gpu") and not p.endswith("exact")]
+            if len(cpu) > 1:
+                paths = [p for p in paths if p not in cpu]
+                times = {p: [] for p in cpu}
+                for p in cpu:
+                    runner(p)(batches[-1])
+                for r in range(SINGLE_ROUNDS):
+                    calls = [q[(r * MAX_CALLS + i) % len(q)][None] for i in range(MAX_CALLS)]
+                    for p in (cpu if r % 2 == 0 else cpu[::-1]):
+                        run = runner(p)
+                        for x in calls:
+                            start = time.perf_counter()
+                            run(x)
+                            times[p].append(time.perf_counter() - start)
+                            pause(CALL_GAP)
+                for p in cpu:
+                    rates[p], slowest[p] = len(times[p]) / sum(times[p]), max(times[p])
         for path in paths:
-            run = exact[path] if exact and path in exact else (lambda x, path=path: ivf.search(x, k, nprobe, path))
+            run = runner(path)
             if path.startswith("gpu"):
                 clear_gpu_cache(ivf.gpu_backend)   # each GPU path from the same state: another's buffers slow it
             run(batches[-1])

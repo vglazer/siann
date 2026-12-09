@@ -891,7 +891,7 @@ class Index:
         exact = None
         if self._kind_arg == "auto":                        # exact search as one more route, per batch size
             from ._ivf import CALIBRATION_K
-            exact = {"cpu-exact": lambda qq: self._search_cpu(qq, CALIBRATION_K)}
+            exact = {"cpu-exact": lambda qq: self._core().search(qq, CALIBRATION_K, "cpu-exact", None)}
             if on_gpu and not self._too_big:
                 exact["gpu-exact"] = lambda qq: self._search_gpu(qq, CALIBRATION_K)
         self._routes, _ = measure_routes(self._ivf, np.concatenate([q, extra])[:want], self._nprobe, on_gpu,
