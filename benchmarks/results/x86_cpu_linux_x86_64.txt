@@ -1,19 +1,19 @@
-AMD EPYC 7763 64-Core Processor, 4 threads, Linux; siann 2.3.0, FAISS 1.16.1
+AMD EPYC 9V45 96-Core Processor, 4 threads, Linux; siann 2.3.1, FAISS 1.16.1
 200,000 x 128 clustered vectors, 1,000 queries, k = 10; queries per second by batch size
 
 exact search, siann / FAISS (ratio); siann's neighbors against FAISS's
   metric                         1                        10                       100                     1,000   agree
-  l2              422 / 102 (4.15)          924 / 736 (1.26)      2,235 / 2,146 (1.04)      2,413 / 2,324 (1.04)   1.0000
-  ip              430 / 131 (3.27)          898 / 943 (0.95)      2,208 / 2,563 (0.86)      2,371 / 2,764 (0.86)   1.0000
-  l1              327 / 167 (1.96)        1,140 / 462 (2.47)        1,294 / 525 (2.46)        1,409 / 523 (2.69)   1.0000
-  linf            332 / 16 (20.59)        1,170 / 43 (27.16)        1,301 / 47 (27.85)        1,460 / 47 (31.21)   1.0000
+  l2              541 / 230 (2.35)      2,166 / 1,090 (1.99)      5,519 / 1,814 (3.04)      5,451 / 1,728 (3.15)   1.0000
+  ip              536 / 388 (1.38)      2,101 / 1,386 (1.52)      5,546 / 1,983 (2.80)      5,640 / 1,809 (3.12)   1.0000
+  l1              566 / 329 (1.72)        1,905 / 963 (1.98)      1,964 / 1,097 (1.79)      2,445 / 1,095 (2.23)   1.0000
+  linf            585 / 21 (27.92)        1,961 / 62 (31.69)        2,037 / 70 (29.17)        2,472 / 70 (35.13)   1.0000
 
 approximate search, L2: siann.Index(recall=0.95) calibrated on 1,000 separate queries
-  siann IVF (1,789 lists, nprobe 9, built in 14.3 s): recall 0.962
-  routing measured in 2.6 s: queries per search 1: the CPU, query-major (coarse step through BLAS); 2-31: the CPU, query-major; 32-511: the CPU, query-major (coarse step through BLAS); 512 and up: the CPU, list-major
+  siann IVF (1,789 lists, nprobe 9, built in 7.5 s): recall 0.962
+  routing measured in 1.7 s: queries per search 1: the CPU, query-major (coarse step through BLAS); 2-31: the CPU, query-major; 32-255: the CPU, query-major (coarse step through BLAS); 256 and up: the CPU, list-major
            1        10       100     1,000
-      13,869    25,796    41,701    51,603
-  FAISS IVF-Flat (1,789 lists) built in 6.7 s
-  FAISS IVF-Flat, nprobe at 10 (recall 0.972): 1: 2,284 (siann 6.07x), 10: 26,655 (siann 0.97x), 100: 40,482 (siann 1.03x), 1,000: 55,512 (siann 0.93x)
-  FAISS HNSW (M 32) built in 6.2 s
-  FAISS HNSW, efSearch at 12 (recall 0.968): 1: 21,812 (siann 0.64x), 10: 53,888 (siann 0.48x), 100: 65,194 (siann 0.64x), 1,000: 66,634 (siann 0.77x)
+      25,632    44,686    67,555    94,173
+  FAISS IVF-Flat (1,789 lists) built in 9.3 s
+  FAISS IVF-Flat, nprobe at 10 (recall 0.972): 1: 4,055 (siann 6.32x), 10: 36,091 (siann 1.24x), 100: 58,948 (siann 1.15x), 1,000: 62,772 (siann 1.50x)
+  FAISS HNSW (M 32) built in 4.1 s
+  FAISS HNSW, efSearch at 12 (recall 0.968): 1: 36,317 (siann 0.71x), 10: 76,602 (siann 0.58x), 100: 93,691 (siann 0.72x), 1,000: 77,791 (siann 1.21x)

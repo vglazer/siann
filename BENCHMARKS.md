@@ -24,7 +24,8 @@ well calibration holds or how fast a graph grows, are with the features they des
   inner product at every batch size measured (by 3-4% at 1,000), siann for L2 from 1,000 and for L1 and
   L-infinity throughout ([On NVIDIA GPUs](#on-nvidia-gpus)).
 - **On 4 Linux CPUs:** siann's exact search leads at small batches and for L1 and L-infinity; for approximate
-  search FAISS's HNSW leads siann's IVF, and siann's graph is 0.92-1.30 times FAISS's HNSW, ahead in 5 of 6 cases
+  search FAISS's HNSW leads siann's IVF in 7 of 8 cases, and siann's graph is 0.95-1.49 times FAISS's HNSW, ahead
+  in 5 of 6 cases
   ([On Linux](#on-linux)).
 - **The speed is siann's own code, not the framework it runs on:** written with MLX's or PyTorch's built-in
   operations, every GPU backend is slower than FAISS on the CPU ([IMPLEMENTATION](IMPLEMENTATION.md#each-path-is-fast)).
@@ -35,7 +36,7 @@ well calibration holds or how fast a graph grows, are with the features they des
 | --- | --- | --- |
 | macOS, Apple silicon | a dedicated Apple M3 Max (16 CPU cores, 40-core GPU, 64 GB), quiet during each run | every Mac number; other Apple chips are not measured |
 | NVIDIA GPUs | a Tesla T4 rented on Kaggle, in runs of about 5 minutes | one older, smaller GPU, and collections of 200,000 vectors |
-| Linux | GitHub's shared 4-CPU runners (an AMD EPYC 7763 and an ARM processor), and a 4-CPU Docker container on the M3 Max | how siann compares on a small machine; noisy (passes differ by up to about 30%), and nothing about large servers |
+| Linux | GitHub's shared 4-CPU runners (an AMD EPYC and an ARM processor), and a 4-CPU Docker container on the M3 Max | how siann compares on a small machine; noisy (passes differ by up to about 30%), and nothing about large servers |
 | Windows | not benchmarked (tested on every commit) | |
 
 - **Data:** SIFT1M (L2), GloVe-100 (cosine), Music-100 (inner product), DBpedia OpenAI 1M (cosine, 1,536
@@ -219,7 +220,7 @@ search reached:
 *Reproduce with the `x86_bench.yml` workflow (Actions, CPU benchmark on Linux, Run workflow), which runs
 `x86_cpu.py` on GitHub's Linux runners; raw output in `results/x86_cpu_linux_*.txt`.*
 
-siann's CPU paths against FAISS on GitHub's Linux runners, 4 threads each: an AMD EPYC 7763 (x86-64) and an ARM
+siann's CPU paths against FAISS on GitHub's Linux runners, 4 threads each: an AMD EPYC 9V45 (x86-64; GitHub assigns the processor, and earlier runs had a 7763) and an ARM
 processor. The data are synthetic, as the datasets are too large for a runner: 200,000 vectors of 128 dimensions
 from 100 clusters in 16 dimensions, projected so that an IVF at recall 0.95 probes 9 of 1,789 lists, as on SIFT,
 and 1,000 queries from the same clusters. FAISS's OpenBLAS threads are set to sleep after each call
@@ -231,10 +232,10 @@ every case), by batch size:
 
 | Metric | x86-64: 1 | 10 | 100 | 1,000 | ARM: 1 | 10 | 100 | 1,000 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| L2 | 4.15 | 1.26 | 1.04 | 1.04 | 3.87 | 1.16 | 1.06 | 0.88 |
-| inner product | 3.27 | 0.95 | 0.86 | 0.86 | 2.83 | 0.95 | 0.94 | 0.81 |
-| L1 | 1.96 | 2.47 | 2.46 | 2.69 | 1.61 | 1.75 | 1.40 | 1.83 |
-| L-infinity | 21 | 27 | 28 | 31 | 19 | 20 | 16 | 20 |
+| L2 | 2.35 | 1.99 | 3.04 | 3.15 | 4.09 | 1.23 | 1.06 | 0.89 |
+| inner product | 1.38 | 1.52 | 2.80 | 3.12 | 2.43 | 0.94 | 0.93 | 0.81 |
+| L1 | 1.72 | 1.98 | 1.79 | 2.23 | 1.92 | 1.99 | 1.84 | 2.21 |
+| L-infinity | 28 | 32 | 29 | 35 | 15 | 16 | 14 | 18 |
 
 Approximate search by L2 through siann's IVF: `siann.Index(recall=0.95, kind="ivf")`, calibrated on 1,000 separate
 queries, reaches recall 0.962 at nprobe 9; FAISS's IVF-Flat on as many lists 0.972 at nprobe 10, and its HNSW
@@ -243,27 +244,29 @@ multiple of each:
 
 | Against | x86-64: 1 | 10 | 100 | 1,000 | ARM: 1 | 10 | 100 | 1,000 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| FAISS IVF-Flat | 6.07 | 0.97 | 1.03 | 0.93 | 4.71 | 0.85 | 0.68 | 0.64 |
-| FAISS HNSW | 0.64 | 0.48 | 0.64 | 0.77 | 0.39 | 0.36 | 0.38 | 0.37 |
+| FAISS IVF-Flat | 6.32 | 1.24 | 1.15 | 1.50 | 4.81 | 0.83 | 0.95 | 1.04 |
+| FAISS HNSW | 0.71 | 0.58 | 0.72 | 1.21 | 0.67 | 0.38 | 0.65 | 0.82 |
 
-On these 4-thread machines siann's IVF leads FAISS's on single queries, 4.7-6.1 times, and from 10 queries is
-level with it on x86-64 (0.93-1.03) and trails it on ARM (0.64-0.85); these vectors suit a graph more than SIFT
-does, and FAISS's HNSW leads siann's IVF 1.3-2.8 times (siann 2.3.0, FAISS 1.16.1).
+On these 4-thread machines siann's IVF leads FAISS's on single queries, 4.8-6.3 times, and from 10 queries leads
+it on x86-64 (1.15-1.50) and is about level on ARM (0.83-1.04); these vectors suit a graph more than SIFT does,
+and FAISS's HNSW leads siann's IVF 1.2-2.6 times but for batches of 1,000 on x86-64, where siann's leads 1.21
+times (siann 2.3.1, FAISS 1.16.1).
 
 ### The graph on Linux CPUs
 
 *Reproduce with `OPENBLAS_THREAD_TIMEOUT=4 cpu_graph.py --dataset sift|music100 --build-index` (on Linux).*
 
 On 4 Linux CPUs (a Docker container on the M3 Max, no GPU), siann's index and graph built there, against FAISS's
-HNSW there (siann 2.3.0, FAISS 1.16.1); queries per second, siann / FAISS (`cpu_graph_built_linux.txt`):
+HNSW there (siann 2.3.1, FAISS 1.16.1); queries per second, siann / FAISS (`cpu_graph_built_linux.txt`):
 
 | Dataset | 1 query | Batches of 10 | Batches of 100 |
 | --- | ---: | ---: | ---: |
-| SIFT1M (FAISS's HNSW on bytes) | 21,047 / 16,735 (**1.26x**) | 40,424 / 44,155 (0.92x) | 62,005 / 55,393 (**1.12x**) |
-| Music-100 | 21,067 / 18,032 (**1.17x**) | 42,118 / 40,076 (**1.05x**) | 73,439 / 56,343 (**1.30x**) |
+| SIFT1M (FAISS's HNSW on bytes) | 20,045 / 15,185 (**1.32x**) | 40,752 / 42,818 (0.95x) | 61,955 / 53,378 (**1.16x**) |
+| Music-100 | 20,293 / 14,810 (**1.37x**) | 42,552 / 37,307 (**1.14x**) | 90,378 / 60,709 (**1.49x**) |
 
-siann's recall is 0.959 on SIFT (FAISS's 0.961) and 0.947 on Music-100 (FAISS's 0.948), every batch size through
-siann's graph.
+siann searches through its graph but for Music-100's batches of 100, which routing sends to the IVF; siann's recall
+is 0.959 on SIFT (FAISS's 0.961), and on Music-100 0.947 through the graph and 0.941 through the IVF (FAISS's
+0.948 and 0.942).
 
 ## Reproducing
 

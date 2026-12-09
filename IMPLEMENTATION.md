@@ -392,8 +392,8 @@ does:
   exact query is a matrix-vector product over every row, bound by memory, and FAISS's Metal path reads it a little
   faster; from 100 queries siann's GPU leads 2.3 times ([Exact search on a
   Mac](BENCHMARKS.md#exact-search-on-a-mac)).
-- **On 4-CPU Linux machines,** on synthetic data: its HNSW leads siann's IVF at every batch size, and its IVF
-  leads siann's from 10 queries on ARM and is level with it on x86-64 ([On Linux](BENCHMARKS.md#on-linux)); siann's graph there is in [The graph on
+- **On 4-CPU Linux machines,** on synthetic data: its HNSW leads siann's IVF at all but one batch size measured,
+  and its IVF leads siann's in batches of 10 and 100 on ARM ([On Linux](BENCHMARKS.md#on-linux)); siann's graph there is in [The graph on
   Linux CPUs](BENCHMARKS.md#the-graph-on-linux-cpus).
 - **Its GPU brute force on NVIDIA, for L2, inner product and cosine, up to batches of about 100** (0.75-0.91
   times): both use cuBLAS's multiply, and FAISS's selection is the faster there; at 1,000 queries siann leads for
