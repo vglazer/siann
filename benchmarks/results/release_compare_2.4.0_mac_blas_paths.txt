@@ -1,0 +1,26 @@
+release_compare.py --releases 2.3.1 --wheel (2.4.0 working tree, built here) --dataset music100 --paths cpu-query-blas cpu-list (2 builds each, 5 rounds): an M3 Max. The IVF's scans through BLAS alone in the process (no exact search beside them).
+
+music100 (ip, recall target 0.95), 2,000 queries, queries per second; 2 builds each, 5 rounds each
+  siann 2.3.1, build 1: built in 22.2 s
+    calibrated: nprobe 25 reaches recall@10 0.950 (target 0.95) on 1,000 of the given calibration queries
+    graph index: CAGRA (32 links per vector), built in 14.4 s by siann (each vector's nearest by the cpu scan); on the GPU, siann's Metal search width 65 reaches recall@10 0.961; on the CPU, ef 56 reaches 0.951 (target 0.95, on the same sample) from about 16 entry vectors
+    routing measured in 4.3 s: queries per search 1-127: the CPU, through the graph; 128-511: the GPU, query-major; 512 and up: the GPU, through the graph; freed the GPU copies no batch size routes to (exact search's), made again if a search asks for them
+  siann 2.3.1, build 2: built in 22.2 s
+    calibrated: nprobe 25 reaches recall@10 0.950 (target 0.95) on 1,000 of the given calibration queries
+    graph index: CAGRA (32 links per vector), built in 14.4 s by siann (each vector's nearest by the cpu scan); on the GPU, siann's Metal search width 65 reaches recall@10 0.961; on the CPU, ef 56 reaches 0.951 (target 0.95, on the same sample) from about 16 entry vectors
+    routing measured in 4.3 s: queries per search 1-127: the CPU, through the graph; 128-511: the GPU, query-major; 512 and up: the GPU, through the graph; freed the GPU copies no batch size routes to (exact search's), made again if a search asks for them
+  siann 2.4.0, build 1: built in 22.1 s
+    calibrated: nprobe 25 reaches recall@10 0.950 (target 0.95) on 1,000 of the given calibration queries
+    graph index: CAGRA (32 links per vector), built in 14.4 s by siann (each vector's nearest by the cpu scan); on the GPU, siann's Metal search width 65 reaches recall@10 0.961; on the CPU, ef 56 reaches 0.951 (target 0.95, on the same sample) from about 16 entry vectors
+    routing measured in 4.3 s: queries per search 1-127: the CPU, through the graph; 128-511: the GPU, query-major; 512 and up: the GPU, through the graph; freed the GPU copies no batch size routes to (exact search's), made again if a search asks for them
+  siann 2.4.0, build 2: built in 22.3 s
+    calibrated: nprobe 25 reaches recall@10 0.950 (target 0.95) on 1,000 of the given calibration queries
+    graph index: CAGRA (32 links per vector), built in 14.5 s by siann (each vector's nearest by the cpu scan); on the GPU, siann's Metal search width 65 reaches recall@10 0.961; on the CPU, ef 56 reaches 0.951 (target 0.95, on the same sample) from about 16 entry vectors
+    routing measured in 4.4 s: queries per search 1: the CPU, query-major (coarse step through BLAS); 2-127: the CPU, through the graph; 128-511: the GPU, query-major; 512 and up: the GPU, through the graph; freed the GPU copies no batch size routes to (exact search's), made again if a search asks for them
+            path@batch       2.3.1       2.4.0    /2.3.1   spread
+      cpu-query-blas@1      16,966      16,663      0.98     18%
+            cpu-list@1       3,475       3,838      1.10     67%
+    cpu-query-blas@100     109,382      99,163      0.91     28%
+          cpu-list@100      73,081      68,671      0.94     23%
+   cpu-query-blas@1000     202,341     199,653      0.99     10%
+         cpu-list@1000     142,263     144,108      1.01     10%

@@ -4,6 +4,28 @@ siann's releases, newest first. From 1.0.0 the API (the names `siann` exports, a
 serving API) changes only with a new major version. Earlier releases are described on
 [GitHub](https://github.com/vglazer/siann/releases).
 
+## 2.4.0
+
+- **One threading model on every platform: the BLAS is called from siann's own threads, Accelerate too.**
+  Accelerate ran threads of its own on macOS, called once for a whole multiply, beside siann's thread pool: the
+  one place siann still ran two. Exact search's multiply and its ranking then took turns, each with the other's
+  threads idle; called from siann's threads, each thread multiplies a block of the base and ranks it, as on Linux
+  and Windows. The macOS-only code paths are gone (the Rust crate's `blas::THREADED`, now deprecated and always
+  false). The IVF's coarse step splits its multiply over the threads by the centroids where each thread would get
+  only a few queries, by the queries otherwise (`blas::SPLIT_ROWS_FROM`, `blas::products_split_b`).
+  Against 2.3.1 on an M3 Max, CPU paths pinned, 2 builds each (`benchmarks/release_compare.py`): exact search
+  1.42-1.52 times as fast in batches of 100 (Music-100, SIFT1M) and 1.65-2.01 times in batches of 1,000; the IVF's
+  scans through BLAS 0.91-0.94 times in batches of 100 and level from 1,000, timed without exact search beside
+  them; the graph and the IVF's other scans level (`release_compare_2.4.0_mac.txt`,
+  `release_compare_2.4.0_mac_blas_paths.txt`, `release_compare_2.4.0_mac_graph_ivf.txt`). Routed searches on a
+  Mac are level: by default they send these batches to the GPU or the graph. On 4 Linux CPUs every path is level
+  (`release_compare_2.4.0_linux.txt`). Exact search now keeps the Mac's cores and matrix units busy at once:
+  CPU searches timed just after it in the same process ran 13-19% slower (the IVF's scans and the graph,
+  `release_compare_2.4.0_mac.txt`), which a workload mixing large exact batches on the CPU with other CPU
+  searches would see.
+- **`benchmarks/release_compare.py --paths`** times only the paths named: paths timed in one process affect one
+  another.
+
 ## 2.3.1
 
 - **The IVF's coarse step uses every thread on Linux and Windows.** Its multiply, through the single-threaded

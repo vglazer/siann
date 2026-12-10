@@ -1,7 +1,10 @@
 //! The matrix multiply that exact L2 and inner-product search rest on, through a BLAS: on macOS, Apple's Accelerate
-//! (part of the operating system, which uses the chip's matrix units, and runs its own threads); elsewhere, with the
-//! `openblas` feature, OpenBLAS built single-threaded and linked statically (`build.rs`), called from siann's own
-//! threads, so that no BLAS thread pool runs, or spins, beside them. This is the only module of the crate with
+//! (part of the operating system, which uses the chip's matrix units); elsewhere, with the `openblas` feature,
+//! OpenBLAS built single-threaded and linked statically (`build.rs`). Either is called from siann's own threads,
+//! each call a share of the work, so that no BLAS thread pool runs, or spins, beside them: one threading model on
+//! every platform. Accelerate, which runs threads of its own when called once for a whole multiply, searched exact
+//! batches more slowly that way, its multiply and siann's ranking taking turns instead of each thread doing both
+//! (`benchmarks/release_compare.py`, `release_compare_2.4.0_mac.txt`). This is the only module of the crate with
 //! `unsafe` code: calls into a C library, each behind a safe function that checks every shape and length first.
 //! Where no BLAS is linked, `available()` is false and the callers use siann's own kernels.
 
@@ -58,9 +61,13 @@ pub fn available() -> bool {
     cfg!(any(target_os = "macos", feature = "openblas"))
 }
 
-/// Whether the BLAS runs its own threads (Accelerate), so that one call takes a whole tile; OpenBLAS, built
-/// single-threaded, is called from siann's threads instead.
-pub const THREADED: bool = cfg!(target_os = "macos");
+/// Whether the BLAS is called once for a whole multiply, running threads of its own. Always false from 2.4.0: every
+/// BLAS, Accelerate too, is called from siann's threads.
+#[deprecated(
+    since = "2.4.0",
+    note = "always false: every BLAS is called from siann's threads"
+)]
+pub const THREADED: bool = false;
 
 /// `out` (m x n) = `a` (m x d) times `b` (n x d) transposed, all row-major: each query's products with each base
 /// vector, as NumPy's `a @ b.T` computes them. Kept for the crate's users; it now runs [`products_threaded`].
@@ -73,14 +80,11 @@ pub fn products(a: &[f32], b: &[f32], d: usize, out: &mut [f32]) -> Result<()> {
 }
 
 /// [`products_threaded`] in one BLAS call, for a caller already on one of rayon's threads in a job that owns its
-/// share of the work (exact search's blocks of the base), or where the BLAS runs its own threads (Accelerate). A
-/// single-threaded BLAS called anywhere else runs on one thread while the others wait: the coarse step's loss
-/// before 2.3.1. So where the BLAS is single-threaded, a call from outside rayon's threads is an error.
+/// share of the work (exact search's blocks of the base). A call from anywhere else would run on one thread while
+/// the others wait (the coarse step's loss before 2.3.1), so it is an error.
 pub fn products_in_job(a: &[f32], b: &[f32], d: usize, out: &mut [f32]) -> Result<()> {
-    if !THREADED && rayon::current_thread_index().is_none() {
-        return Err(
-            "a single-threaded BLAS called outside rayon's threads: use products_threaded".into(),
-        );
+    if rayon::current_thread_index().is_none() {
+        return Err("a BLAS call outside rayon's threads: use products_threaded".into());
     }
     multiply(a, b, d, out)
 }
@@ -104,14 +108,22 @@ fn multiply(a: &[f32], b: &[f32], d: usize, out: &mut [f32]) -> Result<()> {
     sgemm_nt(a, b, m, n, d, out)
 }
 
+/// Queries each thread takes at least when [`products_threaded`] splits the queries; with fewer, it splits `b`
+/// instead. A share of a few queries against all of `b` is a narrow multiply that a BLAS runs far below its speed
+/// (the IVF's coarse step at 100 queries over 16 threads, about 6 queries a thread against the centroids), while a
+/// share of `b` keeps every query in each call; with many queries a thread, splitting them is the faster.
+pub const SPLIT_ROWS_FROM: usize = 32;
+
 /// `out` (m x n) = `a` (m x d) times `b` (n x d) transposed, all row-major: each query's products with each base
-/// vector, as NumPy's `a @ b.T` computes them, from any thread: the rows of `a` split over rayon's threads where
-/// the BLAS runs none of its own (OpenBLAS, built single-threaded), one call where it does (Accelerate).
+/// vector, as NumPy's `a @ b.T` computes them, from any thread, split over rayon's threads: by the rows of `a`
+/// where each thread takes at least [`SPLIT_ROWS_FROM`] of them, else by the rows of `b` (one call for a single
+/// row of `a`: the matrix-vector product).
 pub fn products_threaded(a: &[f32], b: &[f32], d: usize, out: &mut [f32]) -> Result<()> {
-    if THREADED {
-        return multiply(a, b, d, out);
+    let parts = rayon::current_num_threads();
+    if d > 0 && a.len() / d >= SPLIT_ROWS_FROM * parts {
+        return products_split(a, b, d, out, parts);
     }
-    products_split(a, b, d, out, rayon::current_num_threads())
+    products_split_b(a, b, d, out, parts)
 }
 
 /// The product of [`products_threaded`] in up to `parts` BLAS calls on rayon's threads, each taking a contiguous
@@ -132,6 +144,45 @@ pub fn products_split(a: &[f32], b: &[f32], d: usize, out: &mut [f32], parts: us
     out.par_chunks_mut(rows * n)
         .zip(a.par_chunks(rows * d))
         .try_for_each(|(o, part)| multiply(part, b, d, o))
+}
+
+/// The product of [`products_threaded`] in up to `parts` BLAS calls on rayon's threads, each taking a contiguous
+/// share of the rows of `b`, all of `a`, into a buffer of its own, copied into its columns of `out` (one call for
+/// a single row of `a`).
+pub fn products_split_b(
+    a: &[f32],
+    b: &[f32],
+    d: usize,
+    out: &mut [f32],
+    parts: usize,
+) -> Result<()> {
+    use rayon::prelude::*;
+    if d == 0 || !a.len().is_multiple_of(d) || !b.len().is_multiple_of(d) {
+        return Err("a and b must hold rows of d values".into());
+    }
+    let (m, n) = (a.len() / d, b.len() / d);
+    if out.len() != m * n {
+        return Err("out must hold m x n values".into());
+    }
+    if m < 2 || n < 2 || parts < 2 {
+        return multiply(a, b, d, out);
+    }
+    let cols = n.div_ceil(parts);
+    let shares: Vec<(usize, Vec<f32>)> = b
+        .par_chunks(cols * d)
+        .enumerate()
+        .map(|(i, share)| {
+            let mut buf = vec![0.0f32; m * (share.len() / d)];
+            multiply(a, share, d, &mut buf).map(|_| (i * cols, buf))
+        })
+        .collect::<Result<_>>()?;
+    for (c0, buf) in shares {
+        let w = buf.len() / m;
+        for (r, row) in buf.chunks_exact(w).enumerate() {
+            out[r * n + c0..r * n + c0 + w].copy_from_slice(row);
+        }
+    }
+    Ok(())
 }
 
 #[cfg(any(target_os = "macos", feature = "openblas"))]
@@ -228,10 +279,24 @@ mod tests {
         }
         assert!(products_threaded(&a, &b, 4, &mut out).is_err());
         assert!(products_threaded(&a, &b, d, &mut out[..5]).is_err());
-        // one call outside rayon's threads only where the BLAS runs its own; inside a rayon job, the same products
+        // no BLAS call outside rayon's threads; inside a rayon job, the same products
         let mut job = vec![0.0; m * n];
-        assert_eq!(products_in_job(&a, &b, d, &mut job).is_ok(), THREADED);
+        assert!(products_in_job(&a, &b, d, &mut job).is_err());
         rayon::scope(|_| products_in_job(&a, &b, d, &mut job)).unwrap();
         assert!(job.iter().zip(&out).all(|(x, y)| (x - y).abs() < 1e-4));
+        // split by the rows of a or of b, into as many parts as asked: the same products
+        for parts in [1, 2, 3, 8] {
+            let (mut by_a, mut by_b) = (vec![0.0; m * n], vec![0.0; m * n]);
+            products_split(&a, &b, d, &mut by_a, parts).unwrap();
+            products_split_b(&a, &b, d, &mut by_b, parts).unwrap();
+            assert!(
+                by_a.iter().zip(&out).all(|(x, y)| (x - y).abs() < 1e-4),
+                "{parts}"
+            );
+            assert!(
+                by_b.iter().zip(&out).all(|(x, y)| (x - y).abs() < 1e-4),
+                "{parts}"
+            );
+        }
     }
 }

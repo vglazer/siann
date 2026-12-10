@@ -44,7 +44,7 @@ EXACT = {"sift-linf"}
 CPU_PATHS = ("cpu-exact", "cpu-split", "cpu-query", "cpu-query-blas", "cpu-list", "cpu-graph")
 
 
-def worker(dataset: str, queries: int, rounds: int) -> dict:
+def worker(dataset: str, queries: int, rounds: int, only: list[str] | None = None) -> dict:
     """In one environment: build, then time each CPU path and routing; returns what the driver prints."""
     import siann
 
@@ -70,7 +70,7 @@ def worker(dataset: str, queries: int, rounds: int) -> dict:
     built = time.perf_counter() - t
     plan = [line.strip() for line in str(index.plan).splitlines()
             if line.strip().startswith(("calibrated", "graph index", "routing"))]
-    paths = [p for p in getattr(index, "paths", CPU_PATHS) if p.startswith("cpu")]
+    paths = [p for p in getattr(index, "paths", CPU_PATHS) if p.startswith("cpu") and (not only or p in only)]
 
     def run(path, b, r=0):
         n = max(b, min(len(xq), 200 * b))
@@ -89,7 +89,8 @@ def worker(dataset: str, queries: int, rounds: int) -> dict:
             usable.append(p)
         except (TypeError, ValueError):
             pass
-    cases = {f"{p or 'routed'}@{b}": (lambda r, p=p, b=b: run(p, b, r)) for b in BATCHES for p in [None, *usable]}
+    timed = [None, *usable] if not only or "routed" in only else usable
+    cases = {f"{p or 'routed'}@{b}": (lambda r, p=p, b=b: run(p, b, r)) for b in BATCHES for p in timed}
     stats = interleaved(cases, rounds)
     return {"version": siann.__version__, "built": built, "plan": plan,
             "qps": {c: s.median for c, s in stats.items()}, "low": {c: s.low for c, s in stats.items()},
@@ -123,10 +124,12 @@ def main() -> None:
     ap.add_argument("--rounds", type=int, default=5)
     ap.add_argument("--builds", type=int, default=2, help="builds of each release's index, alternating")
     ap.add_argument("--envs", type=Path, default=Path("/tmp/release-compare"))
+    ap.add_argument("--paths", nargs="+", help="time only these (CPU paths, or routed): paths timed in one process "
+                    "affect one another (a busy one, such as exact search on every thread, slows the next)")
     ap.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args()
     if a.worker:
-        print(json.dumps(worker(a.dataset[0], a.queries, a.rounds)))
+        print(json.dumps(worker(a.dataset[0], a.queries, a.rounds, a.paths)))
         return
     if len(a.releases) + bool(a.wheel) < 1:
         ap.error("name at least one release or a wheel")
@@ -139,7 +142,7 @@ def main() -> None:
         for i in range(a.builds):
             for j in (range(len(pythons)) if i % 2 == 0 else reversed(range(len(pythons)))):
                 out = subprocess.run([str(pythons[j]), __file__, "--worker", "--dataset", dataset, "--queries",
-                                      str(a.queries), "--rounds", str(a.rounds)],
+                                      str(a.queries), "--rounds", str(a.rounds)] + (["--paths", *a.paths] if a.paths else []),
                                      check=True, capture_output=True, text=True, encoding="utf-8").stdout
                 builds[j].append(json.loads(out.strip().splitlines()[-1]))
         target = "exact search" if dataset in EXACT else "recall target 0.95"
