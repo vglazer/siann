@@ -20,9 +20,13 @@ to build. Each build is calibrated on its own, so its settings and routes are pr
 than in the engine, can explain a difference in speed). Prints a table per dataset: queries per second per release
 (the median over builds of each build's median), each against the first named, and the spread (the widest range
 of any release's rounds and builds, as a share of its median: differences within it are noise), then routing's
-check: at each batch size, each release's routed search against the fastest path pinned there (well below 1:
-routing chose another path). With --devices all the GPU's paths are timed too, as routing can choose them; with
---batches, sizes between those routing measures (it measures powers of two), where a wrong choice hides."""
+check: at each batch size and in each build, the pinned rate of the path routing chose against the fastest pinned
+rate (well below 1: routing chose another path). With --devices all the GPU's paths are timed too, as routing can
+choose them; with --batches, sizes between those routing measures (it measures powers of two), where a wrong choice
+hides. With --isolate each build is saved once and each group of paths (routing; the CPU's approximate paths; the
+CPU's exact search; the GPU's) timed in a process of its own on the loaded index, the groups interleaved by rounds:
+paths timed in one process affect one another (exact search on every core slows what follows it; a GPU call just
+after the CPU's runs slower)."""
 from __future__ import annotations
 
 import argparse
@@ -47,15 +51,13 @@ EXACT = {"sift-linf"}
 CPU_PATHS = ("cpu-exact", "cpu-split", "cpu-query", "cpu-query-blas", "cpu-list", "cpu-graph")
 
 
-def worker(dataset: str, queries: int, rounds: int, only: list[str] | None = None,
-           batches: tuple[int, ...] = BATCHES, devices: str = "cpu") -> dict:
-    """In one environment: build, then time each CPU path and routing; returns what the driver prints."""
+def build(dataset: str, queries: int):
+    """The dataset's index as the default builds it, its test queries, and what to print of it."""
     import siann
 
     import numpy as np
     sys.path.insert(0, str(HERE))
     from datasets import load
-    from timing import interleaved
 
     xb, xq0 = load(DATA_OF.get(dataset, dataset), queries + 1000)
     calib, xq = xq0[:1000], np.ascontiguousarray(xq0[1000:], dtype=np.float32)
@@ -74,8 +76,12 @@ def worker(dataset: str, queries: int, rounds: int, only: list[str] | None = Non
     built = time.perf_counter() - t
     plan = [line.strip() for line in str(index.plan).splitlines()
             if line.strip().startswith(("calibrated", "graph index", "routing"))]
-    paths = [p for p in getattr(index, "paths", CPU_PATHS)
-             if (devices == "all" or p.startswith("cpu")) and (not only or p in only)]
+    return index, xq, built, plan
+
+
+def runner(index, xq):
+    """run(path, b, r): queries per second of `path` (None: routed) at b queries per search, on round r's queries."""
+    import numpy as np
 
     def run(path, b, r=0):
         n = max(b, min(len(xq), 200 * b))
@@ -86,20 +92,106 @@ def worker(dataset: str, queries: int, rounds: int, only: list[str] | None = Non
         for s in range(0, len(q), b):
             index.search(q[s:s + b], 10, **kw)
         return len(q) / (time.perf_counter() - t)
+    return run
 
-    usable = []
+
+def usable(index, run, devices: str, only: list[str] | None) -> list[str]:
+    """The paths to time pinned: the index's (the CPU's, or every device's), those named, that it can search by."""
+    paths = [p for p in getattr(index, "paths", CPU_PATHS)
+             if (devices == "all" or p.startswith("cpu")) and (not only or p in only)]
+    out = []
     for p in paths:
         try:
             run(p, 1)
-            usable.append(p)
+            out.append(p)
         except (TypeError, ValueError):
             pass
-    timed = [None, *usable] if not only or "routed" in only else usable
+    return out
+
+
+def chosen(index, batches) -> dict:
+    """The path routing takes at each batch size, asked of the index (no search run): routing's check compares
+    that path's pinned rate with the fastest pinned rate, every path timed alike. Timed itself, routed search mixes
+    devices in one process, its GPU batches just after CPU ones, and read up to 25% off either way. Empty where
+    the index cannot say (an exact index; a release without the method)."""
+    try:
+        return {str(b): index._ivf_path(b, None) for b in batches}
+    except (AttributeError, TypeError, ValueError):     # no IVF (exact search), or a release without the method
+        return {}
+
+
+def worker(dataset: str, queries: int, rounds: int, only: list[str] | None = None,
+           batches: tuple[int, ...] = BATCHES, devices: str = "cpu") -> dict:
+    """In one environment: build, then time each path and routing in this process; returns what the driver prints."""
+    import siann
+    sys.path.insert(0, str(HERE))
+    from timing import interleaved
+
+    index, xq, built, plan = build(dataset, queries)
+    run = runner(index, xq)
+    paths = usable(index, run, devices, only)
+    timed = [None, *paths] if not only or "routed" in only else paths
     cases = {f"{p or 'routed'}@{b}": (lambda r, p=p, b=b: run(p, b, r)) for b in batches for p in timed}
     stats = interleaved(cases, rounds)
-    return {"version": siann.__version__, "built": built, "plan": plan,
+    return {"version": siann.__version__, "built": built, "plan": plan, "chosen": chosen(index, batches),
             "qps": {c: s.median for c, s in stats.items()}, "low": {c: s.low for c, s in stats.items()},
             "high": {c: s.high for c, s in stats.items()}}
+
+
+def worker_build(dataset: str, queries: int, devices: str, only: list[str] | None, save: str,
+                 batches: tuple[int, ...]) -> dict:
+    """--isolate's first step: build, save the index, and say what it is and which paths it can search by."""
+    import siann
+    index, xq, built, plan = build(dataset, queries)
+    paths = usable(index, runner(index, xq), devices, only)
+    index.save(save)
+    return {"version": siann.__version__, "built": built, "plan": plan, "paths": paths,
+            "chosen": chosen(index, batches)}
+
+
+def worker_round(dataset: str, queries: int, saved: str, cases: list[str], r: int) -> dict:
+    """--isolate's timing: the saved index loaded (its routes kept, on the same machine), each case of one group
+    timed once on round r's queries, in the given order (reversed in odd rounds)."""
+    import siann
+
+    import numpy as np
+    sys.path.insert(0, str(HERE))
+    from datasets import load
+    _, xq0 = load(DATA_OF.get(dataset, dataset), queries + 1000)
+    xq = np.ascontiguousarray(xq0[1000:], dtype=np.float32)
+    run = runner(siann.Index.load(saved), xq)
+    out = {}
+    for c in (cases if r % 2 == 0 else cases[::-1]):
+        p, b = c.split("@")
+        out[c] = run(None if p == "routed" else p, int(b), r)
+    return out
+
+
+def isolated(python: Path, dataset: str, a, saved: Path) -> dict:
+    """One build timed with --isolate: built and saved once, then each group of paths (routing; the CPU's
+    approximate paths; the CPU's exact search, which keeps every core busy and slows what follows it; the GPU's
+    paths) timed in a process of its own on the loaded index, every group in each of --rounds rounds, the order
+    reversed every other round, round r's queries alike for every group."""
+    def call(*args):
+        out = subprocess.run([str(python), __file__, "--dataset", dataset, "--queries", str(a.queries), *args],
+                             check=True, capture_output=True, text=True, encoding="utf-8").stdout
+        return json.loads(out.strip().splitlines()[-1])
+    info = call("--worker-build", str(saved), "--devices", a.devices, "--batches", *map(str, a.batches),
+                *(["--paths", *a.paths] if a.paths else []))
+    paths = info["paths"]
+    names = ([["routed"]] if not a.paths or "routed" in a.paths else []) + [
+        [p for p in paths if p.startswith("cpu") and not p.endswith("exact")],
+        [p for p in paths if p == "cpu-exact"], [p for p in paths if p.startswith("gpu")]]
+    groups = [[f"{p}@{b}" for b in a.batches for p in g] for g in names if g]
+    values = {c: [] for g in groups for c in g}
+    for r in range(a.rounds):
+        for g in (groups if r % 2 == 0 else groups[::-1]):
+            for c, v in call("--worker-round", str(saved), "--round", str(r), "--cases", *g).items():
+                values[c].append(v)
+    saved.unlink(missing_ok=True)
+    return {"version": info["version"], "built": info["built"], "plan": info["plan"], "chosen": info["chosen"],
+            "qps": {c: statistics.median(v) for c, v in values.items()},
+            "low": {c: min(v) for c, v in values.items()}, "high": {c: max(v) for c, v in values.items()}}
 
 
 def environment(envs: Path, release: str | None, wheel: str | None) -> Path:
@@ -135,10 +227,24 @@ def main() -> None:
                          "it can choose)")
     ap.add_argument("--paths", nargs="+", help="time only these (CPU paths, or routed): paths timed in one process "
                     "affect one another (a busy one, such as exact search on every thread, slows the next)")
+    ap.add_argument("--isolate", action="store_true",
+                    help="each build saved once and each group of paths (routing; the CPU's approximate paths; the "
+                         "CPU's exact search; the GPU's) timed in a process of its own, interleaved by rounds")
     ap.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--worker-build", help=argparse.SUPPRESS)
+    ap.add_argument("--worker-round", help=argparse.SUPPRESS)
+    ap.add_argument("--round", type=int, default=0, help=argparse.SUPPRESS)
+    ap.add_argument("--cases", nargs="+", help=argparse.SUPPRESS)
     a = ap.parse_args()
     if a.worker:
         print(json.dumps(worker(a.dataset[0], a.queries, a.rounds, a.paths, tuple(a.batches), a.devices)))
+        return
+    if a.worker_build:
+        print(json.dumps(worker_build(a.dataset[0], a.queries, a.devices, a.paths, a.worker_build,
+                                      tuple(a.batches))))
+        return
+    if a.worker_round:
+        print(json.dumps(worker_round(a.dataset[0], a.queries, a.worker_round, a.cases, a.round)))
         return
     if len(a.releases) + bool(a.wheel) < 1:
         ap.error("name at least one release or a wheel")
@@ -150,6 +256,9 @@ def main() -> None:
         builds = [[] for _ in pythons]                          # each release's builds, in the order run
         for i in range(a.builds):
             for j in (range(len(pythons)) if i % 2 == 0 else reversed(range(len(pythons)))):
+                if a.isolate:
+                    builds[j].append(isolated(pythons[j], dataset, a, a.envs / f"index-{j}.siann"))
+                    continue
                 out = subprocess.run([str(pythons[j]), __file__, "--worker", "--dataset", dataset, "--queries",
                                       str(a.queries), "--rounds", str(a.rounds), "--devices", a.devices,
                                       "--batches", *map(str, a.batches)] + (["--paths", *a.paths] if a.paths else []),
@@ -182,19 +291,26 @@ def main() -> None:
             for v in row[1:]:
                 line += f"{v / row[0]:>10.2f}" if v and row[0] else f"{'-':>10}"
             print(line + f"{spread:>8.0%}", flush=True)
-        # routing's check: routed against the fastest path pinned at each batch size, per release (well below 1:
-        # routing chose another path than the fastest measured here)
-        print("  routing: routed / the fastest pinned path at each batch size (median over builds)")
+        # routing's check, per release and build: at each batch size, the pinned rate of the path routing chose
+        # against the fastest pinned rate (well below 1: routing chose another path than the fastest measured
+        # here); where a build cannot say what it chose, routed search timed against the fastest
+        print("  routing: the path routing chose (or routed search, timed: *) / the fastest pinned path, per build")
         for runs in builds:
-            cells = []
-            for b in a.batches:
-                med = {k.split("@")[0]: statistics.median(f["qps"][k] for f in runs if k in f["qps"])
-                       for k in keys if k.endswith(f"@{b}") and any(k in f["qps"] for f in runs)}
-                pinned = {p: v for p, v in med.items() if p != "routed"}
-                if "routed" in med and pinned:
+            for n, f in enumerate(runs, 1):
+                cells = []
+                for b in a.batches:
+                    pinned = {k.split("@")[0]: v for k, v in f["qps"].items() if k.endswith(f"@{b}")
+                              and not k.startswith("routed@")}
+                    if not pinned:
+                        continue
                     best = max(pinned, key=pinned.get)
-                    cells.append(f"{b}: {med['routed'] / pinned[best]:.2f} ({best})")
-            print(f"    siann {runs[0]['version']}: " + "; ".join(cells), flush=True)
+                    pick = f.get("chosen", {}).get(str(b))
+                    if pick in pinned:
+                        cells.append(f"{b}: {pinned[pick] / pinned[best]:.2f} ({pick}; fastest {best})"
+                                     if pick != best else f"{b}: 1.00 ({pick})")
+                    elif f"routed@{b}" in f["qps"]:
+                        cells.append(f"{b}: {f['qps'][f'routed@{b}'] / pinned[best]:.2f}* ({best})")
+                print(f"    siann {f['version']}, build {n}: " + "; ".join(cells), flush=True)
 
 
 if __name__ == "__main__":
