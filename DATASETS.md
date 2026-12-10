@@ -137,9 +137,10 @@ The search width siann's graph needed on the CPU at recall 0.95, on about a mill
   at many more candidates to tell them apart. The same holds query by query within a dataset: the queries whose
   neighbors stand out least are the ones that miss. Random vectors, with no structure at all, are the extreme
   (above).
-- **Inner product is harder than cosine on the same vectors.** By inner product, long vectors are near to many
-  queries and short ones to few, so a graph gathers links on the long ones and leaves some short ones that no
-  search reaches. Where the application allows, normalize the vectors and search by cosine.
+- **Inner product can be harder than cosine on the same vectors, where their lengths vary a lot.** By inner product,
+  long vectors are near to many queries and short ones to few, so a graph gathers links on the long ones and leaves
+  some short ones that no search reaches. Where lengths hardly vary, the two rank alike. Where the application
+  allows, normalize the vectors and search by cosine.
 - **Ties make recall read high.** siann counts a returned neighbor as found when it is at least as near as the
   true k-th nearest, as ANN-Benchmarks does, so a vector tied with the k-th makes up for a strictly nearer one
   missed. On integer data many vectors tie: by L-infinity on SIFT, whose coordinates are integers, distances tie

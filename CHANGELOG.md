@@ -58,7 +58,7 @@ serving API) changes only with a new major version. Earlier releases are describ
   each round, medians and spreads.
 - **DATASETS: what makes data hard to search.** How wide a search each dataset needs for a recall target (siann's
   graph at 0.95: 43 on SIFT1M, 670 on GloVe-100), and why: distances that bunch together, inner product against
-  cosine on the same vectors, ties under L-infinity; and what to do about it. TUNING's calibration section points
+  cosine where vector lengths vary, ties under L-infinity; and what to do about it. TUNING's calibration section points
   to it.
 - **Comparisons with FAISS are same-device:** the README's and BENCHMARKS' ratios set siann's CPU against FAISS's CPU
   and siann's GPU against FAISS's GPU. They had set each side's fastest against the other's, so a single exact L2
