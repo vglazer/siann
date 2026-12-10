@@ -4,6 +4,15 @@ siann's releases, newest first. From 1.0.0 the API (the names `siann` exports, a
 serving API) changes only with a new major version. Earlier releases are described on
 [GitHub](https://github.com/vglazer/siann/releases).
 
+## 2.4.1
+
+- **The Rust crate published to crates.io.** 2.4.0 reached PyPI, but its crate's lock file still named 2.3.1, and
+  crates.io's publish refused a tree it had to change. 2.4.1 is 2.4.0 with the lock file current; CI's Rust jobs
+  now build with `--locked`, so a lock file out of date fails CI instead of the release.
+- **`benchmarks/release_compare.py` checks routing:** at each batch size, routed search against the fastest path
+  pinned there (well below 1: routing chose another path); `--devices all` times the GPU's paths too, as routing
+  can choose them, and `--batches` sizes between those routing measures.
+
 ## 2.4.0
 
 - **One threading model on every platform: the BLAS is called from siann's own threads, Accelerate too.**

@@ -19,7 +19,10 @@ index is built --builds times, the releases alternating (A B B A ...), since rou
 to build. Each build is calibrated on its own, so its settings and routes are printed (a difference there, rather
 than in the engine, can explain a difference in speed). Prints a table per dataset: queries per second per release
 (the median over builds of each build's median), each against the first named, and the spread (the widest range
-of any release's rounds and builds, as a share of its median: differences within it are noise)."""
+of any release's rounds and builds, as a share of its median: differences within it are noise), then routing's
+check: at each batch size, each release's routed search against the fastest path pinned there (well below 1:
+routing chose another path). With --devices all the GPU's paths are timed too, as routing can choose them; with
+--batches, sizes between those routing measures (it measures powers of two), where a wrong choice hides."""
 from __future__ import annotations
 
 import argparse
@@ -44,7 +47,8 @@ EXACT = {"sift-linf"}
 CPU_PATHS = ("cpu-exact", "cpu-split", "cpu-query", "cpu-query-blas", "cpu-list", "cpu-graph")
 
 
-def worker(dataset: str, queries: int, rounds: int, only: list[str] | None = None) -> dict:
+def worker(dataset: str, queries: int, rounds: int, only: list[str] | None = None,
+           batches: tuple[int, ...] = BATCHES, devices: str = "cpu") -> dict:
     """In one environment: build, then time each CPU path and routing; returns what the driver prints."""
     import siann
 
@@ -70,7 +74,8 @@ def worker(dataset: str, queries: int, rounds: int, only: list[str] | None = Non
     built = time.perf_counter() - t
     plan = [line.strip() for line in str(index.plan).splitlines()
             if line.strip().startswith(("calibrated", "graph index", "routing"))]
-    paths = [p for p in getattr(index, "paths", CPU_PATHS) if p.startswith("cpu") and (not only or p in only)]
+    paths = [p for p in getattr(index, "paths", CPU_PATHS)
+             if (devices == "all" or p.startswith("cpu")) and (not only or p in only)]
 
     def run(path, b, r=0):
         n = max(b, min(len(xq), 200 * b))
@@ -90,7 +95,7 @@ def worker(dataset: str, queries: int, rounds: int, only: list[str] | None = Non
         except (TypeError, ValueError):
             pass
     timed = [None, *usable] if not only or "routed" in only else usable
-    cases = {f"{p or 'routed'}@{b}": (lambda r, p=p, b=b: run(p, b, r)) for b in BATCHES for p in timed}
+    cases = {f"{p or 'routed'}@{b}": (lambda r, p=p, b=b: run(p, b, r)) for b in batches for p in timed}
     stats = interleaved(cases, rounds)
     return {"version": siann.__version__, "built": built, "plan": plan,
             "qps": {c: s.median for c, s in stats.items()}, "low": {c: s.low for c, s in stats.items()},
@@ -124,12 +129,16 @@ def main() -> None:
     ap.add_argument("--rounds", type=int, default=5)
     ap.add_argument("--builds", type=int, default=2, help="builds of each release's index, alternating")
     ap.add_argument("--envs", type=Path, default=Path("/tmp/release-compare"))
+    ap.add_argument("--batches", type=int, nargs="+", default=list(BATCHES), help="queries per search")
+    ap.add_argument("--devices", choices=["cpu", "all"], default="cpu",
+                    help="the paths timed pinned: the CPU's, or every device's (routing's check needs every path "
+                         "it can choose)")
     ap.add_argument("--paths", nargs="+", help="time only these (CPU paths, or routed): paths timed in one process "
                     "affect one another (a busy one, such as exact search on every thread, slows the next)")
     ap.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args()
     if a.worker:
-        print(json.dumps(worker(a.dataset[0], a.queries, a.rounds, a.paths)))
+        print(json.dumps(worker(a.dataset[0], a.queries, a.rounds, a.paths, tuple(a.batches), a.devices)))
         return
     if len(a.releases) + bool(a.wheel) < 1:
         ap.error("name at least one release or a wheel")
@@ -142,7 +151,8 @@ def main() -> None:
         for i in range(a.builds):
             for j in (range(len(pythons)) if i % 2 == 0 else reversed(range(len(pythons)))):
                 out = subprocess.run([str(pythons[j]), __file__, "--worker", "--dataset", dataset, "--queries",
-                                      str(a.queries), "--rounds", str(a.rounds)] + (["--paths", *a.paths] if a.paths else []),
+                                      str(a.queries), "--rounds", str(a.rounds), "--devices", a.devices,
+                                      "--batches", *map(str, a.batches)] + (["--paths", *a.paths] if a.paths else []),
                                      check=True, capture_output=True, text=True, encoding="utf-8").stdout
                 builds[j].append(json.loads(out.strip().splitlines()[-1]))
         target = "exact search" if dataset in EXACT else "recall target 0.95"
@@ -172,6 +182,19 @@ def main() -> None:
             for v in row[1:]:
                 line += f"{v / row[0]:>10.2f}" if v and row[0] else f"{'-':>10}"
             print(line + f"{spread:>8.0%}", flush=True)
+        # routing's check: routed against the fastest path pinned at each batch size, per release (well below 1:
+        # routing chose another path than the fastest measured here)
+        print("  routing: routed / the fastest pinned path at each batch size (median over builds)")
+        for runs in builds:
+            cells = []
+            for b in a.batches:
+                med = {k.split("@")[0]: statistics.median(f["qps"][k] for f in runs if k in f["qps"])
+                       for k in keys if k.endswith(f"@{b}") and any(k in f["qps"] for f in runs)}
+                pinned = {p: v for p, v in med.items() if p != "routed"}
+                if "routed" in med and pinned:
+                    best = max(pinned, key=pinned.get)
+                    cells.append(f"{b}: {med['routed'] / pinned[best]:.2f} ({best})")
+            print(f"    siann {runs[0]['version']}: " + "; ".join(cells), flush=True)
 
 
 if __name__ == "__main__":
