@@ -1,83 +1,134 @@
-release_compare.py --releases 2.3.0 --wheel (2.3.1, built here) --dataset music100 sift (2 builds each, 5 rounds): an M-series Mac. Run before the untimed call at the start of each timed block: routed@1000 on Music-100 runs on the GPU, slow just after CPU calls, hence its spread.
-
-
+release_compare.py --releases 2.3.0 --wheel (2.3.1, built here from 0a7e8de's code) --dataset music100 sift sift-l1 sift-linf (2 builds each, 5 rounds): an M3 Max. Routed searches may run on the GPU; the pinned paths are the CPU's.
 
 music100 (ip, recall target 0.95), 2,000 queries, queries per second; 2 builds each, 5 rounds each
   siann 2.3.0, build 1: built in 21.6 s
     calibrated: nprobe 25 reaches recall@10 0.950 (target 0.95) on 1,000 of the given calibration queries
     graph index: CAGRA (32 links per vector), built in 14.1 s by siann (each vector's nearest by the cpu scan); on the GPU, siann's Metal search width 65 reaches recall@10 0.961; on the CPU, ef 56 reaches 0.951 (target 0.95, on the same sample) from about 16 entry vectors
-    routing measured in 4.0 s: queries per search 1: the CPU, split over 4 threads; 2-127: the CPU, through the graph; 128-511: the GPU, query-major; 512 and up: the GPU, through the graph; freed the GPU copies no batch size routes to (exact search's), made again if a search asks for them
-  siann 2.3.0, build 2: built in 21.5 s
+    routing measured in 4.1 s: queries per search 1: the CPU, split over 4 threads; 2-127: the CPU, through the graph; 128-511: the GPU, query-major; 512 and up: the GPU, through the graph; freed the GPU copies no batch size routes to (exact search's), made again if a search asks for them
+  siann 2.3.0, build 2: built in 21.8 s
+    calibrated: nprobe 25 reaches recall@10 0.950 (target 0.95) on 1,000 of the given calibration queries
+    graph index: CAGRA (32 links per vector), built in 14.2 s by siann (each vector's nearest by the cpu scan); on the GPU, siann's Metal search width 65 reaches recall@10 0.961; on the CPU, ef 56 reaches 0.951 (target 0.95, on the same sample) from about 16 entry vectors
+    routing measured in 4.2 s: queries per search 1: the CPU, split over 4 threads; 2-127: the CPU, through the graph; 128-511: the GPU, query-major; 512 and up: the GPU, through the graph; freed the GPU copies no batch size routes to (exact search's), made again if a search asks for them
+  siann 2.3.1, build 1: built in 22.0 s
+    calibrated: nprobe 25 reaches recall@10 0.950 (target 0.95) on 1,000 of the given calibration queries
+    graph index: CAGRA (32 links per vector), built in 14.2 s by siann (each vector's nearest by the cpu scan); on the GPU, siann's Metal search width 65 reaches recall@10 0.961; on the CPU, ef 56 reaches 0.951 (target 0.95, on the same sample) from about 16 entry vectors
+    routing measured in 4.3 s: queries per search 1-127: the CPU, through the graph; 128-511: the GPU, query-major; 512 and up: the GPU, through the graph; freed the GPU copies no batch size routes to (exact search's), made again if a search asks for them
+  siann 2.3.1, build 2: built in 21.8 s
     calibrated: nprobe 25 reaches recall@10 0.950 (target 0.95) on 1,000 of the given calibration queries
     graph index: CAGRA (32 links per vector), built in 14.0 s by siann (each vector's nearest by the cpu scan); on the GPU, siann's Metal search width 65 reaches recall@10 0.961; on the CPU, ef 56 reaches 0.951 (target 0.95, on the same sample) from about 16 entry vectors
-    routing measured in 4.0 s: queries per search 1: the CPU, split over 4 threads; 2-127: the CPU, through the graph; 128-511: the GPU, query-major; 512 and up: the GPU, through the graph; freed the GPU copies no batch size routes to (exact search's), made again if a search asks for them
-  siann 2.3.1, build 1: built in 21.9 s
-    calibrated: nprobe 25 reaches recall@10 0.950 (target 0.95) on 1,000 of the given calibration queries
-    graph index: CAGRA (32 links per vector), built in 14.1 s by siann (each vector's nearest by the cpu scan); on the GPU, siann's Metal search width 65 reaches recall@10 0.961; on the CPU, ef 56 reaches 0.951 (target 0.95, on the same sample) from about 16 entry vectors
-    routing measured in 4.3 s: queries per search 1: the CPU, query-major (coarse step through BLAS); 2-127: the CPU, through the graph; 128-511: the GPU, query-major; 512 and up: the GPU, through the graph; freed the GPU copies no batch size routes to (exact search's), made again if a search asks for them
-  siann 2.3.1, build 2: built in 22.0 s
-    calibrated: nprobe 25 reaches recall@10 0.950 (target 0.95) on 1,000 of the given calibration queries
-    graph index: CAGRA (32 links per vector), built in 14.1 s by siann (each vector's nearest by the cpu scan); on the GPU, siann's Metal search width 65 reaches recall@10 0.961; on the CPU, ef 56 reaches 0.951 (target 0.95, on the same sample) from about 16 entry vectors
-    routing measured in 4.3 s: queries per search 1: the CPU, query-major (coarse step through BLAS); 2-127: the CPU, through the graph; 128-511: the GPU, query-major; 512 and up: the GPU, through the graph; freed the GPU copies no batch size routes to (exact search's), made again if a search asks for them
+    routing measured in 4.3 s: queries per search 1-127: the CPU, through the graph; 128-511: the GPU, query-major; 512 and up: the GPU, through the graph; freed the GPU copies no batch size routes to (exact search's), made again if a search asks for them
             path@batch       2.3.0       2.3.1    /2.3.0   spread
-              routed@1      16,858      17,969      1.07     14%
-           cpu-exact@1         275         274      1.00      2%
-           cpu-split@1      17,172      17,387      1.01      8%
-           cpu-query@1      16,054      16,560      1.03     12%
-      cpu-query-blas@1      18,283      17,813      0.97     19%
-            cpu-list@1       3,385       3,467      1.02     34%
-           cpu-graph@1      17,083      16,779      0.98     26%
-            routed@100     170,647     169,049      0.99     12%
-         cpu-exact@100       3,179       3,156      0.99      4%
-         cpu-split@100      26,150      26,510      1.01      7%
-         cpu-query@100     137,566     138,165      1.00      9%
-    cpu-query-blas@100     110,732     114,007      1.03     10%
-          cpu-list@100      73,789      75,411      1.02      9%
-         cpu-graph@100     166,590     171,469      1.03     15%
-           routed@1000     123,966     123,974      1.00    229%
-        cpu-exact@1000       4,180       4,127      0.99      4%
-        cpu-split@1000      27,075      27,782      1.03      9%
-        cpu-query@1000     180,580     182,321      1.01      7%
-   cpu-query-blas@1000     201,327     203,161      1.01     12%
-         cpu-list@1000     140,095     142,529      1.02      5%
-        cpu-graph@1000     230,495     236,665      1.03     12%
+              routed@1      17,251      19,694      1.14     33%
+           cpu-exact@1         275         302      1.10      3%
+           cpu-split@1      17,417      17,030      0.98     21%
+           cpu-query@1      16,307      16,477      1.01     23%
+      cpu-query-blas@1      17,472      18,415      1.05     21%
+            cpu-list@1       3,438       3,412      0.99     33%
+           cpu-graph@1      17,935      16,627      0.93     25%
+            routed@100     171,779     174,283      1.01      7%
+         cpu-exact@100       3,195       3,218      1.01     20%
+         cpu-split@100      26,650      26,746      1.00      9%
+         cpu-query@100     138,687     138,209      1.00      7%
+    cpu-query-blas@100     113,558     114,284      1.01      8%
+          cpu-list@100      75,054      75,567      1.01      9%
+         cpu-graph@100     171,565     172,999      1.01     10%
+           routed@1000     409,481     406,666      0.99     12%
+        cpu-exact@1000       4,204       4,696      1.12     23%
+        cpu-split@1000      27,639      27,645      1.00      6%
+        cpu-query@1000     180,465     184,461      1.02      8%
+   cpu-query-blas@1000     204,351     208,012      1.02      8%
+         cpu-list@1000     141,975     142,935      1.01      9%
+        cpu-graph@1000     238,492     240,701      1.01      6%
 
 sift (l2, recall target 0.95), 2,000 queries, queries per second; 2 builds each, 5 rounds each
-  siann 2.3.0, build 1: built in 19.3 s
+  siann 2.3.0, build 1: built in 20.2 s
     calibrated: nprobe 45 reaches recall@10 0.951 (target 0.95) on 1,000 of the given calibration queries
-    graph index: CAGRA (32 links per vector), built in 10.3 s by siann (each vector's nearest by the cpu scan); on the GPU, siann's Metal search width 44 reaches recall@10 0.950; on the CPU, ef 43 reaches 0.950 (target 0.95, on the same sample) from about 16 entry vectors
-    routing measured in 4.9 s: queries per search 1-127: the CPU, through the graph; 128 and up: the GPU, through the graph; freed the GPU copies no batch size routes to (exact search's, the IVF's lists), made again if a search asks for them
-  siann 2.3.0, build 2: built in 19.1 s
+    graph index: CAGRA (32 links per vector), built in 11.3 s by siann (each vector's nearest by the cpu scan); on the GPU, siann's Metal search width 44 reaches recall@10 0.950; on the CPU, ef 43 reaches 0.950 (target 0.95, on the same sample) from about 16 entry vectors
+    routing measured in 5.0 s: queries per search 1-127: the CPU, through the graph; 128 and up: the GPU, through the graph; freed the GPU copies no batch size routes to (exact search's, the IVF's lists), made again if a search asks for them
+  siann 2.3.0, build 2: built in 20.6 s
     calibrated: nprobe 45 reaches recall@10 0.951 (target 0.95) on 1,000 of the given calibration queries
-    graph index: CAGRA (32 links per vector), built in 10.2 s by siann (each vector's nearest by the cpu scan); on the GPU, siann's Metal search width 44 reaches recall@10 0.950; on the CPU, ef 43 reaches 0.950 (target 0.95, on the same sample) from about 16 entry vectors
-    routing measured in 4.9 s: queries per search 1-127: the CPU, through the graph; 128 and up: the GPU, through the graph; freed the GPU copies no batch size routes to (exact search's, the IVF's lists), made again if a search asks for them
-  siann 2.3.1, build 1: built in 19.4 s
+    graph index: CAGRA (32 links per vector), built in 11.5 s by siann (each vector's nearest by the cpu scan); on the GPU, siann's Metal search width 44 reaches recall@10 0.950; on the CPU, ef 43 reaches 0.950 (target 0.95, on the same sample) from about 16 entry vectors
+    routing measured in 5.1 s: queries per search 1-127: the CPU, through the graph; 128 and up: the GPU, through the graph; freed the GPU copies no batch size routes to (exact search's, the IVF's lists), made again if a search asks for them
+  siann 2.3.1, build 1: built in 20.6 s
     calibrated: nprobe 45 reaches recall@10 0.951 (target 0.95) on 1,000 of the given calibration queries
-    graph index: CAGRA (32 links per vector), built in 10.2 s by siann (each vector's nearest by the cpu scan); on the GPU, siann's Metal search width 44 reaches recall@10 0.950; on the CPU, ef 43 reaches 0.950 (target 0.95, on the same sample) from about 16 entry vectors
-    routing measured in 5.2 s: queries per search 1-127: the CPU, through the graph; 128 and up: the GPU, through the graph; freed the GPU copies no batch size routes to (exact search's, the IVF's lists), made again if a search asks for them
-  siann 2.3.1, build 2: built in 19.6 s
+    graph index: CAGRA (32 links per vector), built in 11.3 s by siann (each vector's nearest by the cpu scan); on the GPU, siann's Metal search width 44 reaches recall@10 0.950; on the CPU, ef 43 reaches 0.950 (target 0.95, on the same sample) from about 16 entry vectors
+    routing measured in 5.3 s: queries per search 1-127: the CPU, through the graph; 128 and up: the GPU, through the graph; freed the GPU copies no batch size routes to (exact search's, the IVF's lists), made again if a search asks for them
+  siann 2.3.1, build 2: built in 20.4 s
     calibrated: nprobe 45 reaches recall@10 0.951 (target 0.95) on 1,000 of the given calibration queries
-    graph index: CAGRA (32 links per vector), built in 10.4 s by siann (each vector's nearest by the cpu scan); on the GPU, siann's Metal search width 44 reaches recall@10 0.950; on the CPU, ef 43 reaches 0.950 (target 0.95, on the same sample) from about 16 entry vectors
-    routing measured in 5.2 s: queries per search 1-127: the CPU, through the graph; 128 and up: the GPU, through the graph; freed the GPU copies no batch size routes to (exact search's, the IVF's lists), made again if a search asks for them
+    graph index: CAGRA (32 links per vector), built in 11.1 s by siann (each vector's nearest by the cpu scan); on the GPU, siann's Metal search width 44 reaches recall@10 0.950; on the CPU, ef 43 reaches 0.950 (target 0.95, on the same sample) from about 16 entry vectors
+    routing measured in 5.4 s: queries per search 1-127: the CPU, through the graph; 128 and up: the GPU, through the graph; freed the GPU copies no batch size routes to (exact search's, the IVF's lists), made again if a search asks for them
             path@batch       2.3.0       2.3.1    /2.3.0   spread
-              routed@1      21,893      21,723      0.99     27%
-           cpu-exact@1         198         198      1.00      2%
-           cpu-split@1      11,991      11,960      1.00      8%
-           cpu-query@1       7,976       7,966      1.00     12%
-      cpu-query-blas@1       9,305       9,510      1.02     17%
-            cpu-list@1       3,327       3,309      0.99     33%
-           cpu-graph@1      20,726      22,004      1.06     31%
-            routed@100     207,984     208,168      1.00     10%
-         cpu-exact@100       2,876       2,876      1.00     22%
-         cpu-split@100      15,969      15,680      0.98      4%
-         cpu-query@100      51,653      51,444      1.00      5%
-    cpu-query-blas@100      46,977      47,004      1.00      5%
-          cpu-list@100      23,873      23,640      0.99     10%
-         cpu-graph@100     173,078     178,083      1.03     32%
-           routed@1000     137,906     138,993      1.01      9%
-        cpu-exact@1000       4,204       4,197      1.00     15%
-        cpu-split@1000      15,893      15,858      1.00      5%
-        cpu-query@1000      57,441      57,121      0.99      4%
-   cpu-query-blas@1000      58,943      58,578      0.99      3%
-         cpu-list@1000      47,314      47,310      1.00      3%
-        cpu-graph@1000     283,150     285,049      1.01     12%
+              routed@1      21,878      22,215      1.02     27%
+           cpu-exact@1         198         237      1.20      3%
+           cpu-split@1      12,163      12,022      0.99     12%
+           cpu-query@1       7,972       7,940      1.00      6%
+      cpu-query-blas@1       9,426       9,462      1.00     14%
+            cpu-list@1       3,353       3,357      1.00     27%
+           cpu-graph@1      22,378      22,333      1.00     28%
+            routed@100     211,662     211,056      1.00     12%
+         cpu-exact@100       2,883       2,863      0.99     20%
+         cpu-split@100      16,023      15,838      0.99      8%
+         cpu-query@100      51,496      51,848      1.01      6%
+    cpu-query-blas@100      47,255      46,194      0.98      7%
+          cpu-list@100      23,705      23,469      0.99     15%
+         cpu-graph@100     172,782     185,831      1.08     32%
+           routed@1000     495,198     500,889      1.01     12%
+        cpu-exact@1000       4,553       4,558      1.00      4%
+        cpu-split@1000      16,101      16,074      1.00      5%
+        cpu-query@1000      57,966      57,972      1.00     30%
+   cpu-query-blas@1000      59,390      58,920      0.99     10%
+         cpu-list@1000      48,046      47,550      0.99      6%
+        cpu-graph@1000     287,463     287,584      1.00     10%
+
+sift-l1 (l1, recall target 0.95), 2,000 queries, queries per second; 2 builds each, 5 rounds each
+  siann 2.3.0, build 1: built in 22.7 s
+    calibrated: nprobe 60 reaches recall@10 0.951 (target 0.95) on 1,000 of the given calibration queries
+    graph index: CAGRA (32 links per vector), built in 11.5 s by siann (each vector's nearest by the cpu scan); on the GPU, siann's Metal search width 63 reaches recall@10 0.952; on the CPU, ef 64 reaches 0.950 (target 0.95, on the same sample) from about 256 entry vectors
+    routing measured in 6.7 s: queries per search 1-127: the CPU, through the graph; 128 and up: the GPU, through the graph; freed the GPU copies no batch size routes to (exact search's, the IVF's lists), made again if a search asks for them
+  siann 2.3.0, build 2: built in 22.7 s
+    calibrated: nprobe 60 reaches recall@10 0.951 (target 0.95) on 1,000 of the given calibration queries
+    graph index: CAGRA (32 links per vector), built in 11.4 s by siann (each vector's nearest by the cpu scan); on the GPU, siann's Metal search width 63 reaches recall@10 0.952; on the CPU, ef 64 reaches 0.950 (target 0.95, on the same sample) from about 256 entry vectors
+    routing measured in 6.7 s: queries per search 1-127: the CPU, through the graph; 128 and up: the GPU, through the graph; freed the GPU copies no batch size routes to (exact search's, the IVF's lists), made again if a search asks for them
+  siann 2.3.1, build 1: built in 23.2 s
+    calibrated: nprobe 60 reaches recall@10 0.951 (target 0.95) on 1,000 of the given calibration queries
+    graph index: CAGRA (32 links per vector), built in 11.6 s by siann (each vector's nearest by the cpu scan); on the GPU, siann's Metal search width 63 reaches recall@10 0.952; on the CPU, ef 64 reaches 0.950 (target 0.95, on the same sample) from about 256 entry vectors
+    routing measured in 7.1 s: queries per search 1-127: the CPU, through the graph; 128 and up: the GPU, through the graph; freed the GPU copies no batch size routes to (exact search's, the IVF's lists), made again if a search asks for them
+  siann 2.3.1, build 2: built in 23.2 s
+    calibrated: nprobe 60 reaches recall@10 0.951 (target 0.95) on 1,000 of the given calibration queries
+    graph index: CAGRA (32 links per vector), built in 11.6 s by siann (each vector's nearest by the cpu scan); on the GPU, siann's Metal search width 63 reaches recall@10 0.952; on the CPU, ef 64 reaches 0.950 (target 0.95, on the same sample) from about 256 entry vectors
+    routing measured in 7.0 s: queries per search 1-127: the CPU, through the graph; 128 and up: the GPU, through the graph; freed the GPU copies no batch size routes to (exact search's, the IVF's lists), made again if a search asks for them
+            path@batch       2.3.0       2.3.1    /2.3.0   spread
+              routed@1      15,684      15,335      0.98     28%
+           cpu-exact@1         214         238      1.11      3%
+           cpu-split@1      11,347      11,428      1.01      9%
+           cpu-query@1       7,817       7,888      1.01     10%
+      cpu-query-blas@1       7,884       7,817      0.99     14%
+            cpu-list@1       2,150       2,758      1.28     10%
+           cpu-graph@1      16,560      16,564      1.00     31%
+            routed@100     159,907     155,962      0.98     22%
+         cpu-exact@100       1,516       1,525      1.01     11%
+         cpu-split@100      14,209      14,077      0.99      7%
+         cpu-query@100      35,608      35,625      1.00      2%
+    cpu-query-blas@100      35,598      35,636      1.00      4%
+          cpu-list@100      18,858      18,870      1.00      5%
+         cpu-graph@100     140,682     141,020      1.00     17%
+           routed@1000     441,382     443,562      1.00     11%
+        cpu-exact@1000       1,589       1,551      0.98      8%
+        cpu-split@1000      14,334      14,312      1.00      4%
+        cpu-query@1000      39,515      39,116      0.99      4%
+   cpu-query-blas@1000      39,408      39,257      1.00      4%
+         cpu-list@1000      35,912      35,696      0.99      5%
+        cpu-graph@1000     217,403     218,822      1.01      8%
+
+sift-linf (linf, exact search), 2,000 queries, queries per second; 2 builds each, 5 rounds each
+  siann 2.3.0, build 1: built in 0.0 s
+  siann 2.3.0, build 2: built in 0.1 s
+  siann 2.3.1, build 1: built in 0.0 s
+  siann 2.3.1, build 2: built in 0.0 s
+            path@batch       2.3.0       2.3.1    /2.3.0   spread
+              routed@1         175         231      1.32      4%
+           cpu-exact@1         198         232      1.17      3%
+            routed@100       8,036       7,975      0.99      9%
+         cpu-exact@100       1,193       1,196      1.00      5%
+           routed@1000      10,421      10,384      1.00      7%
+        cpu-exact@1000       1,381       1,385      1.00      7%

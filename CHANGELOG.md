@@ -9,8 +9,9 @@ serving API) changes only with a new major version. Earlier releases are describ
 - **The IVF's coarse step uses every thread on Linux and Windows.** Its multiply, through the single-threaded
   OpenBLAS built into those wheels, ran on one thread since 1.0, while NumPy's OpenBLAS had used all of them: on 4
   Linux CPUs, Music-100's IVF searched batches of 100 queries a third slower than with 0.6. Each batch's multiply
-  is now split over the threads: 1.45 times faster in batches of 100 and 1.58 times in batches of 1,000 there,
-  the same neighbors. macOS is unchanged (Accelerate runs its own threads).
+  is now split over the threads: the coarse step through BLAS 1.47 times as fast in batches of 100 and 1.60
+  times in batches of 1,000 there, routed searches 1.25 and 1.45 times, the same neighbors
+  (`release_compare_linux.txt`). macOS is unchanged (Accelerate runs its own threads).
 - **Routing times single queries as a stream of searches gets them.** It timed each path's calls back to back,
   which kept idle threads awake, so the IVF split over 4 threads looked as fast as one thread (17,800 against
   18,100 single queries per second on 4 Linux CPUs) but ran at 9,200 against 17,000 when called through
@@ -23,9 +24,10 @@ serving API) changes only with a new major version. Earlier releases are describ
   timed the IVF's paths without the finishing step, 2-5% of their time, while the graph's cost the same either
   way); and where the index has a graph, the graph is the default for one query, which another path takes over
   only 10% faster (the IVF split over 4 threads, the default before, held single queries on a Mac within that
-  margin of the graph, 13% slower). Music-100's single queries routed: 1.41 times 2.3.0's on 4 Linux CPUs, the
-  graph chosen in each build; 1.07 times on a Mac, where the graph and the IVF's coarse step through BLAS come
-  within the timings' spread (`benchmarks/release_compare.py`, 2 builds of each release).
+  margin of the graph, 13% slower). Music-100's single queries: 2.3.1 routed them through the graph in every
+  build, on 4 Linux CPUs and on a Mac, 2.3.0 in one build of two on Linux and in neither on a Mac; routed, 2.3.1
+  searched them 1.06 and 1.14 times as fast (`benchmarks/release_compare.py`, 2 builds of each release,
+  `release_compare_linux.txt`, `release_compare_mac.txt`).
 - **The graph build chooses its scan by interleaved timing.** It timed each scan for each vector's nearest once,
   one after another, and took the faster by any margin. Each scan is now timed in several rounds, the order
   reversed every other round, each round on other vectors, and the default (the CPU's scan without BLAS, or the
@@ -37,7 +39,10 @@ serving API) changes only with a new major version. Earlier releases are describ
   L-infinity everywhere; L2, cosine and inner product below 10 queries on a Mac, and where no BLAS is linked)
   compares queries four at a time, and a single query went through it with three padding queries beside it, each
   with its own top-k. A single query now has a kernel of its own, which sums every distance in the same order,
-  so it finds exactly the neighbors it finds in a batch.
+  so it finds exactly the neighbors it finds in a batch. Single exact queries on SIFT1M, against 2.3.0: by L1
+  1.51 times as fast on 4 Linux CPUs and 1.11 times on a Mac, by L-infinity 2.07 and 1.17 times (routed on a
+  Mac, with the profile below, 1.32 times); the IVF's list-major scan of a single query 1.21-1.28 times
+  (`release_compare_linux.txt`, `release_compare_mac.txt`).
 - **Exact search's default profile measured again, with `siann.tune` timing the two devices interleaved.** It
   timed the CPU then the GPU on one repeated batch. On a Mac exact search now stays on the CPU for L2 below 5
   queries (from 2), and for single L1 and L-infinity queries (the GPU before): at one query on SIFT1M the CPU
@@ -53,7 +58,8 @@ serving API) changes only with a new major version. Earlier releases are describ
   a multiply on one thread, as the coarse step's was, now fails the tests instead of going unnoticed.
 - **`benchmarks/release_compare.py`** times releases against each other on one machine (each from PyPI, or a wheel
   built there, in its own environment): the index's build, and every CPU path and routing at 1, 100 and 1,000
-  queries per search, over several builds of each. **`benchmarks/timing.py`'s `interleaved`** is the benchmarks'
+  queries per search, over several builds of each; SIFT by L1 and by L-infinity (indexed for exact search alone)
+  for siann's own exact kernel. **`benchmarks/timing.py`'s `interleaved`** is the benchmarks'
   way to compare candidates: every candidate in every round, the order reversed every other round, other inputs
   each round, medians and spreads.
 - **DATASETS: what makes data hard to search.** How wide a search each dataset needs for a recall target (siann's
