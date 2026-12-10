@@ -82,8 +82,8 @@ package, so that users need no Rust compiler) for each platform:
 | Windows, x86-64 | needs AVX2 |
 
 The x86-64 wheels are compiled for x86-64-v3, which requires AVX2 and FMA (Intel processors from Haswell,
-2013, and AMD's from Excavator, 2015): that makes L1 and L-infinity search 1.5-2.4x faster than a build for
-any x86-64 processor (`benchmarks/x86_cpu.py` on GitHub's runners, `x86_cpu_linux_x86_64_baseline.txt` and `x86_cpu_linux_xeon_baseline.txt`). On an older processor, `import
+2013, and AMD's from Excavator, 2015): that makes L1 and L-infinity search 1.8-2.0x faster than a build for
+any x86-64 processor from 10 queries per search, and 1.1-1.2x on single queries, which memory bounds (`benchmarks/x86_cpu.py` on GitHub's runners, `x86_cpu_linux_x86_64_baseline.txt` and `x86_cpu_linux_xeon_baseline.txt`). On an older processor, `import
 siann` raises an ImportError saying so (`siann._build`, checked before the Rust extension loads), and
 `pip install --no-binary siann siann` builds siann for that machine from the source distribution.
 

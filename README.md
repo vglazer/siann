@@ -146,10 +146,10 @@ single queries and 1.7-2.4 times in batches of 100; at 1,000 the two are within 
 search if cuVS is installed ([PLUGINS](PLUGINS.md#cuvs)).
 
 **On Linux CPUs** siann's lead is smaller, and FAISS leads in more cases. On GitHub's shared 4-CPU runners
-(x86-64 and ARM; synthetic data, one pass each, which differ by up to about 30%), siann's exact search is 0.81-4.1
-times FAISS's for L2 and inner product, 1.7-2.2 times for L1 and 14-35 times for L-infinity. In approximate search
-there, siann's IVF is 4.8-6.3 times FAISS's IVF on single queries and 0.83-1.50 times from 10 queries, and
-FAISS's HNSW is up to 2.6 times as fast as siann's IVF, though slower in batches of 1,000 on x86-64. With siann's graph, on SIFT1M and Music-100 in a 4-CPU Linux
+(x86-64 and ARM; synthetic data, one pass each, which differ by up to about 30%), siann's exact search is 0.83-3.7
+times FAISS's for L2 and inner product, 1.7-5.7 times for L1 and 14-44 times for L-infinity. In approximate search
+there, siann's IVF is 6.7-8.6 times FAISS's IVF on single queries and 1.12-1.74 times from 10 queries, and
+FAISS's HNSW is 1.3-2.6 times as fast as siann's IVF. With siann's graph, on SIFT1M and Music-100 in a 4-CPU Linux
 container, siann is 0.95-1.49 times FAISS's HNSW. [BENCHMARKS](BENCHMARKS.md#on-linux) has the tables.
 
 ## Install

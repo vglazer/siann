@@ -28,8 +28,8 @@ Every ratio compares the same device: siann's CPU against FAISS's CPU, siann's G
   inner product at every batch size measured (by 3-4% at 1,000), siann for L2 from 1,000 and for L1 and
   L-infinity throughout ([On NVIDIA GPUs](#on-nvidia-gpus)).
 - **On 4 Linux CPUs:** siann's exact search leads at small batches and for L1 and L-infinity; for approximate
-  search FAISS's HNSW leads siann's IVF in 7 of 8 cases, and siann's graph is 0.95-1.49 times FAISS's HNSW, ahead
-  in 5 of 6 cases
+  search siann's IVF leads FAISS's IVF in every case and FAISS's HNSW leads siann's IVF in every case, and siann's
+  graph is 0.95-1.49 times FAISS's HNSW, ahead in 5 of 6 cases
   ([On Linux](#on-linux)).
 - **The speed is siann's own code, not the framework it runs on:** written with MLX's or PyTorch's built-in
   operations, every GPU backend is slower than FAISS on the CPU ([IMPLEMENTATION](IMPLEMENTATION.md#each-path-is-fast)).
@@ -230,8 +230,9 @@ search reached:
 *Reproduce with the `x86_bench.yml` workflow (Actions, CPU benchmark on Linux, Run workflow), which runs
 `x86_cpu.py` on GitHub's Linux runners; raw output in `results/x86_cpu_linux_*.txt`.*
 
-siann's CPU paths against FAISS on GitHub's Linux runners, 4 threads each: an AMD EPYC 9V45 (x86-64; GitHub assigns the processor, and earlier runs had a 7763) and an ARM
-processor. The data are synthetic, as the datasets are too large for a runner: 200,000 vectors of 128 dimensions
+siann's CPU paths against FAISS on GitHub's Linux runners, 4 threads each: an Intel Xeon Platinum 8573C (x86-64;
+GitHub assigns the processor: the run before, on siann 2.3.1, had an AMD EPYC 9V45, and earlier ones a 7763) and an
+ARM processor. The data are synthetic, as the datasets are too large for a runner: 200,000 vectors of 128 dimensions
 from 100 clusters in 16 dimensions, projected so that an IVF at recall 0.95 probes 9 of 1,789 lists, as on SIFT,
 and 1,000 queries from the same clusters. FAISS's OpenBLAS threads are set to sleep after each call
 (`OPENBLAS_THREAD_TIMEOUT=4`). Each figure is one pass on a shared machine, and passes differ by up to about 30%,
@@ -242,10 +243,10 @@ every case), by batch size:
 
 | Metric | x86-64: 1 | 10 | 100 | 1,000 | ARM: 1 | 10 | 100 | 1,000 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| L2 | 2.35 | 1.99 | 3.04 | 3.15 | 4.09 | 1.23 | 1.06 | 0.89 |
-| inner product | 1.38 | 1.52 | 2.80 | 3.12 | 2.43 | 0.94 | 0.93 | 0.81 |
-| L1 | 1.72 | 1.98 | 1.79 | 2.23 | 1.92 | 1.99 | 1.84 | 2.21 |
-| L-infinity | 28 | 32 | 29 | 35 | 15 | 16 | 14 | 18 |
+| L2 | 2.95 | 1.88 | 2.80 | 3.05 | 3.71 | 1.14 | 1.04 | 0.91 |
+| inner product | 2.20 | 1.58 | 2.70 | 2.96 | 2.91 | 0.94 | 0.93 | 0.83 |
+| L1 | 3.00 | 2.51 | 2.54 | 2.86 | 5.68 | 1.95 | 1.66 | 2.08 |
+| L-infinity | 44 | 39 | 37 | 44 | 36 | 17 | 14 | 18 |
 
 Approximate search by L2 through siann's IVF: `siann.Index(recall=0.95, kind="ivf")`, calibrated on 1,000 separate
 queries, reaches recall 0.962 at nprobe 9; FAISS's IVF-Flat on as many lists 0.972 at nprobe 10, and its HNSW
@@ -254,13 +255,16 @@ multiple of each:
 
 | Against | x86-64: 1 | 10 | 100 | 1,000 | ARM: 1 | 10 | 100 | 1,000 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| FAISS IVF-Flat | 6.32 | 1.24 | 1.15 | 1.50 | 4.81 | 0.83 | 0.95 | 1.04 |
-| FAISS HNSW | 0.71 | 0.58 | 0.72 | 1.21 | 0.67 | 0.38 | 0.65 | 0.82 |
+| FAISS IVF-Flat | 6.70 | 1.12 | 1.17 | 1.19 | 8.55 | 1.71 | 1.74 | 1.52 |
+| FAISS HNSW | 0.44 | 0.39 | 0.55 | 0.65 | 0.67 | 0.50 | 0.71 | 0.77 |
 
-On these 4-thread machines siann's IVF leads FAISS's on single queries, 4.8-6.3 times, and from 10 queries leads
-it on x86-64 (1.15-1.50) and is about level on ARM (0.83-1.04); these vectors suit a graph more than SIFT does,
-and FAISS's HNSW leads siann's IVF 1.2-2.6 times but for batches of 1,000 on x86-64, where siann's leads 1.21
-times (siann 2.3.1, FAISS 1.16.1).
+On these 4-thread machines siann's IVF leads FAISS's at every batch size: on single queries 6.7-8.6 times, from 10
+queries 1.12-1.19 times on x86-64 and 1.52-1.74 times on ARM; these vectors suit a graph more than SIFT does, and
+FAISS's HNSW leads siann's IVF 1.3-2.6 times (siann 2.4.1, FAISS 1.16.1). Since 2.3.1 on ARM, the same kind of
+machine both times, single exact queries by L1 and L-infinity run 3.2 and 2.4 times as fast (siann's single-query
+kernel) and the IVF 1.23-1.59 times from 10 queries (the coarse step on every thread); on x86-64 the processor
+changed between the two runs (against FAISS's HNSW, siann's IVF 0.58-1.21 times on the AMD, 0.39-0.65 on this
+Intel), so the two do not compare.
 
 ### The graph on Linux CPUs
 
