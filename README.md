@@ -12,10 +12,11 @@
 **Fast nearest-neighbor search for dense vectors, on the CPU (Linux, macOS and Windows) and on Apple and NVIDIA
 GPUs. siann measures your data and machine, chooses how to search, and says why.**
 
-- **Fast.** Against FAISS on the same hardware: on a Mac, exact search in batches 2.3-38 times as fast, depending on
-  the metric, and approximate search at the same recall 1.1-4.7 times FAISS's HNSW for single queries and 1.9-7.3
-  times for large batches; on an NVIDIA T4, siann's IVF and graph 1.5-3.3 times FAISS's GPU IVF in batches.
-  [How it compares](#how-it-compares) has every case, including those where FAISS is faster.
+- **Fast.** Against FAISS on the same hardware, CPU against CPU and GPU against GPU: on a Mac, exact search in
+  batches 1.6-5.9 times as fast on either device (but for large inner-product batches on the CPU, 0.79 times), and
+  approximate search on the CPU at the same recall 1.1-4.7 times FAISS's HNSW for single queries; on an NVIDIA T4,
+  siann's IVF and graph 1.5-3.3 times FAISS's GPU IVF in batches. [How it compares](#how-it-compares) has every
+  case, including those where FAISS is faster.
 - **The same everywhere.** Exact search, an IVF and CAGRA graphs (a graph index designed for GPUs), by L2, cosine,
   inner product, L1 and L-infinity, each in siann's own code on every device: Rust on the CPU (Linux, macOS and
   Windows; x86-64 and ARM), Metal on Apple's GPU, Triton on NVIDIA's. Every device finds the same neighbors, up to
@@ -83,52 +84,62 @@ GPU searches stay within a memory budget, and an index too large for the GPU sta
 ## How it compares
 
 [FAISS](https://github.com/facebookresearch/faiss) (Meta), the standard for similarity search, is the benchmark to
-beat, on the CPU and on the GPU. Queries per second of siann divided by FAISS's on the same machine, above 1 where
-siann is faster: exact search returning the same neighbors, approximate search at matched recall.
-[BENCHMARKS](BENCHMARKS.md) has the measurements, each side's paths, and the scripts that reproduce them.
+beat, on the CPU and on the GPU. Queries per second of siann divided by FAISS's on the same machine and device (CPU
+against CPU, GPU against GPU), above 1 where siann is faster: exact search returning the same neighbors, approximate
+search at matched recall. [BENCHMARKS](BENCHMARKS.md) has the measurements, each side's paths, and the scripts that
+reproduce them.
 
 The Mac numbers are from a dedicated Apple M3 Max, the NVIDIA numbers from a Tesla T4 rented on Kaggle, and the
 Linux numbers from shared machines, which are noisier.
 
-**On a Mac** (an Apple M3 Max, FAISS 1.16):
+**On a Mac** (an Apple M3 Max, FAISS 1.16). Exact search, siann's CPU against FAISS's CPU and siann's GPU
+against FAISS's GPU (its Metal path), by queries per search:
 
-| Search | 1 query | 100 queries | Large batches |
-| --- | --- | --- | --- |
-| Exact, L2 | 0.85x (CPU exact) | **2.27x** (GPU exact) | **5.30x** (GPU exact) |
-| Exact, cosine | 1.00x (CPU exact) | **2.41x** (GPU exact) | **5.21x** (GPU exact) |
-| Exact, inner product | **1.81x** (GPU exact) | **4.29x** (GPU exact) | **3.61x** (GPU exact) |
-| Exact, L1 | **1.81x** (CPU exact) | **13.3x** (GPU exact) | **17.3x** (GPU exact) |
-| Exact, L-infinity | **8.86x** (CPU exact) | **29.3x** (GPU exact) | **38.5x** (GPU exact) |
-| SIFT1M, recall 0.95 | **1.55x** (CPU graph) | **1.45x** (CPU graph) | **6.20x** (GPU graph) |
-| SIFT1M, recall 0.99 | **1.63x** (CPU graph) | **1.54x** (CPU graph) | **6.43x** (GPU graph) |
-| Music-100, recall 0.95 | **1.32x** (CPU graph) | **1.35x** (CPU graph) | **4.65x** (GPU graph) |
-| Music-100, recall 0.99 | **2.24x** (CPU graph) | **2.10x** (CPU graph) | **3.61x** (GPU graph) |
-| GloVe, recall 0.95 | **4.65x** (CPU IVF) | **3.32x** (GPU IVF) | **7.27x** (GPU IVF) |
-| GloVe, recall 0.99 | **2.04x†** (CPU IVF) | **2.29x†** (GPU IVF) | **3.12x†** (GPU IVF) |
-| DBpedia, recall 0.95 | **1.08x** (CPU graph) | **1.85x** (GPU graph) | **1.95x** (GPU IVF) |
-| DBpedia, recall 0.99 | **1.79x** (CPU graph) | **1.73x** (CPU graph) | **2.97x** (GPU IVF) |
+| Exact search | CPU: 1 query | 100 | 10,000 | GPU: 1 query | 100 | 10,000 |
+| --- | --- | --- | --- | --- | --- | --- |
+| L2 | **1.66x** | **4.03x** | **1.65x** | 0.66x | **2.27x** | **5.30x** |
+| Cosine | **1.77x** | **3.40x** | **1.72x** | 0.74x | **2.41x** | **5.21x** |
+| Inner product | **1.03x** | **3.24x** | 0.79x | **1.92x** | **4.29x** | **5.17x** |
+| L1 | **1.82x** | **2.56x** | **3.03x** | FAISS: none | FAISS: none | FAISS: none |
+| L-infinity | **8.86x** | **5.47x** | **5.86x** | FAISS: none | FAISS: none | FAISS: none |
 
-In brackets, the device and method siann searched by. Large batches: 9,000 queries for approximate search, 10,000
-for exact search. Exact search runs on SIFT (L2, L1), GloVe (cosine), Music-100 (inner product) and 200,000
-Gaussian vectors (L-infinity). FAISS's side: for exact search its faster flat index (its CPU, or its GPU through
-Metal in calls of at most 1,000 queries); for approximate search its HNSW (a graph index) on the CPU, its fastest
-variant (byte vectors on SIFT, float16 on DBpedia), its GPU IVF being no faster at matched recall in any case
-measured. † FAISS's HNSW reaches at most 0.959 on GloVe (efSearch 1,024), siann 0.989-0.990: there siann is faster
-at higher recall.
+Approximate search on the CPU, against FAISS's HNSW (a graph index) at the same recall; in brackets, siann's
+fastest CPU path:
 
-**On an NVIDIA GPU** (a Tesla T4 on Kaggle, FAISS 1.14 on the GPU; 200,000 vectors of 128 dimensions):
+| Dataset | Recall target | 1 query | 100 queries | 9,000 queries |
+| --- | --- | --- | --- | --- |
+| SIFT1M | 0.95 | **1.55x** (graph) | **1.45x** (graph) | **1.47x** (graph) |
+| | 0.99 | **1.63x** (graph) | **1.54x** (graph) | **1.64x** (graph) |
+| Music-100 | 0.95 | **1.32x** (graph) | **1.35x** (graph) | **1.37x** (graph) |
+| | 0.99 | **2.24x** (graph) | **2.10x** (graph) | **2.34x** (graph) |
+| GloVe | 0.95 | **4.65x** (IVF) | **2.08x** (graph) | **2.17x** (graph) |
+| | 0.99 | **2.04x†** (IVF) | 0.72x† (IVF) | 0.66x† (IVF) |
+| DBpedia | 0.95 | **1.08x** (graph) | 0.82x (graph) | **1.13x** (graph) |
+| | 0.99 | **1.79x** (graph) | **1.73x** (graph) | **1.74x** (graph) |
+
+Exact search runs on SIFT (L2, L1), GloVe (cosine), Music-100 (inner product) and 200,000 Gaussian vectors
+(L-infinity), against FAISS's flat index (on its GPU in calls of at most 1,000 queries); FAISS has no GPU path for
+L1 and L-infinity. FAISS's HNSW is its fastest variant (byte vectors on SIFT, float16 on DBpedia). † FAISS's HNSW
+reaches at most 0.959 on GloVe (efSearch 1,024), siann 0.989-0.990: there siann's figure is at higher recall.
+Approximate search on the GPU has no ratio: FAISS's GPU IVF on a Mac was measured at nprobe 8 to 64 only, none at
+siann's recall (`faiss_metal.py`); siann routes large batches to its GPU, and
+[BENCHMARKS](BENCHMARKS.md#approximate-search-on-a-mac) has its rates.
+
+**On an NVIDIA GPU** (a Tesla T4 on Kaggle, FAISS 1.14; 200,000 vectors of 128 dimensions), siann's GPU against
+FAISS's GPU:
 
 | Search | 1 query | 100 queries | 1,000 queries |
 | --- | --- | --- | --- |
-| Exact, L1 and L-infinity | **1.26-1.27x** (GPU exact) | **1.13-1.16x** (GPU exact) | **1.42-1.45x** (GPU exact) |
-| Exact, L2 | 0.91x (GPU exact) | 0.83x (GPU exact) | **1.09x** (GPU exact) |
-| Exact, inner product and cosine | 0.89-0.90x (GPU exact) | 0.75-0.76x (GPU exact) | 0.96-0.97x (GPU exact) |
-| IVF, recall 0.95 / 0.99 | 0.48x / 0.48x (CPU IVF) | **1.76x** / **2.33x** (GPU IVF) | **2.66x** / **2.89x** (GPU IVF) |
-| Graph, recall 0.95 / 0.99 | **1.68x** / **1.12x** (CPU graph) | **1.49x** / **2.09x** (GPU graph) | **2.41x** / **3.31x** (GPU graph) |
+| Exact, L1 and L-infinity | **1.26-1.27x** | **1.13-1.16x** | **1.42-1.45x** |
+| Exact, L2 | 0.91x | 0.83x | **1.09x** |
+| Exact, inner product and cosine | 0.89-0.90x | 0.75-0.76x | 0.96-0.97x |
+| IVF, recall 0.95 / 0.99 | 0.28x / 0.33x | **1.76x** / **2.33x** | **2.66x** / **2.89x** |
+| Graph, recall 0.95 / 0.99 | 0.31x / 0.22x | **1.49x** / **2.09x** | **2.41x** / **3.31x** |
 
 Exact search on Gaussian vectors against FAISS's GPU brute force; approximate search on SIFT's first 200,000
-against FAISS's GPU IVF (`GpuIndexIVFFlat`) with as many lists, at the recall siann's target reached; in brackets,
-siann's path (its CPU there: Kaggle's). FAISS's graph index on NVIDIA GPUs (`GpuIndexCagra`) runs cuVS's CAGRA
+against FAISS's GPU IVF (`GpuIndexIVFFlat`) with as many lists, at the recall siann's target reached. A single
+query costs siann's GPU a call's fixed time, so siann routes single queries to its CPU; FAISS's CPU was not
+measured there. FAISS's graph index on NVIDIA GPUs (`GpuIndexCagra`) runs cuVS's CAGRA
 search, which siann was measured against directly on the same T4: siann's search is 2.4-3.6 times as fast for
 single queries and 1.7-2.4 times in batches of 100; at 1,000 the two are within 4% at recall 0.95 and cuVS's is
 15-19% faster at 0.99, and siann sends batches from 2,048-4,096 queries (as measured at the build) to cuVS's

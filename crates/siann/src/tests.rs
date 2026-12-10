@@ -96,6 +96,15 @@ fn exact_search_matches_brute_force() {
         // dividing the base among threads, or taking queries 4 at a time, changes nothing
         assert_eq!(flat.search(&q, k, 32, true).unwrap(), whole);
         assert_eq!(flat.search(&q, k, 4, true).unwrap(), whole);
+        // each query searched alone (block_dists_single) finds what it finds in the batch, to the bit
+        for (i, qi) in q.chunks_exact(d).enumerate() {
+            for split in [false, true] {
+                assert_eq!(
+                    flat.search(qi, k, 32, split).unwrap(),
+                    whole[i * k..(i + 1) * k]
+                );
+            }
+        }
     }
     assert!(
         Flat::new(&x, d, Kind::L2)

@@ -244,7 +244,9 @@ build, 21.2 s (`graph_build.py --dataset sift --builder siann --knn-nprobe 64`, 
 On an NVIDIA GPU the step runs through the IVF's Triton scan: 213,478 vectors per second on a T4 against 19,657
 by exact search on the same GPU, 0.9 s against 10.2 s for 200,000 vectors (`nvidia_all_t4.txt`).
 
-Which scan finds the 64 nearest is timed when the graph is built: on the CPU with or without BLAS, or on the GPU.
+Which scan finds the 64 nearest is timed when the graph is built, interleaved (several rounds, every scan in each,
+the order reversed every other round; the CPU's scan without BLAS, or the GPU's where one is in use, kept unless
+another is 10% faster): on the CPU with or without BLAS, or on the GPU.
 They find nearly the same neighbors, not always the same (near-ties, and the GPU's float16 lists), so a graph
 rebuilt over the same vectors can differ slightly when another scan wins the timing, as on a busy machine. With
 one scan named, `graph_knn_scan="cpu"`, `"cpu-blas"` or `"gpu"`, a build repeats exactly on the same machine; the
@@ -391,17 +393,22 @@ queries and small batches (`numpy_gemm.py`, `faer_gemm/`, `gemm_*.txt`).
 The README's [How it compares](README.md#how-it-compares) has how much each side leads; the reasons where FAISS
 does:
 
-- **Its GPU flat index for single L2 queries on a Mac** (siann's CPU 0.85 times; level on cosine, 1.00): a single
-  exact query is a matrix-vector product over every row, bound by memory, and FAISS's Metal path reads it a little
-  faster; from 100 queries siann's GPU leads 2.3 times ([Exact search on a
+- **Its GPU flat index for single L2 and cosine queries on a Mac** (siann's GPU 0.66 and 0.74 times): a single
+  exact query is a matrix-vector product over every row, bound by memory, and FAISS's Metal path reads it faster
+  than siann's GPU, which is slower there than siann's own CPU (which leads FAISS's CPU 1.66-1.77 times); from 100
+  queries siann's GPU leads 2.3 times ([Exact search on a Mac](BENCHMARKS.md#exact-search-on-a-mac)).
+- **Its CPU flat index for inner product in batches of 10,000 on a Mac** (0.79 times) ([Exact search on a
   Mac](BENCHMARKS.md#exact-search-on-a-mac)).
+- **Its HNSW on a Mac's CPU for DBpedia's batches of 100 at recall 0.95** (0.82 times), and for GloVe's batches at
+  0.99, where siann's IVF reaches recall 0.990 and FAISS's HNSW at most 0.959 (0.66-0.72 times) ([Approximate
+  search on a Mac](BENCHMARKS.md#approximate-search-on-a-mac)).
 - **On 4-CPU Linux machines,** on synthetic data: its HNSW leads siann's IVF at all but one batch size measured,
   and its IVF leads siann's in batches of 10 and 100 on ARM ([On Linux](BENCHMARKS.md#on-linux)); siann's graph there is in [The graph on
   Linux CPUs](BENCHMARKS.md#the-graph-on-linux-cpus).
 - **Its GPU brute force on NVIDIA, for L2, inner product and cosine, up to batches of about 100** (0.75-0.91
   times): both use cuBLAS's multiply, and FAISS's selection is the faster there; at 1,000 queries siann leads for
   L2 and trails by 3-4% for inner product and cosine ([Exact search on NVIDIA GPUs](BENCHMARKS.md#exact-search-on-nvidia-gpus)).
-- **Its GPU IVF for single queries on NVIDIA** (0.48 times): FAISS answers 6,500-7,600 single queries per
-  second on a T4, siann's GPU IVF about 2,100, its fixed cost per call spread over one query, and its CPU IVF
-  3,100-3,600 on Kaggle's CPU. siann's graph on the CPU leads there (1.12-1.68 times), and from 100 queries its GPU
-  IVF does ([The IVF on NVIDIA GPUs](BENCHMARKS.md#the-ivf-on-nvidia-gpus)).
+- **Its GPU IVF for single queries on NVIDIA** (siann's GPU 0.22-0.33 times): FAISS answers 6,500-7,700 single
+  queries per second on a T4, siann's GPU IVF and graph 1,450-2,400, their fixed cost per call spread over one
+  query; siann routes single queries to its CPU, where FAISS's was not measured. From 100 queries siann's GPU
+  leads ([The IVF on NVIDIA GPUs](BENCHMARKS.md#the-ivf-on-nvidia-gpus)).

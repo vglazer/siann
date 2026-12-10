@@ -3,7 +3,9 @@
 Timed one after another, candidates have each been decided by drift, by caches the previous one warmed, and by
 which queries each happened to get (siann's routing at one query on Music-100: the IVF chosen over a graph 7-13%
 faster). ``interleaved`` runs every candidate in every round, the order reversed every other round, and gives each
-round's inputs to every candidate alike; the result is each candidate's median over the rounds and its spread:
+round's inputs to every candidate alike; the result is each candidate's median over the rounds and its spread
+(the package's own choices by timing follow the same rules in siann._timing, which the benchmarks cannot use:
+they also time releases without it):
 
     from timing import interleaved
     stats = interleaved({p: (lambda r, p=p: search_rate(p, queries_for(r))) for p in paths}, rounds=7)

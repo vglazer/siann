@@ -9,6 +9,10 @@ Run where the release's wheels run, e.g. in the Linux container with the reposit
 
     python benchmarks/release_compare.py --releases 2.3.0 --wheel /tmp/dist/siann-2.3.1-*.whl --dataset music100
 
+A change to siann's own exact kernel shows in the cpu-exact rows of sift-l1 and sift-linf (SIFT by L1, and by
+L-infinity, indexed for exact search alone) on every platform; by L2 it
+shows only on a Mac, below 10 queries, where siann's kernel takes exact search instead of the BLAS.
+
 Each environment is made once in --envs and reused (a wheel's is reinstalled each run). Within a build, every path
 and batch size is timed interleaved (timing.interleaved: --rounds rounds, other queries each round); each release's
 index is built --builds times, the releases alternating (A B B A ...), since routing and the graph differ from build
@@ -28,7 +32,14 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 BATCHES = (1, 100, 1000)
-METRICS = {"sift": "l2", "music100": "ip", "glove": "l2", "glove-raw": "ip", "dbpedia": "l2"}
+METRICS = {"sift": "l2", "sift-l1": "l1", "sift-linf": "linf", "music100": "ip", "glove": "l2", "glove-raw": "ip",
+           "dbpedia": "l2"}
+# a case's vectors, where they are another case's: SIFT by L1 and by L-infinity, which siann's own kernel searches on
+# every platform (L2, cosine and inner product go through a BLAS from 1 query on Linux and Windows, from 10 on a Mac)
+DATA_OF = {"sift-l1": "sift", "sift-linf": "sift"}
+# cases indexed for exact search alone: by L-infinity SIFT's integer coordinates tie so often that neither the IVF
+# nor the graph reaches recall 0.95
+EXACT = {"sift-linf"}
 # the CPU paths, for releases without Index.paths
 CPU_PATHS = ("cpu-exact", "cpu-split", "cpu-query", "cpu-query-blas", "cpu-list", "cpu-graph")
 
@@ -42,13 +53,14 @@ def worker(dataset: str, queries: int, rounds: int) -> dict:
     from datasets import load
     from timing import interleaved
 
-    xb, xq0 = load(dataset, queries + 1000)
+    xb, xq0 = load(DATA_OF.get(dataset, dataset), queries + 1000)
     calib, xq = xq0[:1000], np.ascontiguousarray(xq0[1000:], dtype=np.float32)
-    options = {"kind": "auto", "calibration_queries": calib, "graph_knn_scan": "cpu"}
+    options = ({} if dataset in EXACT else
+               {"recall": 0.95, "kind": "auto", "calibration_queries": calib, "graph_knn_scan": "cpu"})
     t = time.perf_counter()
     while True:
         try:
-            index = siann.Index(xb, METRICS[dataset], recall=0.95, **options)
+            index = siann.Index(xb, METRICS[dataset], **options)
             break
         except TypeError as e:             # an older release without one of the options
             name = next((o for o in options if o in str(e)), None)
@@ -130,7 +142,8 @@ def main() -> None:
                                       str(a.queries), "--rounds", str(a.rounds)],
                                      check=True, capture_output=True, text=True, encoding="utf-8").stdout
                 builds[j].append(json.loads(out.strip().splitlines()[-1]))
-        print(f"\n{dataset} ({METRICS[dataset]}, recall target 0.95), {a.queries:,} queries, queries per second; "
+        target = "exact search" if dataset in EXACT else "recall target 0.95"
+        print(f"\n{dataset} ({METRICS[dataset]}, {target}), {a.queries:,} queries, queries per second; "
               f"{a.builds} builds each, {a.rounds} rounds each")
         for runs in builds:
             for n, f in enumerate(runs, 1):

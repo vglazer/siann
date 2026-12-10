@@ -32,6 +32,22 @@ pub fn block_dists<M: Metric>(qq: &[[f32; QB]], blk: &[[f32; L]]) -> [[f32; L]; 
     acc
 }
 
+/// The distances between one query and the `L` vectors of one block, each summed in the same order as
+/// `block_dists` sums it, so that a query searched alone finds what it finds in a batch, to the bit. For exact
+/// search's single queries: `block_dists` with one query computes `QB` of them, and keeps a top-k for each,
+/// the padding queries' too. A single query is bound by memory (it reads every vector once), so the sums'
+/// dependence on one another costs nothing measurable against `block_dists_one`'s four-way split.
+#[inline]
+pub fn block_dists_single<M: Metric>(q: &[f32], blk: &[[f32; L]]) -> [f32; L] {
+    let mut acc = [0.0f32; L];
+    for (&qv, x) in q.iter().zip(blk) {
+        for l in 0..L {
+            acc[l] = M::combine(acc[l], qv, x[l]);
+        }
+    }
+    acc
+}
+
 /// The distances between one query and the `L` vectors of one block. With one query there are only
 /// `L` running distances, so each is split four ways by dimension, to keep the operations from
 /// waiting on each other; the four parts are joined at the end.

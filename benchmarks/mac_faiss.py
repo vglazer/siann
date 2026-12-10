@@ -4,17 +4,22 @@ imported), at recall targets 0.95 and 0.99 calibrated on 1,000 of the dataset's 
 own through Index.search(path=...) (the graph on the CPU and on the GPU; the IVF's scans on the CPU and the
 GPU); against FAISS's HNSW (M = 32, float32 and its compressed storage: bytes on
 SIFT, float16 elsewhere) at the smallest efSearch whose recall reaches the lowest siann reached at that target.
-recall@10 and queries per second on the other test queries (up to 9,000), each query searched once after a
-warm-up on others. FAISS's GPU IVF through Metal is left out: it is no faster than its HNSW at matched recall
-in any case measured (faiss_metal.py).
+and against FAISS's GPU IVF through Metal (IndexIVFFlat moved to the GPU, as many lists as siann's IVF, in a
+process of its own: FAISS's GPU memory is returned only when its process ends) at the smallest nprobe whose
+recall reaches the same. recall@10 on the other test queries (up to 9,000); queries per second timed interleaved
+(timing.interleaved: --rounds rounds, every path of both libraries at each batch size in each, the order reversed
+every other round, each round on the test queries rotated by its number, alike for every path), each query
+searched once after a warm-up on others. Ratios set the same device against each other: siann's fastest CPU path
+against FAISS's HNSW, siann's fastest GPU path against FAISS's GPU IVF.
 
-Checkpointed: each target's results and FAISS's builds are saved to results/mac_faiss_<dataset>.json as they
-finish, and a rerun resumes from there (--fresh starts over).
+Checkpointed: each target's results are saved to results/mac_faiss_<dataset>_<siann version>.json as they finish,
+and a rerun resumes from there (--fresh starts over).
 
     uv run --group bench python mac_faiss.py --dataset sift
 """
 import argparse
 import json
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -25,6 +30,7 @@ import faiss
 import numpy as np
 from backends import agreement
 from datasets import load
+from timing import interleaved
 
 K = 10
 WIDEST = 1024                      # the largest efSearch tried
@@ -89,7 +95,8 @@ def batched(fn, q, b=1000):
 
 
 def siann_unit(xb, metric, cal, test, target, rec):
-    """siann's index at ``target``, each path's recall and queries per second at each batch size."""
+    """siann's index at ``target``, and each path's recall and a timer for each batch size: ``timers[(b, path)]``
+    takes the round's queries and returns queries per second."""
     t = time.perf_counter()
     try:
         index = siann.Index(xb, metric, recall=target, kind="graph", graph_builder="siann", graph_search="siann",
@@ -106,8 +113,8 @@ def siann_unit(xb, metric, cal, test, target, rec):
     def pinned(path):
         return lambda q: index.search(q, K, path=path).indices
     out = {"built": built, "kind": kind, "nprobe": index.nprobe, "ef": graph and graph.ef,
-           "itopk": graph and graph.itopk, "rows": []}
-    recalls = {}
+           "itopk": graph and graph.itopk, "nlist": index._ivf.nlist, "rows": []}
+    recalls, timers = {}, {}
     for b, paths in PATHS.items():
         for path, label in paths:
             if path not in index.paths:
@@ -115,12 +122,11 @@ def siann_unit(xb, metric, cal, test, target, rec):
             fn = pinned(path)
             if path not in recalls:
                 recalls[path] = rec(batched(fn, test))
-            q = test[:SINGLE] if b == 1 else test
-            qps = rate(fn, q, len(test) if b == "all" else b)
-            out["rows"].append({"batch": b, "path": path, "label": label, "recall": recalls[path], "qps": qps})
-            print(f"    target {target}, batch {b}: {label:42s} recall {recalls[path]:.3f}  {qps:12,.0f} q/s",
-                  flush=True)
-    return out
+            out["rows"].append({"batch": b, "path": path, "label": label, "recall": recalls[path]})
+            timers[(b, path)] = lambda q, fn=fn, b=b: rate(fn, q[:SINGLE] if b == 1 else q,
+                                                           len(q) if b == "all" else b)
+            print(f"    target {target}: {label:42s} recall {recalls[path]:.3f}", flush=True)
+    return out, timers
 
 
 def faiss_builds(xb, metric, dataset):
@@ -142,19 +148,107 @@ def faiss_builds(xb, metric, dataset):
 
 
 def faiss_unit(hnsws, test, want, rec):
-    rows = []
+    """FAISS's HNSWs at the smallest efSearch reaching ``want``: their rows, and a timer for each batch size."""
+    rows, timers = [], {}
     for name, h, built in hnsws:
         def at(ef, h=h):
             h.hnsw.efSearch = ef
             return rec(h.search(test, K)[1].astype(np.int64))
         ef, got = smallest(at, want)
-        h.hnsw.efSearch = ef
         for b in PATHS:
-            q = test[:SINGLE] if b == 1 else test
-            qps = rate(lambda qq, h=h: h.search(qq, K), q, len(test) if b == "all" else b)
-            rows.append({"batch": b, "storage": name, "ef": ef, "recall": got, "qps": qps, "built": built})
-            print(f"    FAISS HNSW {name}, ef {ef}, batch {b}: recall {got:.3f}  {qps:12,.0f} q/s", flush=True)
-    return rows
+            rows.append({"batch": b, "storage": name, "ef": ef, "recall": got, "built": built})
+
+            def timer(q, h=h, ef=ef, b=b):
+                h.hnsw.efSearch = ef
+                return rate(lambda qq: h.search(qq, K), q[:SINGLE] if b == 1 else q, len(q) if b == "all" else b)
+            timers[(b, f"hnsw-{name}")] = timer
+        print(f"    FAISS HNSW {name}: ef {ef}, recall {got:.3f}", flush=True)
+    return rows, timers
+
+
+class FaissGpu:
+    """FAISS's GPU IVF in a process of its own (``--faiss-gpu-worker``), asked over a pipe, one JSON line each
+    way: built once per dataset with ``nlist`` lists, then for each target the smallest nprobe reaching a recall,
+    then a batch size's queries per second on a round's queries."""
+
+    def __init__(self, dataset, base, queries, nlist):
+        self.p = subprocess.Popen([sys.executable, __file__, "--faiss-gpu-worker", "--dataset", dataset, "--base",
+                                   str(base), "--queries", str(queries), "--nlist", str(nlist)],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+        self.ask({"ping": 1})
+
+    def ask(self, msg):
+        self.p.stdin.write(json.dumps(msg) + "\n")
+        self.p.stdin.flush()
+        line = self.p.stdout.readline()
+        if not line:
+            raise SystemExit("FAISS's GPU worker ended")
+        return json.loads(line)
+
+    def unit(self, want, shift):
+        got = self.ask({"want": want})
+        rows = [{"batch": b, "nprobe": got["nprobe"], "recall": got["recall"]} for b in PATHS]
+        print(f"    FAISS GPU IVF ({got['nlist']:,} lists): nprobe {got['nprobe']}, recall {got['recall']:.3f}",
+              flush=True)
+        timers = {(b, "faiss-gpu-ivf"): (lambda r, b=b: self.ask({"time": str(b), "round": r, "shift": shift})["qps"])
+                  for b in PATHS}
+        return rows, timers
+
+    def close(self):
+        self.ask({"quit": 1})
+        self.p.wait()
+
+
+def faiss_gpu_worker(a) -> None:
+    """The worker's side of FaissGpu: the dataset's test queries, as the driver's."""
+    from faiss_metal import MIN_FREE_GB, free_gb
+    xb, xq = load(a.dataset, a.queries)
+    if a.base:
+        xb = xb[:a.base]
+    xb, xq = np.ascontiguousarray(xb, dtype=np.float32), np.ascontiguousarray(xq, dtype=np.float32)
+    test, metric = xq[1000:10_000], METRIC[a.dataset]
+    fm = faiss.METRIC_INNER_PRODUCT if metric == "ip" else faiss.METRIC_L2
+    flat = faiss.IndexFlat(xb.shape[1], fm)
+    flat.add(xb)
+    truth = flat.search(test, K)[1].astype(np.int64)
+    del flat
+    cpu = faiss.IndexIVFFlat(faiss.IndexFlat(xb.shape[1], fm), xb.shape[1], a.nlist, fm)
+    cpu.train(xb[np.random.default_rng(0).choice(len(xb), min(len(xb), 100 * a.nlist), replace=False)])
+    cpu.add(xb)
+    res = faiss.StandardGpuResources()
+    gpu = faiss.index_cpu_to_gpu(res, 0, cpu)
+
+    def search(q, nprobe, chunk):
+        params = faiss.SearchParametersIVF(nprobe=nprobe)
+        return np.concatenate([gpu.search(q[s:s + chunk], K, params=params)[1]
+                               for s in range(0, len(q), chunk)]).astype(np.int64)
+    nprobe = 1
+    for line in sys.stdin:
+        msg = json.loads(line)
+        if free_gb() < MIN_FREE_GB:                 # checked between requests, outside every timing
+            raise SystemExit(f"stopped: below {MIN_FREE_GB} GB free before a GPU call")
+        if "quit" in msg:
+            print(json.dumps({}), flush=True)
+            return
+        if "want" in msg:
+            recall_at = lambda v: agreement(xb, test, search(test, v, 1000), truth, metric)
+            lo, hi = 1, a.nlist                     # the smallest nprobe reaching the recall, by bisection
+            if recall_at(hi) < msg["want"]:
+                nprobe = hi
+            else:
+                while hi - lo > 1:
+                    mid = (lo + hi) // 2
+                    lo, hi = (lo, mid) if recall_at(mid) >= msg["want"] else (mid, hi)
+                nprobe = lo if recall_at(lo) >= msg["want"] else hi
+            print(json.dumps({"nprobe": nprobe, "recall": recall_at(nprobe), "nlist": a.nlist}), flush=True)
+        elif "time" in msg:
+            b = msg["time"]
+            q = np.roll(test, max(msg["round"], 0) * msg["shift"], axis=0)
+            bb = len(q) if b == "all" else int(b)
+            qps = rate(lambda qq: search(qq, nprobe, min(len(qq), 10_000)), q[:SINGLE] if bb == 1 else q, bb)
+            print(json.dumps({"qps": qps}), flush=True)
+        else:
+            print(json.dumps({"ok": 1}), flush=True)
 
 
 def main() -> None:
@@ -163,11 +257,17 @@ def main() -> None:
     p.add_argument("--base", type=int, default=0, help="the first N base vectors (0: all)")
     p.add_argument("--queries", type=int, default=10_000)
     p.add_argument("--targets", default="0.95,0.99")
+    p.add_argument("--rounds", type=int, default=3)
     p.add_argument("--fresh", action="store_true", help="discard saved results and start over")
+    p.add_argument("--faiss-gpu-worker", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--nlist", type=int, default=0, help=argparse.SUPPRESS)
     a = p.parse_args()
+    if a.faiss_gpu_worker:
+        faiss_gpu_worker(a)
+        return
     metric = METRIC[a.dataset]
     tag = a.dataset + (f"_{a.base // 1000}k" if a.base else "")
-    path = Path(__file__).parent / "results" / f"mac_faiss_{tag}.json"
+    path = Path(__file__).parent / "results" / f"mac_faiss_{tag}_{siann.__version__}.json"
     saved = {} if a.fresh or not path.exists() else json.loads(path.read_text(encoding="utf-8"))
 
     def save():
@@ -179,41 +279,66 @@ def main() -> None:
     cal, test = xq[:1000], xq[1000:10_000]
     n, d = xb.shape
     print(f"{a.dataset}, {metric}: {n:,} vectors, {d} dimensions; 1,000 calibration queries, {len(test):,} test "
-          f"queries; siann {siann.__version__}, FAISS {faiss.__version__}", flush=True)
+          f"queries; siann {siann.__version__}, FAISS {faiss.__version__}; {a.rounds} rounds", flush=True)
     truth = siann.Index(xb, metric).search(test, K, device="gpu").indices
     rec = lambda found: agreement(xb, test, found, truth, metric)
+    shift = len(test) // max(a.rounds, 1)              # each round's queries: the test set rotated by this
 
-    hnsws = None
+    hnsws, gpu = None, None
     for target in map(float, a.targets.split(",")):
         key = str(target)
-        if key not in saved:
-            print(f"  siann at target {target}", flush=True)
-            saved[key] = {"siann": siann_unit(xb, metric, cal, test, target, rec)}
-            save()
-        if "faiss" not in saved[key]:
-            hnsws = hnsws or faiss_builds(xb, metric, a.dataset)
-            want = min(r["recall"] for r in saved[key]["siann"]["rows"])
-            saved[key]["faiss"] = faiss_unit(hnsws, test, want, rec)
-            save()
+        if key in saved:
+            continue
+        print(f"  target {target}", flush=True)
+        unit, timers = siann_unit(xb, metric, cal, test, target, rec)
+        want = min(r["recall"] for r in unit["rows"])
+        hnsws = hnsws or faiss_builds(xb, metric, a.dataset)
+        hrows, htimers = faiss_unit(hnsws, test, want, rec)
+        gpu = gpu or FaissGpu(a.dataset, a.base, a.queries, unit["nlist"])
+        grows, gtimers = gpu.unit(want, shift)
+        timers = {**timers, **htimers}
+        cases = {c: (lambda r, t=t: t(np.roll(test, max(r, 0) * shift, axis=0))) for c, t in timers.items()}
+        cases.update({c: (lambda r, t=t: t(r)) for c, t in gtimers.items()})
+        # the GPU's paths first in each round's order (a GPU call after the CPU's can run slower); interleaved
+        # reverses it every other round, and each timing starts with a warm-up of its own
+        order = sorted(cases, key=lambda c: (str(c[0]), not (c[1].startswith("gpu") or c[1] == "faiss-gpu-ivf")))
+        stats = interleaved({c: cases[c] for c in order}, a.rounds, warm=False)
+        for rows, name in ((unit["rows"], "path"), (hrows, "storage"), (grows, None)):
+            for r in rows:
+                c = (r["batch"], r[name] if name == "path" else f"hnsw-{r[name]}" if name else "faiss-gpu-ivf")
+                st = stats[c]
+                r.update({"qps": st.median, "low": st.low, "high": st.high})
+        saved[key] = {"siann": unit, "faiss": hrows, "faiss_gpu": grows}
+        save()
+    if gpu:
+        gpu.close()
 
+    def ratio(mine, theirs):
+        return f"{mine / theirs:.2f}x" if mine and theirs else "-"
     for key, unit in saved.items():
         s = unit["siann"]
         graph = (f"CPU graph ef {s['ef']}, GPU graph width {s['itopk']}" if s.get("kind", "graph") == "graph"
                  else "no graph: its widest search fell short of the target")
-        print(f"\ntarget {key}: siann built in {s['built']:.1f} s (nprobe {s['nprobe']}, {graph}); queries per second")
+        print(f"\ntarget {key}: siann built in {s['built']:.1f} s (nprobe {s['nprobe']}, {s['nlist']:,} lists, "
+              f"{graph}); queries per second, median over rounds (range)")
         for b in PATHS:
-            best = max((r for r in s["rows"] if r["batch"] == b), key=lambda r: r["qps"])
-            fbest = max((r for r in unit["faiss"] if r["batch"] == b), key=lambda r: r["qps"])
-            print(f"  batch {b}:")
-            for r in s["rows"]:
-                if r["batch"] == b:
-                    print(f"    siann {r['label']:42s} recall {r['recall']:.3f} {r['qps']:12,.0f}")
+            mine = [r for r in s["rows"] if r["batch"] == b]
+            for r in mine:
+                print(f"  batch {b}: siann {r['label']:42s} recall {r['recall']:.3f} {r['qps']:12,.0f} "
+                      f"({r['low']:,.0f}-{r['high']:,.0f})")
             for r in unit["faiss"]:
                 if r["batch"] == b:
-                    print(f"    FAISS HNSW, {r['storage']}, ef {r['ef']:<4d}{'':22s} recall {r['recall']:.3f} "
-                          f"{r['qps']:12,.0f}")
-            print(f"    fastest: siann {best['label']} / FAISS HNSW {fbest['storage']}: "
-                  f"{best['qps'] / fbest['qps']:.2f}x")
+                    print(f"  batch {b}: FAISS HNSW, {r['storage']}, ef {r['ef']:<4d}{'':21s} recall {r['recall']:.3f} "
+                          f"{r['qps']:12,.0f} ({r['low']:,.0f}-{r['high']:,.0f})")
+            g = next(r for r in unit["faiss_gpu"] if r["batch"] == b)
+            print(f"  batch {b}: FAISS GPU IVF, nprobe {g['nprobe']:<4d}{'':22s} recall {g['recall']:.3f} "
+                  f"{g['qps']:12,.0f} ({g['low']:,.0f}-{g['high']:,.0f})")
+            cpu = max((r for r in mine if r["path"].startswith("cpu")), key=lambda r: r["qps"], default=None)
+            gpu_best = max((r for r in mine if r["path"].startswith("gpu")), key=lambda r: r["qps"], default=None)
+            hnsw = max((r for r in unit["faiss"] if r["batch"] == b), key=lambda r: r["qps"])
+            print(f"  batch {b}: CPU: siann {cpu['label'] if cpu else '-'} / FAISS HNSW {hnsw['storage']}: "
+                  f"{ratio(cpu and cpu['qps'], hnsw['qps'])}; GPU: siann {gpu_best['label'] if gpu_best else '-'} / "
+                  f"FAISS GPU IVF: {ratio(gpu_best and gpu_best['qps'], g['qps'])}")
 
 
 if __name__ == "__main__":

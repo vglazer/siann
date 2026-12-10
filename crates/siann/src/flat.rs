@@ -4,7 +4,7 @@
 use rayon::prelude::*;
 
 use super::Result;
-use super::kernels::{L, QB, TILE, TopK, block_dists, to_blocks};
+use super::kernels::{L, QB, TILE, TopK, block_dists, block_dists_single, to_blocks};
 use super::metric::{Kind, Metric, with_metric};
 
 /// Each query of a chunk's k nearest among blocks `b0..b1` of `blocks` (one `TopK` per query).
@@ -18,6 +18,20 @@ fn flat_range<M: Metric>(
     b1: usize,
 ) -> Vec<TopK> {
     let m = qc.len() / d;
+    if m == 1 {
+        // one query: its own kernel and one top-k, not a group of QB with padding (block_dists_single)
+        let mut top = TopK::new(k);
+        for b in b0..b1 {
+            let acc = block_dists_single::<M>(qc, &blocks[b * d..(b + 1) * d]);
+            for (l, &v) in acc.iter().enumerate() {
+                let i = b * L + l;
+                if i < n {
+                    top.push(v, i as u32);
+                }
+            }
+        }
+        return vec![top];
+    }
     let groups = m.div_ceil(QB);
     // The queries, interleaved by groups of QB; padding queries are zero and their results dropped.
     let mut qq = vec![[0.0f32; QB]; groups * d];

@@ -142,6 +142,21 @@ fn defaults() -> Thresholds {
     Thresholds::from(&Map::new())
 }
 
+/// Candidates by measured rate, fastest first (a stable order: ties keep the order given), `default` first unless
+/// another is MARGIN times faster (a default not among them changes nothing): the route table's order at each batch
+/// size, and the scan a graph build finds each vector's nearest with (the Python package's `_timing.fastest`).
+pub fn ranked<'a>(rates: &[(&'a str, f64)], default: &str) -> Vec<&'a str> {
+    let mut order: Vec<(&str, f64)> = rates.to_vec();
+    order.sort_by(|x, y| y.1.total_cmp(&x.1));
+    if let Some(&(name, dr)) = rates.iter().find(|x| x.0 == default)
+        && order[0].1 < MARGIN * dr
+    {
+        order.retain(|x| x.0 != default);
+        order.insert(0, (name, dr));
+    }
+    order.into_iter().map(|x| x.0).collect()
+}
+
 /// The table: at each batch size measured, its paths fastest first (a stable order: ties keep the order measured),
 /// the default path first unless another is MARGIN times faster (at one query, the CPU's graph where there is
 /// one).
@@ -161,8 +176,6 @@ pub fn route_table(
         if here.is_empty() {
             continue;
         }
-        let mut order: Vec<(&str, f64)> = here.clone();
-        order.sort_by(|x, y| y.1.total_cmp(&x.1));
         // one query: the graph where there is one (it searched single queries fastest wherever measured, and the
         // IVF split over 4 threads, the default without it, kept within MARGIN of the graph routed Music-100's
         // single queries 13% slower on a Mac)
@@ -171,13 +184,13 @@ pub fn route_table(
         } else {
             routed_path(&defaults(), b, graph_gpu, graph_cpu)
         };
-        if let Some(&(_, dr)) = here.iter().find(|x| x.0 == default)
-            && order[0].1 < MARGIN * dr
-        {
-            order.retain(|x| x.0 != default);
-            order.insert(0, (default, dr));
-        }
-        table.push((b, order.into_iter().map(|x| x.0.to_string()).collect()));
+        table.push((
+            b,
+            ranked(&here, default)
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+        ));
     }
     table
 }
@@ -592,6 +605,17 @@ mod tests {
         );
         let gl = thresholds(json!({"cpu_below": 1, "gpu_list_from": 1, "graph_from": NEVER}));
         assert_eq!(routed_path(&gl, 1, true, true), "gpu-list");
+    }
+
+    #[test]
+    fn ranked_keeps_the_default_unless_another_is_margin_faster() {
+        let r = [("a", 100.0), ("b", 105.0), ("c", 109.0)];
+        assert_eq!(ranked(&r, "a"), ["a", "c", "b"]); // within MARGIN: the default stays first
+        let r = [("a", 100.0), ("b", 111.0), ("c", 109.0)];
+        assert_eq!(ranked(&r, "a"), ["b", "c", "a"]); // b is MARGIN faster
+        assert_eq!(ranked(&r, "none"), ["b", "c", "a"]); // no default among them: by rate
+        let r = [("a", 100.0), ("b", 100.0)];
+        assert_eq!(ranked(&r, "z"), ["a", "b"]); // ties keep the order given
     }
 
     #[test]

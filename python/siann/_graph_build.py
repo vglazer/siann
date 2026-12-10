@@ -56,25 +56,37 @@ def knn_graph(x: np.ndarray, metric: str, k: int = KNN_K, nprobe: int = KNN_NPRO
     return out, times
 
 
-SAMPLE = 4096             # rows each candidate scan is timed on before the whole search
+SAMPLE = 4096             # rows each candidate scan is timed on in each round, before the whole search
+SCAN_ROUNDS = 3           # rounds the candidate scans are timed in
 
 
 def fastest_path(ivf, x: np.ndarray, k: int, nprobe: int, on_gpu: bool) -> str:
-    """The scan that finds each row's k nearest fastest here, timed on a sample: at k = 64 the query-major scans
-    beat the list-major ones on every machine measured, and which device and coarse step wins differs (SIFT1M:
-    the CPU's query-major scan through BLAS on an M3 Max, 6.2 s against 9.0 s on its GPU; without BLAS on a
-    4-CPU Linux machine, 22 s against 39 s)."""
+    """The scan that finds each row's k nearest fastest here, timed on samples: at k = 64 the query-major scans
+    beat the list-major ones on every machine measured, and which device and coarse step wins differs (each
+    scan over all of the collection, vectors per second, knn_scans.py: SIFT1M on an M3 Max 150,700 through
+    BLAS, 123,800 without, 42,400 on its GPU; Music-100 there 85,400 without BLAS, 81,500 through it; SIFT1M on
+    4 Linux CPUs 59,400 through BLAS, 31,900 without). Timed
+    interleaved (siann._timing): SCAN_ROUNDS rounds, each on its own SAMPLE rows, alike for every scan, the order
+    reversed every other round, the GPU's first; each scan's search of the round's rows after a warm-up call. The
+    default (the GPU's scan where one is in use, else the CPU's without BLAS) is kept unless another is MARGIN
+    faster (siann::routes::ranked)."""
+    from ._ivf import clear_gpu_cache
+    from ._timing import block, fastest, interleaved
     paths = ["cpu-query"] + (["cpu-query-blas"] if ivf.metric in ("l2", "ip") else []) + (["gpu-query"] if on_gpu else [])
+    default = paths[-1] if on_gpu else paths[0]
     if len(x) <= 4 * SAMPLE or len(paths) == 1:
-        return paths[-1] if on_gpu else paths[0]
-    q = x[np.random.default_rng(0).choice(len(x), SAMPLE, replace=False)]
-    rates = {}
-    for p in paths:
-        ivf.search(q[:256], k, nprobe, p)                               # warm-up: each device's copy built
-        t = time.perf_counter()
-        ivf.search(q, k, nprobe, p)
-        rates[p] = SAMPLE / (time.perf_counter() - t)
-    return max(rates, key=rates.get)
+        return default
+    rows = np.random.default_rng(0).choice(len(x), (SCAN_ROUNDS + 1) * SAMPLE, replace=False)
+    q = [x[rows[r * SAMPLE:(r + 1) * SAMPLE]] for r in range(SCAN_ROUNDS + 1)]
+    warm = q[SCAN_ROUNDS][:256]
+
+    def run(p, r):
+        return block(lambda i: ivf.search(q[r], k, nprobe, p), SAMPLE, 1, 0.0, 1)
+
+    groups = [[p for p in paths if p.startswith("gpu")], [p for p in paths if not p.startswith("gpu")]]
+    timed = interleaved(groups, run, SCAN_ROUNDS, warm=lambda p: ivf.search(warm, k, nprobe, p),
+                        before=lambda p: clear_gpu_cache(ivf.gpu_backend) if p.startswith("gpu") else None)
+    return fastest(timed, default)
 
 
 def build_links(x: np.ndarray, metric: str, degree: int = 32, k: int = KNN_K, nprobe: int = KNN_NPROBE,

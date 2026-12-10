@@ -11,7 +11,8 @@ XB = np.random.default_rng(0).standard_normal((2000, 16), dtype=np.float32)
 
 def test_default_profile():
     p = siann.DEFAULT_PROFILE
-    assert p.threshold("l2") == 2 and all(p.threshold(m) == 1 for m in ("l1", "linf", "cosine", "ip"))
+    assert p.threshold("l2") == 5 and p.threshold("l1") == p.threshold("linf") == 2
+    assert p.threshold("cosine") == p.threshold("ip") == 1
     assert "M3 Max" in p.source
     assert p.ivf is None and "measured by each index" in p.describe_ivf()
 

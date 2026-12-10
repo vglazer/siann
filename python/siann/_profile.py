@@ -113,14 +113,15 @@ class Profile:
         return cls.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
 
 
-# Tuned by benchmarks/exact_routing.py on an Apple M3 Max (results/exact_routing.txt): for each metric,
+# Tuned by benchmarks/exact_routing.py on an Apple M3 Max (results/exact_routing_2.3.1.txt): for each metric,
 # the smallest threshold across SIFT1M, GloVe-100 and DBpedia OpenAI (100,000 vectors), each moving from
-# this default only where the other device was at least 10% faster. Single L2 queries go to the CPU;
-# L1 and L-infinity are level on the two devices at 1-4 queries on a million vectors and stay on the GPU.
+# the previous default only where the other device was at least 10% faster. L2 goes to the CPU below 5 queries,
+# L1 and L-infinity for single queries (SIFT1M at one query: L2 230 per second against the GPU's 150, L1 237
+# against 201); cosine and inner product to the GPU (GloVe at one query: 424 against the CPU's 251).
 # Crossovers move with the collection's size: on smaller ones the CPU wins more small batches, which
 # siann.tune measures (TUNING.md).
 DEFAULT = Profile(
-    cpu_below={"l2": 2, "l1": 1, "linf": 1, "cosine": 1, "ip": 1},
+    cpu_below={"l2": 5, "l1": 2, "linf": 2, "cosine": 1, "ip": 1},
     source="siann's default, tuned on an Apple M3 Max with about a million vectors",
 )
 
@@ -140,16 +141,30 @@ def current_profile() -> Profile:
     return _current if _current is not None else DEFAULT
 
 
-def _rate(index, q: np.ndarray, k: int, device: str, deadline: float) -> float:
-    index.search(q, k, device=device)                  # builds the device's copy, compiles for the shape
-    times = []
-    for _ in range(3):
-        start = time.perf_counter()
-        index.search(q, k, device=device)
-        times.append(time.perf_counter() - start)
-        if time.perf_counter() > deadline:
-            break
-    return len(q) / sorted(times)[len(times) // 2]
+TUNE_ROUNDS = 3          # rounds each batch size's two devices are timed in (siann._timing), budget allowing
+
+
+def _rates(index, xq: np.ndarray, b: int, k: int, deadline: float) -> tuple[float, float]:
+    """Exact search's queries per second at batch ``b`` on the CPU and on the GPU, timed interleaved
+    (siann._timing): rounds of one call on each device, the GPU's first (after the CPU's, a GPU call can run
+    40% slower), the order of a device group of one fixed; each round on other queries of ``xq``, the same for
+    both; each call after a warm-up call that also builds the device's copy and compiles for the shape. Fewer
+    rounds once past ``deadline``. Timed CPU then GPU on one repeated batch, the devices were decided by order
+    and by caches the repeated batch warmed."""
+    from ._ivf import clear_gpu_cache
+    from ._timing import block, interleaved
+
+    def queries(r):
+        return xq[(max(r, 0) * b + np.arange(b)) % len(xq)]
+
+    def run(device, r):
+        q = queries(r)
+        return block(lambda i: index.search(q, k, device=device), b, 1, 0.0, 1)
+
+    rounds = TUNE_ROUNDS if time.perf_counter() < deadline else 1
+    timed = interleaved([["gpu"], ["cpu"]], run, rounds, warm=lambda dev: index.search(queries(-1), k, device=dev),
+                        before=lambda dev: clear_gpu_cache(index._gpu) if dev == "gpu" else None)
+    return timed["cpu"].rate, timed["gpu"].rate
 
 
 def threshold_with_margin(cpu: dict[int, float], gpu: dict[int, float], default: int | None) -> int | None:
@@ -183,8 +198,9 @@ def tune(xb: ArrayLike, xq: ArrayLike | None = None, metrics: Sequence[str] | No
 
     ``xb`` is the user's base vectors (all of them: the crossover depends on the collection's size);
     ``xq`` the queries to time with, by default a sample of ``xb``. ``metrics`` defaults to all five.
-    Each metric and batch size is timed on both devices (median of three after a warm-up that also
-    compiles the GPU kernels for that shape), within about ``budget`` seconds in all. A threshold moves
+    Each metric and batch size is timed on both devices interleaved (the median of three rounds, each on other
+    queries, after a warm-up that also compiles the GPU kernels for that shape), within about ``budget``
+    seconds in all (one round past it). A threshold moves
     from siann's default only where the other device was at least 10% faster, about the timings' spread. With ``recall``,
     approximate search's thresholds are measured too: an IVF over ``xb`` (by the first metric) calibrated to
     that recall, on ``xq`` if given, its paths timed at batch sizes from 1 to 4,096. ``backend`` chooses the
@@ -223,9 +239,7 @@ def tune(xb: ArrayLike, xq: ArrayLike | None = None, metrics: Sequence[str] | No
         stop = min(deadline, time.perf_counter() + per_metric)
         on_cpu, on_gpu = {}, {}
         for b in batches:
-            q = xq[:b]
-            on_cpu[b] = _rate(index, q, k, "cpu", stop)
-            on_gpu[b] = _rate(index, q, k, "gpu", stop)
+            on_cpu[b], on_gpu[b] = _rates(index, xq, b, k, stop)
             rates += [(m, "cpu", b, on_cpu[b]), (m, "gpu", b, on_gpu[b])]
         cpu_below[m] = threshold_with_margin(on_cpu, on_gpu, DEFAULT.threshold(m))
     ivf = None

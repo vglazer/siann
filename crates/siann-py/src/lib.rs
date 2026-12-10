@@ -852,6 +852,17 @@ fn route_dips(rates: Vec<(String, u64, f64)>) -> Vec<(String, u64)> {
     siann::routes::dips(&rates)
 }
 
+/// Candidates (name, rate) fastest first, `default` first unless another is MARGIN times faster
+/// (siann::routes::ranked).
+#[pyfunction]
+fn ranked_with_margin(rates: Vec<(String, f64)>, default: &str) -> Vec<String> {
+    let r: Vec<(&str, f64)> = rates.iter().map(|(n, v)| (n.as_str(), *v)).collect();
+    siann::routes::ranked(&r, default)
+        .into_iter()
+        .map(str::to_string)
+        .collect()
+}
+
 /// The batch size from which path b is taken over path a (siann::routes::crossover_with_margin): each a list of
 /// (batch, rate).
 #[pyfunction]
@@ -933,6 +944,7 @@ fn _cpu(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(routes_from_rates, m)?)?;
     m.add_function(wrap_pyfunction!(route_dips, m)?)?;
     m.add_function(wrap_pyfunction!(crossover_with_margin, m)?)?;
+    m.add_function(wrap_pyfunction!(ranked_with_margin, m)?)?;
     m.add_class::<Core>()?;
     m.add_class::<L2TopK>()?;
     m.add_function(wrap_pyfunction!(widen_f16, m)?)?;

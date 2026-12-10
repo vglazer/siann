@@ -1,0 +1,13 @@
+# 4 Linux CPUs (Docker on the M3 Max, OPENBLAS_THREAD_TIMEOUT=4, --cpu), siann 2.3.1 working tree, 2026-12-09
+sift (l2), 1,000,000 vectors; siann 2.3.1; IVF of 4,000 lists built in 19.7 s
+each scan over all 1,000,000 vectors, 3 rounds, vectors per second:
+  cpu-query        31,918 (28,833-43,208 over 3 rounds)  0.54 of the fastest
+  cpu-query-blas   59,356 (44,951-67,340 over 3 rounds)  1.00 of the fastest
+fastest_path's picks over 5 calls: cpu-query-blas 5
+picks within the margin (10%) of the fastest: 5 of 5
+music100 (ip), 1,000,000 vectors; siann 2.3.1; IVF of 4,000 lists built in 30.5 s
+each scan over all 1,000,000 vectors, 3 rounds, vectors per second:
+  cpu-query        43,895 (36,383-49,956 over 3 rounds)  0.73 of the fastest
+  cpu-query-blas   60,383 (58,463-60,757 over 3 rounds)  1.00 of the fastest
+fastest_path's picks over 5 calls: cpu-query-blas 5
+picks within the margin (10%) of the fastest: 5 of 5

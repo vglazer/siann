@@ -1,0 +1,15 @@
+# Apple M3 Max, siann 2.3.1 working tree, 2026-12-09
+sift (l2), 1,000,000 vectors; siann 2.3.1; IVF of 4,000 lists built in 2.5 s
+each scan over all 1,000,000 vectors, 3 rounds, vectors per second:
+  gpu-query        42,420 (42,368-42,784 over 3 rounds)  0.28 of the fastest
+  cpu-query        123,836 (109,209-129,674 over 3 rounds)  0.82 of the fastest
+  cpu-query-blas   150,704 (150,695-151,721 over 3 rounds)  1.00 of the fastest
+fastest_path's picks over 5 calls: cpu-query-blas 5
+picks within the margin (10%) of the fastest: 5 of 5
+music100 (ip), 1,000,000 vectors; siann 2.3.1; IVF of 4,000 lists built in 2.4 s
+each scan over all 1,000,000 vectors, 3 rounds, vectors per second:
+  gpu-query        43,275 (43,196-43,304 over 3 rounds)  0.51 of the fastest
+  cpu-query        85,414 (84,864-85,579 over 3 rounds)  1.00 of the fastest
+  cpu-query-blas   81,539 (81,401-81,559 over 3 rounds)  0.95 of the fastest
+fastest_path's picks over 5 calls: cpu-query 5
+picks within the margin (10%) of the fastest: 5 of 5

@@ -54,6 +54,10 @@ smallest width at which it reaches the target. For a floor rather than an averag
 graph on the CPU, `recall=0.955` calibrates to ef 62 (0.960 on the other queries) and `recall=0.96` to ef 70
 (0.964).
 
+How wide a search the target needs depends mostly on the data: on GloVe-100 siann's graph needed a search 15
+times as wide as on SIFT1M for the same recall ([What makes data hard to
+search](DATASETS.md#what-makes-data-hard-to-search)).
+
 Pass queries when you have them, drawn like the ones the index will serve; 1,000 are used. An index built
 before you had them, or grown from empty, takes them later: `index.calibrate(queries)` recalibrates nprobe
 on them at once and keeps them for every later recalibration. To trade recall
@@ -122,25 +126,25 @@ depends on the metric, the hardware and the size of the collection.
 GPU) with collections of about a million vectors: SIFT1M for L2, L1 and L-infinity, GloVe-100 for cosine and
 inner product, and the first 100,000 DBpedia OpenAI vectors (1,536 dimensions) for cosine and L2. For each
 metric it takes the smallest threshold across those datasets, so the CPU gets only batch sizes where it
-is clearly faster on every one (`benchmarks/exact_routing.py`, `benchmarks/results/exact_routing.txt`):
+is clearly faster on every one (`benchmarks/exact_routing.py`, `benchmarks/results/exact_routing_2.3.1.txt`):
 
 | Metric | Default | Queries per second at one query: CPU / GPU |
 | --- | --- | --- |
-| L2 | CPU for single queries, GPU from 2 | SIFT 153 / 143, DBpedia 177 / 140 |
-| L1, L-infinity | GPU always | SIFT 202 / 204 (L1), 184 / 201 (L-infinity) |
-| Cosine | GPU always | GloVe 96 / 361, DBpedia 176 / 354 |
-| Inner product | GPU always | GloVe 96 / 355 |
+| L2 | CPU below 5 queries, GPU from 5 | SIFT 230 / 150, DBpedia 193 / 140 |
+| L1, L-infinity | CPU for single queries, GPU from 2 | SIFT 237 / 201 (L1), 225 / 194 (L-infinity) |
+| Cosine | GPU always | GloVe 251 / 424, DBpedia 191 / 456 |
+| Inner product | GPU always | GloVe 252 / 413 |
 
 **Smaller collections favor the CPU for small batches.** On 200,000 vectors of 128 dimensions (the
 quickstart notebook's), the CPU is faster for L2 up to 16 queries per batch, where the default sends every
 batch from 2 to the GPU. If your collection is far from a million vectors, or your Mac is not an M3 Max,
 tune.
 
-**L1 and L-infinity stay on the GPU.** On SIFT1M the two devices are level from 1 to 4 queries (L1 at one
-query: 202 per second on the CPU, 204 on the GPU), within the spread of repeated runs, and the GPU is
-faster from 8 (1,606 against 1,276). A threshold moves only where the other device is at least 10%
-faster, so the default keeps both metrics on the GPU; on smaller collections the CPU wins more batch
-sizes by a clear margin, and tuning finds them.
+**L1 and L-infinity go to the CPU for single queries only.** On SIFT1M the CPU leads at one query (L1: 237
+per second against 201 on the GPU), the two are level from 2 to 4 queries, within the spread of
+repeated runs, and the GPU is faster from 8 (1,548 against 1,407). A threshold moves only where the other device
+is at least 10% faster, so the default keeps 2 queries and up on the GPU; on smaller collections the CPU wins more
+batch sizes by a clear margin, and tuning finds them.
 
 ## How to tune
 

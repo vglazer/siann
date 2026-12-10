@@ -26,6 +26,23 @@ serving API) changes only with a new major version. Earlier releases are describ
   margin of the graph, 13% slower). Music-100's single queries routed: 1.41 times 2.3.0's on 4 Linux CPUs, the
   graph chosen in each build; 1.07 times on a Mac, where the graph and the IVF's coarse step through BLAS come
   within the timings' spread (`benchmarks/release_compare.py`, 2 builds of each release).
+- **The graph build chooses its scan by interleaved timing.** It timed each scan for each vector's nearest once,
+  one after another, and took the faster by any margin. Each scan is now timed in several rounds, the order
+  reversed every other round, each round on other vectors, and the default (the CPU's scan without BLAS, or the
+  GPU's where one is in use) kept unless another is 10% faster (`siann._timing`, deciding through the Rust
+  crate's `routes::ranked`, as the route table does). With the coarse step threaded, the scan through BLAS now
+  finds SIFT1M's nearest 1.86 times as fast as the one without on 4 Linux CPUs, and the build chose it in 5 calls
+  of 5 (`knn_scans.py`, `knn_scans_linux.txt`, `knn_scans_mac.txt`).
+- **Exact search's single queries on the CPU no longer do four queries' work.** siann's own kernel (L1 and
+  L-infinity everywhere; L2, cosine and inner product below 10 queries on a Mac, and where no BLAS is linked)
+  compares queries four at a time, and a single query went through it with three padding queries beside it, each
+  with its own top-k. A single query now has a kernel of its own, which sums every distance in the same order,
+  so it finds exactly the neighbors it finds in a batch.
+- **Exact search's default profile measured again, with `siann.tune` timing the two devices interleaved.** It
+  timed the CPU then the GPU on one repeated batch. On a Mac exact search now stays on the CPU for L2 below 5
+  queries (from 2), and for single L1 and L-infinity queries (the GPU before): at one query on SIFT1M the CPU
+  searches 230 per second by L2 against the GPU's 150, 237 by L1 against 201 (`exact_routing.py`,
+  `exact_routing_2.3.1.txt`). Cosine and inner product stay on the GPU.
 - **No PyTorch warning on read-only arrays.** On an NVIDIA GPU, building an IVF or graph index warned once that
   "the given NumPy array is not writable": k-means and the graph's scan give the index's own vectors, read-only
   since 2.1.0, to PyTorch. siann only reads them, and copies them to the GPU; every conversion now goes through
@@ -39,6 +56,15 @@ serving API) changes only with a new major version. Earlier releases are describ
   queries per search, over several builds of each. **`benchmarks/timing.py`'s `interleaved`** is the benchmarks'
   way to compare candidates: every candidate in every round, the order reversed every other round, other inputs
   each round, medians and spreads.
+- **DATASETS: what makes data hard to search.** How wide a search each dataset needs for a recall target (siann's
+  graph at 0.95: 43 on SIFT1M, 670 on GloVe-100), and why: distances that bunch together, inner product against
+  cosine on the same vectors, ties under L-infinity; and what to do about it. TUNING's calibration section points
+  to it.
+- **Comparisons with FAISS are same-device:** the README's and BENCHMARKS' ratios set siann's CPU against FAISS's CPU
+  and siann's GPU against FAISS's GPU. They had set each side's fastest against the other's, so a single exact L2
+  query on a Mac read 0.85 times as siann's CPU against FAISS's GPU (against FAISS's CPU, 1.66 times; siann's GPU
+  against FAISS's, 0.66 times). The same measurements; where FAISS has no counterpart on a device, or it was not
+  measured at the same recall, no ratio is given.
 - **Every comparison with FAISS measured again** (with 2.3.0; on Linux with 2.3.1) (the README's [How it
   compares](https://github.com/vglazer/siann#how-it-compares)): exact search on a Mac, the T4 on Kaggle (exact
   search, the IVF and the graph against FAISS's GPU IVF, and against cuVS), GitHub's Linux runners and the graph on

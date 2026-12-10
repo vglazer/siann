@@ -118,3 +118,34 @@ Random vectors are the hardest case for approximate search: in high dimensions e
 nearly equally far from every other, so there is no cluster structure for IVF or a graph to
 exploit. They are used for exact search only, where structure does not matter: exact search does the same
 work for any vectors of a given size.
+
+## What makes data hard to search
+
+How wide an approximate search must be to reach a recall target depends far more on the data than on its size.
+The search width siann's graph needed on the CPU at recall 0.95, on about a million vectors of each dataset
+(calibrated on 1,000 queries; `benchmarks/mac_faiss.py`, `mac_faiss_*.txt`):
+
+| Dataset | Metric | Graph search width at recall 0.95 | At 0.99 |
+| --- | --- | ---: | --- |
+| SIFT1M | L2 | 43 | 111 |
+| Music-100 | inner product | 56 | 247 |
+| DBpedia OpenAI | cosine | 63 | 457 |
+| GloVe-100 | cosine | 670 | out of the graph's reach (the IVF instead) |
+
+- **Distances that bunch together make a search wide.** Where a query's nearest neighbors are hardly nearer
+  than the vectors around them (data of high intrinsic dimension, as GloVe's word vectors are), a search must look
+  at many more candidates to tell them apart. The same holds query by query within a dataset: the queries whose
+  neighbors stand out least are the ones that miss. Random vectors, with no structure at all, are the extreme
+  (above).
+- **Inner product is harder than cosine on the same vectors.** By inner product, long vectors are near to many
+  queries and short ones to few, so a graph gathers links on the long ones and leaves some short ones that no
+  search reaches. Where the application allows, normalize the vectors and search by cosine.
+- **Ties make recall read high.** siann counts a returned neighbor as found when it is at least as near as the
+  true k-th nearest, as ANN-Benchmarks does, so a vector tied with the k-th makes up for a strictly nearer one
+  missed. On integer data many vectors tie: by L-infinity on SIFT, whose coordinates are integers, distances tie
+  so often that neither the IVF nor the graph reaches recall 0.95, and a recall that is reached counts tied
+  vectors.
+- **What to do:** calibrate on queries drawn like the ones the index will serve ([Tuning](TUNING.md#calibration-meeting-the-recall-target-on-your-queries)),
+  and expect a wider, slower search, or a recall target out of reach, for data like GloVe, for inner product, and
+  for random vectors. Where a target is out of the graph's reach, `kind="auto"` keeps the IVF alone and says so in
+  `index.plan`; `kind="graph"` raises an error.
