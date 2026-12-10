@@ -91,15 +91,20 @@ def test_same_machine_keeps_routes_and_profile(tmp_path):
     assert "routing as saved" in str(loaded.plan) and "loaded from r.siann" in str(loaded.plan)
 
 
-def test_other_machine_remeasures(tmp_path, monkeypatch):
+def test_other_machine_takes_the_defaults(tmp_path, monkeypatch):
+    """On another machine an index routes by siann's defaults, a tuned one too (its routes were measured elsewhere),
+    unless loaded with remeasure=True, which measures; remeasure=False keeps what was saved."""
     x = clustered(30_000, 24, 10)
-    index = siann.Index(x, "l2", recall=0.9, kind="ivf", profile=siann.Profile({"l2": 7}, "my profile"))
+    index = siann.Index(x, "l2", recall=0.9, kind="ivf", profile=siann.Profile({"l2": 7}, "my profile"), tune=True)
     index.save(tmp_path / "m.siann")
     monkeypatch.setattr(_index, "_machine", lambda: "Another processor (arm64, Darwin)")
     loaded = siann.Index.load(tmp_path / "m.siann")
     plan = str(loaded.plan)
-    assert "re-measured on this machine" in plan and "this process's" in plan
+    assert "siann's defaults" in plan and "measured on another machine" in plan and "this process's" in plan
+    assert loaded._routes.get("defaults") and not loaded._tune
     assert loaded.profile.source != "my profile" and loaded.nprobe == index.nprobe
+    measured = siann.Index.load(tmp_path / "m.siann", remeasure=True)
+    assert "re-measured on this machine" in str(measured.plan) and measured._tune
     kept = siann.Index.load(tmp_path / "m.siann", remeasure=False)
     assert kept._routes == index._routes and kept.profile.source == "my profile"
 

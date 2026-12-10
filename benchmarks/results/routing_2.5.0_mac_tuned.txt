@@ -1,0 +1,125 @@
+release_compare.py --releases 2.4.1 --wheel (2.5.0 working tree, built here) --dataset music100 --builds 2 --queries 8000 --devices all --isolate --tune (every pinned path) --batches 64 100 128 152 181 256 362 512 1024 2048: an M3 Max. 2.5.0 built with tune=True: routing measured, starting from siann's defaults.
+
+music100 (ip, recall target 0.95), 8,000 queries, queries per second; 2 builds each, 5 rounds each
+  siann 2.4.1, build 1: built in 22.1 s
+    calibrated: nprobe 25 reaches recall@10 0.950 (target 0.95) on 1,000 of the given calibration queries
+    graph index: CAGRA (32 links per vector), built in 14.2 s by siann (each vector's nearest by the cpu scan); on the GPU, siann's Metal search width 65 reaches recall@10 0.961; on the CPU, ef 56 reaches 0.951 (target 0.95, on the same sample) from about 16 entry vectors
+    routing measured in 4.4 s: queries per search 1: the CPU, query-major (coarse step through BLAS); 2-127: the CPU, through the graph; 128-511: the GPU, query-major; 512 and up: the GPU, through the graph; freed the GPU copies no batch size routes to (exact search's), made again if a search asks for them
+  siann 2.4.1, build 2: built in 22.2 s
+    calibrated: nprobe 25 reaches recall@10 0.950 (target 0.95) on 1,000 of the given calibration queries
+    graph index: CAGRA (32 links per vector), built in 14.2 s by siann (each vector's nearest by the cpu scan); on the GPU, siann's Metal search width 65 reaches recall@10 0.961; on the CPU, ef 56 reaches 0.951 (target 0.95, on the same sample) from about 16 entry vectors
+    routing measured in 4.5 s: queries per search 1-127: the CPU, through the graph; 128-511: the GPU, query-major; 512 and up: the GPU, through the graph; freed the GPU copies no batch size routes to (exact search's), made again if a search asks for them
+  siann 2.5.0, build 1: built in 22.2 s
+    calibrated: nprobe 25 reaches recall@10 0.950 (target 0.95) on 1,000 of the given calibration queries
+    graph index: CAGRA (32 links per vector), built in 14.2 s by siann (each vector's nearest by the cpu scan); on the GPU, siann's Metal search width 65 reaches recall@10 0.961; on the CPU, ef 56 reaches 0.951 (target 0.95, on the same sample) from about 16 entry vectors
+    routing measured in 4.5 s: queries per search 1-255: the CPU, through the graph; 256-511: the GPU, query-major; 512 and up: the GPU, through the graph; freed the GPU copies no batch size routes to (exact search's), made again if a search asks for them
+  siann 2.5.0, build 2: built in 22.1 s
+    calibrated: nprobe 25 reaches recall@10 0.950 (target 0.95) on 1,000 of the given calibration queries
+    graph index: CAGRA (32 links per vector), built in 14.1 s by siann (each vector's nearest by the cpu scan); on the GPU, siann's Metal search width 65 reaches recall@10 0.961; on the CPU, ef 56 reaches 0.951 (target 0.95, on the same sample) from about 16 entry vectors
+    routing measured in 4.5 s: queries per search 1: the CPU, query-major (coarse step through BLAS); 2-255: the CPU, through the graph; 256-511: the GPU, query-major; 512 and up: the GPU, through the graph; freed the GPU copies no batch size routes to (exact search's), made again if a search asks for them
+            path@batch       2.4.1       2.5.0    /2.4.1   spread
+          cpu-split@64      27,116      27,162      1.00      5%
+          cpu-query@64     128,973     128,406      1.00      5%
+     cpu-query-blas@64      94,427      93,325      0.99     32%
+           cpu-list@64      62,135      61,425      0.99     23%
+          cpu-graph@64     145,575     147,916      1.02     22%
+         cpu-split@100      27,439      27,188      0.99      4%
+         cpu-query@100     140,581     140,067      1.00      6%
+    cpu-query-blas@100     100,452     101,642      1.01     31%
+          cpu-list@100      69,695      69,843      1.00     25%
+         cpu-graph@100     175,752     174,453      0.99      4%
+         cpu-split@128      27,447      27,341      1.00      3%
+         cpu-query@128     147,551     146,287      0.99      4%
+    cpu-query-blas@128     100,312     102,655      1.02     28%
+          cpu-list@128      73,720      73,876      1.00     18%
+         cpu-graph@128     184,752     182,875      0.99      6%
+         cpu-split@152      27,368      27,196      0.99      5%
+         cpu-query@152     151,446     151,570      1.00     13%
+    cpu-query-blas@152     102,289     105,625      1.03     19%
+          cpu-list@152      77,194      75,765      0.98     18%
+         cpu-graph@152     187,735     190,476      1.01      8%
+         cpu-split@181      27,322      27,644      1.01      4%
+         cpu-query@181     157,530     156,482      0.99      6%
+    cpu-query-blas@181     108,780     105,975      0.97     19%
+          cpu-list@181      78,383      78,219      1.00     16%
+         cpu-graph@181     198,097     195,509      0.99      8%
+         cpu-split@256      27,661      27,785      1.00      3%
+         cpu-query@256     164,702     165,894      1.01      5%
+    cpu-query-blas@256     117,847     118,197      1.00     10%
+          cpu-list@256      84,302      85,676      1.02      8%
+         cpu-graph@256     209,697     210,040      1.00      7%
+         cpu-split@362      27,702      27,556      0.99      5%
+         cpu-query@362     167,272     169,340      1.01     20%
+    cpu-query-blas@362     119,505     123,102      1.03     11%
+          cpu-list@362      88,038      87,951      1.00     13%
+         cpu-graph@362     215,469     214,219      0.99      9%
+         cpu-split@512      27,636      27,803      1.01      4%
+         cpu-query@512     172,856     171,920      0.99      9%
+    cpu-query-blas@512     137,371     136,472      0.99     10%
+          cpu-list@512     101,043     101,044      1.00      8%
+         cpu-graph@512     214,027     216,478      1.01     13%
+        cpu-split@1024      27,790      27,953      1.01      3%
+        cpu-query@1024     182,845     181,341      0.99     13%
+   cpu-query-blas@1024     198,162     197,005      0.99     11%
+         cpu-list@1024     139,146     139,594      1.00      9%
+        cpu-graph@1024     239,009     234,774      0.98     31%
+        cpu-split@2048      28,050      27,893      0.99      5%
+        cpu-query@2048     191,825     191,673      1.00      7%
+   cpu-query-blas@2048     222,699     222,329      1.00      6%
+         cpu-list@2048     156,851     158,156      1.01      7%
+        cpu-graph@2048     254,534     250,035      0.98      7%
+          cpu-exact@64       4,228       4,216      1.00     10%
+         cpu-exact@100       4,727       4,700      0.99      4%
+         cpu-exact@128       4,984       4,984      1.00      4%
+         cpu-exact@152       6,887       6,890      1.00      9%
+         cpu-exact@181       5,373       5,440      1.01     31%
+         cpu-exact@256       5,650       5,687      1.01     35%
+         cpu-exact@362       6,190       6,209      1.00     31%
+         cpu-exact@512       6,555       6,502      0.99     32%
+        cpu-exact@1024       6,438       6,503      1.01     32%
+        cpu-exact@2048       6,528       6,531      1.00     31%
+          gpu-exact@64      17,368      17,291      1.00      3%
+          gpu-query@64     103,635     102,504      0.99      8%
+           gpu-list@64      72,566      72,692      1.00      7%
+          gpu-graph@64      62,359      61,675      0.99      4%
+         gpu-exact@100      17,754      17,804      1.00      4%
+         gpu-query@100     138,854     133,184      0.96     10%
+          gpu-list@100      96,075      95,725      1.00      8%
+         gpu-graph@100      92,319      91,945      1.00      3%
+         gpu-exact@128      20,756      20,789      1.00      4%
+         gpu-query@128     157,752     157,080      1.00      6%
+          gpu-list@128     113,167     113,570      1.00      4%
+         gpu-graph@128     113,345     113,074      1.00     12%
+         gpu-exact@152      19,293      19,335      1.00      3%
+         gpu-query@152     176,122     176,048      1.00      5%
+          gpu-list@152     126,198     127,535      1.01      8%
+         gpu-graph@152     131,517     131,098      1.00      4%
+         gpu-exact@181      21,165      20,939      0.99      6%
+         gpu-query@181     194,172     195,727      1.01      7%
+          gpu-list@181     137,119     137,850      1.01     10%
+         gpu-graph@181     150,879     151,491      1.00      6%
+         gpu-exact@256      22,450      22,224      0.99      5%
+         gpu-query@256     238,275     235,566      0.99     20%
+          gpu-list@256     167,983     163,994      0.98     13%
+         gpu-graph@256     200,365     198,872      0.99      6%
+         gpu-exact@362      20,984      21,073      1.00      4%
+         gpu-query@362     282,192     279,592      0.99      7%
+          gpu-list@362     193,504     195,135      1.01      7%
+         gpu-graph@362     265,615     263,874      0.99     13%
+         gpu-exact@512      23,025      22,933      1.00      5%
+         gpu-query@512     314,743     312,363      0.99     11%
+          gpu-list@512     218,108     214,077      0.98     13%
+         gpu-graph@512     316,947     317,811      1.00     17%
+        gpu-exact@1024      22,981      22,963      1.00      6%
+        gpu-query@1024     358,765     354,598      0.99     17%
+         gpu-list@1024     236,569     236,506      1.00      4%
+        gpu-graph@1024     434,412     430,124      0.99      9%
+        gpu-exact@2048      22,851      22,799      1.00      6%
+        gpu-query@2048     354,091     351,606      0.99     34%
+         gpu-list@2048     264,468     270,597      1.02     30%
+        gpu-graph@2048     559,842     555,000      0.99      7%
+  routing: the path routing chose (or routed search, timed: *) / the fastest pinned path, per build
+    siann 2.4.1, build 1: 64: 1.00 (cpu-graph); 100: 1.00 (cpu-graph); 128: 0.86 (gpu-query; fastest cpu-graph); 152: 0.93 (gpu-query; fastest cpu-graph); 181: 0.98 (gpu-query; fastest cpu-graph); 256: 1.00 (gpu-query); 362: 1.00 (gpu-query); 512: 1.00 (gpu-graph); 1024: 1.00 (gpu-graph); 2048: 1.00 (gpu-graph)
+    siann 2.4.1, build 2: 64: 1.00 (cpu-graph); 100: 1.00 (cpu-graph); 128: 0.85 (gpu-query; fastest cpu-graph); 152: 0.95 (gpu-query; fastest cpu-graph); 181: 0.98 (gpu-query; fastest cpu-graph); 256: 1.00 (gpu-query); 362: 1.00 (gpu-query); 512: 1.00 (gpu-graph); 1024: 1.00 (gpu-graph); 2048: 1.00 (gpu-graph)
+    siann 2.5.0, build 1: 64: 1.00 (cpu-graph); 100: 1.00 (cpu-graph); 128: 1.00 (cpu-graph); 152: 1.00 (cpu-graph); 181: 1.00 (cpu-graph); 256: 1.00 (gpu-query); 362: 1.00 (gpu-query); 512: 1.00 (gpu-graph); 1024: 1.00 (gpu-graph); 2048: 1.00 (gpu-graph)
+    siann 2.5.0, build 2: 64: 1.00 (cpu-graph); 100: 1.00 (cpu-graph); 128: 1.00 (cpu-graph); 152: 1.00 (cpu-graph); 181: 0.99 (cpu-graph; fastest gpu-query); 256: 1.00 (gpu-query); 362: 1.00 (gpu-query); 512: 1.00 (gpu-graph); 1024: 1.00 (gpu-graph); 2048: 1.00 (gpu-graph)

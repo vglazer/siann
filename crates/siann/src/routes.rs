@@ -166,6 +166,21 @@ pub fn route_table(
     graph_gpu: bool,
     graph_cpu: bool,
 ) -> Vec<(u64, Vec<String>)> {
+    route_table_from(rates, batches, graph_gpu, graph_cpu, None)
+}
+
+/// [`route_table`] starting from `start` where given (routing's defaults, [`default_table`]): at each batch size the
+/// default's first path stays first unless another is MARGIN times faster, so that measuring only ever leaves the
+/// defaults by a clear margin. Started from the thresholds before any measurement instead, a measured path whose
+/// lead was within the timings' spread was kept over a better default (Music-100 on a Mac: the GPU's IVF kept at
+/// 128 queries, 0.85 times the CPU graph).
+pub fn route_table_from(
+    rates: &[Rate],
+    batches: &[u64],
+    graph_gpu: bool,
+    graph_cpu: bool,
+    start: Option<&[(u64, Vec<String>)]>,
+) -> Vec<(u64, Vec<String>)> {
     let mut table = Vec::new();
     for &b in batches {
         let here: Vec<(&str, f64)> = rates
@@ -179,10 +194,11 @@ pub fn route_table(
         // one query: the graph where there is one (it searched single queries fastest wherever measured, and the
         // IVF split over 4 threads, the default without it, kept within MARGIN of the graph routed Music-100's
         // single queries 13% slower on a Mac)
-        let default = if b == 1 && graph_cpu {
-            "cpu-graph"
-        } else {
-            routed_path(&defaults(), b, graph_gpu, graph_cpu)
+        let given = start.and_then(|s| s.iter().find(|e| e.0 == b).and_then(|e| e.1.first()));
+        let default = match given {
+            Some(p) => p.as_str(),
+            None if b == 1 && graph_cpu => "cpu-graph",
+            None => routed_path(&defaults(), b, graph_gpu, graph_cpu),
         };
         table.push((
             b,
@@ -193,6 +209,117 @@ pub fn route_table(
         ));
     }
     table
+}
+
+/// Routing's defaults, used where the routes are not measured (`siann.Index(tune=False)`, the default since 2.5.0):
+/// rules from facts about the index and the device, no timing. Single queries and small batches go to the CPU,
+/// large batches to the GPU, through the graph wherever there is one. Scored against the fastest path measured at
+/// each batch size (M3 Max: SIFT1M, Music-100, GloVe, DBpedia; 4 Linux CPUs; a T4): within 1% in most cases, off
+/// near the boundaries and where a machine favors another path (Music-100's batches on 4 Linux CPUs, 0.65-0.79
+/// times the IVF's scan through BLAS), which `index.tune()` measures.
+/// Batches from which the GPU takes them on Apple's GPU (MLX); the CPU graph led up to about 200 queries there.
+pub const GPU_FROM_MLX: u64 = 256;
+/// The same for vectors of [`WIDE_DIM`] dimensions and up, the CPU's work per vector being larger (DBpedia, 1,536).
+pub const GPU_FROM_MLX_WIDE: u64 = 64;
+/// See [`GPU_FROM_MLX_WIDE`].
+pub const WIDE_DIM: usize = 1024;
+/// Batches from which an NVIDIA GPU (PyTorch) takes them (the T4: the CPU graph for batches below 16).
+pub const GPU_FROM_TORCH: u64 = 16;
+/// Without a GPU graph, the CPU graph holds to this many times the GPU's threshold.
+pub const CPU_GRAPH_HOLDS: u64 = 4;
+/// Without any graph, the GPU's IVF takes batches from this many queries.
+pub const GPU_FROM_NO_GRAPH: u64 = 16;
+/// A graph calibrated to search wider than this is searched as if absent: the IVF is faster (GloVe at recall 0.95,
+/// width 670: the IVF split over threads 1.9 times the graph at one query; DBpedia at 0.99, width 457, keeps it).
+pub const WIDE_GRAPH: u64 = 512;
+/// From this batch size, the GPU's IVF scans list-major where it has the scan.
+pub const GPU_LIST_FROM: u64 = 1000;
+
+/// What routing's defaults decide from: the GPU in use (its backend: "mlx", "torch"), which searches the index has,
+/// the vectors' dimension, the CPU graph's calibrated width, and whether the metric goes through BLAS.
+pub struct Facts<'a> {
+    pub gpu: Option<&'a str>,
+    pub cpu_graph: bool,
+    pub gpu_graph: bool,
+    pub gpu_list: bool,
+    pub dim: usize,
+    pub graph_width: Option<u64>,
+    pub blas: bool,
+}
+
+/// The defaults' table: at each of `batches`, the default path first, then the CPU's and the GPU's own choices
+/// (for searches held to a device), as [`route_table`] gives measured ones.
+pub fn default_table(f: &Facts, batches: &[u64]) -> Vec<(u64, Vec<String>)> {
+    let wide = f.graph_width.is_some_and(|w| w > WIDE_GRAPH);
+    let (cpu_graph, gpu_graph) = (
+        f.cpu_graph && !wide,
+        f.gpu_graph && !wide && f.gpu.is_some(),
+    );
+    let gpu_from = f.gpu.map(|backend| {
+        let base = match backend {
+            "torch" => GPU_FROM_TORCH,
+            _ if f.dim >= WIDE_DIM => GPU_FROM_MLX_WIDE,
+            _ => GPU_FROM_MLX,
+        };
+        match (gpu_graph, cpu_graph) {
+            (true, _) => base,
+            (false, true) => CPU_GRAPH_HOLDS * base,
+            (false, false) => GPU_FROM_NO_GRAPH,
+        }
+    });
+    let cpu = |b: u64| {
+        if cpu_graph {
+            "cpu-graph"
+        } else if b == 1 {
+            "cpu-split"
+        } else if f.blas {
+            "cpu-query-blas"
+        } else {
+            "cpu-query"
+        }
+    };
+    let gpu = |b: u64| {
+        if gpu_graph {
+            "gpu-graph"
+        } else if f.gpu_list && b >= GPU_LIST_FROM {
+            "gpu-list"
+        } else {
+            "gpu-query"
+        }
+    };
+    batches
+        .iter()
+        .map(|&b| {
+            let first = match gpu_from {
+                Some(from) if b >= from => gpu(b),
+                _ => cpu(b),
+            };
+            let mut paths = vec![first.to_string()];
+            for p in [Some(cpu(b)), f.gpu.map(|_| gpu(b))].into_iter().flatten() {
+                if !paths.iter().any(|q| q == p) {
+                    paths.push(p.to_string());
+                }
+            }
+            (b, paths)
+        })
+        .collect()
+}
+
+/// Routing's defaults as the index file keeps routes (JSON): the thresholds before any measurement, the defaults'
+/// table, and `"defaults": true`.
+pub fn default_routes(f: &Facts, batches: &[u64]) -> Value {
+    let t = defaults();
+    json!({
+        "cpu_blas_from": t.cpu_blas_from,
+        "cpu_list_from": t.cpu_list_from,
+        "cpu_ivf_from": t.cpu_ivf_from,
+        "gpu_list_from": t.gpu_list_from,
+        "graph_from": t.graph_from,
+        "cpu_below": t.cpu_below,
+        "exact_from": t.exact_from,
+        "defaults": true,
+        "table": default_table(f, batches).iter().map(|(b, p)| json!([b, p])).collect::<Vec<_>>(),
+    })
 }
 
 /// The (path, batch) rates to time again: each well below what its neighbors at half and twice the batch imply
@@ -217,6 +344,16 @@ pub fn dips(rates: &[Rate]) -> Vec<(String, u64)> {
 /// The routes from the measured rates (in the order measured) at `batches`, as Python's `measure_routes` decides
 /// them; `gpu`: the GPU was timed. Which paths were timed is read from the rates.
 pub fn from_rates(rates: &[Rate], batches: &[u64], gpu: bool) -> Result<Value, String> {
+    from_rates_from(rates, batches, gpu, None)
+}
+
+/// [`from_rates`] with the table started from `start` (routing's defaults: [`route_table_from`]).
+pub fn from_rates_from(
+    rates: &[Rate],
+    batches: &[u64],
+    gpu: bool,
+    start: Option<&[(u64, Vec<String>)]>,
+) -> Result<Value, String> {
     let mut cpu_batches: Vec<u64> = rates
         .iter()
         .filter(|r| r.0.starts_with("cpu") && r.0 != "cpu-exact")
@@ -333,7 +470,7 @@ pub fn from_rates(rates: &[Rate], batches: &[u64], gpu: bool) -> Result<Value, S
             t.exact_from = crossover_with_margin(&ap, &ex, NEVER);
         }
     }
-    let table = route_table(rates, batches, graph_gpu, cpu_graph);
+    let table = route_table_from(rates, batches, graph_gpu, cpu_graph, start);
     let mut out = json!({
         "cpu_blas_from": t.cpu_blas_from,
         "cpu_list_from": t.cpu_list_from,
@@ -605,6 +742,96 @@ mod tests {
         );
         let gl = thresholds(json!({"cpu_below": 1, "gpu_list_from": 1, "graph_from": NEVER}));
         assert_eq!(routed_path(&gl, 1, true, true), "gpu-list");
+    }
+
+    #[test]
+    fn measuring_leaves_the_defaults_only_by_a_margin() {
+        let rates: Vec<Rate> = [
+            ("cpu-graph", 128, 100.0),
+            ("gpu-query", 128, 108.0),
+            ("gpu-graph", 256, 100.0),
+            ("gpu-query", 256, 125.0),
+        ]
+        .iter()
+        .map(|r| (r.0.to_string(), r.1, r.2))
+        .collect();
+        let start = vec![
+            (128, vec!["cpu-graph".to_string()]),
+            (256, vec!["gpu-graph".to_string()]),
+        ];
+        let t = route_table_from(&rates, &[128, 256], true, true, Some(&start));
+        assert_eq!(t[0].1[0], "cpu-graph"); // 8% faster: the default stays
+        assert_eq!(t[1].1[0], "gpu-query"); // 25% faster: measured wins
+    }
+
+    #[test]
+    fn defaults_send_small_batches_to_the_cpu_and_large_ones_to_the_gpu() {
+        let firsts = |f: &Facts, bs: &[u64]| -> Vec<String> {
+            default_table(f, bs)
+                .into_iter()
+                .map(|(_, p)| p[0].clone())
+                .collect()
+        };
+        let mac = Facts {
+            gpu: Some("mlx"),
+            cpu_graph: true,
+            gpu_graph: true,
+            gpu_list: true,
+            dim: 128,
+            graph_width: Some(43),
+            blas: true,
+        };
+        assert_eq!(
+            firsts(&mac, &[1, 128, 256, 4096]),
+            ["cpu-graph", "cpu-graph", "gpu-graph", "gpu-graph"]
+        );
+        // every entry also names a path for each device, for searches held to one
+        for (_, paths) in default_table(&mac, &[1, 4096]) {
+            assert!(
+                paths.iter().any(|p| p.starts_with("cpu"))
+                    && paths.iter().any(|p| p.starts_with("gpu"))
+            );
+        }
+        // wide vectors: the GPU sooner; NVIDIA: sooner still
+        let wide = Facts { dim: 1536, ..mac };
+        assert_eq!(firsts(&wide, &[32, 64]), ["cpu-graph", "gpu-graph"]);
+        let t4 = Facts {
+            gpu: Some("torch"),
+            ..mac
+        };
+        assert_eq!(firsts(&t4, &[8, 16]), ["cpu-graph", "gpu-graph"]);
+        // no GPU graph: the CPU graph holds to 4x the threshold
+        let no_gpu_graph = Facts {
+            gpu_graph: false,
+            ..mac
+        };
+        assert_eq!(
+            firsts(&no_gpu_graph, &[512, 1024]),
+            ["cpu-graph", "gpu-list"]
+        );
+        // no graph, or one calibrated too wide: the IVF, split for one query, the GPU's from 16
+        let ivf = Facts {
+            cpu_graph: false,
+            gpu_graph: false,
+            ..mac
+        };
+        assert_eq!(
+            firsts(&ivf, &[1, 8, 16, 1000]),
+            ["cpu-split", "cpu-query-blas", "gpu-query", "gpu-list"]
+        );
+        let glove = Facts {
+            graph_width: Some(670),
+            ..mac
+        };
+        assert_eq!(firsts(&glove, &[1, 16]), ["cpu-split", "gpu-query"]);
+        // no GPU: the CPU throughout, and no GPU path named
+        let cpu = Facts { gpu: None, ..mac };
+        for (_, paths) in default_table(&cpu, &[1, 4096]) {
+            assert!(paths.iter().all(|p| p.starts_with("cpu")));
+        }
+        let r = default_routes(&cpu, &[1, 64]);
+        assert_eq!(r["defaults"], json!(true));
+        assert_eq!(Routes::parse(&r).table.len(), 2);
     }
 
     #[test]

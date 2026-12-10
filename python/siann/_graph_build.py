@@ -25,7 +25,8 @@ def knn_graph(x: np.ndarray, metric: str, k: int = KNN_K, nprobe: int = KNN_NPRO
               gpu: str | None = "mlx", ivf=None, scan: str = "auto") -> tuple[np.ndarray, dict]:
     """Each row's ``k`` nearest other rows (n, k) int64, nearest first, -1 where fewer were found, by an IVF
     over ``x`` (``ivf``, or one built here) searching ``x`` itself; ``metric`` is the IVF's ("l1", "l2", "linf",
-    "ip"; cosine as "l2" on unit vectors). ``scan`` is one of KNN_SCANS' names, or "auto": the fastest, timed here.
+    "ip"; cosine as "l2" on unit vectors). ``scan`` is one of KNN_SCANS' names, "auto" (``default_scan``) or
+    "timed" (the fastest, timed here: ``fastest_path``).
     Returns the graph and the seconds each part took, with the scan used ("scan", one of KNN_SCANS' names)."""
     from ._ivf import IVF, default_nlist, default_storage
     x = np.ascontiguousarray(x, dtype=np.float32)
@@ -39,8 +40,10 @@ def knn_graph(x: np.ndarray, metric: str, k: int = KNN_K, nprobe: int = KNN_NPRO
                   ("torch" if on_gpu else "cpu"), gpu=gpu)
     times["IVF"] = time.perf_counter() - t
     kk, probes = min(k + 1, n), min(nprobe, ivf.nlist)
-    if scan == "auto":
+    if scan == "timed":
         path = fastest_path(ivf, x, kk, probes, on_gpu)
+    elif scan == "auto":
+        path = default_scan(ivf.metric, on_gpu, gpu)
     else:
         path = KNN_SCANS[scan]
         if path == "gpu-query" and not on_gpu:
@@ -58,6 +61,17 @@ def knn_graph(x: np.ndarray, metric: str, k: int = KNN_K, nprobe: int = KNN_NPRO
 
 SAMPLE = 4096             # rows each candidate scan is timed on in each round, before the whole search
 SCAN_ROUNDS = 3           # rounds the candidate scans are timed in
+
+
+def default_scan(metric: str, on_gpu: bool, gpu: str | None) -> str:
+    """The scan for each row's k nearest without timing (graph_knn_scan="auto", the default): the GPU's on NVIDIA
+    (a T4's Triton scan, 10.9 times exact search there), else the CPU's through BLAS for L2 and inner product, the
+    CPU's own otherwise. Timed (knn_scans.py, the whole of each collection), the CPU's through BLAS led on 4 Linux CPUs
+    (SIFT1M 1.86x, Music-100 1.37x the scan without) and on SIFT1M on an M3 Max, and trailed the scan without by 5%
+    on Music-100 there; the Mac's GPU scan ran at 0.28-0.51 of the fastest."""
+    if on_gpu and gpu == "torch":
+        return "gpu-query"
+    return "cpu-query-blas" if metric in ("l2", "ip") else "cpu-query"
 
 
 def fastest_path(ivf, x: np.ndarray, k: int, nprobe: int, on_gpu: bool) -> str:

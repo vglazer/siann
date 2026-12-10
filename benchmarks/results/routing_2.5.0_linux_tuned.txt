@@ -1,0 +1,75 @@
+release_compare.py --releases 2.4.1 --wheel (2.5.0 working tree, built in the container) --dataset music100 --builds 2 --queries 8000 --isolate --tune --paths cpu-split cpu-query cpu-query-blas cpu-list cpu-graph --batches 1 8 64 256 512 724 1024 1448 2048 4096: 4 ARM CPUs (Docker on an M3 Max). 2.5.0 built with tune=True.
+
+music100 (ip, recall target 0.95), 8,000 queries, queries per second; 2 builds each, 5 rounds each
+  siann 2.4.1, build 1: built in 55.7 s
+    calibrated: nprobe 24 reaches recall@10 0.950 (target 0.95) on 1,000 of the given calibration queries
+    graph index: CAGRA (32 links per vector), built in 28.5 s by siann (each vector's nearest by the cpu scan); on the CPU, ef 56 reaches 0.952 (target 0.95, on the same sample) from about 16 entry vectors
+    routing measured in 6.2 s: queries per search 1: the CPU, through the graph; 2-3: the CPU, query-major; 4-1,023: the CPU, query-major (coarse step through BLAS); 1,024 and up: the CPU, list-major
+  siann 2.4.1, build 2: built in 55.7 s
+    calibrated: nprobe 24 reaches recall@10 0.950 (target 0.95) on 1,000 of the given calibration queries
+    graph index: CAGRA (32 links per vector), built in 28.4 s by siann (each vector's nearest by the cpu scan); on the CPU, ef 56 reaches 0.952 (target 0.95, on the same sample) from about 16 entry vectors
+    routing measured in 6.2 s: queries per search 1: the CPU, through the graph; 2-3: the CPU, query-major; 4-1,023: the CPU, query-major (coarse step through BLAS); 1,024 and up: the CPU, list-major
+  siann 2.5.0, build 1: built in 55.1 s
+    calibrated: nprobe 24 reaches recall@10 0.950 (target 0.95) on 1,000 of the given calibration queries
+    graph index: CAGRA (32 links per vector), built in 28.8 s by siann (each vector's nearest by the cpu scan); on the CPU, ef 56 reaches 0.952 (target 0.95, on the same sample) from about 16 entry vectors
+    routing measured in 5.4 s: queries per search 1-7: the CPU, through the graph; 8 and up: the CPU, query-major (coarse step through BLAS)
+  siann 2.5.0, build 2: built in 54.7 s
+    calibrated: nprobe 24 reaches recall@10 0.950 (target 0.95) on 1,000 of the given calibration queries
+    graph index: CAGRA (32 links per vector), built in 28.6 s by siann (each vector's nearest by the cpu scan); on the CPU, ef 56 reaches 0.952 (target 0.95, on the same sample) from about 16 entry vectors
+    routing measured in 5.4 s: queries per search 1-7: the CPU, through the graph; 8 and up: the CPU, query-major (coarse step through BLAS)
+            path@batch       2.4.1       2.5.0    /2.4.1   spread
+           cpu-split@1       8,990       9,177      1.02     16%
+           cpu-query@1      16,486      16,253      0.99      9%
+      cpu-query-blas@1      16,265      16,209      1.00      4%
+            cpu-list@1       7,287       7,321      1.00      5%
+           cpu-graph@1      17,247      16,932      0.98      7%
+           cpu-split@8      19,252      19,392      1.01     44%
+           cpu-query@8      38,491      37,903      0.98     11%
+      cpu-query-blas@8      42,398      41,590      0.98     12%
+            cpu-list@8      28,562      28,074      0.98     10%
+           cpu-graph@8      39,930      40,011      1.00      6%
+          cpu-split@64      23,277      26,339      1.13     64%
+          cpu-query@64      58,186      58,169      1.00     16%
+     cpu-query-blas@64      85,787      84,000      0.98      7%
+           cpu-list@64      54,505      55,234      1.01     10%
+          cpu-graph@64      67,691      67,781      1.00     14%
+         cpu-split@256      23,546      24,622      1.05     69%
+         cpu-query@256      65,412      63,652      0.97     10%
+    cpu-query-blas@256     103,331     104,052      1.01      6%
+          cpu-list@256      70,302      70,988      1.01      6%
+         cpu-graph@256      71,445      71,770      1.00      7%
+         cpu-split@512      23,447      25,835      1.10     73%
+         cpu-query@512      66,197      66,242      1.00     11%
+    cpu-query-blas@512     110,343     110,276      1.00      5%
+          cpu-list@512      76,470      76,926      1.01      5%
+         cpu-graph@512      72,691      73,013      1.00      6%
+         cpu-split@724      21,395      25,393      1.19     77%
+         cpu-query@724      65,343      65,615      1.00     11%
+    cpu-query-blas@724     111,156     111,083      1.00      3%
+          cpu-list@724      78,704      79,612      1.01      3%
+         cpu-graph@724      73,679      74,177      1.01      9%
+        cpu-split@1024      27,078      26,393      0.97     40%
+        cpu-query@1024      68,504      65,976      0.96     12%
+   cpu-query-blas@1024     112,996     112,884      1.00      5%
+         cpu-list@1024      82,058      83,004      1.01      5%
+        cpu-graph@1024      74,520      75,198      1.01      5%
+        cpu-split@1448      26,805      25,476      0.95     40%
+        cpu-query@1448      67,718      67,000      0.99     12%
+   cpu-query-blas@1448     113,709     114,045      1.00      4%
+         cpu-list@1448      83,701      84,410      1.01      2%
+        cpu-graph@1448      74,162      74,477      1.00      9%
+        cpu-split@2048      26,353      27,779      1.05     48%
+        cpu-query@2048      68,173      65,819      0.97     12%
+   cpu-query-blas@2048     114,580     113,495      0.99      4%
+         cpu-list@2048      85,975      86,539      1.01      2%
+        cpu-graph@2048      73,989      74,626      1.01      9%
+        cpu-split@4096      26,535      27,225      1.03     50%
+        cpu-query@4096      66,894      66,680      1.00     11%
+   cpu-query-blas@4096     114,084     115,232      1.01      6%
+         cpu-list@4096      86,611      87,303      1.01      2%
+        cpu-graph@4096      74,881      75,955      1.01     10%
+  routing: the path routing chose (or routed search, timed: *) / the fastest pinned path, per build
+    siann 2.4.1, build 1: 1: 1.00 (cpu-graph); 8: 1.00 (cpu-query-blas); 64: 1.00 (cpu-query-blas); 256: 1.00 (cpu-query-blas); 512: 1.00 (cpu-query-blas); 724: 1.00 (cpu-query-blas); 1024: 0.72 (cpu-list; fastest cpu-query-blas); 1448: 0.74 (cpu-list; fastest cpu-query-blas); 2048: 0.75 (cpu-list; fastest cpu-query-blas); 4096: 0.76 (cpu-list; fastest cpu-query-blas)
+    siann 2.4.1, build 2: 1: 1.00 (cpu-graph); 8: 1.00 (cpu-query-blas); 64: 1.00 (cpu-query-blas); 256: 1.00 (cpu-query-blas); 512: 1.00 (cpu-query-blas); 724: 1.00 (cpu-query-blas); 1024: 0.73 (cpu-list; fastest cpu-query-blas); 1448: 0.73 (cpu-list; fastest cpu-query-blas); 2048: 0.75 (cpu-list; fastest cpu-query-blas); 4096: 0.76 (cpu-list; fastest cpu-query-blas)
+    siann 2.5.0, build 1: 1: 1.00 (cpu-graph); 8: 1.00 (cpu-query-blas); 64: 1.00 (cpu-query-blas); 256: 1.00 (cpu-query-blas); 512: 1.00 (cpu-query-blas); 724: 1.00 (cpu-query-blas); 1024: 1.00 (cpu-query-blas); 1448: 1.00 (cpu-query-blas); 2048: 1.00 (cpu-query-blas); 4096: 1.00 (cpu-query-blas)
+    siann 2.5.0, build 2: 1: 1.00 (cpu-graph); 8: 1.00 (cpu-query-blas); 64: 1.00 (cpu-query-blas); 256: 1.00 (cpu-query-blas); 512: 1.00 (cpu-query-blas); 724: 1.00 (cpu-query-blas); 1024: 1.00 (cpu-query-blas); 1448: 1.00 (cpu-query-blas); 2048: 1.00 (cpu-query-blas); 4096: 1.00 (cpu-query-blas)

@@ -10,7 +10,7 @@
 *One query's 25 nearest points by Euclidean (L2), Manhattan (L1) and Chebyshev (L-infinity) distance.*
 
 **Fast nearest-neighbor search for dense vectors, on the CPU (Linux, macOS and Windows) and on Apple and NVIDIA
-GPUs. siann measures your data and machine, chooses how to search, and says why.**
+GPUs. siann calibrates to your data, chooses how to search, says why, and measures your machine when you ask.**
 
 - **Fast.** Against FAISS on the same hardware, CPU against CPU and GPU against GPU: on a Mac, exact search in
   batches 1.6-5.9 times as fast on either device (but for large inner-product batches on the CPU, 0.79 times), and
@@ -22,9 +22,10 @@ GPUs. siann measures your data and machine, chooses how to search, and says why.
   Windows; x86-64 and ARM), Metal on Apple's GPU, Triton on NVIDIA's. Every device finds the same neighbors, up to
   near-ties, and an index saved on one machine loads on another, in Python or in a Rust service. AMD GPUs should
   work through PyTorch's ROCm builds, but are untested.
-- **It chooses, explains, and lets you override.** Give a recall target and siann calibrates how deep to search and
-  picks the method and, for each batch size, the device, from timings on your data and machine; `index.plan` says
-  what it chose, and every choice can be overridden ([What siann chooses for you](#what-siann-chooses-for-you)).
+- **It chooses, explains, and lets you override.** Give a recall target and siann calibrates how deep to search on
+  your data, and picks the method and device for each batch size by sensible defaults, or from timings on your
+  machine with `index.tune()`; `index.plan` says what it chose, and every choice can be overridden ([What siann
+  chooses for you](#what-siann-chooses-for-you)).
 - **Few dependencies.** NumPy, plus MLX on Apple silicon or PyTorch for NVIDIA GPUs: no FAISS, no CUDA toolkit, no
   compiler, since the GPU kernels compile as siann runs. The CPU engine is Rust inside the wheels, its BLAS built
   in; the Rust crate needs only rayon and serde_json.
@@ -67,9 +68,12 @@ that suits it: GPUs build and take large batches, CPUs answer single queries and
   calibrating on the index's own vectors falls 0.005-0.01 short when the queries differ from them: pass
   representative `calibration_queries=` and check recall where it matters. `search(..., nprobe=)` sets the IVF's
   depth for one search.
-- **Which method, on which device, for each batch size.** Every path, exact search included, is timed at batch
-  sizes from 1 to 4,096 when the index is built, and each search takes the fastest for its size: typically
-  the graph on the CPU for single queries and small batches, the GPU for large ones.
+- **Which method, on which device, for each batch size.** By siann's defaults, without timing: the graph on the CPU
+  for single queries and small batches, the GPU for large ones, the IVF where there is no graph. They are the same
+  on every build and close to the fastest in most cases, but not all: on some machines and data another path is
+  faster (Music-100's batches on 4 Linux CPUs: 0.65-0.95 of the fastest). `tune=True`, or `index.tune()` at any
+  time, times every path, exact search included, at 1 to 4,096 queries per batch on your machine, and routes each
+  batch size to the fastest ([TUNING](TUNING.md#approximate-search-where-each-batch-runs)).
 - **A graph where it pays, by any metric.** siann's own graphs serve L1 and L-infinity as well (by L1 on SIFT1M,
   6.2 times siann's IVF at recall 0.95); a graph built on one machine is searched on another at the width
   calibrated for it, and a graph that cannot reach the target is declined, unless asked to keep it.

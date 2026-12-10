@@ -837,12 +837,15 @@ fn exact_blas<'py>(
 /// The routes from measured rates, as `siann._ivf.measure_routes` decides them: `rates` (path, batch, queries per
 /// second) in the order measured, `batches` the sizes timed, `gpu` whether the GPU was. Returns the routes as JSON.
 #[pyfunction]
+#[pyo3(signature = (rates, batches, gpu, start=None))]
 fn routes_from_rates(
     rates: Vec<(String, u64, f64)>,
     batches: Vec<u64>,
     gpu: bool,
+    start: Option<Vec<(u64, Vec<String>)>>,
 ) -> PyResult<String> {
-    let v = siann::routes::from_rates(&rates, &batches, gpu).map_err(value_error)?;
+    let v = siann::routes::from_rates_from(&rates, &batches, gpu, start.as_deref())
+        .map_err(value_error)?;
     Ok(v.to_string())
 }
 
@@ -850,6 +853,34 @@ fn routes_from_rates(
 #[pyfunction]
 fn route_dips(rates: Vec<(String, u64, f64)>) -> Vec<(String, u64)> {
     siann::routes::dips(&rates)
+}
+
+/// Routing's defaults (siann::routes::default_routes) for an index: the GPU backend in use or None, which
+/// searches it has, its dimension, the CPU graph's calibrated width, whether the metric goes through BLAS, and the
+/// batch sizes of the table. Returns the routes as JSON.
+#[pyfunction]
+#[pyo3(signature = (gpu, cpu_graph, gpu_graph, gpu_list, dim, graph_width, blas, batches))]
+#[allow(clippy::too_many_arguments)]
+fn default_routes(
+    gpu: Option<String>,
+    cpu_graph: bool,
+    gpu_graph: bool,
+    gpu_list: bool,
+    dim: usize,
+    graph_width: Option<u64>,
+    blas: bool,
+    batches: Vec<u64>,
+) -> String {
+    let f = siann::routes::Facts {
+        gpu: gpu.as_deref(),
+        cpu_graph,
+        gpu_graph,
+        gpu_list,
+        dim,
+        graph_width,
+        blas,
+    };
+    siann::routes::default_routes(&f, &batches).to_string()
 }
 
 /// Candidates (name, rate) fastest first, `default` first unless another is MARGIN times faster
@@ -945,6 +976,7 @@ fn _cpu(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(route_dips, m)?)?;
     m.add_function(wrap_pyfunction!(crossover_with_margin, m)?)?;
     m.add_function(wrap_pyfunction!(ranked_with_margin, m)?)?;
+    m.add_function(wrap_pyfunction!(default_routes, m)?)?;
     m.add_class::<Core>()?;
     m.add_class::<L2TopK>()?;
     m.add_function(wrap_pyfunction!(widen_f16, m)?)?;

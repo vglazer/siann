@@ -148,7 +148,7 @@ class Graph:
         if cagra is None and links is None:
             t = time.perf_counter()
             by_plugin = self.plugin is not None and (builder == self.plugin or (
-                builder == "auto" and knn_scan == "auto" and plugin_missing(self.plugin, metric, gpu) is None))
+                builder == "auto" and knn_scan in ("auto", "timed") and plugin_missing(self.plugin, metric, gpu) is None))
             if by_plugin and self.plugin == "mlxvs":
                 import mlxvs
                 self._cagra = mlxvs.CagraIndex.build(x, graph_degree=DEGREE, metric=METRICS[metric],

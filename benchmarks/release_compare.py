@@ -51,7 +51,7 @@ EXACT = {"sift-linf"}
 CPU_PATHS = ("cpu-exact", "cpu-split", "cpu-query", "cpu-query-blas", "cpu-list", "cpu-graph")
 
 
-def build(dataset: str, queries: int):
+def build(dataset: str, queries: int, tune: bool = False):
     """The dataset's index as the default builds it, its test queries, and what to print of it."""
     import siann
 
@@ -63,6 +63,9 @@ def build(dataset: str, queries: int):
     calib, xq = xq0[:1000], np.ascontiguousarray(xq0[1000:], dtype=np.float32)
     options = ({} if dataset in EXACT else
                {"recall": 0.95, "kind": "auto", "calibration_queries": calib, "graph_knn_scan": "cpu"})
+    if tune and dataset not in EXACT:
+        options["tune"] = True             # routing measured at build (2.5.0 on; before, always): dropped below
+                                           # for a release without the option
     t = time.perf_counter()
     while True:
         try:
@@ -121,13 +124,13 @@ def chosen(index, batches) -> dict:
 
 
 def worker(dataset: str, queries: int, rounds: int, only: list[str] | None = None,
-           batches: tuple[int, ...] = BATCHES, devices: str = "cpu") -> dict:
+           batches: tuple[int, ...] = BATCHES, devices: str = "cpu", tune: bool = False) -> dict:
     """In one environment: build, then time each path and routing in this process; returns what the driver prints."""
     import siann
     sys.path.insert(0, str(HERE))
     from timing import interleaved
 
-    index, xq, built, plan = build(dataset, queries)
+    index, xq, built, plan = build(dataset, queries, tune)
     run = runner(index, xq)
     paths = usable(index, run, devices, only)
     timed = [None, *paths] if not only or "routed" in only else paths
@@ -139,10 +142,10 @@ def worker(dataset: str, queries: int, rounds: int, only: list[str] | None = Non
 
 
 def worker_build(dataset: str, queries: int, devices: str, only: list[str] | None, save: str,
-                 batches: tuple[int, ...]) -> dict:
+                 batches: tuple[int, ...], tune: bool = False) -> dict:
     """--isolate's first step: build, save the index, and say what it is and which paths it can search by."""
     import siann
-    index, xq, built, plan = build(dataset, queries)
+    index, xq, built, plan = build(dataset, queries, tune)
     paths = usable(index, runner(index, xq), devices, only)
     index.save(save)
     return {"version": siann.__version__, "built": built, "plan": plan, "paths": paths,
@@ -177,6 +180,7 @@ def isolated(python: Path, dataset: str, a, saved: Path) -> dict:
                              check=True, capture_output=True, text=True, encoding="utf-8").stdout
         return json.loads(out.strip().splitlines()[-1])
     info = call("--worker-build", str(saved), "--devices", a.devices, "--batches", *map(str, a.batches),
+                *(["--tune"] if a.tune else []),
                 *(["--paths", *a.paths] if a.paths else []))
     paths = info["paths"]
     names = ([["routed"]] if not a.paths or "routed" in a.paths else []) + [
@@ -230,6 +234,8 @@ def main() -> None:
     ap.add_argument("--isolate", action="store_true",
                     help="each build saved once and each group of paths (routing; the CPU's approximate paths; the "
                          "CPU's exact search; the GPU's) timed in a process of its own, interleaved by rounds")
+    ap.add_argument("--tune", action="store_true", help="indexes built with tune=True: routing measured at build "
+                    "(siann 2.5.0 on; earlier releases always measured it)")
     ap.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--worker-build", help=argparse.SUPPRESS)
     ap.add_argument("--worker-round", help=argparse.SUPPRESS)
@@ -237,11 +243,11 @@ def main() -> None:
     ap.add_argument("--cases", nargs="+", help=argparse.SUPPRESS)
     a = ap.parse_args()
     if a.worker:
-        print(json.dumps(worker(a.dataset[0], a.queries, a.rounds, a.paths, tuple(a.batches), a.devices)))
+        print(json.dumps(worker(a.dataset[0], a.queries, a.rounds, a.paths, tuple(a.batches), a.devices, a.tune)))
         return
     if a.worker_build:
         print(json.dumps(worker_build(a.dataset[0], a.queries, a.devices, a.paths, a.worker_build,
-                                      tuple(a.batches))))
+                                      tuple(a.batches), a.tune)))
         return
     if a.worker_round:
         print(json.dumps(worker_round(a.dataset[0], a.queries, a.worker_round, a.cases, a.round)))
@@ -261,7 +267,8 @@ def main() -> None:
                     continue
                 out = subprocess.run([str(pythons[j]), __file__, "--worker", "--dataset", dataset, "--queries",
                                       str(a.queries), "--rounds", str(a.rounds), "--devices", a.devices,
-                                      "--batches", *map(str, a.batches)] + (["--paths", *a.paths] if a.paths else []),
+                                      "--batches", *map(str, a.batches)] + (["--paths", *a.paths] if a.paths else [])
+                                     + (["--tune"] if a.tune else []),
                                      check=True, capture_output=True, text=True, encoding="utf-8").stdout
                 builds[j].append(json.loads(out.strip().splitlines()[-1]))
         target = "exact search" if dataset in EXACT else "recall target 0.95"

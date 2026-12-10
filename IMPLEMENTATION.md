@@ -72,11 +72,13 @@ flowchart TB
    found when it is no farther than the true 10th, so that ties broken differently are not misses.
 3. **The graph:** a CAGRA graph over the same vectors, its search widths on the CPU and the GPU calibrated to the
    target on the same sample.
-4. **Routing:** every path is timed at batch sizes doubling from 1 to 4,096: exact search and each of the IVF's
-   and the graph's searches, on each device, each on distinct queries. The result is a table of the paths
-   fastest first at each size, the default first unless another is 10% faster. A search takes the entry of the
-   largest size measured at or below its batch.
-5. **IVF or exact:** where exact search is the fastest at every size, the index keeps exact search alone.
+4. **Routing:** a table of paths for batch sizes doubling from 1 to 4,096, by siann's defaults (no timing:
+   the CPU for single queries and small batches, the GPU for large ones, the graph wherever there is one; the
+   Rust crate's `routes::default_table`). With `tune=True`, or `index.tune()` on a built index, every path is
+   timed at those sizes instead: exact search and each of the IVF's and the graph's searches, on each device,
+   on distinct calibration queries, and a measured path replaces the default only where it is 10% faster. A
+   search takes the entry of the largest size at or below its batch ([TUNING](TUNING.md)).
+5. **IVF or exact:** tuned, where exact search is the fastest at every size, the index keeps exact search alone.
 
 Exact search routes by a *profile*: for each metric, the batch size from which the GPU is faster
 ([TUNING](TUNING.md#exact-search-gpu-or-cpu)). Every choice can be overridden: `kind=`, `device=`, and for one
@@ -120,8 +122,9 @@ dimensions. A file the Rust crate loads gives it its own copy.
 `index.save(path)` writes one NumPy `.npz` file, read back with pickling disabled: the vectors, the IVF's
 centroids and lists, the graph's links, the calibration sample, and a JSON header with the settings, the routes
 and the plan. Data decisions (the lists, nprobe, the graph and its widths, the choice of method) are kept, so a
-loaded index returns the same neighbors anywhere; machine decisions (the routes, the profile) are kept on the same
-machine and re-measured on another (`remeasure=` forces either). The Rust crate reads the same file.
+loaded index returns the same neighbors anywhere; machine decisions are kept on the same machine: the profile, and the routes of an
+index tuned there. On another machine the profile is this process's and the routes siann's defaults
+(`remeasure=True` measures them there, `remeasure=False` keeps what was saved). The Rust crate reads the same file.
 
 ### Changing an index
 
@@ -134,7 +137,7 @@ flowchart LR
     buf -- "10,000 vectors, or 1% of the index" --> merge["merge: the lists rebuilt,<br/>a graph extended,<br/>nprobe recalibrated"]
     rm(["remove(ids)"]) --> mask["a mask: searches<br/>drop those rows"]
     mask -- "512 rows" --> merge
-    merge -- "largest list doubled against the mean,<br/>or the index doubled" --> recl["re-cluster: k-means again,<br/>a graph rebuilt,<br/>routes re-measured"]
+    merge -- "largest list doubled against the mean,<br/>or the index doubled" --> recl["re-cluster: k-means again,<br/>a graph rebuilt,<br/>routes set again"]
 ```
 
 - Added vectors join the lists of their nearest centroids, which keeps recall at the calibrated nprobe as a
@@ -244,13 +247,14 @@ build, 21.2 s (`graph_build.py --dataset sift --builder siann --knn-nprobe 64`, 
 On an NVIDIA GPU the step runs through the IVF's Triton scan: 213,478 vectors per second on a T4 against 19,657
 by exact search on the same GPU, 0.9 s against 10.2 s for 200,000 vectors (`nvidia_all_t4.txt`).
 
-Which scan finds the 64 nearest is timed when the graph is built, interleaved (several rounds, every scan in each,
-the order reversed every other round; the CPU's scan without BLAS, or the GPU's where one is in use, kept unless
-another is 10% faster): on the CPU with or without BLAS, or on the GPU.
-They find nearly the same neighbors, not always the same (near-ties, and the GPU's float16 lists), so a graph
-rebuilt over the same vectors can differ slightly when another scan wins the timing, as on a busy machine. With
-one scan named, `graph_knn_scan="cpu"`, `"cpu-blas"` or `"gpu"`, a build repeats exactly on the same machine; the
-plan and the saved index record the scan used either way.
+Which scan finds the 64 nearest (on the CPU with or without BLAS, or on the GPU) is by default a rule: the GPU's on
+NVIDIA, else the CPU's through BLAS for L2, cosine and inner product, the CPU's own otherwise. With `tune=True` it
+is timed when the graph is built, interleaved (several rounds, every scan in each, the order reversed every other
+round; the default kept unless another is 10% faster).
+They find nearly the same neighbors, not always the same (near-ties, and the GPU's float16 lists): by the rule, or
+with one scan named (`graph_knn_scan="cpu"`, `"cpu-blas"` or `"gpu"`), a build repeats exactly on the same machine;
+timed, a rebuild can differ slightly when another scan wins, as on a busy machine. The plan and the saved index
+record the scan used either way.
 
 **Any metric.** By L1 on SIFT1M, at recall 0.95 the graph answers 242,482 queries per second on the CPU against
 siann's IVF's 38,920, 6.2 times as fast. By L-infinity, SIFT's integer coordinates make distances tie massively and

@@ -4,6 +4,41 @@ siann's releases, newest first. From 1.0.0 the API (the names `siann` exports, a
 serving API) changes only with a new major version. Earlier releases are described on
 [GitHub](https://github.com/vglazer/siann/releases).
 
+## 2.5.0
+
+- **Construction calibrates; routing takes siann's defaults unless tuned.** Measured at every build, routing (which
+  path and device each batch size takes) varied from build to build, cost seconds per build, and put siann's
+  build times against FAISS's and cuVS's, which time nothing, on another footing. An index now routes by
+  defaults, rules from facts about the index and the device (single queries and small batches to the CPU, large
+  batches to the GPU, the graph wherever there is one: the Rust crate's `routes::default_table`), the same on every
+  build. Calibration, the search widths that meet the recall target, is still done at construction: it counts
+  results rather than timing them. `siann.Index(..., tune=True)` measures routing at build, and `index.tune()`
+  does so on a built index at any time (after added vectors too); a tuned index keeps its routes through growth
+  and on the machine that saved it, and on another takes the defaults unless loaded with `remeasure=True`. The
+  graph build's scan (`graph_knn_scan="auto"`) is a rule too, timed with `tune=True`.
+- **What the defaults cost.** Scored against the fastest path measured at each batch size (SIFT1M, Music-100,
+  GloVe-100 and DBpedia on an M3 Max, SIFT1M and Music-100 on 4 Linux CPUs, SIFT on a T4:
+  `benchmarks/route_defaults.py`, `route_defaults.txt`) they are within 1% in most cases. Where a machine favors
+  another path they are slower than 2.4.1, which measured routing at every build: Music-100's batches of 8 to
+  4,096 queries on 4 Linux CPUs go through the graph at 0.65-0.95 of the IVF's scan through BLAS
+  (`routing_2.5.0_linux_defaults.txt`); GloVe-100's IVF at 100 queries on a Mac at 0.58-0.86 of its list-major
+  scan; SIFT's at 100 queries on a T4 at 0.84. `tune=True` recovers them.
+- **Tuned routing measures better.** It times on the given calibration queries alone, not topped up with base
+  vectors, which ranked the paths otherwise (Music-100 on 4 Linux CPUs: from 1,024 queries the list-major scan,
+  0.72-0.76 times the scan through BLAS); it times the GPU's paths with the finishing step a search runs after
+  them, without which they ran 15% faster than searched; and it starts from the defaults, leaving them only where
+  another path is 10% faster (Music-100 on a Mac: the GPU's IVF kept at 128 queries, 0.85 times the CPU graph).
+  Tuned, the route was within 1% of the fastest path at every batch size measured, on an M3 Max and on 4 Linux
+  CPUs, in each of two builds (`routing_2.5.0_mac_tuned.txt`, `routing_2.5.0_linux_tuned.txt`).
+- **Builds take less time:** routing no longer times every path at every build. Music-100's index (IVF and graph,
+  recall 0.95, the graph's scan named) built in 17.4-17.6 s on an M3 Max against 2.4.1's 21.7-21.8 s, and in
+  49.3 s on 4 Linux CPUs against 55.7-55.8 s; with `tune=True`, as long as 2.4.1's
+  (`routing_2.5.0_*_defaults.txt`, `routing_2.5.0_*_tuned.txt`). With `graph_knn_scan="auto"`, the default, the
+  graph's scan is chosen by rule too, not timed.
+- **`benchmarks/release_compare.py --tune`** builds with `tune=True` (releases before 2.5.0 always measured
+  routing). With `--isolate`, give `--queries` enough for many batches per round: with 2,000 queries a batch of 512
+  had 4 calls in each fresh process, and the GPU's IVF read 0.56 times its speed.
+
 ## 2.4.1
 
 - **The Rust crate published to crates.io.** 2.4.0 reached PyPI, but its crate's lock file still named 2.3.1, and

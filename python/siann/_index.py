@@ -331,11 +331,20 @@ class Index:
     both siann's search and the plug-in's, each calibrated to the target and timed, routing each batch size to
     the faster.
 
-    ``graph_knn_scan`` chooses how siann's builder finds each vector's nearest: "auto" (the fastest, timed when the
-    graph is built), "cpu", "cpu-blas" (L2, cosine and inner product) or "gpu". The scans find nearly the same
-    neighbors, not always the same (BLAS rounds distances differently; the GPU reads float16 lists), so under
-    "auto" a rebuild can differ slightly with the machine's load; naming one repeats a build exactly on the same
-    machine. A scan other than "auto" means siann's builder. The plan and the saved index record the scan used.
+    ``graph_knn_scan`` chooses how siann's builder finds each vector's nearest: "auto" (siann's default: the GPU's
+    scan on NVIDIA, else the CPU's through BLAS for L2, cosine and inner product, the CPU's own otherwise; the
+    fastest, timed, with ``tune=True``), "cpu", "cpu-blas" (L2, cosine and inner product) or "gpu". The scans find
+    nearly the same neighbors, not always the same (BLAS rounds distances differently; the GPU reads float16
+    lists); naming one, or the default, repeats a build exactly on the same machine. A scan other than "auto" means
+    siann's builder. The plan and the saved index record the scan used.
+
+    ``tune``: with a recall target, construction calibrates (the search widths that meet the target: counted on the
+    calibration queries, not timed) and routes each batch size by siann's defaults: single queries and small
+    batches to the CPU, large batches to the GPU, through the graph wherever there is one (the rules:
+    ``siann::routes::default_table`` in the Rust crate). They are broadly right and the same on every build;
+    near the boundaries, or where a machine favors another path, they can be slower than measured routes.
+    ``tune=True`` measures the routes while building, and ``index.tune()`` does so on a built index, at any time
+    (after added vectors too). Unmeasured, builds repeat exactly and take no time to route.
 
     ``xb`` may be empty, of shape (0, d), for an index grown by ``add``: added vectors are searched exactly,
     and with a recall target, the choice between an IVF and exact search is made at the first merge and
@@ -344,6 +353,7 @@ class Index:
 
     _require_recall = True     # see require_recall; loaded and imported indexes take these defaults
     _knn_scan = "auto"         # see graph_knn_scan
+    _tune = False              # see tune
     _graph_reached = None      # a kept graph's recall@10, below the target (require_recall=False)
     _graph_reached_all = None  # and each of its searches' ({"cpu": ..., "gpu-siann": ..., ...})
 
@@ -351,7 +361,8 @@ class Index:
     def __init__(self, xb: ArrayLike, metric: str = "l2", recall: float | None = None, *, device: str = "auto",
                  backend: str = "auto", profile: Profile | None = None, kind: str = "auto", nlist: int | None = None,
                  storage: str = "auto", calibration_queries: ArrayLike | None = None, graph_builder: str = "auto",
-                 graph_search: str = "auto", require_recall: bool = True, graph_knn_scan: str = "auto") -> None:
+                 graph_search: str = "auto", require_recall: bool = True, graph_knn_scan: str = "auto",
+                 tune: bool = False) -> None:
         gpu = backend
         if metric not in METRICS:
             raise ValueError(f"metric must be one of {', '.join(METRICS)}, not {metric!r}")
@@ -377,6 +388,7 @@ class Index:
         self._set_plugins(graph_builder, graph_search)
         self._require_recall = bool(require_recall)
         self._knn_scan = graph_knn_scan
+        self._tune = bool(tune)
         if calibration_queries is not None:
             self._cal_given = self._checked_queries(calibration_queries)
         reasons = []
@@ -728,7 +740,7 @@ class Index:
             return [reason] if self._ivf.metric in ("l2", "ip") else []
         imported, self._imported = getattr(self, "_imported", None), None     # from_cagra's links, used once
         g = Graph(self._x, self._ivf.metric, self._storage, ivf=self._ivf, gpu=on_gpu, rows=self._graph_rows(),
-                  builder=self._graph_builder, searcher=self._graph_search, knn_scan=self._knn_scan,
+                  builder=self._graph_builder, searcher=self._graph_search, knn_scan=self._scan_arg(),
                   links=None if imported is None else imported["links"])
         if imported is not None:
             g.builder, g.build_seconds = imported["builder"], imported["seconds"]
@@ -873,15 +885,20 @@ class Index:
         search(value)
         return value, reached, exact_seconds, time.perf_counter() - t
 
-    def _route(self) -> str:
-        """Sets the IVF's routes, from the profile or measured on the calibration sample; returns the plan's line."""
+    def _route(self, queries: np.ndarray | None = None) -> str:
+        """Sets the IVF's routes: from the profile, by siann's defaults, or (tuned) measured on ``queries`` or the
+        calibration sample; returns the plan's line."""
         from ._ivf import ROUTE_BATCHES, describe_routes, measure_routes
         on_gpu = self._gpu is not None and self._device != "cpu"
         if self._profile.ivf:
             self._routes = dict(self._profile.ivf)
             return f"routing from the profile: {describe_routes(self._routes, on_gpu)}"
-        # the calibration queries, topped up with distinct base vectors to the largest batch timed
-        q, n = self._cal_q, self.n
+        if not self._tune:
+            return self._default_routes(on_gpu)
+        # the calibration queries (or those given to tune), topped up with distinct base vectors to the largest
+        # batch timed
+        given = queries is not None
+        q, n = (queries if given else self._cal_q), self.n
         want = min(n, max(ROUTE_BATCHES))
         rng = np.random.default_rng(1)
         extra = self._x[np.sort(rng.choice(n, size=max(0, want - len(q)), replace=False))]
@@ -892,25 +909,83 @@ class Index:
         if self._kind_arg == "auto":                        # exact search as one more route, per batch size
             from ._ivf import CALIBRATION_K
             exact = {"cpu-exact": lambda qq: self._core().search(qq, CALIBRATION_K, "cpu-exact", None)}
-            if on_gpu and not self._too_big:
-                exact["gpu-exact"] = lambda qq: self._search_gpu(qq, CALIBRATION_K)
+            if on_gpu and not self._too_big:            # finished as Index.search finishes it (below)
+                exact["gpu-exact"] = lambda qq: self._core().finish(
+                    np.ascontiguousarray(qq, dtype=np.float32),
+                    np.ascontiguousarray(self._search_gpu(qq, CALIBRATION_K), dtype=np.int64), CALIBRATION_K)
+        # timed on the given calibration queries alone where there are some (measure_routes' real): base vectors
+        # as queries can rank the paths otherwise
+        from ._ivf import CALIBRATION_K
+
+        def finish(qq, rows):                               # a GPU path's search finished as Index.search does
+            return self._core().finish(np.ascontiguousarray(qq, dtype=np.float32),
+                                       np.ascontiguousarray(rows, dtype=np.int64), CALIBRATION_K)
+        start = [(b, paths) for b, paths in self._default_table(on_gpu)["table"]]
         self._routes, _ = measure_routes(self._ivf, np.concatenate([q, extra])[:want], self._nprobe, on_gpu,
-                                         rounds=2 if self._gpu == "torch" else 1, exact=exact)
-        if self._kind_arg == "graph" and self._ivf.graph is not None:
-            self._routes["cpu_ivf_from"] = 10 ** 9         # every batch through the graph, on either device
-            for key in ("single", "exact_from"):
-                self._routes.pop(key, None)
-            if self._ivf.graph.on_gpu:
-                self._routes["graph_from"] = 1
-            # the table keeps only the graph's paths (the CPU's, the GPU's searches), still fastest first
-            table = [[b, [p for p in paths if p.endswith("graph")]] for b, paths in self._routes.get("table") or []]
-            self._routes["table"] = [entry for entry in table if entry[1]]
-            if not self._routes["table"]:
-                self._routes.pop("table")
+                                         rounds=2 if self._gpu == "torch" else 1, exact=exact,
+                                         real=len(q) if given or self._cal_ids is None else None, finish=finish,
+                                         start=start)
+        self._graph_only_routes()
         freed = self._release_unrouted()
         return (f"routing measured in {time.perf_counter() - t:.1f} s: {describe_routes(self._routes, on_gpu)}"
-                + (f"; freed the GPU copies no batch size routes to ({', '.join(freed)}), made again if a search "
-                   "asks for them" if freed else ""))
+                + self._freed_words(freed))
+
+    def _scan_arg(self) -> str:
+        """The scan for the graph build: as named, or under "auto" siann's default, timed when tuning."""
+        return "timed" if self._knn_scan == "auto" and self._tune else self._knn_scan
+
+    def _freed_words(self, freed: list[str]) -> str:
+        return (f"; freed the GPU copies no batch size routes to ({', '.join(freed)}), made again if a search "
+                "asks for them" if freed else "")
+
+    def _default_routes(self, on_gpu: bool) -> str:
+        """Sets the IVF's routes by siann's defaults (siann::routes::default_routes: no timing); returns the plan's
+        line."""
+        from ._ivf import describe_routes
+        self._routes = self._default_table(on_gpu)
+        self._graph_only_routes()
+        freed = self._release_unrouted()
+        return (f"routing: siann's defaults, not measured (index.tune() measures them on this machine): "
+                f"{describe_routes(self._routes, on_gpu)}" + self._freed_words(freed))
+
+    def _default_table(self, on_gpu: bool) -> dict:
+        """siann's default routes for this index on this machine (siann::routes::default_routes: no timing)."""
+        from ._cpu import default_routes
+        from ._ivf import ROUTE_BATCHES
+        g, gpu = self._ivf.graph, self._gpu if on_gpu and not self._too_big else None
+        gpu_list = gpu is not None and hasattr(self._ivf.gpu(), "search_list_major")
+        return json.loads(default_routes(
+            gpu, g is not None, bool(gpu and g is not None and g.on_gpu), gpu_list, self.d,
+            int(g.ef) if g is not None and g.ef else None, self._ivf.metric in ("l2", "ip"), list(ROUTE_BATCHES)))
+
+    def _graph_only_routes(self) -> None:
+        """kind="graph": every batch through the graph, on either device; the table keeps the graph's paths."""
+        if self._kind_arg != "graph" or self._ivf.graph is None:
+            return
+        self._routes["cpu_ivf_from"] = 10 ** 9
+        for key in ("single", "exact_from"):
+            self._routes.pop(key, None)
+        if self._ivf.graph.on_gpu:
+            self._routes["graph_from"] = 1
+        table = [[b, [p for p in paths if p.endswith("graph")]] for b, paths in self._routes.get("table") or []]
+        self._routes["table"] = [entry for entry in table if entry[1]]
+        if not self._routes["table"]:
+            self._routes.pop("table")
+
+    def tune(self, queries: ArrayLike | None = None) -> None:
+        """Measures routing on this machine: every path timed at batch sizes from 1 to 4,096, on ``queries`` if
+        given (representative ones; up to 1,000 used), else the calibration sample, each batch size routed to the
+        fastest. The index stays tuned: growth and ``calibrate`` measure again, and a saved index keeps the routes on
+        this machine (on another, siann's defaults, unless loaded with ``remeasure=True``). Calibration (the search
+        widths for the recall target) is unchanged."""
+        if self._ivf is None:
+            raise ValueError("tune measures an approximate index's routing; exact search routes by the profile "
+                             "(siann.tune)")
+        q = None if queries is None else self._calibration_sample(self._checked_queries(queries))[0]
+        self._tune = True
+        routing = self._route(q)
+        self._build_reasons = tuple(routing if r.startswith("routing") else r for r in self._build_reasons)
+        self._refresh_plan()
 
     def _release_unrouted(self) -> list[str]:
         """Frees the GPU copies of the vectors that no batch size routes a search to: routing made and timed every
@@ -956,6 +1031,7 @@ class Index:
                 "clustered": list(self._clustered), "next_id": self._next_id,
                 "build_args": {"kind": self._kind_arg, "nlist": self._nlist_arg, "storage": self._storage_arg,
                                "require_recall": self._require_recall, "graph_knn_scan": self._knn_scan,
+                               "tune": self._tune,
                                "graph_builder": self._graph_builder, "graph_search": self._graph_search},
                 "tested_n": self._tested_n}
         graph = self._ivf.graph if self._ivf is not None else None
@@ -1056,9 +1132,11 @@ class Index:
         """An index saved by ``index.save(path)``, returning the same neighbors on any machine: its lists,
         its calibrated nprobe (which depends only on the data) and its choice between the IVF and exact
         search are kept. Its routes and profile, which only decide where each search runs, depend on the
-        machine: kept where the file was saved on this machine (as named by its processor), otherwise
-        re-measured on the saved calibration sample, and the profile replaced by this process's
-        (``siann.use_profile``, or siann's own). ``remeasure`` forces either; ``profile`` gives one."""
+        machine: kept where the file was saved on this machine (as named by its processor); on another, the
+        routes are siann's defaults (an index tuned elsewhere included) and the profile this process's
+        (``siann.use_profile``, or siann's own). ``remeasure=True`` measures the routes here (on the saved
+        calibration sample; the index is then tuned), ``remeasure=False`` keeps what was saved; ``profile`` gives
+        one."""
         gpu = backend
         from ._ivf import IVF
         from ._profile import Profile, current_profile
@@ -1082,6 +1160,7 @@ class Index:
         self = cls.__new__(cls)
         self._require_recall = bool(args.get("require_recall", True))
         self._knn_scan = args.get("graph_knn_scan", "auto")
+        self._tune = bool(args.get("tune", not meta["routes"].get("defaults", False)))
         gpu = self._setup(np.ascontiguousarray(data["x"], dtype=np.float32), meta["metric"], meta["recall"], device,
                           gpu, profile if profile is not None else
                           (current_profile() if redo else Profile.from_dict(meta["profile"])),
@@ -1160,7 +1239,14 @@ class Index:
                                            f"{w} reaches recall@{CALIBRATION_K} {reached:.3f}")
                         redo = True                         # a new path: routing measured again
             if redo:
-                reasons.append(self._route().replace("routing measured", "routing re-measured on this machine", 1))
+                if remeasure:
+                    self._tune = True              # measured, as asked: the index is tuned from here on
+                if self._tune and not same and not remeasure:
+                    self._tune = False             # routes measured elsewhere: this machine's are siann's defaults
+                    reasons.append(self._route() + "; those saved were measured on another machine")
+                else:
+                    reasons.append(self._route().replace("routing measured", "routing re-measured on this machine",
+                                                         1))
             else:
                 from ._ivf import describe_routes
                 reasons.append(f"routing as saved, measured on this machine: "
@@ -1610,7 +1696,7 @@ class Index:
                 # new graph, which also bounds how far graphs extended merge after merge drift from a rebuilt one
                 g = Graph(self._x, self._ivf.metric, self._storage, ivf=self._ivf, gpu=on_gpu,
                           rows=self._graph_rows(), builder=self._graph_builder, searcher=self._graph_search,
-                          knn_scan=self._knn_scan)
+                          knn_scan=self._scan_arg())
             else:                                                       # new rows linked in by siann's extend
                 g = old_graph.grown(self._x, self._storage, on_gpu, self._graph_rows())
             g.cpu_rows = _graph_rows_choice(self._x, self._storage)

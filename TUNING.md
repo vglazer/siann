@@ -78,15 +78,30 @@ Music-100 "1: the CPU, split over 4 threads; 2-3: the CPU, query-major; 4-127: t
 128 and up: the GPU, through the graph" (`graph_index_*.txt`). Exact search is a route too, taken at the batch
 sizes where it is fastest.
 
-So each index times every path when it is built, at 1 to 4,096 of its calibration queries, in about 4-5
-seconds for a million vectors of 100-128 dimensions (40 s at 1,536), and the plan reports the resulting table
-as ranges of batch sizes. A measured path replaces the default (single queries on the CPU, the GPU's
-query-major scan below 1,000 queries, its list-major scan from 1,000) only where it was at least 10% faster.
-The timings carry noise of their own, a few tens of percent between runs on the GPU, so a crossover can land
-a size away from where a longer measurement would put it. Like calibration, the timing is only as
-representative as the queries: on its own vectors, Music-100's index sends batches of 512 to the list-major scan, which
-runs at 0.77 times the speed of the default on real queries. Passing `calibration_queries=` fixes both.
-An index loaded on another machine re-measures its routes on the same saved sample
+So an index routes each batch size by siann's defaults, which time nothing: single queries and small batches
+go to the CPU and large batches to the GPU (from 256 queries on an Apple GPU, 64 for vectors of 1,024
+dimensions and more, 16 on NVIDIA), through the graph wherever there is one, the IVF otherwise (a single query
+split over threads; the GPU's list-major scan from 1,000 queries); a graph calibrated wider than 512 is searched
+as if absent, the IVF being faster there (GloVe-100 at recall 0.95). The plan says so: "routing: siann's
+defaults, not measured". The rules are the Rust crate's `routes::default_table`. Scored against the fastest path
+measured at each batch size (`benchmarks/route_defaults.py`, `route_defaults.txt`: SIFT1M, Music-100, GloVe-100
+and DBpedia on an M3 Max, SIFT1M and Music-100 on 4 Linux CPUs, SIFT on a T4), they are within 1% of it in most
+cases, and fall short near the boundaries and where a machine favors another path: Music-100's batches on 4 Linux
+CPUs run through the graph at 0.65-0.95 of the IVF's scan through BLAS (`routing_2.5.0_linux_defaults.txt`),
+GloVe-100's IVF at 100 queries at 0.58-0.86 of its list-major scan, the T4's at 100 queries at 0.84. The
+defaults are the same on every build and cost no time; from 2.5.0 they replace the routes measured at every build
+before, which were faster in such cases.
+
+To measure them, build with `tune=True`, or call `index.tune()` on a built index, at any time (after added
+vectors too): every path is timed at 1 to 4,096 queries per batch, on the calibration queries (or those passed to
+`tune`), and a measured path replaces the defaults' only where it was at least 10% faster, so that timing noise
+cannot move a route that was right. Tuned, the route came within 1% of the fastest path at every batch size
+measured, on an M3 Max (Music-100, 64 to 2,048 queries) and on 4 Linux CPUs (Music-100, 1 to 4,096), in each of
+two builds (`routing_2.5.0_mac_tuned.txt`, `routing_2.5.0_linux_tuned.txt`). Like calibration, the timing is
+only as representative as the queries: give `calibration_queries=` (or queries to `tune`) drawn like the ones
+the index will serve. Calibration itself, the search widths that meet the recall target, is always done at
+construction: it counts results rather than timing them. A tuned index loaded on the machine that saved it keeps
+its routes; on another it takes siann's defaults, unless loaded with `remeasure=True`, which measures them there
 ([IMPLEMENTATION](IMPLEMENTATION.md#saving-and-loading)).
 
 To choose the path of one search yourself, pass `path=`: `index.search(xq, 10, path="cpu-graph")` searches

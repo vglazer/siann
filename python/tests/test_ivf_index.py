@@ -49,8 +49,24 @@ def test_every_path_gives_the_same_neighbors():
         np.testing.assert_allclose(results[path], results["cpu-query"][:n])
 
 
-def test_routes_are_measured_at_build():
-    index = siann.Index(clustered(30_000, 16, 3), "l2", recall=0.9, kind="ivf")
+def test_routes_are_siann_defaults_unless_tuned():
+    """Construction routes by siann's defaults (no timing): the same table on every build; index.tune() measures."""
+    x = clustered(30_000, 16, 3)
+    index = siann.Index(x, "l2", recall=0.9, kind="ivf")
+    assert "routing: siann's defaults, not measured" in str(index.plan) and index._routes.get("defaults")
+    assert index._routes["table"] == siann.Index(x, "l2", recall=0.9, kind="ivf")._routes["table"]
+    assert index._ivf_path(1, None) == "cpu-split"                  # no graph: one query split over threads
+    assert index._ivf_path(10, "cpu") in ("cpu-query", "cpu-query-blas")
+    nprobe = index.nprobe
+    index.tune()
+    assert "routing measured" in str(index.plan) and not index._routes.get("defaults")
+    assert index.nprobe == nprobe                                    # tuning leaves calibration alone
+    index.tune(clustered(300, 16, 4))                                # on given queries too
+    assert "routing measured" in str(index.plan)
+
+
+def test_routes_are_measured_at_build_when_tuned():
+    index = siann.Index(clustered(30_000, 16, 3), "l2", recall=0.9, kind="ivf", tune=True)
     assert "routing measured" in str(index.plan)
     r = index._routes
     assert {"cpu_below", "gpu_list_from", "cpu_list_from", "cpu_blas_from"} <= set(r)

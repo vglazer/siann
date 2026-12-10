@@ -236,7 +236,8 @@ def pause(seconds: float) -> None:
 
 
 def measure_routes(ivf: IVF, q: np.ndarray, nprobe: int, gpu: bool, k: int = CALIBRATION_K,
-                   rounds: int = 1, exact: dict | None = None) -> tuple[dict, dict]:
+                   rounds: int = 1, exact: dict | None = None, real: int | None = None,
+                   finish=None, start: list | None = None) -> tuple[dict, dict]:
     """Where this IVF's searches should run, measured: each path timed by itself (the median call after a
     warm-up) at batch sizes doubling from 1 to 4,096 queries of ``q``. The CPU is no
     longer timed once the GPU has beaten it at two sizes in a row, or once one of its calls takes 0.3 s.
@@ -256,7 +257,18 @@ def measure_routes(ivf: IVF, q: np.ndarray, nprobe: int, gpu: bool, k: int = CAL
     size measured, the paths measured there, fastest first (the default path first unless another is 10%
     faster; at one query the CPU's graph, where there is one); a search takes the entry of the largest measured batch size at or below its own, and in it the first
     path it may use. The table is what siann routes by; the thresholds remain for profiles and for files saved
-    without a table. A GPU IVF without a list-major scan (NVIDIA's: one scan) is timed by its query-major one."""
+    without a table. A GPU IVF without a list-major scan (NVIDIA's: one scan) is timed by its query-major one.
+    ``real``: the first rows of ``q`` that are the user's own queries (the rest, base vectors topping them up to
+    the largest batch); every batch is then drawn from those alone, repeated for a batch larger than they are. Base
+    vectors as queries rank the paths otherwise: on Music-100 they slow the CPU graph by about a third and leave the
+    GPU's scans as fast, which routed 128-181 queries to the GPU on a Mac, and they favor the list-major scan, which
+    routed 1,024 queries and up to it on 4 Linux CPUs, 0.73-0.77 times the scan through BLAS (release_compare.py's
+    routing check). ``finish``: what a search does after a GPU path's search (``finish(queries, rows)``: the
+    core's finishing on the CPU, exact scores, best first, ids), timed with it, as the CPU's paths are timed
+    through the core's search, which finishes too: timed without it the GPU's paths ran 15% faster than searched
+    (Music-100's IVF on a Mac's GPU at 128 queries: 179,000 per second against 155,000). ``start``: routing's
+    defaults' table ([[batch, [paths]], ...]), which the measured table leaves only where another path is 10%
+    faster (siann::routes::route_table_from)."""
 
     def time_paths(b, paths):
         """Each path's rate at batch b and its slowest call. Each path is timed by itself (but the CPU's at one
@@ -273,8 +285,14 @@ def measure_routes(ivf: IVF, q: np.ndarray, nprobe: int, gpu: bool, k: int = CAL
         that long go to sleep, and a path that wakes several of them for one query pays for it (the IVF split
         over 4 threads on 4 Linux CPUs: 17,800 single queries per second back to back, 9,200 through
         Index.search, against 17,000 on one thread)."""
-        span = max(1, len(q) - b + 1)
-        batches = [q[(i * b) % span:(i * b) % span + b] for i in range(MAX_CALLS + 1)]
+        # the rows timed: the first ``real`` (the user's own queries) where given, else all of q; a batch larger
+        # than they are repeats them
+        pool = min(real, len(q)) if real else len(q)
+        if b <= pool:
+            span = pool - b + 1
+            batches = [q[(i * b) % span:(i * b) % span + b] for i in range(MAX_CALLS + 1)]
+        else:
+            batches = [q[(i * b + np.arange(b)) % pool] for i in range(MAX_CALLS + 1)]
         rates, slowest = {}, {}
 
         def runner(path):
@@ -287,6 +305,8 @@ def measure_routes(ivf: IVF, q: np.ndarray, nprobe: int, gpu: bool, k: int = CAL
                 core = ivf.core("graph" if path == "cpu-graph" else "ivf")
                 width = int(ivf.graph.ef or 64) if path == "cpu-graph" else int(nprobe)
                 return lambda x: core.search(x, k, path, width)
+            if finish is not None:
+                return lambda x: finish(x, ivf.search(x, k, nprobe, path))
             return lambda x: ivf.search(x, k, nprobe, path)
 
         if b == 1:
@@ -302,7 +322,7 @@ def measure_routes(ivf: IVF, q: np.ndarray, nprobe: int, gpu: bool, k: int = CAL
                 for p in cpu:
                     runner(p)(batches[-1])
                 for r in range(SINGLE_ROUNDS):
-                    calls = [q[(r * MAX_CALLS + i) % len(q)][None] for i in range(MAX_CALLS)]
+                    calls = [q[(r * MAX_CALLS + i) % pool][None] for i in range(MAX_CALLS)]
                     for p in (cpu if r % 2 == 0 else cpu[::-1]):
                         run = runner(p)
                         for x in calls:
@@ -372,7 +392,7 @@ def measure_routes(ivf: IVF, q: np.ndarray, nprobe: int, gpu: bool, k: int = CAL
         again, _ = time_paths(b, (path,))
         rates[(path, b)] = max(rates[(path, b)], again[path])
     # the routes from the rates, decided in Rust (siann::routes::from_rates), as the crate takes them
-    routes = json.loads(routes_from_rates(rate_list(rates), batches, gpu))
+    routes = json.loads(routes_from_rates(rate_list(rates), batches, gpu, start))
     return routes, rates
 
 
