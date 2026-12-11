@@ -18,7 +18,7 @@ use super::graph::{ENTRIES, Graph, Rows};
 use super::ivf::{Ivf, Stored};
 use super::metric::Kind;
 use super::npz::Npz;
-use super::products::{BLAS_FROM, exact_blas};
+use super::products::{blas_from, exact_blas};
 use super::routes::{Can, Routes};
 use super::vectors::{Shared, Vectors};
 use super::{Mat, ops};
@@ -806,12 +806,12 @@ impl Index {
     }
 
     /// Exact search, as the Python package's search on the CPU runs it: L2 and inner product through the BLAS
-    /// from `BLAS_FROM` queries where one is linked, siann's own kernel otherwise.
+    /// from `products::BLAS_FROM` queries where one is linked, siann's own kernel otherwise.
     fn exact(&self, q: &[f32], nq: usize, k: usize, blas: bool) -> Result<Vec<u32>, Error> {
         if blas
             && blas::available()
             && matches!(self.kernel, Kind::L2 | Kind::Ip)
-            && nq >= BLAS_FROM
+            && nq >= blas_from()
         {
             let norms = self.norms.get_or_init(|| {
                 if matches!(self.kernel, Kind::L2) {

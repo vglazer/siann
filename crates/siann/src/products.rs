@@ -2,6 +2,7 @@
 //! by NumPy's `@` (Accelerate on a Mac) and ranked here.
 
 use rayon::prelude::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::Result;
 use super::kernels::TopK;
@@ -96,10 +97,23 @@ impl L2TopK {
 }
 
 /// The batch size from which exact L2 and inner product go through the BLAS (`crate::blas`), where one is linked;
-/// below it, siann's own kernel. On an M3 Max, SIFT1M, the kernel led Accelerate up to about 10 queries and
-/// Accelerate led it from 100; on 4 Linux ARM CPUs, siann's OpenBLAS led the kernel at every batch size
-/// (benchmarks/cpu_blas.py).
-pub const BLAS_FROM: usize = if cfg!(target_os = "macos") { 10 } else { 1 };
+/// below it, siann's own kernel. Where the BLAS overtook the kernel (SIFT1M and Music-100, benchmarks/cpu_constants.py):
+/// on an M3 Max (Accelerate) at 16 and 24 queries, on 4 Linux ARM CPUs (siann's OpenBLAS) at 6 for both.
+pub const BLAS_FROM: usize = if cfg!(target_os = "macos") { 16 } else { 6 };
+
+static BLAS_FROM_NOW: AtomicUsize = AtomicUsize::new(BLAS_FROM);
+
+/// The batch size exact search goes through the BLAS from, in this process (see [`BLAS_FROM`]).
+pub fn blas_from() -> usize {
+    BLAS_FROM_NOW.load(Ordering::Relaxed)
+}
+
+/// Sets it for this process, in place of [`BLAS_FROM`]: for benchmarks that time other values
+/// (benchmarks/cpu_constants.py).
+#[doc(hidden)]
+pub fn set_blas_from(queries: usize) {
+    BLAS_FROM_NOW.store(queries, Ordering::Relaxed);
+}
 
 /// The query tile and base block exact search through BLAS takes for `nq` queries: up to 512 queries, and a block
 /// of about 2^22 products (16 MB), rounded down to a power of two. Products of 4-8 million values were fast on SIFT

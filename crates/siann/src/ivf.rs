@@ -5,6 +5,7 @@
 
 use rayon::prelude::*;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// The order of a coarse step's candidates (distance, list): nearer first and, at equal distances (-0.0 equal to
@@ -117,6 +118,24 @@ macro_rules! with_lists {
 
 /// The threads a split query is spread over (`Ivf::search` with `split`).
 pub const SPLIT: usize = 4;
+
+/// The pieces a split query's work (the coarse step, the probed lists) is cut into, run on the [`SPLIT`] threads:
+/// more pieces than threads, since the lists differ in size and a thread with a short piece takes another. Single
+/// SIFT1M and Music-100 queries at recall 0.95 and 0.99 (benchmarks/cpu_constants.py), against 4 pieces: 4 Linux
+/// ARM CPUs 0.60-0.81 of the time, an M3 Max 1.00-1.08. More threads (8) were faster still on Linux, 0.49-0.68,
+/// but 1.17-1.64 on the M3 Max.
+pub const SPLIT_TASKS: usize = 16;
+
+static SPLIT_NOW: AtomicUsize = AtomicUsize::new(SPLIT);
+static SPLIT_TASKS_NOW: AtomicUsize = AtomicUsize::new(SPLIT_TASKS);
+
+/// Sets the split's threads and pieces for this process, in place of [`SPLIT`] and [`SPLIT_TASKS`]: for
+/// benchmarks that time other values (benchmarks/cpu_constants.py).
+#[doc(hidden)]
+pub fn set_split(threads: usize, tasks: usize) {
+    SPLIT_NOW.store(threads.max(1), Ordering::Relaxed);
+    SPLIT_TASKS_NOW.store(tasks.max(1), Ordering::Relaxed);
+}
 
 /// How one query is searched: lists to scan, and parallel tasks (one: this thread).
 #[derive(Clone, Copy)]
@@ -296,8 +315,12 @@ impl Ivf {
         };
         let per = nprobe.min(self.nlist);
         let probe = |i: usize| given.as_ref().map(|g| &g[i * per..(i + 1) * per]);
+        let (threads, tasks) = (
+            SPLIT_NOW.load(Ordering::Relaxed),
+            SPLIT_TASKS_NOW.load(Ordering::Relaxed),
+        );
         let pool = if split {
-            Some(split_pool(SPLIT)?)
+            Some(split_pool(threads)?)
         } else {
             None
         };
@@ -305,7 +328,7 @@ impl Ivf {
         with_lists!(&self.lists, lists => with_metric!(self.metric, M => if let Some(pool) = &pool {
             pool.install(|| {
                 for (i, (o, q)) in out.chunks_mut(k).zip(xq.chunks(d)).enumerate() {
-                    self.search_one::<M, _>(lists, q, k, Probe { nprobe, tasks: SPLIT }, probe(i), o);
+                    self.search_one::<M, _>(lists, q, k, Probe { nprobe, tasks }, probe(i), o);
                 }
             });
             // one query at a time over the pool: ranked here, after the batch, as ranking each costs no more

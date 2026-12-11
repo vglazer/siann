@@ -4,6 +4,18 @@ siann's releases, newest first. From 1.0.0 the API (the names `siann` exports, a
 serving API) changes only with a new major version. Earlier releases are described on
 [GitHub](https://github.com/vglazer/siann/releases).
 
+## 2.5.3
+
+- **A single query split into more pieces than threads.** A single query on the IVF's split path (`cpu-split`) was
+  cut into one run of its probed lists per thread (4); the lists differ in size, so threads waited on the longest.
+  It is now cut into 16 pieces on the same 4 threads (`ivf::SPLIT_TASKS`): single SIFT1M and Music-100 queries at
+  recall 0.95 and 0.99 took 0.60-0.81 of the time on 4 Linux ARM CPUs, and 1.00-1.08 on an M3 Max
+  (`benchmarks/cpu_constants.py`, `cpu_constants_split.txt`).
+- **Exact search through the BLAS from 16 queries on macOS and 6 elsewhere** (`products::BLAS_FROM`, was 10 and 1),
+  where the BLAS overtook siann's kernel: on an M3 Max at 16 (SIFT1M) and 24 (Music-100) queries, where at 10-12 it
+  had been 1.4-2.5 times slower; on 4 Linux ARM CPUs at 6, where at 2-4 it had been up to 1.36 times slower
+  (`cpu_constants_blas_from.txt`).
+
 ## 2.5.2
 
 - **A GPU call that macOS stops for running too long is computed again.** On a slow GPU (GitHub's macOS runner) a

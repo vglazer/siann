@@ -11,7 +11,8 @@ Run where the release's wheels run, e.g. in the Linux container with the reposit
 
 A change to siann's own exact kernel shows in the cpu-exact rows of sift-l1 and sift-linf (SIFT by L1, and by
 L-infinity, indexed for exact search alone) on every platform; by L2 it
-shows only on a Mac, below 10 queries, where siann's kernel takes exact search instead of the BLAS.
+shows only below the batch size where the BLAS takes exact search over (products::BLAS_FROM: 16 on a Mac, 6
+elsewhere).
 
 Each environment is made once in --envs and reused (a wheel's is reinstalled each run). Within a build, every path
 and batch size is timed interleaved (timing.interleaved: --rounds rounds, other queries each round); each release's

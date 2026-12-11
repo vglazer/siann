@@ -951,6 +951,27 @@ impl Routes {
     }
 }
 
+/// Sets, for this process, the CPU's fixed choices that benchmarks/cpu_constants.py times: the threads and pieces
+/// a split single query takes (`ivf::SPLIT`, `ivf::SPLIT_TASKS`) and the batch size exact search goes through the
+/// BLAS from (`products::BLAS_FROM`). Not for use outside benchmarks.
+#[pyfunction]
+#[pyo3(signature = (split_threads=None, split_tasks=None, blas_from=None))]
+fn _set_cpu_constants(
+    split_threads: Option<usize>,
+    split_tasks: Option<usize>,
+    blas_from: Option<usize>,
+) {
+    if split_threads.is_some() || split_tasks.is_some() {
+        siann::ivf::set_split(
+            split_threads.unwrap_or(siann::ivf::SPLIT),
+            split_tasks.unwrap_or(siann::ivf::SPLIT_TASKS),
+        );
+    }
+    if let Some(b) = blas_from {
+        siann::products::set_blas_from(b);
+    }
+}
+
 #[pymodule]
 fn _cpu(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // The engine's constants, so that Python keeps no copies of them.
@@ -977,6 +998,7 @@ fn _cpu(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(crossover_with_margin, m)?)?;
     m.add_function(wrap_pyfunction!(ranked_with_margin, m)?)?;
     m.add_function(wrap_pyfunction!(default_routes, m)?)?;
+    m.add_function(wrap_pyfunction!(_set_cpu_constants, m)?)?;
     m.add_class::<Core>()?;
     m.add_class::<L2TopK>()?;
     m.add_function(wrap_pyfunction!(widen_f16, m)?)?;
