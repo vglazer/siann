@@ -61,24 +61,6 @@ pub fn available() -> bool {
     cfg!(any(target_os = "macos", feature = "openblas"))
 }
 
-/// Whether the BLAS is called once for a whole multiply, running threads of its own. Always false from 2.4.0: every
-/// BLAS, Accelerate too, is called from siann's threads.
-#[deprecated(
-    since = "2.4.0",
-    note = "always false: every BLAS is called from siann's threads"
-)]
-pub const THREADED: bool = false;
-
-/// `out` (m x n) = `a` (m x d) times `b` (n x d) transposed, all row-major: each query's products with each base
-/// vector, as NumPy's `a @ b.T` computes them. Kept for the crate's users; it now runs [`products_threaded`].
-#[deprecated(
-    since = "2.3.1",
-    note = "use products_threaded, or products_in_job inside a rayon job that owns its share of the work"
-)]
-pub fn products(a: &[f32], b: &[f32], d: usize, out: &mut [f32]) -> Result<()> {
-    products_threaded(a, b, d, out)
-}
-
 /// [`products_threaded`] in one BLAS call, for a caller already on one of rayon's threads in a job that owns its
 /// share of the work (exact search's blocks of the base). A call from anywhere else would run on one thread while
 /// the others wait (the coarse step's loss before 2.3.1), so it is an error.

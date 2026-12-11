@@ -55,7 +55,7 @@ that suits it: GPUs build and take large batches, CPUs answer single queries and
 3. **Tune it for the servers.** On a machine like them, `index.tune()` times the CPU's choices and paths there,
    at every batch size, and `save` keeps them beside the calibration; a saved index loads as it was saved.
 4. **Serve it from Rust.** The [siann crate](https://crates.io/crates/siann) loads the file on each server, with no
-   Python, and answers each batch on the path measured fastest for its size. It is the engine the Python package
+   Python, and answers each batch on the path the file's routes give for its size. It is the engine the Python package
    itself runs on the CPU, so what was measured in research is what runs in production: the same neighbors and
    scores.
 

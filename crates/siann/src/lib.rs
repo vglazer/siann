@@ -12,7 +12,8 @@
 //! ```
 //!
 //! Exact search, the IVF and CAGRA graphs, for L2, cosine, inner product, L1 and L-infinity; each batch takes
-//! the path the index measured fastest on the CPU for its size, at the calibrated widths, unless
+//! the CPU path the file's routes give for its size (siann's defaults, or those `index.tune()` measured), at the
+//! calibrated widths, unless
 //! [`Index::search_with`] names one. Scores are each metric's natural value (the distance for L2, L1 and
 //! L-infinity; the similarity for cosine and inner product). The same code is the Python package's CPU engine;
 //! its other modules are internal.

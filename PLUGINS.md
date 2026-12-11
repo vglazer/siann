@@ -5,36 +5,36 @@
 siann builds and searches its graphs itself, on every device, for every metric. A plug-in is another library's
 implementation of the same graphs, CAGRA, which siann can use beside its own: [cuVS](https://github.com/rapidsai/cuvs)
 (NVIDIA's) on NVIDIA GPUs and [mlxvs](https://github.com/mikepapadim/mlxvs) on Apple's GPU. Neither is required, and
-neither changes what siann can do; installed, each can build graphs faster, and its search joins siann's as one
-more path, measured and routed like the others.
+neither changes what siann can do; installed, each builds graphs faster, and its search can serve them on the GPU
+in place of siann's, where you name it.
 
 | Plug-in | Runs on | Install | Builds graphs | Searches graphs | Metrics |
 | --- | --- | --- | --- | --- | --- |
-| cuVS | NVIDIA GPUs, through PyTorch (`backend="torch"`) | `pip install cuvs-cu12 cupy-cuda12x --extra-index-url=https://pypi.nvidia.com` (or the CUDA 13 packages) | as fast as siann's at first, 0.9 s once warm in the same process (200,000 vectors on a T4) | on the GPU, level with siann's own in batches of 1,000, and taken for the largest batches | L2, cosine, inner product |
-| mlxvs | Apple's GPU, through MLX | `pip install siann[mlxvs]` | 2.4-3.3 times faster than siann's builder | on the GPU, faster than siann's own in batches of about 100 on some data | L2, cosine, inner product |
+| cuVS | NVIDIA GPUs, through PyTorch (`backend="torch"`) | `pip install cuvs-cu12 cupy-cuda12x --extra-index-url=https://pypi.nvidia.com` (or the CUDA 13 packages) | as fast as siann's at first, 0.9 s once warm in the same process (200,000 vectors on a T4) | on the GPU where named, level with siann's own in batches of 1,000, faster for the largest | L2, cosine, inner product |
+| mlxvs | Apple's GPU, through MLX | `pip install siann[mlxvs]` | 2.4-3.3 times faster than siann's builder | on the GPU where named, faster than siann's own in batches of about 100 on some data | L2, cosine, inner product |
 
 ## What siann does with a plug-in
 
-By default (`graph_builder="auto"`, `graph_search="auto"`), with a plug-in installed for the index's GPU backend
-and metric:
+By default (`graph_builder="auto"`), with a plug-in installed for the index's GPU backend and metric, **the plug-in
+builds the graph**: a CAGRA graph like siann's own, 32 links per vector, built faster. siann's own search serves it,
+on the GPU as everywhere else (`graph_search="siann"`, the default). A plug-in that cannot run there (another
+backend, L1 or L-infinity, no GPU) is left aside and siann's builder builds, the plan saying why.
 
-1. **The plug-in builds the graph.** The graph is a CAGRA graph like siann's own: 32 links per vector.
-2. **Both GPU searches are calibrated** to the recall target, each finding its own width (siann's graphs often
-   need a narrower search than the plug-ins' for the same recall).
-3. **Both are timed by batch size** with every other path, and each batch size goes to the fastest. The plan says
-   who built the graph and which search serves which batch sizes.
-
-A plug-in that cannot run there (another backend, L1 or L-infinity, no GPU) is left aside and siann's own code
-builds and searches, the plan saying why.
+**The plug-in's search** serves the graph on the GPU instead where `graph_search=` names it: `"cuvs"` or
+`"mlxvs"`. It is then the index's one GPU graph search ("gpu-graph"), calibrated to the recall target, with its
+own width (siann's graphs often need a narrower search than the plug-ins' for the same recall), and routed like
+any path. Where it pays: cuVS's search is level with siann's in batches of 1,000 and faster for the largest;
+mlxvs's is faster in batches of about 100 on some data. To compare the two on your data, build one index with each.
 
 ## Choosing explicitly
 
-`graph_builder=` and `graph_search=` take `"auto"`, `"siann"`, `"cuvs"` or `"mlxvs"`, together or apart:
+`graph_builder=` takes `"auto"`, `"siann"`, `"cuvs"` or `"mlxvs"`, and `graph_search=` `"siann"`, `"cuvs"` or
+`"mlxvs"`, together or apart:
 
 ```python
-siann.Index(xb, "l2", recall=0.95, backend="torch", graph_builder="cuvs")         # cuVS builds; both searches timed
-siann.Index(xb, "l2", recall=0.95, graph_builder="mlxvs", graph_search="siann")   # mlxvs builds, siann searches
-siann.Index(xb, "l2", recall=0.95, graph_builder="siann", graph_search="siann")   # siann alone, plug-ins installed
+siann.Index(xb, "l2", recall=0.95, backend="torch", graph_search="cuvs")          # cuVS builds and searches
+siann.Index(xb, "l2", recall=0.95, graph_builder="siann", graph_search="mlxvs")   # siann builds, mlxvs searches
+siann.Index(xb, "l2", recall=0.95, graph_builder="siann")                         # siann alone, plug-ins installed
 ```
 
 A plug-in is chosen even where it is slower: to compare it with siann's own, to keep a pipeline's graphs as the

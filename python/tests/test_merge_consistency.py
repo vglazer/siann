@@ -59,7 +59,7 @@ def check(index: siann.Index, q: np.ndarray, target: float, when: str) -> None:
 
     graph = index._ivf.graph
     if graph is not None:
-        searches = {"siann": "gpu-graph"} | ({graph.plugin: "gpu-plugin-graph"} if graph.plugin else {})
+        searches = {graph.searcher: "gpu-graph"}
         for search, path in searches.items():
             label = graph.search_label(search)
             named = f"{label} width" in plan or f"calibrated here ({label})" in plan    # at the build, or at a load

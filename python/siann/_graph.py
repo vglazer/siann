@@ -1,11 +1,10 @@
 """A graph index: a CAGRA graph (NVIDIA cuVS's graph, 32 links per vector), built by siann's own builder
 (siann._graph_build: on any machine) or by the GPU backend's plug-in (cuVS on NVIDIA GPUs, mlxvs on MLX: by
 default where it is installed, for its faster builds), searched on the GPU by siann's own beam search
-(siann.graph_metal on Apple's GPU, siann.triton_graph on NVIDIA GPUs) and, where the plug-in is installed, by its
-search too, each calibrated to the target and routed to the batch sizes it is measured faster at; on the CPU by
-siann's own graph search (through the IVF's core, siann._cpu.Core) anywhere. ``graph_builder=`` and ``graph_search=`` choose either explicitly. An IVF index
-keeps one alongside its lists and routes to it the batch sizes it measured faster. The search widths (on the GPU,
-``itopk``; on the CPU, ``ef``) are calibrated to the recall target as nprobe is. A saved index keeps the graph."""
+(siann.graph_metal on Apple's GPU, siann.triton_graph on NVIDIA GPUs) or, where ``graph_search=`` names it, by
+the plug-in's, and on the CPU by siann's own graph search (through the IVF's core, siann._cpu.Core) anywhere.
+An IVF index keeps one alongside its lists. The search widths (on the GPU, ``itopk``; on the CPU, ``ef``) are
+calibrated to the recall target as nprobe is. A saved index keeps the graph."""
 from __future__ import annotations
 
 import functools
@@ -26,7 +25,8 @@ MAX_EF = 1024            # the widest CPU search
 FEW_ENTRIES_GAIN = 0.1
 METRICS = {"l2": "l2", "ip": "inner_product"}     # mlxvs's (and CAGRA's): cosine arrives as L2 on unit vectors
 ALL_METRICS = ("l1", "l2", "linf", "ip")         # siann's own builder and searches: any of siann's metrics
-CHOICES = ("auto", "siann", "cuvs", "mlxvs")     # graph_builder= and graph_search=
+BUILDERS = ("auto", "siann", "cuvs", "mlxvs")    # graph_builder=
+SEARCHES = ("siann", "cuvs", "mlxvs")            # graph_search=: the one search on the GPU
 PLUGIN_NAMES = {"cuvs": "cuVS", "mlxvs": "mlxvs"}
 
 
@@ -89,11 +89,12 @@ def plugin_missing(plugin: str, metric: str, gpu_backend: str | None) -> str | N
 
 
 def check_choices(builder: str, search: str, metric: str, gpu_backend: str | None) -> None:
-    """Refuses a graph_builder= or graph_search= that is not one of CHOICES, or that names a plug-in where it
-    cannot run."""
-    for name, value in (("graph_builder", builder), ("graph_search", search)):
-        if value not in CHOICES:
-            raise ValueError(f"{name} must be 'auto', 'siann', 'cuvs' or 'mlxvs', not {value!r}")
+    """Refuses a graph_builder= that is not one of BUILDERS or a graph_search= not one of SEARCHES, or either
+    naming a plug-in where it cannot run."""
+    for name, value, allowed in (("graph_builder", builder, BUILDERS), ("graph_search", search, SEARCHES)):
+        if value not in allowed:
+            raise ValueError(f"{name} must be {', '.join(map(repr, allowed[:-1]))} or {allowed[-1]!r}, "
+                             f"not {value!r}")
         if value in PLUGIN_NAMES:
             reason = plugin_missing(value, "l2" if metric == "cosine" else metric, gpu_backend)
             if reason:
@@ -117,11 +118,11 @@ class Graph:
     plug-in can (plugin_missing), otherwise by siann's own builder, which reuses ``ivf`` (the index's IVF over
     ``x``) for each vector's nearest, on ``gpu`` where given, else on the CPU; ``self.builder`` says which.
     ``gpu`` is also the backend that searches it on the GPU, by siann's search unless ``searcher`` names the
-    plug-in, and by the plug-in's too where ``searcher`` is "auto" and it can. On PyTorch on an NVIDIA GPU
+    plug-in. On PyTorch on an NVIDIA GPU
     siann's Triton search reads the rows ``rows()`` gives (exact search's copy of x, shared)."""
 
     def __init__(self, x: np.ndarray, metric: str, storage: str, links: np.ndarray | None = None, cagra=None,
-                 ivf=None, gpu: str | None = None, rows=None, builder: str = "auto", searcher: str = "auto",
+                 ivf=None, gpu: str | None = None, rows=None, builder: str = "auto", searcher: str = "siann",
                  knn_scan: str = "auto"):
         self.x, self.metric, self.storage = x, metric, storage
         self.gpu, self._rows, self.builder_choice, self.searcher = gpu, rows, builder, searcher
@@ -130,7 +131,6 @@ class Graph:
         self.itopk = self.ef = None                    # the GPU's and the CPU's calibrated search widths
         from ._cpu import GRAPH_ENTRIES
         self.entries = GRAPH_ENTRIES                   # how many entry vectors the CPU's search starts from
-        self.itopk_plugin = None                       # the plug-in's, where both search on the GPU
         self.short: set[str] = set()                   # GPU searches whose widest falls short of the recall target
         # what the CPU's search reads: the rows as float32, or float16 copies (half the memory per distance); bytes
         # where the IVF stores bytes, whatever this says
@@ -169,12 +169,12 @@ class Graph:
     @property
     def siann_gpu(self) -> bool:
         """Whether siann's own search runs on the GPU here: any GPU backend, any metric."""
-        return self.gpu is not None and self.searcher in ("auto", "siann") and "siann" not in self.short
+        return self.gpu is not None and self.searcher == "siann" and "siann" not in self.short
 
     @property
     def plugin_gpu(self) -> bool:
         """Whether the plug-in's search runs on the GPU here."""
-        return (self.plugin is not None and self.searcher in ("auto", self.plugin) and self.plugin not in self.short
+        return (self.plugin is not None and self.searcher == self.plugin and self.plugin not in self.short
                 and plugin_missing(self.plugin, self.metric, self.gpu) is None)
 
     @property
@@ -186,12 +186,6 @@ class Graph:
     def gpu_search(self) -> str:
         """What searches it on the GPU by default (the "gpu-graph" route): "siann", or the plug-in."""
         return "siann" if self.siann_gpu else self.plugin
-
-    @property
-    def both(self) -> bool:
-        """Whether siann's and the plug-in's searches both run on the GPU (the plug-in's as the
-        "gpu-plugin-graph" route)."""
-        return self.siann_gpu and self.plugin_gpu
 
     def search_label(self, using: str) -> str:
         """A GPU search, in the plan's words."""
@@ -285,7 +279,7 @@ class Graph:
         ``using`` ("siann", "cuvs" or "mlxvs"; ``gpu_search`` by default), searching ``itopk`` candidates wide
         (that search's calibrated width by default)."""
         using = using or self.gpu_search
-        width = itopk or (self.itopk_plugin if using != "siann" and self.both else self.itopk) or 64
+        width = itopk or self.itopk or 64
         width = max(int(width), k)
         if using == "siann":
             from .graph_metal import max_width
@@ -340,6 +334,6 @@ class Graph:
                   searcher=self.searcher)
         g.builder, g.build_seconds, g.knn_scan = self.builder, self.build_seconds, self.knn_scan
         g.extends, g.extend_seconds = self.extends + 1, time.perf_counter() - t
-        g.itopk, g.ef, g.itopk_plugin, g.entries = self.itopk, self.ef, self.itopk_plugin, self.entries
+        g.itopk, g.ef, g.entries = self.itopk, self.ef, self.entries
         return g
 

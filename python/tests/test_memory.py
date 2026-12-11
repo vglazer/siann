@@ -134,7 +134,7 @@ def test_gpu_copies_no_batch_routes_to_are_freed_and_made_again():
     x = clustered(20_000, 32, 3)
     q = clustered(200, 32, 4)
     index = siann.Index(x, "l2", recall=0.9, kind="graph", graph_builder="siann", graph_search="siann")
-    gpu_paths = [p for p in index.paths if p.startswith("gpu") and p != "gpu-plugin-graph"]
+    gpu_paths = [p for p in index.paths if p.startswith("gpu")]
     assert {"gpu-exact", "gpu-list", "gpu-graph"} <= set(gpu_paths)
     before = {p: index.search(q, 10, path=p).indices for p in gpu_paths}
     # every batch to the CPU's graph: no GPU copy is routed to

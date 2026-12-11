@@ -302,16 +302,16 @@ class Index:
     pass a copy to keep an array writable.
 
     Without ``recall``, search is exact: the results are the true k nearest neighbors. With a target such as
-    ``recall=0.95``, siann builds an IVF and a graph (``kind="auto"``; any metric), calibrates how many lists each query probes (nprobe) and
-    how wide a graph search runs so that a sample of the index's own vectors reaches that recall@10, and times
-    every path, exact search included, on the CPU and the GPU, at batch sizes from 1 to 4,096, to route each
-    search to the fastest; a graph that cannot reach the target is dropped (with ``kind="graph"``, an error),
-    and where exact search is the fastest at every size it is kept alone. ``require_recall=False`` (with
+    ``recall=0.95``, siann builds an IVF and a graph (``kind="auto"``; any metric) and calibrates how many lists
+    each query probes (nprobe) and how wide a graph search runs so that a sample of the index's own vectors
+    reaches that recall@10; each batch size is routed by siann's defaults (``tune`` below); a graph that cannot
+    reach the target is dropped (with ``kind="graph"``, an error), and where exact search beats the IVF on the
+    calibration sample it is kept alone. ``require_recall=False`` (with
     ``kind="graph"`` only) keeps a graph that cannot reach the target instead, searched at its widest width;
     ``index.graph_recall`` then gives the recall@10 it reached on the calibration sample, which the saved
     index keeps too. ``kind="exact"``, ``"ivf"`` (no graph) or ``"graph"`` (every
-    batch through the graph) overrides the choice, ``nlist`` the number of lists and ``storage`` ("float32",
-    "float16", "uint8") the lists' type, and ``search(..., nprobe=)`` sends a search through the IVF at that
+    batch through the graph) overrides the choice, ``nlist`` the number of lists and ``storage`` ("float32" or
+    "uint8") the lists' type, and ``search(..., nprobe=)`` sends a search through the IVF at that
     nprobe. The target holds for queries like the
     calibration sample: pass ``calibration_queries`` (representative queries, up to 1,000 used) when the
     queries differ from the base vectors, as they often do. ``device`` is "auto" (where a GPU is
@@ -323,13 +323,13 @@ class Index:
     the CPU always runs siann's Rust code. Each device's copy of the vectors is built the first time a search needs it; an index too
     large for the GPU's memory stays on the CPU. ``index.plan`` says what was chosen and why.
 
-    Plug-ins: ``graph_builder`` and ``graph_search`` ("auto", "siann", "cuvs" or "mlxvs") choose what builds the
-    graph and what searches it on the GPU. "siann" is siann's own code (its builder; its search in Metal on
-    Apple's GPU and in Triton on NVIDIA GPUs). "cuvs" (NVIDIA's cuVS, on PyTorch on an NVIDIA GPU) and "mlxvs"
-    (on MLX) are the plug-ins, for L2, cosine and inner product, refused where they cannot run. "auto", the
-    default, builds with the GPU backend's plug-in where it is installed, for its faster builds, and searches with
-    both siann's search and the plug-in's, each calibrated to the target and timed, routing each batch size to
-    the faster.
+    Plug-ins: ``graph_builder`` ("auto", "siann", "cuvs" or "mlxvs") chooses what builds the graph, and
+    ``graph_search`` ("siann", "cuvs" or "mlxvs") what searches it on the GPU. "siann" is siann's own code (its
+    builder; its search in Metal on Apple's GPU and in Triton on NVIDIA GPUs). "cuvs" (NVIDIA's cuVS, on PyTorch
+    on an NVIDIA GPU) and "mlxvs" (on MLX) are the plug-ins, for L2, cosine and inner product, refused where they
+    cannot run. ``graph_builder="auto"``, the default, builds with the GPU backend's plug-in where it is
+    installed, for its faster builds, else with siann's; ``graph_search`` is siann's search unless it names the
+    plug-in's, which is then calibrated to the target and routed as siann's would be.
 
     ``graph_knn_scan`` chooses how siann's builder finds each vector's nearest: "auto" (siann's default: the GPU's
     scan on NVIDIA, else the CPU's through BLAS for L2, cosine and inner product, the CPU's own otherwise; the
@@ -361,7 +361,7 @@ class Index:
     def __init__(self, xb: ArrayLike, metric: str = "l2", recall: float | None = None, *, device: str = "auto",
                  backend: str = "auto", profile: Profile | None = None, kind: str = "auto", nlist: int | None = None,
                  storage: str = "auto", calibration_queries: ArrayLike | None = None, graph_builder: str = "auto",
-                 graph_search: str = "auto", require_recall: bool = True, graph_knn_scan: str = "auto",
+                 graph_search: str = "siann", require_recall: bool = True, graph_knn_scan: str = "auto",
                  tune: bool = False) -> None:
         gpu = backend
         if metric not in METRICS:
@@ -374,8 +374,8 @@ class Index:
             raise ValueError(f"kind={kind!r} needs a recall target, such as recall=0.95")
         if not require_recall and kind != "graph":
             raise ValueError("require_recall=False keeps a graph that falls short of the target: it needs kind='graph'")
-        if storage not in ("auto", "float32", "float16", "uint8"):
-            raise ValueError(f"storage must be 'auto', 'float32', 'float16' or 'uint8', not {storage!r}")
+        if storage not in ("auto", "float32", "uint8"):
+            raise ValueError(f"storage must be 'auto', 'float32' or 'uint8', not {storage!r}")
         _check_knn_scan(graph_knn_scan, metric, graph_builder)
         _check_device(device)
         _check_profile(profile)
@@ -430,21 +430,23 @@ class Index:
         self._graph_builder, self._graph_search = builder, search
 
     def _load_plugins(self, builder: str, search: str) -> list[str]:
-        """graph_builder= and graph_search= as saved; one that names a plug-in that cannot run here becomes "auto"
-        (siann's own code), so that a file loads on any machine. Returns the plan's lines on it."""
+        """graph_builder= and graph_search= as saved; one that names a plug-in that cannot run here becomes siann's
+        own code, so that a file loads on any machine (a search saved as "auto", before 3.0.0: siann's). Returns
+        the plan's lines on it."""
         from ._graph import check_choices
+        search = "siann" if search == "auto" else search
         lines = []
         for name, value in (("graph_builder", builder), ("graph_search", search)):
             try:
                 check_choices(value if name == "graph_builder" else "auto",
-                              value if name == "graph_search" else "auto", self.metric, self._gpu)
+                              value if name == "graph_search" else "siann", self.metric, self._gpu)
             except RuntimeError as e:
                 lines.append(f"{str(e).split(', but ')[0]} as saved, but {str(e).split(', but ', 1)[1]}: "
                              "siann's own code here")
                 if name == "graph_builder":
                     builder = "auto"
                 else:
-                    search = "auto"
+                    search = "siann"
         self._graph_builder, self._graph_search = builder, search
         return lines
 
@@ -681,26 +683,21 @@ class Index:
                      f"({g.extend_seconds:.1f} s the last)")
         gpu = ""
         if reached_gpu:
-            widths = {g.gpu_search: g.itopk, **({g.plugin: g.itopk_plugin} if g.both else {})}
-            gpu = "on the GPU, " + ", ".join(f"{g.search_label(s)} width {widths[s]} reaches recall@10 {r:.3f}"
+            gpu = "on the GPU, " + ", ".join(f"{g.search_label(s)} width {g.itopk} reaches recall@10 {r:.3f}"
                                              for s, r in reached_gpu.items()) + "; "
         rows = ", over float16 copies of the rows" if g.cpu_rows == "float16" and self._storage != "uint8" else ""
         return (f"graph index: CAGRA ({DEGREE} links per vector), {made}; {gpu}on the CPU{rows}, ef {g.ef} reaches "
                 f"{reached_cpu:.3f} (target {self.recall}, on the same sample) from about {g.entries} entry vectors")
 
     def _calibrate_graph(self, g, k1: int, dev: str):
-        """The graph's search widths for the target: on the GPU, by each search that runs there (siann's, the
-        plug-in's),
-        and on the CPU. Returns their recalls: {search: recall} on the GPU (None where it cannot search it), and
-        the CPU's."""
+        """The graph's search widths for the target: on the GPU, by the search that runs there (siann's, or the
+        plug-in's that graph_search= names), and on the CPU. Returns their recalls: {search: recall} on the GPU
+        (None where it cannot search it), and the CPU's."""
         reached_gpu = None
         if g.on_gpu and self._gpu_usable() and dev == "gpu":
             g.itopk, r, _, _ = self._calibrate(self._ivf, self._cal_q, self._cal_ids, k1, self.recall, "gpu",
                                                graph="gpu")
             reached_gpu = {g.gpu_search: r}
-            if g.both:
-                g.itopk_plugin, reached_gpu[g.plugin], _, _ = self._calibrate(
-                    self._ivf, self._cal_q, self._cal_ids, k1, self.recall, "gpu", graph="gpu-plugin")
         from ._cpu import GRAPH_ENTRIES
         g.entries = GRAPH_ENTRIES
         g.ef, reached_cpu, _, _ = self._calibrate(self._ivf, self._cal_q, self._cal_ids, k1, self.recall, dev,
@@ -786,17 +783,16 @@ class Index:
                 f"recall@10 {reached_cpu:.3f}")
 
     def _leave_out_short(self, g, reached_gpu) -> list[str]:
-        """Leaves out the graph's GPU searches whose widest search fell short of the target (siann's Metal search
-        is held to a width threadgroup memory allows: 512 at 1,536 dimensions), keeping the others and the CPU's;
-        returns the plan's lines on them."""
+        """Leaves out the graph's GPU search where its widest search fell short of the target (siann's Metal search
+        is held to a width threadgroup memory allows: 512 at 1,536 dimensions), keeping the CPU's; returns the
+        plan's lines on it."""
         short = {s: r for s, r in (reached_gpu or {}).items() if r < self.recall}
         if not short:
             return []
-        widths = {g.gpu_search: g.itopk, **({g.plugin: g.itopk_plugin} if g.both else {})}
         labels = {s: g.search_label(s) for s in short}
         g.short |= set(short)
-        g.itopk = widths.get(g.gpu_search) if g.on_gpu else None
-        g.itopk_plugin = widths.get(g.plugin) if g.both else None
+        if not g.on_gpu:
+            g.itopk = None
         return [f"the graph's GPU search left out ({labels[s]}): its widest search reached recall@10 {r:.3f}, "
                 f"below the target" for s, r in short.items()]
 
@@ -863,11 +859,9 @@ class Index:
         larger = self.metric in ("cosine", "ip")
         tscores = self._scores(q, truth)
         kth = tscores.min(axis=1) if larger else tscores.max(axis=1)
-        if graph in ("gpu", "gpu-plugin"):
-            using = ivf.graph.plugin if graph == "gpu-plugin" else None
-
+        if graph == "gpu":
             def search(p):
-                return ivf.graph.search(q, k1, max(p, k1), using)
+                return ivf.graph.search(q, k1, max(p, k1))
             bound = MAX_ITOPK
         elif graph == "cpu":
             def search(p):
@@ -892,9 +886,6 @@ class Index:
         calibration sample; returns the plan's line."""
         from ._ivf import ROUTE_BATCHES, describe_routes, measure_routes
         on_gpu = self._gpu is not None and self._device != "cpu"
-        if self._profile.ivf:
-            self._routes = dict(self._profile.ivf)
-            return f"routing from the profile: {describe_routes(self._routes, on_gpu)}"
         if not self._tune:
             self._cpu_choices.clear()
             return self._default_routes(on_gpu)
@@ -1092,7 +1083,7 @@ class Index:
             meta["graph"] = {"itopk": graph.itopk, "ef": graph.ef, "degree": DEGREE,
                              "builder": graph.builder or f"mlxvs {mlxvs_version()}", "plugin": graph.plugin,
                              "gpu_search": graph.gpu_search if graph.itopk is not None else None,
-                             "itopk_plugin": graph.itopk_plugin, "short": sorted(graph.short),
+                             "short": sorted(graph.short),
                              "rows": graph.cpu_rows, "reached_recall": self._graph_reached,
                              "reached_recalls": self._graph_reached_all,
                              "knn_scan": graph.knn_scan, "entries": graph.entries}
@@ -1119,13 +1110,13 @@ class Index:
     @classmethod
     def from_cagra(cls, path: str | os.PathLike[str], metric: str, recall: float, *, xb: ArrayLike | None = None,
                    device: str = "auto", backend: str = "auto", profile: Profile | None = None, storage: str = "auto",
-                   calibration_queries: ArrayLike | None = None, graph_search: str = "auto") -> Index:
+                   calibration_queries: ArrayLike | None = None, graph_search: str = "siann") -> Index:
         """An index over a CAGRA graph built elsewhere: a file cuVS saved (``cuvs.neighbors.cagra.save``, with or
         without the vectors) or mlxvs saved (``mlxvs.CagraIndex.save``), built by L2, inner product or cosine.
 
         The index is a graph index (``kind="graph"``) like one siann builds: siann's IVF beside the graph, both
-        calibrated to ``recall`` on ``calibration_queries`` (or the vectors themselves), every path timed, searched
-        on the CPU and the GPU, saved and served from Rust as any index. A graph with more than 32 links per vector
+        calibrated to ``recall`` on ``calibration_queries`` (or the vectors themselves), routed by siann's defaults
+        (``index.tune()`` measures them), searched on the CPU and the GPU, saved and served from Rust as any index. A graph with more than 32 links per vector
         (cuVS builds 64) is pruned to 32 as siann's own build prunes its candidates (measured on SIFT: as fast at
         the same recall). The plan says where the graph came from.
 
@@ -1218,7 +1209,7 @@ class Index:
                           clustered=tuple(meta.get("clustered") or (None, None)))
         if self._tune:                                 # as saved, as its routes are
             self._cpu_choices.update(meta.get("cpu_choices") or {})
-        plugin_reasons = self._load_plugins(args.get("graph_builder", "auto"), args.get("graph_search", "auto"))
+        plugin_reasons = self._load_plugins(args.get("graph_builder", "auto"), args.get("graph_search", "siann"))
         self._storage, self._nprobe, self._routes = meta["storage"], meta["nprobe"], dict(meta["routes"])
         if meta["kind"] != "ivf" and "calibration_queries" in data:
             self._cal_given = np.ascontiguousarray(data["calibration_queries"], dtype=np.float32)
@@ -1258,12 +1249,10 @@ class Index:
                                                               meta["graph"].get("gpu_search"))
                 if "gpu_search" not in meta["graph"] and meta["graph"].get("itopk") is not None:
                     saved_by = "mlxvs"                      # files from before siann's own GPU search
-                saved_plugin = meta["graph"].get("plugin", "mlxvs")
                 widths = {saved_by: meta["graph"].get("itopk")}
-                if meta["graph"].get("itopk_plugin") is not None:
-                    widths[saved_plugin] = meta["graph"]["itopk_plugin"]
+                if meta["graph"].get("itopk_plugin") is not None:      # files from when both searched
+                    widths[meta["graph"].get("plugin", "mlxvs")] = meta["graph"]["itopk_plugin"]
                 g.itopk, g.ef = widths.get(g.gpu_search), meta["graph"].get("ef")
-                g.itopk_plugin = widths.get(g.plugin) if g.both else None
                 g.builder, g.knn_scan = meta["graph"].get("builder"), meta["graph"].get("knn_scan")
                 g.entries = meta["graph"].get("entries", g.entries)    # files from before the choice: the default
                 self._ivf.graph = g
@@ -1276,21 +1265,18 @@ class Index:
                                                     "gpu" if gpu and self._device != "cpu" else "cpu", graph="cpu")
                 if on_gpu is None:
                     reasons.append("the graph index searched on the CPU only")
-                for using, graph_kind in ((g.gpu_search, "gpu"), *(((g.plugin, "gpu-plugin"),) if g.both else ())):
-                    if g.on_gpu and (g.itopk if graph_kind == "gpu" else g.itopk_plugin) is None:
-                        # no width saved for this search (another machine's, or none): calibrated here
-                        w, reached, _, _ = self._calibrate(self._ivf, self._cal_q, self._cal_ids, k1, self.recall,
-                                                           "gpu", graph=graph_kind)
-                        if graph_kind == "gpu":
-                            g.itopk = w
-                        else:
-                            g.itopk_plugin = w
-                        if reached < self.recall:
-                            reasons += self._leave_out_short(g, {using: reached})
-                        else:
-                            reasons.append(f"the graph's GPU search width calibrated here ({g.search_label(using)}): "
-                                           f"{w} reaches recall@{CALIBRATION_K} {reached:.3f}")
-                        redo = True                         # a new path: routing measured again
+                if g.on_gpu and g.itopk is None:
+                    # no width saved for this search (another machine's, or none): calibrated here
+                    using = g.gpu_search
+                    w, reached, _, _ = self._calibrate(self._ivf, self._cal_q, self._cal_ids, k1, self.recall,
+                                                       "gpu", graph="gpu")
+                    g.itopk = w
+                    if reached < self.recall:
+                        reasons += self._leave_out_short(g, {using: reached})
+                    else:
+                        reasons.append(f"the graph's GPU search width calibrated here ({g.search_label(using)}): "
+                                       f"{w} reaches recall@{CALIBRATION_K} {reached:.3f}")
+                    redo = True                             # a new path: routing done again
             if redo:                        # a path the saved routes could not cover
                 line = self._route()            # measured where the index is tuned, siann's defaults where not
                 reasons.append(line + " (redone as the index loaded: a path the saved routes did not cover)")
@@ -1325,7 +1311,7 @@ class Index:
         graph = None if ivf_only else self._ivf.graph
         return cached[1].path(batch, device or (self._device if self._device != "auto" else None), approximate or ivf_only,
                               self._gpu is not None and not self._too_big, graph is not None,
-                              graph is not None and graph.on_gpu, graph is not None and graph.both)
+                              graph is not None and graph.on_gpu, False)
 
     @property
     def kind(self) -> str:
@@ -1421,8 +1407,8 @@ class Index:
         """The paths this index can search by, each a device and a method, for ``search(path=...)``:
         "cpu-exact" and "gpu-exact" (exact search); for an IVF "cpu-split" (single queries split over 4
         threads), "cpu-query" (query-major), "cpu-query-blas" (query-major, the lists found through BLAS),
-        "cpu-list" (list-major), "gpu-query" and "gpu-list"; for a graph "cpu-graph", "gpu-graph" and, where a
-        plug-in also searches it, "gpu-plugin-graph". ``index.plan`` says which routing chooses for each batch."""
+        "cpu-list" (list-major), "gpu-query" and "gpu-list"; for a graph "cpu-graph" and "gpu-graph" (by siann's
+        search, or the plug-in's graph_search= names). ``index.plan`` says which routing chooses for each batch."""
         gpu = self._gpu is not None and not self._too_big
         out = ["cpu-exact"] + (["gpu-exact"] if gpu else [])
         if self._ivf is not None:
@@ -1432,8 +1418,6 @@ class Index:
                 out.append("cpu-graph")
                 if gpu and graph.on_gpu:
                     out.append("gpu-graph")
-                if gpu and graph.both:
-                    out.append("gpu-plugin-graph")
         return tuple(out)
 
     def _snapshot(self) -> Index:
@@ -1756,7 +1740,7 @@ class Index:
             # it) and reported as kept below the target
             _, graph_lines = self._settle_graph(g, k1, dev, kept=True)
             # the GPU searches usable changed (one fell short, or reaches the target again): measure the routes
-            searches_changed = (old_graph.on_gpu, old_graph.both) != (g.on_gpu, g.both)
+            searches_changed = old_graph.on_gpu != g.on_gpu
         else:
             graph_lines, searches_changed = None, False
         self._last_merge = f"{why}; nprobe recalibrated"

@@ -6,6 +6,23 @@ serving API) changes only with a new major version. Earlier releases are describ
 
 ## 3.0.0
 
+Changes of API, which make this release 3.0.0:
+
+- **`graph_search=` names the one search that serves the graph on the GPU,** `"siann"` (the default), `"cuvs"` or
+  `"mlxvs"`; its `"auto"` is removed, and with it the `"gpu-plugin-graph"` path. `"auto"` calibrated a plug-in's
+  search beside siann's at every build, though siann's default routes never took it (only `index.tune()` could):
+  a calibration untuned builds paid for and never used. A plug-in installed still builds the graph by default
+  (`graph_builder="auto"`, for its faster builds), and siann's search serves it; `graph_search="cuvs"` or
+  `"mlxvs"` makes the plug-in's search the GPU graph search, routed like siann's. A file saved with "auto" loads
+  with siann's search. To compare the two searches, build one index with each.
+- **Profiles hold exact search's thresholds alone:** `Profile(..., ivf=...)` and `siann.tune(..., recall=...)`
+  are removed. A profile's thresholds for approximate search replaced an index's own routes, could take no graph or
+  exact routes, and duplicated what `index.tune()` measures. An older profile file loads, its approximate part
+  left out.
+- **`storage="float16"` is removed:** the CPU's lists are float32 or bytes, and the GPU's float16 lists are its own
+  choice, so it built the same index as "float32".
+- **The Rust crate's `blas::THREADED` and `blas::products`, deprecated in 2.4.0 and 2.3.1, are removed;** use
+  `blas::products_threaded`.
 - **A saved index loads as it was saved, on any machine, and `Index.load`'s `remeasure=` is removed** (the change
   of API that makes this release 3.0.0). An index loaded on another machine took siann's default routes and this
   process's profile, unless `remeasure=True` measured them there or `remeasure=False` kept them; what loading did

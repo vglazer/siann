@@ -112,15 +112,6 @@ def test_ties_go_to_the_smaller_id_on_every_cpu_path():
 
 
 
-@gpu_only
-def test_a_profile_overrides_the_measured_routes():
-    p = siann.Profile({"l2": 1}, "test", ivf={"cpu_below": 64, "gpu_list_from": 2000, "cpu_list_from": 10 ** 9})
-    tuned = siann.Index(clustered(30_000, 16, 3), "l2", recall=0.9, kind="ivf", profile=p)
-    assert "routing from the profile" in str(tuned.plan)
-    assert tuned._ivf_path(1, None) == "cpu-split" and tuned._ivf_path(50, None) == "cpu-query"
-    assert tuned._ivf_path(1000, None) == "gpu-query" and tuned._ivf_path(5000, None) == "gpu-list"
-
-
 def test_auto_keeps_exact_search_when_it_is_faster():
     index = siann.Index(clustered(800, 8, 4), "l2", recall=0.99)      # tiny: exact search wins
     assert index.kind in ("exact", "ivf", "graph")

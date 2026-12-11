@@ -1,6 +1,6 @@
-"""Profiles: the routing thresholds siann uses, measured on some data and machine, and siann.tune, which
-measures them on the user's own data and hardware ("tuning"; an index's own "calibration" is finding the
-settings that reach its recall target)."""
+"""Profiles: where exact search runs, on the CPU or the GPU, by batch size, measured on some data and machine, and
+siann.tune, which measures it on the user's own data and hardware. An approximate index's routes are its own:
+siann's defaults, or measured by ``index.tune()``."""
 from __future__ import annotations
 
 import json
@@ -21,28 +21,20 @@ if TYPE_CHECKING:
     from numpy.typing import ArrayLike
 
 BATCHES = (1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024)
-IVF_BATCHES = (1, 4, 16, 64, 256, 1024, 4096)
 
 
 @dataclass(frozen=True)
 class Profile:
-    """Where siann sends each search, and the measurements behind it.
+    """Where exact search runs, on the CPU or the GPU, and the measurements behind it.
 
     ``cpu_below[metric]`` is the batch size below which exact search by that metric runs on the CPU
     when a GPU is available: 1 means always the GPU, ``None`` always the CPU. ``rates`` holds the
-    measured queries per second, as ``(metric, device, batch, rate)``. ``ivf``, if set, holds approximate
-    search's thresholds for every index given the profile: ``cpu_below``, the batch size below which an IVF
-    search runs on the CPU (a single query split over threads), and ``gpu_list_from`` and
-    ``cpu_list_from``, the batch sizes from which a scan reads each list once for all the queries that
-    probe it, and ``cpu_blas_from``, the batch size from which the CPU's other scan finds each query's lists
-    through BLAS (L2, cosine and inner product). Without them (siann's default), each index measures its own when it is built: they depend
-    on how many lists its queries probe.
+    measured queries per second, as ``(metric, device, batch, rate)``.
     """
     cpu_below: dict[str, int | None]
     source: str
     rates: tuple[tuple[str, str, int, float], ...] = ()
     meta: dict = field(default_factory=dict)
-    ivf: dict | None = None
 
     def threshold(self, metric: str) -> int | None:
         """The batch size below which ``metric`` runs on the CPU (``None``: always the CPU)."""
@@ -57,19 +49,11 @@ class Profile:
             return "always on the GPU"
         return f"on the CPU below {t} queries per batch, on the GPU from {t}"
 
-    def describe_ivf(self) -> str:
-        """Where approximate searches go, in words: the profile's ``ivf`` thresholds, or measured by each index."""
-        if not self.ivf:
-            return "measured by each index when it is built"
-        from ._ivf import describe_routes
-        return describe_routes(self.ivf, True)
-
     def __str__(self) -> str:
         lines = [f"siann.Profile ({self.source})"]
         lines += [f"  {m:7s} exact search {self.describe(m)}" for m in self.cpu_below]
-        lines.append(f"  approximate search (IVF): {self.describe_ivf()}")
-        if any(m != "ivf" for m, _, _, _ in self.rates):
-            batches = sorted({b for m, _, b, _ in self.rates if m != "ivf"})
+        if self.rates:
+            batches = sorted({b for _, _, b, _ in self.rates})
             rate = {(m, dev, b): r for m, dev, b, r in self.rates}
             lines.append("  queries per second, CPU / GPU, by batch size:")
             lines.append("    " + " " * 7 + "".join(f"{b:>16,}" for b in batches))
@@ -77,30 +61,19 @@ class Profile:
                 cells = [f"{rate.get((m, 'cpu', b), float('nan')):,.0f} / {rate.get((m, 'gpu', b), float('nan')):,.0f}"
                          for b in batches]
                 lines.append(f"    {m:7s}" + "".join(f"{c:>16s}" for c in cells))
-        ivf_rates = [r for r in self.rates if r[0] == "ivf"]
-        if ivf_rates:
-            batches = sorted({b for _, _, b, _ in ivf_rates})
-            rate = {(p, b): r for _, p, b, r in ivf_rates}
-            lines.append(f"  approximate search, queries per second by path and batch size "
-                         f"({self.ivf.get('metric')}, recall {self.ivf.get('recall')}, nprobe {self.ivf.get('nprobe')}):")
-            lines.append("    " + " " * 14 + "".join(f"{b:>10,}" for b in batches))
-            for p in ("cpu-split", "cpu-query", "cpu-query-blas", "cpu-list", "gpu-query", "gpu-list"):
-                if any((p, b) in rate for b in batches):
-                    lines.append(f"    {p:14s}" + "".join(f"{rate[(p, b)]:>10,.0f}" if (p, b) in rate else f"{'':>10s}"
-                                                       for b in batches))
         return "\n".join(lines)
 
     def to_dict(self) -> dict:
         """The profile as plain data (what ``save`` writes, as JSON)."""
         return {"source": self.source, "cpu_below": self.cpu_below, "meta": self.meta,
-                "rates": [list(r) for r in self.rates], "ivf": self.ivf}
+                "rates": [list(r) for r in self.rates]}
 
     @classmethod
     def from_dict(cls, data: dict) -> Profile:
-        """The profile ``to_dict`` gave."""
+        """The profile ``to_dict`` gave (an older one's approximate-search thresholds and rates are left out)."""
         return cls(dict(data["cpu_below"]), data["source"],
-                   tuple((m, d, int(b), float(r)) for m, d, b, r in data.get("rates", [])), data.get("meta", {}),
-                   data.get("ivf"))
+                   tuple((m, d, int(b), float(r)) for m, d, b, r in data.get("rates", []) if m != "ivf"),
+                   data.get("meta", {}))
 
     def save(self, path: str | os.PathLike[str]) -> None:
         """Writes the profile to ``path`` as JSON, to reuse it with ``Profile.load`` (on the same machine: its
@@ -177,23 +150,10 @@ def threshold_with_margin(cpu: dict[int, float], gpu: dict[int, float], default:
     return None if t >= NEVER else t
 
 
-def _tune_ivf(xb, xq, given_xq: bool, metric: str, recall: float, k: int, gpu: str = "auto"):
-    """Approximate search's thresholds: an IVF calibrated to ``recall`` (on ``xq`` if given), its routes
-    measured as an index measures its own; returns (thresholds, rates as (label, path, batch, rate))."""
-    from ._index import Index
-    from ._ivf import measure_routes
-    index = Index(xb, metric, recall=recall, kind="ivf", calibration_queries=xq[:1000] if given_xq else None,
-                  profile=Profile({metric: 1}, "tuning"), backend=gpu)
-    routes, rates = measure_routes(index._ivf, xq, index.nprobe, index._gpu is not None, k,
-                                   rounds=2 if index._gpu == "torch" else 1)
-    thresholds = dict(routes, recall=recall, nprobe=index.nprobe, metric=metric)
-    return thresholds, [("ivf", p, b, r) for (p, b), r in rates.items()]
-
-
 @renamed_gpu
 def tune(xb: ArrayLike, xq: ArrayLike | None = None, metrics: Sequence[str] | None = None,
          batches: Sequence[int] = BATCHES, k: int = 10, budget: float = 60.0,
-         seed: int = 0, recall: float | None = None, backend: str = "auto") -> Profile:
+         seed: int = 0, backend: str = "auto") -> Profile:
     """Measures where exact search is faster, on the CPU or the GPU, for this data on this machine.
 
     ``xb`` is the user's base vectors (all of them: the crossover depends on the collection's size);
@@ -201,11 +161,10 @@ def tune(xb: ArrayLike, xq: ArrayLike | None = None, metrics: Sequence[str] | No
     Each metric and batch size is timed on both devices interleaved (the median of three rounds, each on other
     queries, after a warm-up that also compiles the GPU kernels for that shape), within about ``budget``
     seconds in all (one round past it). A threshold moves
-    from siann's default only where the other device was at least 10% faster, about the timings' spread. With ``recall``,
-    approximate search's thresholds are measured too: an IVF over ``xb`` (by the first metric) calibrated to
-    that recall, on ``xq`` if given, its paths timed at batch sizes from 1 to 4,096. ``backend`` chooses the
-    GPU framework timed, as for ``siann.Index``. Returns a Profile;
-    pass it to ``siann.Index(..., profile=p)`` or ``siann.use_profile(p)``.
+    from siann's default only where the other device was at least 10% faster, about the timings' spread.
+    ``backend`` chooses the GPU framework timed, as for ``siann.Index``. Returns a Profile; pass it to
+    ``siann.Index(..., profile=p)`` or ``siann.use_profile(p)``. An approximate index's routes are measured by
+    ``index.tune()``.
     """
     gpu = backend
     from ._index import METRICS, Index, _resolve_gpu
@@ -215,10 +174,9 @@ def tune(xb: ArrayLike, xq: ArrayLike | None = None, metrics: Sequence[str] | No
             raise ValueError(f"unknown metric {m!r}")
     batches = sorted({int(b) for b in batches})
     xb = np.asarray(xb)
-    given_xq = xq is not None
     if xq is None:
         rng = np.random.default_rng(seed)
-        want = max(max(batches), max(IVF_BATCHES) if recall else 0)
+        want = max(batches)
         xq = xb[rng.choice(len(xb), size=min(len(xb), want), replace=len(xb) < want)]
     xq = np.asarray(xq)
     if len(xq) < max(batches):
@@ -226,14 +184,10 @@ def tune(xb: ArrayLike, xq: ArrayLike | None = None, metrics: Sequence[str] | No
     meta = {"n": len(xb), "d": int(xb.shape[1]), "k": int(k), "machine": platform.platform(),
             "date": time.strftime("%Y-%m-%d")}
     if _resolve_gpu(gpu) is None:
-        # every exact search on the CPU; approximate search still chooses between the CPU's two scans
-        ivf, ivf_rates = (_tune_ivf(xb, xq, given_xq, metrics[0], recall, k, gpu) if recall is not None
-                          else (None, []))
-        return Profile({m: None for m in metrics}, "tuned: no GPU found, every search on the CPU",
-                       tuple(ivf_rates), meta, ivf)
+        return Profile({m: None for m in metrics}, "tuned: no GPU found, every search on the CPU", (), meta)
     deadline = time.perf_counter() + budget
     rates, cpu_below = [], {}
-    per_metric = budget / (len(metrics) + (2 if recall else 0))
+    per_metric = budget / len(metrics)
     for m in metrics:
         index = Index(xb, m, profile=Profile({m: 1}, "tuning"), backend=gpu)
         stop = min(deadline, time.perf_counter() + per_metric)
@@ -242,9 +196,5 @@ def tune(xb: ArrayLike, xq: ArrayLike | None = None, metrics: Sequence[str] | No
             on_cpu[b], on_gpu[b] = _rates(index, xq, b, k, stop)
             rates += [(m, "cpu", b, on_cpu[b]), (m, "gpu", b, on_gpu[b])]
         cpu_below[m] = threshold_with_margin(on_cpu, on_gpu, DEFAULT.threshold(m))
-    ivf = None
-    if recall is not None:
-        ivf, ivf_rates = _tune_ivf(xb, np.asarray(xq), given_xq, metrics[0], recall, k, gpu)
-        rates += ivf_rates
     source = f"tuned on {meta['n']:,} x {meta['d']} vectors, k = {k}, {meta['date']}"
-    return Profile(cpu_below, source, tuple(rates), meta, ivf)
+    return Profile(cpu_below, source, tuple(rates), meta)

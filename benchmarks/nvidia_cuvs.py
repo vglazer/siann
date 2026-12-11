@@ -4,12 +4,12 @@ siann.Index, beside siann's own builder and Triton search.
 First the check, on small Gaussian data, for L2, inner product and cosine: cuVS building and searching the graph
 (graph_builder="cuvs", graph_search="cuvs"), and cuVS searching siann's graph (graph_builder="siann",
 graph_search="cuvs"), each against exact search, with the way cuVS was given siann's graph (cagra.from_graph, or
-its file format loaded and given the vectors). Then, on SIFT's first --n vectors at each recall target: the
-default index (cuVS builds, siann's Triton search and cuVS's both calibrated), recall@10 on queries apart from the
-1,000 calibration queries and queries per second through each search pinned (Index's paths "gpu-graph" and
-"gpu-plugin-graph"; cuVS's single_cta), cuVS's other search options at its calibrated width (algo multi_cta,
-auto); then siann's own graph (graph_builder="siann"), searched by both. Every row pins its path; routing
-is the choice benchmark's to measure. Rates: a warm-up call, then distinct batches for at least MIN_TIMED seconds.
+its file format loaded and given the vectors). Then, on SIFT's first --n vectors at each recall target, for the
+graph cuVS builds (graph_builder="auto") and siann's own (graph_builder="siann"): an index searched by siann's
+Triton search (graph_search="siann", the default) and one by cuVS's (graph_search="cuvs"), each calibrated to
+the target, recall@10 on queries apart from the 1,000 calibration queries and queries per second through the
+pinned path "gpu-graph" (cuVS's single_cta), and cuVS's other search options at its calibrated width (algo
+multi_cta, auto). Every row pins its path; routing is the choice benchmark's to measure. Rates: a warm-up call, then distinct batches for at least MIN_TIMED seconds.
 
     python nvidia_cuvs.py --budget 200            # on an NVIDIA GPU with cuVS (Kaggle, Colab); with nvidia_graph.py
 """
@@ -84,25 +84,26 @@ def main() -> None:
         for builder in ("auto", "siann"):
             if deadline.over(f"the build at {target}, graph_builder={builder!r}"):
                 break
-            t = time.perf_counter()
-            index = siann.Index(xb, "l2", backend="torch", recall=target, kind="graph", calibration_queries=cal,
-                                graph_builder=builder)
-            g = index._ivf.graph
-            print(f"\n  recall={target}, graph_builder={builder!r}: built in {time.perf_counter() - t:.1f} s, the graph "
-                  f"by {g.builder} in {g.build_seconds:.1f} s", flush=True)
-            print("\n".join("    " + line for line in str(index.plan).splitlines() if "graph" in line
-                            or "routing" in line), flush=True)
-            out.append(f"  target {target}, the graph by {g.builder} ({g.build_seconds:.1f} s)")
-            for path, label in (("gpu-graph", f"siann's Triton search, width {g.itopk}"),
-                                ("gpu-plugin-graph", f"cuVS's search, width {g.itopk_plugin}")):
-                found = index._ivf.search(test, K, index.nprobe, path)
-                row(label, lambda qq, path=path: index._ivf.search(qq, K, index.nprobe, path), found)
-            if builder == "auto":
-                for algo in ("multi_cta", "auto"):          # siann's calls take single_cta
-                    w = g.itopk_plugin
-                    found = g._cuvs.search(test, K, w, algo)
-                    row(f"cuVS's search alone, algo {algo}, width {w}", lambda qq, algo=algo, w=w:
-                        g._cuvs.search(qq, K, w, algo), found)
+            for search in ("siann", "cuvs"):
+                t = time.perf_counter()
+                index = siann.Index(xb, "l2", backend="torch", recall=target, kind="graph", calibration_queries=cal,
+                                    graph_builder=builder, graph_search=search)
+                g = index._ivf.graph
+                print(f"\n  recall={target}, graph_builder={builder!r}, graph_search={search!r}: built in "
+                      f"{time.perf_counter() - t:.1f} s, the graph by {g.builder} in {g.build_seconds:.1f} s", flush=True)
+                print("\n".join("    " + line for line in str(index.plan).splitlines() if "graph" in line
+                                or "routing" in line), flush=True)
+                if search == "siann":
+                    out.append(f"  target {target}, the graph by {g.builder} ({g.build_seconds:.1f} s)")
+                label = f"siann's Triton search, width {g.itopk}" if search == "siann" else f"cuVS's search, width {g.itopk}"
+                found = index._ivf.search(test, K, index.nprobe, "gpu-graph")
+                row(label, lambda qq, index=index: index._ivf.search(qq, K, index.nprobe, "gpu-graph"), found)
+                if builder == "auto" and search == "cuvs" and g._cuvs is not None:
+                    for algo in ("multi_cta", "auto"):          # siann's calls take single_cta
+                        w = g.itopk
+                        found = g._cuvs.search(test, K, w, algo)
+                        row(f"cuVS's search alone, algo {algo}, width {w}", lambda qq, algo=algo, w=w, g=g:
+                            g._cuvs.search(qq, K, w, algo), found)
     print("\n".join(out), flush=True)
 
 

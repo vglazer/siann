@@ -18,7 +18,8 @@ search, where the same sample of queries calibrates the index and times its rout
 | Decision | Measured on, by default | To improve it |
 | --- | --- | --- |
 | nprobe and the graph's search widths, for a recall target | 1,000 of the index's own vectors, when it is built | pass `calibration_queries=`, a sample of your queries, or later `index.calibrate(queries)` |
-| Exact search, the IVF or the graph, CPU or GPU, which scan, by batch size | the same sample, every path timed at 1 to 4,096 queries per batch | pass `calibration_queries=`; `kind="exact"`, `"ivf"` or `"graph"` to choose the method; a profile's `ivf` thresholds to fix the routes |
+| Exact search, the IVF or the graph, CPU or GPU, which scan, by batch size | siann's defaults, the same on every build (no timing) | `tune=True` or `index.tune()` to time every path at 1 to 4,096 queries per batch on your machine; `kind="exact"`, `"ivf"` or `"graph"` to choose the method; `path=` for one search |
+| How the CPU searches: a split single query's threads and pieces, the batch size exact search goes through the BLAS from | siann's defaults, chosen across an M3 Max, 4 Linux ARM CPUs and GitHub's x86-64 and ARM runners | `tune=True` or `index.tune()` |
 | Exact search: CPU or GPU | siann's default profile, from an Apple M3 Max and about a million vectors | `siann.tune(xb)` on your data and machine |
 | When an index that changes re-clusters | its lists' balance and size at each merge of added vectors | `index.recluster()`, when you choose |
 | Whether an index that changes keeps a graph | kept, extended at each merge (10,000 added vectors or 1% of the index: about 0.4 s on an M3 Max), rebuilt at a re-clustering or after removals (11-17 s per million vectors) | `index.recluster()` to rebuild it when you choose; `kind="ivf"` to keep no graph |
@@ -119,28 +120,12 @@ CPU or the GPU).
 To choose the path of one search yourself, pass `path=`: `index.search(xq, 10, path="cpu-graph")` searches
 the graph on the CPU whatever the batch size, at its calibrated width. `index.paths` lists the paths an index
 has: exact search ("cpu-exact", "gpu-exact"), the IVF's scans ("cpu-split", "cpu-query", "cpu-query-blas",
-"cpu-list", "gpu-query", "gpu-list") and the graph's ("cpu-graph", "gpu-graph", and "gpu-plugin-graph" where a
-plug-in also searches it). The IVF's scans find the same neighbors (the GPU's float16 lists aside), so the
+"cpu-list", "gpu-query", "gpu-list") and the graph's ("cpu-graph", and "gpu-graph": siann's search, or the
+plug-in's that `graph_search=` names). The IVF's scans find the same neighbors (the GPU's float16 lists aside), so the
 choice among them changes only the speed; the graph and the IVF are each calibrated to the target on their own
 and find different ones. `nprobe=` and `ef=` override the calibrated widths, the IVF's and the graph's, and keep
 the search on that method. The Rust crate takes the same CPU paths and widths (`siann::Method::Path`,
 `Index::paths`).
-
-To fix the routes instead (the IVF's alone: a profile's thresholds take no graph or exact routes), give a
-profile thresholds of its own: `siann.tune(xb, xq, recall=0.95)`
-measures them on your data, or set them by hand:
-
-```python
-p = siann.Profile(siann.DEFAULT_PROFILE.cpu_below, "my thresholds",
-                  ivf={"cpu_below": 32, "gpu_list_from": 2000, "cpu_list_from": 10 ** 9})
-index = siann.Index(xb, "l2", recall=0.95, profile=p)
-```
-
-`cpu_below` is the batch size from which searches go to the GPU (a single query on the CPU is split over
-threads), and `gpu_list_from` and `cpu_list_from` the sizes from which each device reads each list once
-for all the queries that probe it. `cpu_blas_from` (L2, cosine and inner product) is the size from which the
-CPU's other scan finds each query's lists with one BLAS matrix multiply for the batch; it pays on machines
-with few cores, so a profile tuned on one machine may not suit another.
 
 ## Exact search: GPU or CPU
 
@@ -188,9 +173,8 @@ profile.save("profile.json")                            # and siann.Profile.load
 - **Data:** `siann.tune(xb)` times both devices on all of your base vectors, since the crossover depends
   on the collection's size, with a sample of them as queries. Pass `xq=` to time with real queries.
 - **What it measures:** `metrics=` (all five by default) at `batches=` (1 to 1,024 queries, doubling), with
-  `k=10`. Ask only for the metrics you use: each takes its share of the budget. With `recall=`, it also
-  builds an IVF calibrated to that recall (on `xq` if given) and measures its routes at 1 to 4,096
-  queries.
+  `k=10`. Ask only for the metrics you use: each takes its share of the budget. An approximate index's routes
+  are its own: `index.tune()` measures them.
 - **Time:** `budget=60` seconds in all. Each batch size is timed on each device as the median of three
   calls after a warm-up call, which also compiles the GPU kernels for that shape; a tight budget cuts the
   repeats, not the batch sizes.
