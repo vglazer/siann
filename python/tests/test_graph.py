@@ -243,3 +243,14 @@ def test_a_file_choosing_mlxvs_loads_without_it(tmp_path, monkeypatch):
     text = str(again.plan)
     assert again._graph_search == "siann" and "graph_search='mlxvs' as saved, but mlxvs is not installed" in text
     assert again._ivf.graph.gpu_search == "siann" and "GPU search width calibrated here" in text
+
+
+def test_kind_graph_stays_on_the_graph_when_its_gpu_search_is_left_out():
+    """kind="graph": every batch through the graph. Where the GPU's graph search falls short of the target and is
+    left out, batches go to the graph on the CPU, not to the GPU's IVF."""
+    x, q = clustered(20_000, 16, 5), clustered(400, 16, 6)
+    index = siann.Index(x, "l2", recall=0.9, kind="graph", calibration_queries=q[:200])
+    g = index._ivf.graph
+    g.short.add(g.gpu_search)                          # as when its widest GPU search falls short
+    index._route()
+    assert {index._ivf_path(b, None) for b in (1, 100, 5000)} == {"cpu-graph"}

@@ -993,18 +993,23 @@ class Index:
             int(g.ef) if g is not None and g.ef else None, self._ivf.metric in ("l2", "ip"), list(ROUTE_BATCHES)))
 
     def _graph_only_routes(self) -> None:
-        """kind="graph": every batch through the graph, on either device; the table keeps the graph's paths."""
+        """kind="graph": every batch through the graph, on either device; the table keeps the graph's paths. Where
+        the GPU cannot search the graph (no GPU, or its search left out below the target), every batch goes to the
+        graph on the CPU, not to the GPU's IVF."""
         if self._kind_arg != "graph" or self._ivf.graph is None:
             return
-        self._routes["cpu_ivf_from"] = 10 ** 9
+        from ._cpu import NEVER
+        self._routes["cpu_ivf_from"] = NEVER
         for key in ("single", "exact_from"):
             self._routes.pop(key, None)
-        if self._ivf.graph.on_gpu:
+        if self._ivf.graph.on_gpu and self._gpu_usable():
             self._routes["graph_from"] = 1
-        table = [[b, [p for p in paths if p.endswith("graph")]] for b, paths in self._routes.get("table") or []]
-        self._routes["table"] = [entry for entry in table if entry[1]]
-        if not self._routes["table"]:
-            self._routes.pop("table")
+            table = [[b, [p for p in paths if p.endswith("graph")]] for b, paths in self._routes.get("table") or []]
+            self._routes["table"] = [entry for entry in table if entry[1]]
+            if not self._routes["table"]:
+                self._routes.pop("table")
+        else:
+            self._routes.update(cpu_below=NEVER, graph_from=NEVER, table=[[1, ["cpu-graph"]]])
 
     def tune(self, queries: ArrayLike | None = None) -> None:
         """Measures how to search on this machine, on ``queries`` if given (representative ones; up to 1,000

@@ -21,6 +21,10 @@ Changes of API, which make this release 3.0.0:
   left out.
 - **`storage="float16"` is removed:** the CPU's lists are float32 or bytes, and the GPU's float16 lists are its own
   choice, so it built the same index as "float32".
+- **`kind="graph"` keeps every batch on the graph** where the GPU cannot search it (no GPU, or its graph search left
+  out below the target): batches of 2 queries and more went to the GPU's IVF, a different method from the one asked
+  for (recall 0.96 from the IVF where the graph reached 0.28: the quickstart notebook's kept graph). They now go to
+  the graph on the CPU, and the plan says so.
 - **The Rust crate's `blas::THREADED` and `blas::products`, deprecated in 2.4.0 and 2.3.1, are removed;** use
   `blas::products_threaded`.
 - **A saved index loads as it was saved, on any machine, and `Index.load`'s `remeasure=` is removed** (the change

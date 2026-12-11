@@ -109,16 +109,19 @@ for ax, metric in zip(axes, siann.METRICS):
 fig.tight_layout()
 """),
     md("""
-**The data.** Real embeddings cluster, so the rest of the notebook uses 200,000 vectors in 128 dimensions
-drawn around 1,000 random centers, and 10,000 queries drawn the same way.
+**The data.** Real embeddings cluster, and vary along far fewer directions than they have dimensions. So the
+rest of the notebook uses 200,000 vectors in 128 dimensions that vary along 16 directions, around 100 centers,
+with a little noise in all 128, and 10,000 queries drawn the same way: data an IVF and a graph search much as
+they search SIFT1M.
 """),
     code("""
-centers = rng.standard_normal((1000, 128), dtype=np.float32)
+w = rng.standard_normal((16, 128), dtype=np.float32)          # 16 directions in 128 dimensions
+centers = 2 * rng.standard_normal((100, 16), dtype=np.float32)
 
 
 def sample(n):
-    return (centers[rng.integers(0, len(centers), n)]
-            + 0.3 * rng.standard_normal((n, 128), dtype=np.float32))
+    z = centers[rng.integers(0, len(centers), n)] + rng.standard_normal((n, 16), dtype=np.float32)
+    return z @ w + 0.1 * rng.standard_normal((n, 128), dtype=np.float32)
 
 
 xb, xq = sample(200_000), sample(10_000)
@@ -165,7 +168,7 @@ def recall(found, truth):
 ## 3. Approximate search
 
 Approximate search compares each query with only some of the vectors, trading a little recall for a lot of
-speed. siann has two methods for it; this section uses the first.
+speed. siann has two methods for it, built side by side: an IVF, this section, and a graph, the next.
 
 **The IVF** ([inverted file]({W}Inverted_index)) groups the vectors into *lists* by
 [k-means]({W}K-means_clustering), one per cluster center (*centroid*). A search scans only the lists whose
@@ -173,7 +176,8 @@ centroids are nearest the query: *nprobe* of them. More lists find more true nei
 
 **A recall target** (`recall=0.95`: 95 of every 100 true neighbors found, on average) sets nprobe: siann
 picks the smallest nprobe that reaches the target on a sample of queries (*calibration*). Here the sample is
-1,000 of the queries (`calibration_queries=`); the target then holds on the other 9,000.
+1,000 of the queries (`calibration_queries=`); on the other 9,000 recall lands within a few thousandths of the
+target, either way (calibrating on 1,000 queries carries that much sampling noise).
 """),
     code("""
 approx = siann.Index(xb, "l2", recall=0.95, calibration_queries=xq[:1000])
@@ -245,53 +249,21 @@ real queries, or call `index.calibrate(queries)` later
 
 **A graph index** links each vector to some of its near neighbors. A search starts at a few vectors and keeps
 stepping to whichever linked vector is nearer the query, holding on to the best few it has seen (the search's
-*width*): wider finds more true neighbors and takes longer, as more lists do for the IVF. A query touches far
-fewer vectors than an IVF scans. Two kinds of graph are common:
+*width*): wider finds more true neighbors and takes longer. A query touches far fewer vectors than an IVF scans.
 
-- **HNSW** (FAISS's graph index, used on the CPU) works like a road map with highways and local streets. Its top
-  level holds a few vectors with long links, so a search crosses the whole collection in a few steps; each level
-  below holds more vectors with shorter links, and the bottom one holds them all. A search starts at the top,
-  gets near the query quickly, then moves down a level at a time, refining as it goes.
+- **HNSW** (FAISS's graph index, on the CPU) is layered like a road map: a few long links on top cross the
+  collection in a few steps, and each level below refines with shorter ones.
 - **CAGRA** (the graph siann builds) has one level. Every vector has exactly 32 links, chosen to point in
-  different directions, so that the graph does not tangle in clusters, and each link gets a return link, so
-  that no vector is hard to reach. A search starts from many vectors at once instead of descending. Because
-  every vector has the same number of links, a GPU can search thousands of queries at once, all running the
-  same steps; on the CPU it searches as fast as HNSW does.
+  different directions and each given a return link, so that the graph neither tangles in clusters nor leaves a
+  vector hard to reach. A search starts from many vectors at once; with every vector linked alike, a GPU searches
+  thousands of queries at once, and on the CPU it searches as fast as HNSW does.
 
-siann builds CAGRA graphs itself wherever it runs, for every metric. With a recall target, siann builds a graph
-alongside the IVF, calibrates its search width to the target, and uses it for the batch sizes where it is
-faster. `search(..., ef=)` sets the graph's width for one search, as `nprobe=` sets the IVF's.
-
-A graph fails on data made of tight clusters far apart, like this notebook's: each cluster links only to
-itself, and a search reaches only the clusters it starts in. siann measures that when it builds the graph,
-and the index above declined it; its plan says why:
+With a recall target, siann builds a graph beside the IVF, for every metric, and calibrates its width to the
+target on each device, as it calibrates nprobe. The index above has one; batches go through it where siann's
+defaults say it is faster, and `path=` (or `ef=`, the graph's width, as `nprobe=` is the IVF's) chooses for one
+search. Below, both methods on the CPU, in batches of 100:
 """),
     code("""
-print("\\n".join(line.strip() for line in str(approx.plan).splitlines() if "graph" in line))
-"""),
-    md("""
-To keep such a graph anyway, to study it or to search it at whatever recall it reaches, pass
-`require_recall=False` with `kind="graph"`: instead of raising, the index keeps the graph at its widest search,
-and `index.graph_recall` gives the recall@10 it reached on the calibration sample (a saved index keeps it).
-"""),
-    code("""
-kept = siann.Index(xb, "l2", recall=0.95, calibration_queries=xq[:1000], kind="graph", require_recall=False)
-print(f"{kept.kind} kept: recall@10 {kept.graph_recall:.3f} on the calibration sample, against the target 0.95")
-print(f"recall@10 on the other {len(rest):,} queries: {recall(kept.search(rest, 10).indices, rest_truth):.3f}")
-"""),
-    md("""
-On data without such gaps a graph serves well. Below, an L1 index over 100,000 Gaussian vectors in 16
-dimensions: `kind="graph"` sends every batch through the graph, and `nprobe=` sends one search through the
-IVF instead, here on batches of 100.
-"""),
-    code("""
-g_xb = rng.standard_normal((100_000, 16), dtype=np.float32)
-g_xq = rng.standard_normal((2_000, 16), dtype=np.float32)
-l1 = siann.Index(g_xb, "l1", recall=0.95, calibration_queries=g_xq[:1000], kind="graph")
-g_rest = g_xq[1000:]
-l1_truth = siann.Index(g_xb, "l1").search(g_rest, 10).indices
-
-
 def rate_on(fn, q, b=100):
     fn(q[:b])
     start = time.perf_counter()
@@ -300,16 +272,50 @@ def rate_on(fn, q, b=100):
     return len(q) / (time.perf_counter() - start)
 
 
+print(next(line.strip() for line in str(approx.plan).splitlines() if "graph index" in line))
+for label, path in (("graph", "cpu-graph"), (f"IVF (nprobe {approx.nprobe})", "cpu-query")):
+    print(f"{label}: recall@10 {recall(approx.search(rest, 10, path=path).indices, rest_truth):.3f}, "
+          f"{rate_on(lambda q, path=path: approx.search(q, 10, path=path), rest):,.0f} queries per second")
+"""),
+    md("""
+Both land within a few thousandths of the target. They find different neighbors, each calibrated to the target
+on its own, so results can depend on the batch size's route; the plan says so.
+
+**Where a graph fails.** On tight clusters far apart, each cluster links only to itself, and a search reaches
+only the clusters it starts in. siann measures that when it builds the graph and declines it, the plan saying
+why. To keep it anyway, to study it or to search it at whatever recall it reaches, pass
+`require_recall=False` with `kind="graph"` (every batch through the graph): `index.graph_recall` gives the
+recall@10 it reached.
+"""),
+    code("""
+far = rng.standard_normal((1000, 128), dtype=np.float32)          # 1,000 tight clusters, far apart
+t_xb, t_xq = (far[rng.integers(0, 1000, n)] + 0.3 * rng.standard_normal((n, 128), dtype=np.float32)
+              for n in (200_000, 2_000))
+t_truth = siann.Index(t_xb, "l2").search(t_xq[1000:], 10).indices
+declined = siann.Index(t_xb, "l2", recall=0.95, calibration_queries=t_xq[:1000])
+print(next(line.strip() for line in str(declined.plan).splitlines() if "graph" in line))
+kept = siann.Index(t_xb, "l2", recall=0.95, calibration_queries=t_xq[:1000], kind="graph", require_recall=False)
+print(f"kept: recall@10 {kept.graph_recall:.3f} on the calibration sample, "
+      f"{recall(kept.search(t_xq[1000:], 10).indices, t_truth):.3f} on other queries, against the target 0.95")
+"""),
+    md("""
+**Any metric.** siann's graphs serve L1 and L-infinity too. Below, an L1 graph index over 100,000 Gaussian
+vectors in 16 dimensions (`kind="graph"`: every batch through the graph), and the IVF beside it:
+"""),
+    code("""
+g_xb = rng.standard_normal((100_000, 16), dtype=np.float32)
+g_xq = rng.standard_normal((2_000, 16), dtype=np.float32)
+l1 = siann.Index(g_xb, "l1", recall=0.95, calibration_queries=g_xq[:1000], kind="graph")
+g_rest = g_xq[1000:]
+l1_truth = siann.Index(g_xb, "l1").search(g_rest, 10).indices
 print(f"graph: recall@10 {recall(l1.search(g_rest, 10).indices, l1_truth):.3f}, "
       f"{rate_on(lambda q: l1.search(q, 10), g_rest):,.0f} queries per second")
 print(f"IVF (nprobe {l1.nprobe}): recall@10 {recall(l1.search(g_rest, 10, nprobe=l1.nprobe).indices, l1_truth):.3f}, "
       f"{rate_on(lambda q: l1.search(q, 10, nprobe=l1.nprobe), g_rest):,.0f} queries per second")
 """),
     md(f"""
-Both meet the target. Random vectors give neither method structure to exploit, so they run at about the same
-speed; on real data the graph pulls ahead: by L1 on SIFT1M, 6.2 times the IVF at recall 0.95
-([BENCHMARKS]({GH}IMPLEMENTATION.md#graph-approximate-search)). The two find different neighbors, each
-calibrated to the target on its own, so results can depend on the batch size's route; the plan says so.
+Random vectors give neither method structure to exploit; on real data the graph pulls ahead: by L1 on SIFT1M,
+6.2 times the IVF at recall 0.95 ([BENCHMARKS]({GH}IMPLEMENTATION.md#graph-approximate-search)).
 
 On a GPU siann searches the graph with its own kernel (Metal on Apple's GPU, Triton on NVIDIA GPUs), its width
 calibrated to the target as the CPU's is:
@@ -345,15 +351,20 @@ def routing(ix):
 print(routing(approx))
 approx.tune()
 print(routing(approx))
-print(l1.paths)
-for p in ("cpu-graph", "cpu-list"):
-    print(f"{p}: recall@10 {recall(l1.search(g_rest, 10, path=p).indices, l1_truth):.3f}, "
-          f"{rate_on(lambda q, p=p: l1.search(q, 10, path=p), g_rest):,.0f} queries per second in batches of 100")
 """),
     md("""
-`device="cpu"` or `device="gpu"` overrides it, for an index or for one search; both return the same
-neighbors. `path=` goes further and chooses the device and the method for one search, whatever the batch size:
-`index.paths` lists them. Below, exact search on each device by batch size, for every metric. L1 and L-infinity have no
+`device="cpu"` or `device="gpu"` overrides the routes, for an index or for one search; both return the same
+neighbors. `path=` goes further and chooses the device and the method for one search, whatever the batch size;
+`index.paths` lists them:
+"""),
+    code("""
+print(approx.paths)
+for p in ("cpu-graph", "cpu-list", "gpu-graph" if "gpu-graph" in approx.paths else "cpu-query"):
+    print(f"{p}: recall@10 {recall(approx.search(rest, 10, path=p).indices, rest_truth):.3f}, "
+          f"{rate_on(lambda q, p=p: approx.search(q, 10, path=p), rest):,.0f} queries per second in batches of 100")
+"""),
+    md("""
+Below, exact search on each device by batch size, for every metric. L1 and L-infinity have no
 matrix-multiply form, so the GPU's lead is largest there.
 """),
     code("""
@@ -387,7 +398,8 @@ On the CPU, `index.tune()` on an exact index measures the batch size from which 
 """),
     code("""
 profile = siann.tune(xb, metrics=("l2", "cosine"), budget=30)
-print(siann.DEFAULT_PROFILE, profile, sep="\\n")
+for m in profile.cpu_below:
+    print(f"{NAMES[m]}: siann's default {siann.DEFAULT_PROFILE.describe(m)}; measured here {profile.describe(m)}")
 tuned = siann.Index(xb, "l2", profile=profile)
 {b: tuned.route(b) for b in (1, 8, 64, 1000)}
 """),
@@ -504,6 +516,7 @@ approx.save(path)
 loaded = siann.Index.load(path)
 print(f"saved and loaded in {time.perf_counter() - start:.2f} s ({os.path.getsize(path) / 1e6:.0f} MB)")
 print("same neighbors:", (loaded.search(rest, 10).indices == approx.search(rest, 10).indices).all())
+print(routing(loaded))
 """),
 
     # 8. More options
