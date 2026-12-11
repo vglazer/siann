@@ -148,7 +148,7 @@ def test_graph_searches_on_the_gpu(graph_index):
 def test_graph_saved_and_loaded_keeps_its_gpu_width(graph_index, tmp_path):
     index, _, xq = graph_index
     index.save(tmp_path / "g.npz")
-    back = siann.Index.load(tmp_path / "g.npz", remeasure=False)
+    back = siann.Index.load(tmp_path / "g.npz")
     assert back._ivf.graph.gpu_search == "siann" and back._ivf.graph.itopk == index._ivf.graph.itopk
     assert "calibrated here" not in str(back.plan)
     assert np.array_equal(back.search(xq[:6], 10, device="gpu").indices, index.search(xq[:6], 10, device="gpu").indices)

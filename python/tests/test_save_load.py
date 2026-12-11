@@ -75,9 +75,10 @@ def test_calibration_queries_kept(tmp_path):
     cq = clustered(500, 24, 8) + 0.05
     index = siann.Index(x, "l2", recall=0.9, kind="ivf", calibration_queries=cq)
     index.save(tmp_path / "q.siann")
-    loaded = siann.Index.load(tmp_path / "q.siann", remeasure=True)
+    loaded = siann.Index.load(tmp_path / "q.siann")
     np.testing.assert_array_equal(loaded._cal_q, index._cal_q)
-    assert "re-measured" in str(loaded.plan)
+    loaded.tune()                                      # timed on the saved calibration queries
+    assert "routing measured" in str(loaded.plan)
 
 
 def test_same_machine_keeps_routes_and_profile(tmp_path):
@@ -91,22 +92,22 @@ def test_same_machine_keeps_routes_and_profile(tmp_path):
     assert "routing as saved" in str(loaded.plan) and "loaded from r.siann" in str(loaded.plan)
 
 
-def test_other_machine_takes_the_defaults(tmp_path, monkeypatch):
-    """On another machine an index routes by siann's defaults, a tuned one too (its routes were measured elsewhere),
-    unless loaded with remeasure=True, which measures; remeasure=False keeps what was saved."""
+def test_another_machine_gets_what_was_saved(tmp_path, monkeypatch):
+    """On another machine an index is as it was saved, its routes, profile and CPU choices included; the plan names
+    the machine that measured them, and index.tune() measures this one."""
     x = clustered(30_000, 24, 10)
     index = siann.Index(x, "l2", recall=0.9, kind="ivf", profile=siann.Profile({"l2": 7}, "my profile"), tune=True)
     index.save(tmp_path / "m.siann")
+    saved_on = _index._machine()
     monkeypatch.setattr(_index, "_machine", lambda: "Another processor (arm64, Darwin)")
     loaded = siann.Index.load(tmp_path / "m.siann")
     plan = str(loaded.plan)
-    assert "siann's defaults" in plan and "measured on another machine" in plan and "this process's" in plan
-    assert loaded._routes.get("defaults") and not loaded._tune
-    assert loaded.profile.source != "my profile" and loaded.nprobe == index.nprobe
-    measured = siann.Index.load(tmp_path / "m.siann", remeasure=True)
-    assert "re-measured on this machine" in str(measured.plan) and measured._tune
-    kept = siann.Index.load(tmp_path / "m.siann", remeasure=False)
-    assert kept._routes == index._routes and kept.profile.source == "my profile"
+    assert loaded._routes == index._routes and loaded._tune and loaded._cpu_choices == index._cpu_choices
+    assert loaded.profile.source == "my profile" and loaded.nprobe == index.nprobe
+    assert f"routing as saved, measured on {saved_on}" in plan
+    assert "index.tune() measures this machine" in plan and "profile as saved, from" in plan
+    loaded.tune()
+    assert "routing measured" in str(loaded.plan) and "index.tune() measures this machine" not in str(loaded.plan)
 
 
 def test_written_at_exactly_the_path(tmp_path):

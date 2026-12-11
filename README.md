@@ -52,8 +52,8 @@ that suits it: GPUs build and take large batches, CPUs answer single queries and
 2. **Study it in Python,** on a laptop or in a notebook: `index.plan` says what was chosen and why, every choice
    can be pinned and compared, exact search checks the neighbors, `index.calibrate(queries)` retargets it as real
    queries arrive, and `index.add()` grows it, new vectors linked into the graph without a rebuild.
-3. **Tune it for the servers.** On a machine like them, `index.tune()` (or loading with `remeasure=True`) times
-   the CPU's choices and paths there, at every batch size, and `save` keeps them beside the calibration.
+3. **Tune it for the servers.** On a machine like them, `index.tune()` times the CPU's choices and paths there,
+   at every batch size, and `save` keeps them beside the calibration; a saved index loads as it was saved.
 4. **Serve it from Rust.** The [siann crate](https://crates.io/crates/siann) loads the file on each server, with no
    Python, and answers each batch on the path measured fastest for its size. It is the engine the Python package
    itself runs on the CPU, so what was measured in research is what runs in production: the same neighbors and

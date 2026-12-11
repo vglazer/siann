@@ -78,23 +78,22 @@ def test_metrics_without_the_blas_measure_no_batch_size():
 
 
 @blas
-def test_kept_on_the_same_machine_and_left_on_another(tmp_path, monkeypatch):
+def test_kept_on_any_machine(tmp_path, monkeypatch):
+    """A saved index's choices, as its routes, are what it was saved with, on this machine or another."""
     x, q = data(), data(300, seed=1)
     index = siann.Index(x, "l2", recall=0.9, kind="ivf", device="cpu", tune=True)
     choices = dict(index._cpu_choices)
     assert set(choices) == {"split", "blas_from"}
     path = str(tmp_path / "index.siann")
     index.save(path)
-    same = siann.Index.load(path)
-    assert same._cpu_choices == choices
-    same.search(q[:1], 10, path="cpu-split", device="cpu")          # the core's IVF, added at its first search
-    assert same._core().cpu_choices() == (tuple(choices["split"]), choices["blas_from"])
-    monkeypatch.setattr(_index, "_machine", lambda: "Another processor (arm64, Darwin)")
-    other = siann.Index.load(path)
-    assert other._cpu_choices == {}
-    threads, pieces, blas_from = _cpu.cpu_defaults()
-    other.search(q[:1], 10, path="cpu-split", device="cpu")
-    assert other._core().cpu_choices() == ((threads, pieces), blas_from)
+    for machine in (None, "Another processor (arm64, Darwin)"):
+        if machine:
+            monkeypatch.setattr(_index, "_machine", lambda m=machine: m)
+        loaded = siann.Index.load(path)
+        assert loaded._cpu_choices == choices
+        loaded.search(q[:1], 10, path="cpu-split", device="cpu")      # the core's IVF, added at its first search
+        assert loaded._core().cpu_choices() == (tuple(choices["split"]), choices["blas_from"])
+    assert "a single query split over" in str(loaded.plan)
 
 
 def test_threads_left_to_rayon_where_asked(monkeypatch):

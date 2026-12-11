@@ -934,13 +934,25 @@ class Index:
         return (f"routing measured in {time.perf_counter() - t:.1f} s: {describe_routes(self._routes, on_gpu)}"
                 + self._freed_words(freed) + f"; {cpu_line}")
 
+    def _cpu_choice_words(self) -> str:
+        """The CPU's choices tune measured, in the plan's words."""
+        from ._cpu_choices import NEVER
+        words = []
+        if "split" in self._cpu_choices:
+            t, p = self._cpu_choices["split"]
+            words.append(f"a single query split over {t} threads in {p} pieces")
+        if "blas_from" in self._cpu_choices:
+            b = self._cpu_choices["blas_from"]
+            words.append("exact search through the BLAS " + ("never" if b >= NEVER else f"from {b:,} queries"))
+        return "; ".join(words)
+
     def _measure_cpu_choices(self, q: np.ndarray | None) -> str:
         """Times the CPU's choices on this machine (siann._cpu_choices: a split single query's threads and
         pieces, where there is an IVF; the batch size exact search goes through the BLAS from, where one is linked
         and the metric uses it) on ``q``, or base vectors where there are fewer than 64; returns the plan's
         words."""
         from ._cpu import blas_available, cpu_defaults
-        from ._cpu_choices import NEVER, measure_blas_from, measure_split
+        from ._cpu_choices import measure_blas_from, measure_split
         from ._ivf import CALIBRATION_K
         t = time.perf_counter()
         if q is None or len(q) < 64:
@@ -957,13 +969,8 @@ class Index:
         if blas:
             blas_from, _ = measure_blas_from(self._core(), q, k)
             self._cpu_choices["blas_from"] = int(blas_from)
-        words = []
-        if self._ivf is not None:
-            words.append(f"a single query split over {threads} threads in {pieces} pieces")
-        if blas:
-            words.append("exact search through the BLAS " + ("never" if blas_from >= NEVER else
-                                                             f"from {blas_from:,} queries"))
-        return f"the CPU measured in {time.perf_counter() - t:.1f} s: " + "; ".join(words) if words else \
+        words = self._cpu_choice_words()
+        return f"the CPU measured in {time.perf_counter() - t:.1f} s: {words}" if words else \
             "the CPU: nothing to measure"
 
     def _scan_arg(self) -> str:
@@ -1015,9 +1022,9 @@ class Index:
         the machines they were measured on, an M3 Max and 4 Linux ARM CPUs), then routing, every path timed at
         batch sizes from 1 to 4,096, each batch size routed to the fastest. An exact index measures the BLAS's
         batch size alone (siann.tune measures where its searches run, on the CPU or the GPU). The index stays
-        tuned: growth and ``calibrate`` measure again, and a saved index keeps what was measured on this machine
-        (on another, siann's defaults, unless loaded with ``remeasure=True``). Calibration (the search widths for
-        the recall target) is unchanged."""
+        tuned: growth and ``calibrate`` measure again, and a saved index keeps what was measured, on any machine
+        it is loaded on (tune there to measure that machine). Calibration (the search widths for the recall
+        target) is unchanged."""
         if self._ivf is None:                  # exact search: the CPU's kernel or the BLAS (siann.tune: CPU or GPU)
             q = None if queries is None else self._checked_queries(queries)[:1000]
             self._tune = True
@@ -1173,18 +1180,15 @@ class Index:
     @classmethod
     @renamed_gpu
     def load(cls, path: str | os.PathLike[str], *, device: str = "auto", backend: str = "auto",
-             profile: Profile | None = None, remeasure: bool | None = None) -> Index:
-        """An index saved by ``index.save(path)``, returning the same neighbors on any machine: its lists,
-        its calibrated nprobe (which depends only on the data) and its choice between the IVF and exact
-        search are kept. Its routes and profile, which only decide where each search runs, depend on the
-        machine: kept where the file was saved on this machine (as named by its processor); on another, the
-        routes are siann's defaults (an index tuned elsewhere included) and the profile this process's
-        (``siann.use_profile``, or siann's own). ``remeasure=True`` measures the routes here (on the saved
-        calibration sample; the index is then tuned), ``remeasure=False`` keeps what was saved; ``profile`` gives
-        one."""
+             profile: Profile | None = None) -> Index:
+        """An index saved by ``index.save(path)``, as it was saved, on any machine: what depends on the data (its
+        lists, graph, calibrated widths, its choice between the IVF and exact search) and what depends on the
+        machine (its routes, the CPU's choices and its profile, which decide only how each search runs, not what
+        it finds) alike. The plan says on which machine they were decided; where it is not this one,
+        ``index.tune()`` measures this machine. ``profile`` gives a profile in place of the saved one."""
         gpu = backend
         from ._ivf import IVF
-        from ._profile import Profile, current_profile
+        from ._profile import Profile
         from .ivf_build import lists_from_assign
         _check_device(device)
         _check_profile(profile)
@@ -1199,7 +1203,7 @@ class Index:
             raise ValueError(f"{path} was saved by siann {meta['siann']} in format {meta['format_version']}; "
                              f"this siann reads format {FORMAT_VERSION} and earlier: upgrade siann")
         same = meta["machine"] == _machine()
-        redo = (not same) if remeasure is None else remeasure
+        redo = False
         args = meta.get("build_args") or {}                   # format 2 and earlier: inferred from the plan
         given_exact = any(r.startswith("exact search (kind='exact'") for r in meta["build_reasons"])
         self = cls.__new__(cls)
@@ -1207,13 +1211,12 @@ class Index:
         self._knn_scan = args.get("graph_knn_scan", "auto")
         self._tune = bool(args.get("tune", not meta["routes"].get("defaults", False)))
         gpu = self._setup(np.ascontiguousarray(data["x"], dtype=np.float32), meta["metric"], meta["recall"], device,
-                          gpu, profile if profile is not None else
-                          (current_profile() if redo else Profile.from_dict(meta["profile"])),
+                          gpu, profile if profile is not None else Profile.from_dict(meta["profile"]),
                           args.get("kind") or ("exact" if given_exact else "auto"), args.get("nlist"),
                           args.get("storage") or "auto",
                           ids=np.asarray(data["ids"], dtype=np.int64) if "ids" in data else None,
                           clustered=tuple(meta.get("clustered") or (None, None)))
-        if self._tune and same and not remeasure:      # measured on this machine: kept, as its routes are
+        if self._tune:                                 # as saved, as its routes are
             self._cpu_choices.update(meta.get("cpu_choices") or {})
         plugin_reasons = self._load_plugins(args.get("graph_builder", "auto"), args.get("graph_search", "auto"))
         self._storage, self._nprobe, self._routes = meta["storage"], meta["nprobe"], dict(meta["routes"])
@@ -1222,8 +1225,10 @@ class Index:
         self._next_id = max(self._next_id, int(meta.get("next_id") or 0))
         tested = meta.get("tested_n")
         self._tested_n = len(self._x) if tested is None else int(tested)
-        reasons = [r if same or not r.startswith(("IVF chosen", "kept exact search")) else
-                   r + " (timed on the machine that saved it, and kept, so that results do not change)"
+        elsewhere = f" (on {meta['machine']}; index.tune() measures this machine)"
+        reasons = [r + " (timed on the machine that saved it, and kept, so that results do not change)"
+                   if not same and r.startswith(("IVF chosen", "kept exact search")) else
+                   r + elsewhere if not same and r.startswith("the CPU measured") else r
                    for r in meta["build_reasons"] if not r.startswith("routing ")]
         reasons += plugin_reasons
         where = "this machine" if same else meta["machine"]
@@ -1286,23 +1291,20 @@ class Index:
                             reasons.append(f"the graph's GPU search width calibrated here ({g.search_label(using)}): "
                                            f"{w} reaches recall@{CALIBRATION_K} {reached:.3f}")
                         redo = True                         # a new path: routing measured again
-            if redo:
-                if remeasure:
-                    self._tune = True              # measured, as asked: the index is tuned from here on
-                if self._tune and not same and not remeasure:
-                    self._tune = False             # routes measured elsewhere: this machine's are siann's defaults
-                    reasons.append(self._route() + "; those saved were measured on another machine")
-                else:
-                    reasons.append(self._route().replace("routing measured", "routing re-measured on this machine",
-                                                         1))
+            if redo:                        # a path the saved routes could not cover
+                line = self._route()            # measured where the index is tuned, siann's defaults where not
+                reasons.append(line + " (redone as the index loaded: a path the saved routes did not cover)")
             else:
                 from ._ivf import describe_routes
-                reasons.append(f"routing as saved, measured on this machine: "
-                               f"{describe_routes(self._routes, gpu and self._device != 'cpu')}")
-        if profile is None and not same and not redo:
-            reasons.append("profile as saved, from another machine (remeasure=False given)")
-        elif profile is None and redo and not same:
-            reasons.append("profile: this process's, as the saved one was measured on another machine")
+                saved = ("siann's defaults" if self._routes.get("defaults") else
+                         "measured on " + ("this machine" if same else meta["machine"]))
+                reasons.append(f"routing as saved, {saved}: "
+                               f"{describe_routes(self._routes, gpu and self._device != 'cpu')}"
+                               + (f"; the CPU: {self._cpu_choice_words()}" if self._cpu_choices else "")
+                               + ("" if same or self._routes.get("defaults") else
+                                  "; index.tune() measures this machine"))
+        if profile is None and not same:
+            reasons.append(f"profile as saved, from {meta['machine']}")
         self._build_reasons = tuple(r for r in reasons if not r.startswith("loaded from"))
         self._finish_plan(reasons, device, gpu)
         return self

@@ -4,7 +4,16 @@ siann's releases, newest first. From 1.0.0 the API (the names `siann` exports, a
 serving API) changes only with a new major version. Earlier releases are described on
 [GitHub](https://github.com/vglazer/siann/releases).
 
-## 2.5.3
+## 3.0.0
+
+- **A saved index loads as it was saved, on any machine, and `Index.load`'s `remeasure=` is removed** (the change
+  of API that makes this release 3.0.0). An index loaded on another machine took siann's default routes and this
+  process's profile, unless `remeasure=True` measured them there or `remeasure=False` kept them; what loading did
+  without the flag had changed in 2.5.0 too. Now a loaded index keeps everything it was saved with: the data's
+  decisions, as before, and the machine's (its routes, the CPU's choices `index.tune()` measured, its profile),
+  which decide only how each search runs, never what it finds. The plan names the machine they were measured on,
+  and where it is not this one, `index.tune()` measures this one, as `remeasure=True` did; drop `remeasure=False`.
+  The Rust crate already took a file's routes as saved.
 
 - **A single query split into more pieces than threads.** A single query on the IVF's split path (`cpu-split`) was
   cut into one run of its probed lists per thread (4); the lists differ in size, so threads waited on the longest.

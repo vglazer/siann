@@ -486,10 +486,9 @@ print(f"calibrated on 1,000 real queries: nprobe {empty.nprobe}, "
 
 `index.save(path)` writes everything the index built (vectors, lists, graph, calibration, routes, profile),
 merging pending additions first and keeping the ids. `siann.Index.load(path)` reads it back without
-rebuilding and returns the same neighbors. It keeps the calibration, which depends only on the data, anywhere;
-the routes and the CPU's choices `index.tune()` measured, which depend on the machine, it keeps on the machine
-that measured them, and on another takes siann's defaults (`remeasure=True` measures them there). The plan says
-which it did.
+rebuilding, as it was saved, and returns the same neighbors: its calibration, which depends only on the data, and
+its routes and the CPU's choices, which depend on the machine. The plan names the machine they were measured on;
+on another, `index.tune()` measures that one.
 
 The same file can be served from a Rust service, with no Python, through the
 [siann crate](https://crates.io/crates/siann): it is the engine this notebook's CPU searches have been running all

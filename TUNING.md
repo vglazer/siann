@@ -100,9 +100,9 @@ measured, on an M3 Max (Music-100, 64 to 2,048 queries) and on 4 Linux CPUs (Mus
 two builds (`routing_2.5.0_mac_tuned.txt`, `routing_2.5.0_linux_tuned.txt`). Like calibration, the timing is
 only as representative as the queries: give `calibration_queries=` (or queries to `tune`) drawn like the ones
 the index will serve. Calibration itself, the search widths that meet the recall target, is always done at
-construction: it counts results rather than timing them. A tuned index loaded on the machine that saved it keeps
-its routes; on another it takes siann's defaults, unless loaded with `remeasure=True`, which measures them there
-([IMPLEMENTATION](IMPLEMENTATION.md#saving-and-loading)).
+construction: it counts results rather than timing them. A saved index loads as it was saved, on any machine: its
+routes, measured or siann's defaults, as they were; the plan names the machine they were measured on, and where
+that is not this one, `index.tune()` measures this one ([IMPLEMENTATION](IMPLEMENTATION.md#saving-and-loading)).
 
 Before routing, `tune` also measures two choices of how the CPU searches, whose best values depend on the machine:
 the threads and pieces a single query split over threads takes (4 threads in 16 pieces by default), and the batch
@@ -113,7 +113,7 @@ on an M3 Max (16-24 queries) and on GitHub's x86-64 and ARM runners (about 24, a
 (`benchmarks/cpu_constants.py`, `cpu_constants_*.txt`). On another machine, `tune` measures them there; as for the
 routes, a default is kept unless another value is at least 10% faster, the plan says what was measured ("the CPU
 measured in 1.7 s: a single query split over 4 threads in 16 pieces; exact search through the BLAS from 16
-queries"), and a saved index keeps them on the machine that measured them. An exact index has no routes to
+queries"), and a saved index keeps them, as it keeps its routes. An exact index has no routes to
 measure: its `tune()` measures the BLAS's batch size alone (`siann.tune` measures where its searches run, on the
 CPU or the GPU).
 
