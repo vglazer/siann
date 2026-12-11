@@ -81,31 +81,29 @@ def test_calibration_queries_kept(tmp_path):
     assert "routing measured" in str(loaded.plan)
 
 
-def test_same_machine_keeps_routes_and_profile(tmp_path):
+def test_same_machine_keeps_routes(tmp_path):
     x = clustered(30_000, 24, 9)
-    profile = siann.Profile({"l2": 7}, "my profile")
-    index = siann.Index(x, "l2", recall=0.9, kind="ivf", profile=profile)
+    index = siann.Index(x, "l2", recall=0.9, kind="ivf")
     index.save(tmp_path / "r.siann")
     loaded = siann.Index.load(tmp_path / "r.siann")
     assert loaded._routes == index._routes
-    assert loaded.profile.source == "my profile"
     assert "routing as saved" in str(loaded.plan) and "loaded from r.siann" in str(loaded.plan)
 
 
 def test_another_machine_gets_what_was_saved(tmp_path, monkeypatch):
-    """On another machine an index is as it was saved, its routes, profile and CPU choices included; the plan names
+    """On another machine an index is as it was saved, its routes and CPU choices included; the plan names
     the machine that measured them, and index.tune() measures this one."""
     x = clustered(30_000, 24, 10)
-    index = siann.Index(x, "l2", recall=0.9, kind="ivf", profile=siann.Profile({"l2": 7}, "my profile"), tune=True)
+    index = siann.Index(x, "l2", recall=0.9, kind="ivf", tune=True)
     index.save(tmp_path / "m.siann")
     saved_on = _index._machine()
     monkeypatch.setattr(_index, "_machine", lambda: "Another processor (arm64, Darwin)")
     loaded = siann.Index.load(tmp_path / "m.siann")
     plan = str(loaded.plan)
     assert loaded._routes == index._routes and loaded._tune and loaded._cpu_choices == index._cpu_choices
-    assert loaded.profile.source == "my profile" and loaded.nprobe == index.nprobe
+    assert loaded.nprobe == index.nprobe
     assert f"routing as saved, measured on {saved_on}" in plan
-    assert "index.tune() measures this machine" in plan and "profile as saved, from" in plan
+    assert "index.tune() measures this machine" in plan
     loaded.tune()
     assert "routing measured" in str(loaded.plan) and "index.tune() measures this machine" not in str(loaded.plan)
 

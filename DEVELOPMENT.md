@@ -106,7 +106,7 @@ flowchart TB
         idx["_index.py: the API, the plan, exact routing"]
         ivfp["_ivf.py: the IVF, calibration, measured routing"]
         graphp["_graph.py, _graph_build.py: the graph"]
-        prof["_profile.py: profiles, siann.tune"]
+        prof["_cpu_choices.py: the machine's choices index.tune() measures"]
     end
 
     subgraph gpu["GPU backend: MLX (or PyTorch, the same kernels)"]
@@ -144,7 +144,7 @@ flowchart TB
 | `python/siann/_cuvs.py` | cuVS as a plug-in: its CAGRA build and search, and its CAGRA file format, read and written |
 | `python/siann/_mlxvs.py` | mlxvs's saved CAGRA graphs (safetensors), read with NumPy alone, for `Index.from_cagra` |
 | `python/siann/graph_metal.py` | Graph search on Apple's GPU: siann's Metal beam search (in `_metal.py`), on MLX and PyTorch MPS |
-| `python/siann/_profile.py` | `siann.Profile`, `siann.tune`, the default profile |
+| `python/siann/_cpu_choices.py` | the machine's choices `index.tune()` measures, and their defaults: exact search's GPU threshold, a split query's threads and pieces, the BLAS's batch size |
 | `python/siann/_memory.py` | The GPU memory budget, MLX's cache cap and whether an index fits on the GPU |
 | `python/siann/_pace.py` | GPU calls sized by time: at most half a second each, by the rate measured |
 | `python/siann/_backends.py` | The GPU backends (MLX, PyTorch on MPS or CUDA) behind the same operations |

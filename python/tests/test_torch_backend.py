@@ -87,8 +87,7 @@ def test_recall_on_torch(tmp_path):
 
 def test_gpu_is_not_an_argument():
     x = clustered(100, 4, 0)
-    for call in (lambda: siann.Index(x, "l2", gpu="torch"), lambda: siann.tune(x, gpu="torch"),
-                 lambda: siann.Index.load("index.siann", gpu="torch")):
+    for call in (lambda: siann.Index(x, "l2", gpu="torch"), lambda: siann.Index.load("index.siann", gpu="torch")):
         with pytest.raises(TypeError, match="gpu"):
             call()
 

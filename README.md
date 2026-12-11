@@ -194,8 +194,8 @@ approx.save("approx.siann")                  # siann.Index.load("approx.siann"),
 Scores are each metric's natural value: the distance for L2 (not squared), L1 and L-infinity, the similarity for
 cosine and inner product. Every choice can be overridden: `kind="exact"`, `"ivf"` or `"graph"`, `device="cpu"` or
 `"gpu"`, for one search `nprobe=` (the IVF's depth), `ef=` (the graph's width) or `path=` (the device and method,
-one of `index.paths`), `backend="torch"` for PyTorch instead of MLX (on Apple's GPU or an NVIDIA one), and a profile
-from `siann.tune` ([TUNING](TUNING.md)). The API is what `siann` exports, documented in the [API
+one of `index.paths`), `backend="torch"` for PyTorch instead of MLX (on Apple's GPU or an NVIDIA one), and
+`index.tune()` to measure your machine ([TUNING](TUNING.md)). The API is what `siann` exports, documented in the [API
 reference](https://siann.readthedocs.io); its modules are internal.
 
 ## Rust

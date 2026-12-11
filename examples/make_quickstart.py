@@ -389,19 +389,19 @@ axes[0].set_ylabel("queries per second"); axes[0].legend()
 fig.tight_layout()
 """),
     md("""
-**Exact search's routing** comes from a *profile*: a threshold batch size per metric, above which a search
-goes to the GPU. The default profile was tuned on an Apple M3 Max with about a million vectors;
-`siann.tune` measures your own vectors on your machine (here two metrics, about half a minute). A profile
-applies only where you pass it: `profile=` for one index, `siann.use_profile(profile)` for the process;
-`profile.save(path)` and `siann.Profile.load(path)` keep it. `index.route(batch)` says where a batch goes.
-On the CPU, `index.tune()` on an exact index measures the batch size from which its search goes through the BLAS.
+**Exact search's device** comes from a threshold batch size per metric, from which a search goes to the GPU:
+siann's default, measured on an Apple M3 Max with about a million vectors, until `index.tune()` measures this
+machine, as it measures an approximate index's routes. `index.route(batch)` says where a batch goes.
 """),
     code("""
-profile = siann.tune(xb, metrics=("l2", "cosine"), budget=30)
-for m in profile.cpu_below:
-    print(f"{NAMES[m]}: siann's default {siann.DEFAULT_PROFILE.describe(m)}; measured here {profile.describe(m)}")
-tuned = siann.Index(xb, "l2", profile=profile)
-{b: tuned.route(b) for b in (1, 8, 64, 1000)}
+def gpu_line(ix):
+    return next(line.strip() for line in str(ix.plan).splitlines() if line.lstrip().startswith("GPU found"))
+
+
+print(gpu_line(exact))
+exact.tune()
+print(gpu_line(exact))
+{b: exact.route(b) for b in (1, 8, 64, 1000)}
 """),
 
     # 6. Changing an index
@@ -496,7 +496,7 @@ print(f"calibrated on 1,000 real queries: nprobe {empty.nprobe}, "
     md("""
 ## 7. Saving and loading
 
-`index.save(path)` writes everything the index built (vectors, lists, graph, calibration, routes, profile),
+`index.save(path)` writes everything the index built (vectors, lists, graph, calibration, routes),
 merging pending additions first and keeping the ids. `siann.Index.load(path)` reads it back without
 rebuilding, as it was saved, and returns the same neighbors: its calibration, which depends only on the data, and
 its routes and the CPU's choices, which depend on the machine. The plan names the machine they were measured on;

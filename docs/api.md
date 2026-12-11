@@ -18,12 +18,6 @@ is what [its documentation](https://docs.rs/siann) shows.
 
 ::: siann.Plan
 
-## Routing between the GPU and the CPU
-
-::: siann.Profile
-
-::: siann.tune
-
-::: siann.use_profile
+## The GPU
 
 ::: siann.gpu_available

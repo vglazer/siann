@@ -21,8 +21,6 @@ if TYPE_CHECKING:
 
     from numpy.typing import ArrayLike
 
-    from ._profile import Profile
-
 from . import _backends
 from ._cpu import DEFAULT_ROUTES, FORMAT, FORMAT_VERSION, NEVER
 
@@ -288,12 +286,6 @@ def _check_device(device: str) -> None:
         raise ValueError(f"device must be 'auto', 'gpu' or 'cpu', not {device!r}")
 
 
-def _check_profile(profile) -> None:
-    from ._profile import Profile
-    if profile is not None and not isinstance(profile, Profile):
-        raise TypeError("profile must be a siann.Profile (from siann.tune or siann.Profile.load)")
-
-
 class Index:
     """An index over base vectors ``xb`` (n, d), searched by ``metric``: "l2", "l1", "linf", "cosine"
     or "ip" (inner product). The index holds ``xb`` itself where it is a C-contiguous float32 array, not a copy,
@@ -314,9 +306,8 @@ class Index:
     nprobe. The target holds for queries like the
     calibration sample: pass ``calibration_queries`` (representative queries, up to 1,000 used) when the
     queries differ from the base vectors, as they often do. ``device`` is "auto" (where a GPU is
-    available, each search goes to the GPU or the CPU by its batch size, from ``profile``'s threshold for the
-    metric; otherwise the CPU), "gpu" or "cpu". ``profile`` is a ``siann.Profile`` (from ``siann.tune``),
-    by default the one set by ``siann.use_profile`` or siann's own; it is fixed when the index is built.
+    available, each search goes to the GPU or the CPU by its batch size: exact search by siann's threshold for
+    the metric, or the one ``index.tune()`` measured; otherwise the CPU), "gpu" or "cpu".
     ``backend`` is the framework siann's GPU work runs through, whenever a search or a build uses the GPU: "auto"
     (MLX where it finds a GPU, otherwise PyTorch), "mlx" or "torch" (PyTorch on Apple's GPU, or on an NVIDIA GPU);
     the CPU always runs siann's Rust code. Each device's copy of the vectors is built the first time a search needs it; an index too
@@ -357,7 +348,7 @@ class Index:
     _graph_reached_all = None  # and each of its searches' ({"cpu": ..., "gpu-siann": ..., ...})
 
     def __init__(self, xb: ArrayLike, metric: str = "l2", recall: float | None = None, *, device: str = "auto",
-                 backend: str = "auto", profile: Profile | None = None, kind: str = "auto", nlist: int | None = None,
+                 backend: str = "auto", kind: str = "auto", nlist: int | None = None,
                  storage: str = "auto", calibration_queries: ArrayLike | None = None, graph_builder: str = "auto",
                  graph_search: str = "siann", require_recall: bool = True, graph_knn_scan: str = "auto",
                  tune: bool = False) -> None:
@@ -376,13 +367,11 @@ class Index:
             raise ValueError(f"storage must be 'auto', 'float32' or 'uint8', not {storage!r}")
         _check_knn_scan(graph_knn_scan, metric, graph_builder)
         _check_device(device)
-        _check_profile(profile)
         x = _as_matrix(xb, "xb")
         if x.shape[1] == 0:
             raise ValueError("xb's vectors have no dimensions")
-        from ._profile import current_profile
-        gpu = self._setup(_normalized(x, "xb") if metric == "cosine" else x, metric, recall, device, gpu,
-                          profile if profile is not None else current_profile(), kind, nlist, storage)
+        gpu = self._setup(_normalized(x, "xb") if metric == "cosine" else x, metric, recall, device, gpu, kind,
+                          nlist, storage)
         self._set_plugins(graph_builder, graph_search)
         self._require_recall = bool(require_recall)
         self._knn_scan = graph_knn_scan
@@ -444,7 +433,7 @@ class Index:
         self._graph_builder, self._graph_search = builder, search
         return lines
 
-    def _setup(self, x: np.ndarray, metric: str, recall, device: str, gpu: str, profile, kind: str, nlist,
+    def _setup(self, x: np.ndarray, metric: str, recall, device: str, gpu: str, kind: str, nlist,
                storage: str, ids=None, clustered=(None, None)) -> bool:
         """The state an index starts from, built or loaded: ``x`` its vectors (normalized for cosine), the
         options it was built with, the GPU backend resolved and checked (refused with ``device="gpu"`` where
@@ -462,7 +451,6 @@ class Index:
         if self._too_big and device == "gpu":
             raise RuntimeError(f"device='gpu', but {self._too_big}")
         usable = self._gpu is not None and not self._too_big
-        self._profile = profile
         self._device_arg = device
         self._device = device if device != "auto" else ("auto" if usable else "cpu")
         self._layouts: dict[str, object] = {}
@@ -567,8 +555,12 @@ class Index:
         elif gpu and self._ivf is not None:
             reasons.append("GPU found: approximate searches routed as above")
         elif gpu:
-            reasons.append(f"GPU found: {self._profile.describe(metric)} "
-                           f"(profile: {self._profile.source})")
+            from ._cpu_choices import describe_exact
+            measured = "exact_gpu_from" in self._cpu_choices
+            reasons.append(f"GPU found: exact search {describe_exact(self._exact_gpu_from())} ("
+                           + ("measured by index.tune()" if measured else
+                              "siann's default for the metric, measured on an Apple M3 Max with about a million "
+                              "vectors; index.tune() measures this machine") + ")")
         else:
             reasons.append("no GPU found: every search on the CPU")
         if self._ivf is None:
@@ -876,7 +868,7 @@ class Index:
         return value, reached, exact_seconds, time.perf_counter() - t
 
     def _route(self, queries: np.ndarray | None = None) -> str:
-        """Sets the IVF's routes: from the profile, by siann's defaults, or (tuned) measured on ``queries`` or the
+        """Sets the IVF's routes: by siann's defaults, or (tuned) measured on ``queries`` or the
         calibration sample; returns the plan's line."""
         from ._ivf import ROUTE_BATCHES, describe_routes, measure_routes
         on_gpu = self._gpu is not None and self._device != "cpu"
@@ -929,6 +921,9 @@ class Index:
         if "blas_from" in self._cpu_choices:
             b = self._cpu_choices["blas_from"]
             words.append("exact search through the BLAS " + ("never" if b >= NEVER else f"from {b:,} queries"))
+        if "exact_gpu_from" in self._cpu_choices:
+            from ._cpu_choices import describe_exact
+            words.append(f"exact search {describe_exact(self._cpu_choices['exact_gpu_from'])}")
         return "; ".join(words)
 
     def _measure_cpu_choices(self, q: np.ndarray | None) -> str:
@@ -954,6 +949,16 @@ class Index:
         if blas:
             blas_from, _ = measure_blas_from(self._core(), q, k)
             self._cpu_choices["blas_from"] = int(blas_from)
+        if self._ivf is None and self._gpu_usable() and self._device == "auto":
+            from ._cpu_choices import EXACT_BATCHES, measure_exact_gpu_from
+            from ._ivf import clear_gpu_cache
+            want = max(EXACT_BATCHES)
+            if len(q) < want:                        # topped up with base vectors to the largest batch timed
+                rng = np.random.default_rng(3)
+                q = np.concatenate([q, self._x[rng.choice(self.n, size=min(self.n, want - len(q)), replace=False)]])
+            self._cpu_choices["exact_gpu_from"] = measure_exact_gpu_from(
+                lambda qq, kk, dev: self.search(qq, kk, device=dev), self.metric, q, k,
+                lambda: clear_gpu_cache(self._gpu))
         words = self._cpu_choice_words()
         return f"the CPU measured in {time.perf_counter() - t:.1f} s: {words}" if words else \
             "the CPU: nothing to measure"
@@ -1011,11 +1016,11 @@ class Index:
         threads takes, and the batch size from which exact search goes through the BLAS; siann's defaults suit
         the machines they were measured on, an M3 Max and 4 Linux ARM CPUs), then routing, every path timed at
         batch sizes from 1 to 4,096, each batch size routed to the fastest. An exact index measures the BLAS's
-        batch size alone (siann.tune measures where its searches run, on the CPU or the GPU). The index stays
+        batch size and, with a GPU, the batch size from which its searches run there. The index stays
         tuned: growth and ``calibrate`` measure again, and a saved index keeps what was measured, on any machine
         it is loaded on (tune there to measure that machine). Calibration (the search widths for the recall
         target) is unchanged."""
-        if self._ivf is None:                  # exact search: the CPU's kernel or the BLAS (siann.tune: CPU or GPU)
+        if self._ivf is None:                  # exact search: the CPU's kernel or the BLAS, the CPU or the GPU
             q = None if queries is None else self._checked_queries(queries)[:1000]
             self._tune = True
             line = self._measure_cpu_choices(q)
@@ -1057,7 +1062,7 @@ class Index:
     @_changing
     def save(self, path: str | os.PathLike[str]) -> None:
         """Writes the index to ``path`` (a NumPy ``.npz`` file, written at exactly that path): the base
-        vectors, the IVF's centroids and lists, the calibration and its sample, the routes, the profile and
+        vectors, the IVF's centroids and lists, the calibration and its sample, the routes and
         the plan. ``siann.Index.load(path)`` reads it back on any machine. Added vectors still in the buffer
         are merged, and removed ones compacted, first."""
         from . import __version__
@@ -1068,7 +1073,7 @@ class Index:
                 "saved": time.strftime("%Y-%m-%d"), "machine": _machine(), "metric": self.metric,
                 "recall": self.recall, "kind": "ivf" if self._ivf is not None else "exact", "nprobe": self._nprobe, "storage": self._storage,
                 "ivf_metric": self._ivf.metric if self._ivf else None, "routes": self._routes,
-                "profile": self._profile.to_dict(), "build_reasons": list(self._build_reasons),
+                "build_reasons": list(self._build_reasons),
                 "calibration": None if self._ivf is None else ("own" if self._cal_ids is not None else "given"),
                 "clustered": list(self._clustered), "next_id": self._next_id,
                 "build_args": {"kind": self._kind_arg, "nlist": self._nlist_arg, "storage": self._storage_arg,
@@ -1108,7 +1113,7 @@ class Index:
 
     @classmethod
     def from_cagra(cls, path: str | os.PathLike[str], metric: str, recall: float, *, xb: ArrayLike | None = None,
-                   device: str = "auto", backend: str = "auto", profile: Profile | None = None, storage: str = "auto",
+                   device: str = "auto", backend: str = "auto", storage: str = "auto",
                    calibration_queries: ArrayLike | None = None, graph_search: str = "siann") -> Index:
         """An index over a CAGRA graph built elsewhere: a file cuVS saved (``cuvs.neighbors.cagra.save``, with or
         without the vectors) or mlxvs saved (``mlxvs.CagraIndex.save``), built by L2, inner product or cosine.
@@ -1162,25 +1167,23 @@ class Index:
         index._imported = {"links": links, "seconds": seconds,
                            "builder": f"another library ({GRAPH_METRIC[g['metric']]} imported from {Path(path).name})",
                            "made": f"imported from {Path(path).name} ({GRAPH_METRIC[g['metric']]}, {what}) in {seconds:.1f} s"}
-        index.__init__(x, metric, recall, device=device, backend=backend, profile=profile, kind="graph",
+        index.__init__(x, metric, recall, device=device, backend=backend, kind="graph",
                        storage=storage, calibration_queries=calibration_queries, graph_builder="siann",
                        graph_search=graph_search)
         return index
 
     @classmethod
     def load(cls, path: str | os.PathLike[str], *, device: str = "auto", backend: str = "auto",
-             profile: Profile | None = None) -> Index:
+) -> Index:
         """An index saved by ``index.save(path)``, as it was saved, on any machine: what depends on the data (its
         lists, graph, calibrated widths, its choice between the IVF and exact search) and what depends on the
-        machine (its routes, the CPU's choices and its profile, which decide only how each search runs, not what
+        machine (its routes and the CPU's choices, which decide only how each search runs, not what
         it finds) alike. The plan says on which machine they were decided; where it is not this one,
-        ``index.tune()`` measures this machine. ``profile`` gives a profile in place of the saved one."""
+        ``index.tune()`` measures this machine."""
         gpu = backend
         from ._ivf import IVF
-        from ._profile import Profile
         from .ivf_build import lists_from_assign
         _check_device(device)
-        _check_profile(profile)
         try:
             data = np.load(path, allow_pickle=False)
             meta = json.loads(bytes(data["meta"]).decode("utf-8"))
@@ -1200,13 +1203,16 @@ class Index:
         self._knn_scan = args.get("graph_knn_scan", "auto")
         self._tune = bool(args.get("tune", not meta["routes"].get("defaults", False)))
         gpu = self._setup(np.ascontiguousarray(data["x"], dtype=np.float32), meta["metric"], meta["recall"], device,
-                          gpu, profile if profile is not None else Profile.from_dict(meta["profile"]),
+                          gpu,
                           args.get("kind") or ("exact" if given_exact else "auto"), args.get("nlist"),
                           args.get("storage") or "auto",
                           ids=np.asarray(data["ids"], dtype=np.int64) if "ids" in data else None,
                           clustered=tuple(meta.get("clustered") or (None, None)))
         if self._tune:                                 # as saved, as its routes are
             self._cpu_choices.update(meta.get("cpu_choices") or {})
+        old = (meta.get("profile") or {}).get("cpu_below", {})      # files before 3.0.0: exact search's threshold
+        if meta["metric"] in old and old[meta["metric"]] != self._exact_gpu_from():
+            self._cpu_choices.setdefault("exact_gpu_from", old[meta["metric"]])
         plugin_reasons = self._load_plugins(args.get("graph_builder", "auto"), args.get("graph_search", "siann"))
         self._storage, self._nprobe, self._routes = meta["storage"], meta["nprobe"], dict(meta["routes"])
         if meta["kind"] != "ivf" and "calibration_queries" in data:
@@ -1291,14 +1297,12 @@ class Index:
                                + (f"; the CPU: {self._cpu_choice_words()}" if self._cpu_choices else "")
                                + ("" if same or self._routes.get("defaults") else
                                   "; index.tune() measures this machine"))
-        if profile is None and not same:
-            reasons.append(f"profile as saved, from {meta['machine']}")
         self._build_reasons = tuple(r for r in reasons if not r.startswith("loaded from"))
         self._finish_plan(reasons, device, gpu)
         return self
 
     def _ivf_path(self, batch: int, device: str | None, approximate: bool = False, ivf_only: bool = False) -> str:
-        """The path a batch takes: by the device (given, or chosen by the profile) and the batch size; exact
+        """The path a batch takes: by the device (given, or chosen by the routes) and the batch size; exact
         search where measured faster ("cpu-exact", "gpu-exact"), unless ``approximate``; the IVF's scans alone
         where ``ivf_only`` (an nprobe given). Decided in Rust (siann::routes::Routes::path), as the crate's serving
         API takes it."""
@@ -1337,19 +1341,20 @@ class Index:
         """The number of dimensions of each vector."""
         return self._x.shape[1]
 
-    @property
-    def profile(self):
-        """The ``siann.Profile`` whose thresholds this index routes by."""
-        return self._profile
-
     def route(self, batch: int) -> str:
         """The device ("gpu" or "cpu") a search of ``batch`` queries goes to."""
         if self._ivf is not None:
             return self._ivf_path(batch, None).split("-")[0]
         if self._device != "auto":
             return self._device
-        t = self._profile.threshold(self.metric)
+        t = self._exact_gpu_from()
         return "cpu" if t is None or batch < t else "gpu"
+
+    def _exact_gpu_from(self) -> int | None:
+        """The batch size from which exact search runs on the GPU (None: always the CPU): measured by
+        ``index.tune()``, else siann's default for the metric."""
+        from ._cpu_choices import EXACT_GPU_FROM
+        return self._cpu_choices.get("exact_gpu_from", EXACT_GPU_FROM[self.metric])
 
     def __repr__(self) -> str:
         return f"siann.Index({self.n:,} vectors, {self.d} dimensions, metric={self.metric!r}, device={self._device!r})"

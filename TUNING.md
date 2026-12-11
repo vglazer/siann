@@ -20,7 +20,7 @@ search, where the same sample of queries calibrates the index and times its rout
 | nprobe and the graph's search widths, for a recall target | 1,000 of the index's own vectors, when it is built | pass `calibration_queries=`, a sample of your queries, or later `index.calibrate(queries)` |
 | Exact search, the IVF or the graph, CPU or GPU, which scan, by batch size | siann's defaults, the same on every build (no timing) | `tune=True` or `index.tune()` to time every path at 1 to 4,096 queries per batch on your machine; `kind="exact"`, `"ivf"` or `"graph"` to choose the method; `path=` for one search |
 | How the CPU searches: a split single query's threads and pieces, the batch size exact search goes through the BLAS from | siann's defaults, chosen across an M3 Max, 4 Linux ARM CPUs and GitHub's x86-64 and ARM runners | `tune=True` or `index.tune()` |
-| Exact search: CPU or GPU | siann's default profile, from an Apple M3 Max and about a million vectors | `siann.tune(xb)` on your data and machine |
+| Exact search: CPU or GPU | siann's default threshold for the metric, from an Apple M3 Max and about a million vectors | `index.tune()` on your data and machine |
 | When an index that changes re-clusters | its lists' balance and size at each merge of added vectors | `index.recluster()`, when you choose |
 | Whether an index that changes keeps a graph | kept, extended at each merge (10,000 added vectors or 1% of the index: about 0.4 s on an M3 Max), rebuilt at a re-clustering or after removals (11-17 s per million vectors) | `index.recluster()` to rebuild it when you choose; `kind="ivf"` to keep no graph |
 
@@ -114,8 +114,8 @@ on an M3 Max (16-24 queries) and on GitHub's x86-64 and ARM runners (about 24, a
 routes, a default is kept unless another value is at least 10% faster, the plan says what was measured ("the CPU
 measured in 1.7 s: a single query split over 4 threads in 16 pieces; exact search through the BLAS from 16
 queries"), and a saved index keeps them, as it keeps its routes. An exact index has no routes to
-measure: its `tune()` measures the BLAS's batch size alone (`siann.tune` measures where its searches run, on the
-CPU or the GPU).
+measure: its `tune()` measures the BLAS's batch size and, with a GPU, the batch size from which its searches run
+there ([Exact search: GPU or CPU](#exact-search-gpu-or-cpu)).
 
 To choose the path of one search yourself, pass `path=`: `index.search(xq, 10, path="cpu-graph")` searches
 the graph on the CPU whatever the batch size, at its calibrated width. `index.paths` lists the paths an index
@@ -130,11 +130,11 @@ the search on that method. The Rust crate takes the same CPU paths and widths (`
 ## Exact search: GPU or CPU
 
 Where a GPU is available, `siann.Index` sends each exact search to the GPU or the CPU by its batch size: the
-CPU below the profile's threshold for the metric, the GPU from it. A GPU call has a fixed cost that a large
+CPU below a threshold for the metric, the GPU from it: siann's default, or the one `index.tune()` measured. A GPU call has a fixed cost that a large
 batch spreads thin; the CPU's cost grows with the number of vectors searched. So where the two cross
 depends on the metric, the hardware and the size of the collection.
 
-**The default** comes from `siann.tune` on an Apple M3 Max (12 performance and 4 efficiency cores, 40-core
+**The default** was measured on an Apple M3 Max (12 performance and 4 efficiency cores, 40-core
 GPU) with collections of about a million vectors: SIFT1M for L2, L1 and L-infinity, GloVe-100 for cosine and
 inner product, and the first 100,000 DBpedia OpenAI vectors (1,536 dimensions) for cosine and L2. For each
 metric it takes the smallest threshold across those datasets, so the CPU gets only batch sizes where it
@@ -150,7 +150,7 @@ is clearly faster on every one (`benchmarks/exact_routing.py`, `benchmarks/resul
 **Smaller collections favor the CPU for small batches.** On 200,000 vectors of 128 dimensions (the
 quickstart notebook's), the CPU is faster for L2 up to 16 queries per batch, where the default sends every
 batch from 2 to the GPU. If your collection is far from a million vectors, or your Mac is not an M3 Max,
-tune.
+call `index.tune()`.
 
 **L1 and L-infinity go to the CPU for single queries only.** On SIFT1M the CPU leads at one query (L1: 237
 per second against 201 on the GPU), the two are level from 2 to 4 queries, within the spread of
@@ -163,38 +163,32 @@ batch sizes by a clear margin, and tuning finds them.
 ```python
 import siann
 
-profile = siann.tune(xb)                                # your base vectors; about a minute
-print(profile)                                          # thresholds, and the measured rates
-index = siann.Index(xb, "l2", profile=profile)         # one index
-siann.use_profile(profile)                              # or every index in this process
-profile.save("profile.json")                            # and siann.Profile.load("profile.json") later
+index = siann.Index(xb, "l2")                     # exact; or with recall=0.95 for an IVF and a graph
+index.tune()                                      # measures this machine; or tune=True at the build
+print(index.plan)                                 # says what was measured
+index.save("index.siann")                         # and keeps it with the index
 ```
 
-- **Data:** `siann.tune(xb)` times both devices on all of your base vectors, since the crossover depends
-  on the collection's size, with a sample of them as queries. Pass `xq=` to time with real queries.
-- **What it measures:** `metrics=` (all five by default) at `batches=` (1 to 1,024 queries, doubling), with
-  `k=10`. Ask only for the metrics you use: each takes its share of the budget. An approximate index's routes
-  are its own: `index.tune()` measures them.
-- **Time:** `budget=60` seconds in all. Each batch size is timed on each device as the median of three
-  calls after a warm-up call, which also compiles the GPU kernels for that shape; a tight budget cuts the
-  repeats, not the batch sizes.
-- **The threshold** for a metric moves from siann's default only where the other device was at least 10%
-  faster: the GPU takes every batch from the smallest measured size from which it wins at every larger
-  one, the CPU winning a size only by that margin, and between the sizes measured the default holds.
-  Repeated runs differ by up to 15%, so a smaller difference is not acted on.
-- **A latency budget:** `print(profile)` lists the measured queries per second of every path at each batch
-  size, so you can see which batch sizes fit.
-- **Applying it:** a profile takes effect only where you pass it, with `profile=` or
-  `siann.use_profile`, so results never depend on a file you forgot about. `index.plan` names the profile
-  and the threshold in use, and `index.route(batch)` says where a batch of that size goes.
-- **Pinning a device:** `device="cpu"` or `"gpu"`, for an index or for one search, overrides any profile.
-- **The GPU backend:** siann's default profile was measured with MLX. With `backend="torch"`, whose fixed cost
-  per call is higher, tune with `siann.tune(xb, backend="torch")`.
+- **What it measures:** for an exact index, the batch size from which its searches run on the GPU (where there
+  is one) and the batch size from which the CPU's exact search goes through the BLAS; for an approximate
+  index, the CPU's choices and then every path's speed at 1 to 4,096 queries per batch, the routes
+  ([Approximate search](#approximate-search-where-each-batch-runs)).
+- **Data:** the index's own vectors, so that the crossover fits the collection's size, and as queries the ones
+  passed to `tune` (`index.tune(queries)`), else the calibration sample or a sample of the vectors.
+- **Time:** seconds: about 20 for an exact index's devices; each batch size is timed on each device in rounds,
+  interleaved, after a warm-up call that also compiles the GPU kernels for that shape.
+- **A measured value** moves from siann's default only where the other choice was at least 10% faster:
+  repeated runs differ by up to 15%, so a smaller difference is not acted on.
+- **Kept:** a saved index keeps what was measured, and loads with it on any machine; the plan names the machine
+  it was measured on, and `index.tune()` there measures that one. `index.route(batch)` says where a batch goes.
+- **Pinning a device:** `device="cpu"` or `"gpu"`, for an index or for one search, overrides the threshold.
+- **The GPU backend:** siann's defaults were measured with MLX. With `backend="torch"`, whose fixed cost per call
+  is higher, tune the index built with it.
 
 To rerun the measurements behind siann's defaults, on your own copy of the datasets:
 
 ```sh
 cd benchmarks
-uv run --group bench python exact_routing.py    # exact search's default profile
+uv run --group bench python exact_routing.py    # exact search's default thresholds
 uv run --group bench python ivf_routing.py      # approximate search's routes, by dataset
 ```

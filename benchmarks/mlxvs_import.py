@@ -44,7 +44,6 @@ def write_siann_file(path, x, centers, indices, offsets, recall, cal_q, builder)
         "format": _index.FORMAT, "format_version": _index.FORMAT_VERSION, "siann": siann.__version__,
         "saved": time.strftime("%Y-%m-%d"), "machine": f"built by {builder}", "metric": "l2", "recall": recall,
         "kind": "ivf", "nprobe": 1, "storage": storage, "ivf_metric": "l2", "routes": {},
-        "profile": siann.DEFAULT_PROFILE.to_dict(),
         "build_reasons": [f"approximate search: an IVF of {nlist:,} lists built by {builder}, imported",
                           _index.Index._storage_line(storage, "gpu"),
                           "calibrated: nprobe 1 (not yet calibrated) on the given calibration queries"],

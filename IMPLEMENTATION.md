@@ -50,7 +50,7 @@ flowchart TB
     table --> everywhere{"exact search the fastest<br/>at every size?"}
     everywhere -- yes --> exact
     everywhere -- no --> approx["the table routes each search"]
-    exact --> ebatch{"GPU, and a batch<br/>above the profile's threshold?"}
+    exact --> ebatch{"GPU, and a batch<br/>above the metric's threshold?"}
     ebatch -- yes --> ge["GPU kernels<br/>L2, cosine, inner product: matrix multiply + two-stage top-k<br/>L1, L-infinity: tiled kernel + top-k"]
     ebatch -- no --> metric{"metric?"}
     metric -- "L2, cosine, inner product" --> cb["BLAS from Rust + Rust top-k"]
@@ -80,8 +80,8 @@ flowchart TB
    search takes the entry of the largest size at or below its batch ([TUNING](TUNING.md)).
 5. **IVF or exact:** tuned, where exact search is the fastest at every size, the index keeps exact search alone.
 
-Exact search routes by a *profile*: for each metric, the batch size from which the GPU is faster
-([TUNING](TUNING.md#exact-search-gpu-or-cpu)). Every choice can be overridden: `kind=`, `device=`, and for one
+Exact search routes by a threshold: for each metric, the batch size from which the GPU is faster, siann's
+default or measured by `index.tune()` ([TUNING](TUNING.md#exact-search-gpu-or-cpu)). Every choice can be overridden: `kind=`, `device=`, and for one
 search `nprobe=`, `ef=` or `path=`.
 
 The target holds on average for queries like the calibration sample: on new queries recall lands within a few
@@ -122,8 +122,8 @@ dimensions. A file the Rust crate loads gives it its own copy.
 `index.save(path)` writes one NumPy `.npz` file, read back with pickling disabled: the vectors, the IVF's
 centroids and lists, the graph's links, the calibration sample, and a JSON header with the settings, the routes
 and the plan. A loaded index is as it was saved, on any machine: the data's decisions (the lists, nprobe, the graph
-and its widths, the choice of method), so it returns the same neighbors anywhere, and the machine's (the profile,
-the routes and the CPU's choices: a split query's threads and pieces, the BLAS's batch size), which decide only
+and its widths, the choice of method), so it returns the same neighbors anywhere, and the machine's (the routes,
+exact search's GPU threshold and the CPU's choices: a split query's threads and pieces, the BLAS's batch size), which decide only
 how each search runs. The plan names the machine they were measured on; where it is not this one, `index.tune()`
 measures this one. The Rust crate reads the same file, and takes its routes and choices as saved.
 

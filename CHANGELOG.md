@@ -15,10 +15,15 @@ Changes of API, which make this release 3.0.0:
   (`graph_builder="auto"`, for its faster builds), and siann's search serves it; `graph_search="cuvs"` or
   `"mlxvs"` makes the plug-in's search the GPU graph search, routed like siann's. A file saved with "auto" loads
   with siann's search. To compare the two searches, build one index with each.
-- **Profiles hold exact search's thresholds alone:** `Profile(..., ivf=...)` and `siann.tune(..., recall=...)`
-  are removed. A profile's thresholds for approximate search replaced an index's own routes, could take no graph or
-  exact routes, and duplicated what `index.tune()` measures. An older profile file loads, its approximate part
-  left out.
+- **`index.tune()` is how siann measures a machine, for every index; `siann.tune`, `siann.Profile`,
+  `siann.DEFAULT_PROFILE`, `siann.use_profile` and the `profile=` argument (of `Index`, `Index.load` and
+  `Index.from_cagra`) are removed,** with `Index.profile`. Exact search's device, the batch size from which it runs
+  on the GPU, is siann's default for the metric (the same thresholds the default profile held) until
+  `index.tune()` on the exact index measures it, as it measures an approximate index's routes; a saved index keeps
+  it. A profile measured exact search's devices apart from any index and applied by hand, or to every index in the
+  process (`use_profile`), and could hold approximate search's thresholds too, in place of an index's own routes.
+  Instead of `siann.tune(xb)` and `profile=`, call `index.tune()`; a file saved with a measured profile keeps its
+  threshold for the index's metric.
 - **`storage="float16"` is removed:** the CPU's lists are float32 or bytes, and the GPU's float16 lists are its own
   choice, so it built the same index as "float32".
 - **`kind="graph"` keeps every batch on the graph** where the GPU cannot search it (no GPU, or its graph search left
