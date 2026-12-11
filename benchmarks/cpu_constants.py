@@ -1,4 +1,5 @@
-"""Two fixed choices of siann's CPU search, timed at other values (siann._cpu._set_cpu_constants), interleaved
+"""Two fixed choices of siann's CPU search, timed at other values (the index's
+siann._cpu.Core.set_cpu_choices), interleaved
 (timing.interleaved), on SIFT1M (L2) and Music-100 (inner product):
 
   split: a single query on the IVF's cpu-split path, at threads/pieces (ivf::SPLIT, ivf::SPLIT_TASKS), IVFs at
@@ -34,7 +35,7 @@ def split() -> None:
 
             def case(threads, tasks, index=index, xq=xq):
                 def run(r):
-                    _cpu._set_cpu_constants(split_threads=threads, split_tasks=tasks)
+                    index._core().set_cpu_choices(split=(threads, tasks))
                     qs = xq[1000 + (r % 25) * 300: 1000 + (r % 25) * 300 + 300]
                     t = time.perf_counter()
                     for q in qs:
@@ -58,7 +59,7 @@ def blas_from() -> None:
 
             def case(cut, b=b, calls=calls, index=index, xq=xq):
                 def run(r):
-                    _cpu._set_cpu_constants(blas_from=cut)
+                    index._core().set_cpu_choices(blas_from=cut)
                     start = 1000 + (r % 20) * 400
                     t = time.perf_counter()
                     for i in range(calls):
