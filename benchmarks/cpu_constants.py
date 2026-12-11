@@ -8,10 +8,12 @@ siann._cpu.Core.set_cpu_choices), interleaved
          9 rounds, distinct queries each round.
 
 On Linux, run with a wheel that links siann's OpenBLAS, as the released wheels do (built with
---features siann/openblas); the script refuses one that does not.
+--features siann/openblas); the script refuses one that does not. With --synthetic, where the datasets are not at
+hand (GitHub's runners), 1,000,000 clustered vectors (x86_cpu.py's) in 128 and in 100 dimensions take the places
+of SIFT1M and Music-100, by L2 and inner product.
 
     uv run --group bench python cpu_constants.py split
-    uv run --group bench python cpu_constants.py blas-from
+    uv run --group bench python cpu_constants.py blas-from [--synthetic]
 """
 import sys
 import time
@@ -19,17 +21,30 @@ import time
 import siann
 from siann import _cpu
 
-from datasets import load
 from timing import interleaved
 
 SPLITS = [(4, 4), (4, 8), (4, 16), (4, 32), (8, 8), (8, 16), (8, 32), (2, 8), (2, 16)]   # (threads, pieces)
 BATCHES = (1, 2, 4, 6, 8, 10, 12, 16, 24, 32, 64)
 DATA = (("sift", "l2"), ("music100", "ip"))
+SYNTHETIC = {"sift": 128, "music100": 100}            # each dataset's dimension, for --synthetic
 
 
-def split() -> None:
+def load_data(ds: str, synthetic: bool):
+    """The dataset's base vectors and 10,000 queries, or as many clustered vectors in its dimension."""
+    if not synthetic:
+        from datasets import load  # h5py: not on GitHub's runners
+        return load(ds, 10000)
+    import numpy as np
+    from x86_cpu import INTRINSIC, clustered
+    rng = np.random.default_rng(0)
+    w = rng.standard_normal((INTRINSIC, SYNTHETIC[ds]), dtype=np.float32)
+    centers = 2 * rng.standard_normal((100, INTRINSIC), dtype=np.float32)
+    return clustered(1_000_000, rng, centers, w), clustered(10_000, rng, centers, w)
+
+
+def split(synthetic: bool = False) -> None:
     for ds, metric in DATA:
-        xb, xq = load(ds, 10000)
+        xb, xq = load_data(ds, synthetic)
         for recall in (0.95, 0.99):
             index = siann.Index(xb, metric, recall=recall, kind="ivf", calibration_queries=xq[:1000])
 
@@ -49,11 +64,11 @@ def split() -> None:
                 for (th, ta), s in res.items()), flush=True)
 
 
-def blas_from() -> None:
+def blas_from(synthetic: bool = False) -> None:
     for ds, metric in DATA:
-        xb, xq = load(ds, 10000)
+        xb, xq = load_data(ds, synthetic)
         index = siann.Index(xb, metric, kind="exact")
-        print(f"{ds} {metric}: ms per query, median [min, max] over 9 rounds; BLAS / kernel", flush=True)
+        print(f"{ds if not synthetic else f'clustered, {xb.shape[1]} dimensions'} {metric}: ms per query, median [min, max] over 9 rounds; BLAS / kernel", flush=True)
         for b in BATCHES:
             calls = max(2, 32 // b)
 
@@ -75,5 +90,9 @@ def blas_from() -> None:
 if __name__ == "__main__":
     if not _cpu.blas_available():
         sys.exit("this siann links no BLAS: build it with --features siann/openblas, as the released wheels are")
-    print(f"siann {siann.__version__}", flush=True)
-    {"split": split, "blas-from": blas_from}[sys.argv[1]]()
+    import os
+    import platform
+    synthetic = "--synthetic" in sys.argv
+    print(f"siann {siann.__version__}; {platform.machine()}, {os.cpu_count()} CPUs, {_cpu.cpu_threads()} threads"
+          + ("; synthetic data" if synthetic else ""), flush=True)
+    {"split": split, "blas-from": blas_from}[sys.argv[1]](synthetic)
