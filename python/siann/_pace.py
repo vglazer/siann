@@ -13,6 +13,16 @@ _rates: dict = {}        # kind -> the fastest rate measured, units of work per 
 _lock = threading.Lock()
 
 
+def band(width: int) -> int:
+    """The power of two at or above ``width``: a search's width as part of its kind, so that a call is sized only
+    by rates measured at similar widths. A search's work per unit of width grows with the width (siann's graph on an
+    M3 Max's GPU, SIFT's first 200,000: 18-21 ns per query per unit at 64-128, 28-51 at 512-1,024:
+    benchmarks/gpu_width_cost.py), so a rate measured
+    at small widths, as calibration measures first, sized calls at large ones too large: on a slower GPU (GitHub's
+    macOS runners) one such call during a graph's recalibration ran past macOS's limit and failed."""
+    return 1 << max(0, int(width) - 1).bit_length()
+
+
 def items(kind, per_item: float, most: int) -> int:
     """How many items (queries) the next call of ``kind`` should take: at most ``most``, and as many as fit in
     TARGET seconds at the fastest rate measured, ``per_item`` units of work each; FIRST before any rate."""
@@ -31,9 +41,13 @@ def record(kind, work: float, seconds: float) -> None:
         _rates[kind] = max(_rates.get(kind, 0.0), work / seconds)
 
 
-def paced(kind, n_items: int, per_item: float, most: int, call) -> list:
+def paced(kind, n_items: int, per_item: float, most: int, call, width: int | None = None) -> list:
     """``call(start, stop)`` over [0, n_items) in calls sized by ``items``, each timed and recorded; the
-    calls' results in order. ``call`` must finish its GPU work before returning (evaluate, synchronize)."""
+    calls' results in order. ``call`` must finish its GPU work before returning (evaluate, synchronize). A search
+    with a width (a graph's search width, an IVF's nprobe) gives it as ``width``: its rate is then kept apart for
+    each ``band`` of widths, as a part of its kind."""
+    if width is not None:
+        kind = (*kind, band(width)) if isinstance(kind, tuple) else (kind, band(width))
     out, start = [], 0
     while start < n_items:
         stop = min(n_items, start + items(kind, per_item, most))

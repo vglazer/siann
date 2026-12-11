@@ -1,0 +1,6 @@
+siann 2.5.1, GPU backend mlx; SIFT's first 200,000, 1,000 queries
+width    64:      1.2 us per query,   18.1 ns per query per unit of width
+width   128:      2.6 us per query,   20.5 ns per query per unit of width
+width   256:      6.2 us per query,   24.4 ns per query per unit of width
+width   512:     14.6 us per query,   28.4 ns per query per unit of width
+width  1024:     51.8 us per query,   50.6 ns per query per unit of width

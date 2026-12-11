@@ -277,7 +277,8 @@ class Graph:
                 def call(a, b):
                     return graph_metal.torch_search(dev["x"], dev["links"], ent, q[a:b], k, width, self.metric,
                                                     self.dtype)
-        return np.concatenate(paced((self.gpu, "graph", self.metric), len(q), per_query, 1 << 16, call))
+        return np.concatenate(paced((self.gpu, "graph", self.metric), len(q), per_query, 1 << 16, call,
+                                    width=width))
 
     def search(self, q: np.ndarray, k: int, itopk: int | None = None, using: str | None = None) -> np.ndarray:
         """The k nearest rows of x to each query on the GPU (int64, -1 where fewer than k were found), by
@@ -315,7 +316,7 @@ class Graph:
         cuvs = self._cuvs
         per_query = width * DEGREE * self.x.shape[1]
         return np.concatenate(paced(("cuvs", "graph", self.metric), len(q), per_query, 1 << 16,
-                                    lambda a, b: cuvs.search(q[a:b], k, width)))
+                                    lambda a, b: cuvs.search(q[a:b], k, width), width=width))
 
     def search_cpu(self, q: np.ndarray, k: int, ef: int | None = None) -> np.ndarray:
         """The k nearest rows of x to each query on the CPU, by siann's own graph search with ``ef`` candidates

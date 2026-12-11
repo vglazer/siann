@@ -4,6 +4,18 @@ siann's releases, newest first. From 1.0.0 the API (the names `siann` exports, a
 serving API) changes only with a new major version. Earlier releases are described on
 [GitHub](https://github.com/vglazer/siann/releases).
 
+## 2.5.1
+
+- **GPU searches sized by the rate at their own width.** A GPU search is split into calls that each fit in about
+  half a second (macOS ends a GPU command that runs several seconds), sized by the fastest rate measured for that
+  kind of search. The rate was shared across widths, but a search's work per unit of width grows with the width
+  (siann's graph on an M3 Max's GPU: 18-21 ns per query per unit at widths 64-128, 28-51 at 512-1,024:
+  `benchmarks/gpu_width_cost.py`, `gpu_width_cost.txt`), and
+  calibration measures small widths first: calls at large widths were sized too large, and on a slower GPU one
+  such call, while a growing index recalibrated its graph, ran past macOS's limit and failed (GitHub's macOS
+  runner, 2.5.0's release tests). Rates are now kept per power-of-two band of the width (the graph's search, the
+  IVF's nprobe), each band's first call small; the graph's, the IVF's and cuVS's GPU searches alike.
+
 ## 2.5.0
 
 - **Construction calibrates; routing takes siann's defaults unless tuned.** Measured at every build, routing (which

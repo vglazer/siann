@@ -156,7 +156,8 @@ class IVF:
             n, d = self.x.shape
             per_query = nprobe * max(1, n // self.nlist) * d             # the probed lists' coordinates
             return np.concatenate(paced((self.gpu_backend, path, self.metric), len(q), per_query, step,
-                                        lambda a, b: np.asarray(scan(q[a:b], k, nprobe), dtype=np.int64)))
+                                        lambda a, b: np.asarray(scan(q[a:b], k, nprobe), dtype=np.int64),
+                                        width=nprobe))
         # the coarse step through the BLAS siann's Rust code links, where the path says so (siann::Index::rows)
         return self.core("ivf").rows(np.ascontiguousarray(q, dtype=np.float32), k, path, nprobe, coarse)
 
