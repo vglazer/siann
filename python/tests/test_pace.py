@@ -85,39 +85,75 @@ MACOS_TIMEOUT = ("[METAL] Command buffer execution failed: Caused GPU Timeout Er
                  "(00000002:kIOGPUCommandBufferCallbackErrorTimeout)")
 
 
-def test_a_call_that_times_out_is_retried_smaller(monkeypatch):
-    """A call the operating system stops (simulated: any call over 40 items) is retried in halves from its start;
-    every item is covered once, in order, and no later call of the kind is as large."""
-    kind = ("test", "timeout")
-    _pace.record(kind, work=1e9, seconds=1.0)                 # a rate that sizes every call at the whole search
-    calls = []
+def simulated_gpu(monkeypatch, too_long: int, per_item_s: float = 0.001):
+    """Calls taking ``per_item_s`` per item; macOS (simulated) stops one over ``too_long`` items, and, as MLX on
+    GitHub's macOS runner, the error is raised by the next synchronization (``settle``), not by the call."""
+    calls, pending = [], []
 
     def call(a, b):
         calls.append((a, b))
-        if b - a > 40:
-            raise RuntimeError(MACOS_TIMEOUT)
+        time.sleep((b - a) * per_item_s)
+        if b - a > too_long:
+            pending.append(MACOS_TIMEOUT)
         return list(range(a, b))
 
+    def settle():
+        if pending:
+            raise RuntimeError(pending.pop())
+
+    monkeypatch.setattr(_pace, "settle", settle)
+    return calls, call
+
+
+def test_a_call_that_times_out_is_computed_again_in_calls_sized_by_its_own_rate(monkeypatch):
+    """Every item covered once, in order; the retry's calls fit TARGET at the timed-out call's rate (20 items
+    here), and so does every later call of the kind."""
+    monkeypatch.setattr(_pace, "TARGET", 0.02)
+    kind = ("test", "timeout")
+    _pace.record(kind, work=1e9, seconds=1.0)                 # a rate that sizes every call at the whole search
+    calls, call = simulated_gpu(monkeypatch, too_long=40)
     out = _pace.paced(kind, 100, 1.0, 1000, call)
     assert [i for part in out for i in part] == list(range(100))
-    assert calls[:3] == [(0, 100), (0, 50), (0, 25)]
-    assert all(b - a <= 25 for a, b in calls[2:])
-    assert _pace.items(kind, per_item=1.0, most=1000) == 25
+    assert calls[0] == (0, 100) and calls[1][0] == 0
+    assert all(b - a <= 20 for a, b in calls[1:])
     calls.clear()
     _pace.paced(kind, 100, 1.0, 1000, call)
-    assert max(b - a for a, b in calls) == 25                 # the next search starts within the cap
+    assert max(b - a for a, b in calls) <= 20                 # the next search starts within the cap
 
 
-def test_other_errors_and_a_single_item_timeout_are_raised():
+def test_a_second_timeout_and_other_errors_are_raised(monkeypatch):
+    """macOS stops a process's GPU work altogether after a few timeouts: one retry, then the error."""
+    monkeypatch.setattr(_pace, "TARGET", 1e9)                 # the retry is sized too large again
+    calls, call = simulated_gpu(monkeypatch, too_long=40)
+    _pace.record(("test", "twice"), work=1e9, seconds=1.0)
+    with pytest.raises(RuntimeError, match="GPU Timeout"):
+        _pace.paced(("test", "twice"), 100, 1.0, 1000, call)
+    assert len(calls) == 2
+
     def other(a, b):
         raise RuntimeError("out of memory")
 
     with pytest.raises(RuntimeError, match="out of memory"):
         _pace.paced(("test", "other"), 100, 1.0, 1000, other)
 
-    def always(a, b):
-        raise RuntimeError(MACOS_TIMEOUT)
 
+def test_a_timeout_on_one_item_is_raised(monkeypatch):
+    _, call = simulated_gpu(monkeypatch, too_long=0)
     with pytest.raises(RuntimeError, match="GPU Timeout"):
-        _pace.paced(("test", "always"), 100, 1.0, 1000, always)
-    assert _pace.items(("test", "always"), per_item=1.0, most=1000) == 1
+        _pace.paced(("test", "single"), 1, 1.0, 1000, call)
+
+
+def test_a_timeout_raised_by_the_call_is_earlier_work_s_the_call_is_made_again(monkeypatch):
+    monkeypatch.setattr(_pace, "settle", lambda: None)
+    calls, raised = [], []
+
+    def call(a, b):
+        calls.append((a, b))
+        if not raised:
+            raised.append(1)
+            raise RuntimeError(MACOS_TIMEOUT)
+        return list(range(a, b))
+
+    out = _pace.paced(("test", "earlier"), 10, 1.0, 1000, call)
+    assert [i for part in out for i in part] == list(range(10))
+    assert calls[0] == calls[1]                               # the same call again, not smaller

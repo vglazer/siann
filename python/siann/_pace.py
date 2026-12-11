@@ -41,11 +41,24 @@ def timed_out(error: BaseException) -> bool:
     return any(mark in str(error) for mark in TIMEOUT)
 
 
-def cap(kind, n: int) -> None:
-    """A call of ``kind`` over ``n`` items timed out: no later call of that kind takes more than half as many. A
-    cap, not a lower rate, since the fastest rate kept (from smaller calls) is what sized the call too large."""
+def cap(kind, n: int, seconds: float) -> None:
+    """A call of ``kind`` over ``n`` items ran ``seconds`` and timed out: no later call of that kind takes more
+    than fit in TARGET seconds at that call's own rate, and at most half as many. A cap, not a lower rate, since
+    the fastest rate kept (from smaller calls) is what sized the call too large."""
+    fit = int(n * TARGET / seconds) if seconds > 0 else n
     with _lock:
-        _caps[kind] = min(_caps.get(kind, n), max(1, n // 2))
+        _caps[kind] = min(_caps.get(kind, n), max(1, min(n // 2, fit)))
+
+
+def settle() -> None:
+    """Raise any error from GPU work already finished. MLX raises a command that macOS stopped for running too
+    long not from the evaluation that waited for it but from the next command or synchronization (GitHub's macOS
+    runner: benchmarks/gpu_timeout_check.py), so each call is followed by this, to charge the error to the call
+    that caused it. Its results were correct there all the same; they are computed again regardless."""
+    import sys
+    mx = sys.modules.get("mlx.core")
+    if mx is not None:
+        mx.synchronize()
 
 
 def record(kind, work: float, seconds: float) -> None:
@@ -62,19 +75,30 @@ def paced(kind, n_items: int, per_item: float, most: int, call, width: int | Non
     calls' results in order. ``call`` must finish its GPU work before returning (evaluate, synchronize). A search
     with a width (a graph's search width, an IVF's nprobe) gives it as ``width``: its rate is then kept apart for
     each ``band`` of widths, as a part of its kind. A call the operating system stops for running too long
-    (``timed_out``) is retried from its start in smaller calls (``cap``); one over a single item raises."""
+    (``timed_out``, found by ``settle``) is computed again in calls sized by its own rate (``cap``), once: macOS
+    stops sending a process's GPU work at all after a few timeouts (its "Ignored (for causing prior/excessive
+    GPU errors)"), so a second timeout raises, as does one on a single item. A timeout raised by the call itself
+    belongs to earlier GPU work: the call is made again, once."""
     if width is not None:
         kind = (*kind, band(width)) if isinstance(kind, tuple) else (kind, band(width))
-    out, start = [], 0
+    out, start, retried = [], 0, False
     while start < n_items:
         stop = min(n_items, start + items(kind, per_item, most))
         t = time.perf_counter()
         try:
             result = call(start, stop)
         except RuntimeError as e:
-            if stop - start <= 1 or not timed_out(e):
+            if retried or not timed_out(e):
                 raise
-            cap(kind, stop - start)
+            retried = True
+            continue
+        try:
+            settle()
+        except RuntimeError as e:
+            if retried or stop - start <= 1 or not timed_out(e):
+                raise
+            cap(kind, stop - start, time.perf_counter() - t)
+            retried = True
             continue
         out.append(result)
         record(kind, (stop - start) * per_item, time.perf_counter() - t)
