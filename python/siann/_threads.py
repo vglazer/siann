@@ -1,11 +1,10 @@
-"""siann's threads on processors with performance and efficiency cores. Its Rust code runs on rayon's threads, one
-per core by default. On an Apple M3 Max (12 performance cores, 4 efficiency), after a long run of small searches
-(routing's measurement), some of those threads ran on the efficiency cores: exact search through Accelerate (which
-multiplies on each core cluster's own matrix unit) ran about 30% slower at 8 queries for the rest of the process,
-and siann's own kernel at times 20% slower; with one thread per performance core neither slowed
-(benchmarks/threads_efficiency_cores.py, threads_efficiency_cores.txt). So on
-macOS siann takes one thread per performance core, unless RAYON_NUM_THREADS says otherwise. This sets siann's own
-threads alone: other Rust libraries in the process have their own."""
+"""siann's threads on processors with performance and efficiency cores: on macOS, one per performance core,
+unless RAYON_NUM_THREADS says otherwise (rayon's default is one per core). Accelerate multiplies on each core
+cluster's own matrix unit, and threads on the efficiency cores are slower: on an Apple M3 Max (12 performance
+cores, 4 efficiency) with one thread per core, exact search through Accelerate ran about 30% slower at 8 queries
+once threads had moved there, and siann's own kernel at times 20% slower; with one per performance core neither
+slows (benchmarks/threads_efficiency_cores.py, threads_efficiency_cores.txt). This sets siann's own threads
+alone: other Rust libraries in the process have their own."""
 from __future__ import annotations
 
 import os

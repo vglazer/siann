@@ -89,8 +89,7 @@ and DBpedia on an M3 Max, SIFT1M and Music-100 on 4 Linux CPUs, SIFT on a T4), t
 cases, and fall short near the boundaries and where a machine favors another path: Music-100's batches on 4 Linux
 CPUs run through the graph at 0.65-0.95 of the IVF's scan through BLAS (`routing_2.5.0_linux_defaults.txt`),
 GloVe-100's IVF at 100 queries at 0.58-0.86 of its list-major scan, the T4's at 100 queries at 0.84. The
-defaults are the same on every build and cost no time; from 2.5.0 they replace the routes measured at every build
-before, which were faster in such cases.
+defaults are the same on every build and cost no time.
 
 To measure them, build with `tune=True`, or call `index.tune()` on a built index, at any time (after added
 vectors too): every path is timed at 1 to 4,096 queries per batch, on the calibration queries (or those passed to

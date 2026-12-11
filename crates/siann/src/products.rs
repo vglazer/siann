@@ -118,11 +118,8 @@ pub fn default_tiles(nq: usize) -> (usize, usize) {
 }
 
 thread_local! {
-    /// Each thread's buffer for exact search's products, kept across calls. With a fresh one per block and call
-    /// (about 100 KB at 32 queries), exact search through the BLAS stayed far slower after routing's measurement,
-    /// for the rest of the process, even on one thread per performance core (an M3 Max; the trigger:
-    /// benchmarks/threads_efficiency_cores.py); likely the cost of fresh memory once other allocations had been
-    /// freed, not confirmed.
+    /// Each thread's buffer for exact search's products (about 100 KB at 32 queries), kept across calls rather than
+    /// allocated for every block of every call.
     static PRODUCTS: std::cell::RefCell<Vec<f32>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 

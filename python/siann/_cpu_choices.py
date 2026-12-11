@@ -1,8 +1,8 @@
 """The CPU's fixed choices that ``index.tune()`` times on this machine: the threads and pieces a single query
 split over threads takes (the IVF's "cpu-split"; siann::ivf::SPLIT and SPLIT_TASKS by default) and the batch size
-from which exact search goes through the BLAS (siann::products::BLAS_FROM). Each default was chosen across two
-machines, and each machine's best differs (benchmarks/cpu_constants.py): 8 threads on 4 Linux ARM CPUs, 4 on an
-M3 Max; the BLAS from 16-24 queries on the M3 Max, about 24 on GitHub's x86-64 runner, from one on its ARM one. Timed
+from which exact search goes through the BLAS (siann::products::BLAS_FROM). Their best values differ from machine
+to machine (benchmarks/cpu_constants.py): 8 threads on 4 Linux ARM CPUs, 4 on an M3 Max; the BLAS from 16-24
+queries on the M3 Max, about 24 on GitHub's x86-64 runner, from one on its ARM one. Timed
 interleaved (siann._timing), on the index's own queries; a default is kept unless another is MARGIN faster
 (siann::routes)."""
 from __future__ import annotations
@@ -19,8 +19,8 @@ NEVER = 1 << 30          # a switch point no batch reaches: the kernel at every 
 def split_candidates(default: tuple[int, int]) -> list[tuple[int, int]]:
     """(threads, pieces) to time: the default first; 4 and 8 threads, and as many as siann's own (one per core,
     or per performance core on macOS: siann._threads), none more, each in as many pieces as threads and in four
-    times as many. More threads than siann's own put some on efficiency cores, where they slowed other searches
-    for the rest of the process (benchmarks/threads_efficiency_cores.py)."""
+    times as many. No more than siann's own: more would run some on the efficiency cores of a Mac, where
+    searches run slower (benchmarks/threads_efficiency_cores.py)."""
     from ._cpu import cpu_threads
     most = cpu_threads()
     threads = sorted({t for t in (4, 8, most) if t <= most})

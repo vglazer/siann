@@ -125,8 +125,7 @@ and the plan. A loaded index is as it was saved, on any machine: the data's deci
 and its widths, the choice of method), so it returns the same neighbors anywhere, and the machine's (the profile,
 the routes and the CPU's choices: a split query's threads and pieces, the BLAS's batch size), which decide only
 how each search runs. The plan names the machine they were measured on; where it is not this one, `index.tune()`
-measures this one (until 3.0.0, an index loaded on another machine took siann's defaults instead, and
-`remeasure=` chose). The Rust crate reads the same file, and takes its routes and choices as saved.
+measures this one. The Rust crate reads the same file, and takes its routes and choices as saved.
 
 ### Changing an index
 
@@ -361,11 +360,9 @@ the same code, so they find the same neighbors at the same speed. Exact L2 and i
 Rust code calls itself: Apple's Accelerate on macOS, and on Linux and Windows a single-threaded OpenBLAS built into
 the wheels, each called from siann's own threads so that no second thread pool competes with them (each thread
 multiplies its own share: exact search a share of the base vectors, multiplying and ranking each in turn; the IVF's
-coarse step a share of the queries, or of the centroids where each thread would get only a few queries). One
-threading model on every platform from 2.4.0: before it, Accelerate ran threads of its own, one call for a whole
-multiply, so its multiply and siann's ranking took turns; and before 2.3.1 the coarse step's multiply ran on one
-thread on Linux, a third slower in batches of 100 on 4 CPUs; NumPy's BLAS plays no part, so
-no thread setting such as `OMP_NUM_THREADS` or `OPENBLAS_NUM_THREADS` is needed. BLAS multiplies
+coarse step a share of the queries, or of the centroids where each thread would get only a few queries), so that
+multiplying and ranking overlap rather than take turns. NumPy's BLAS plays no part, so no thread setting such as
+`OMP_NUM_THREADS` or `OPENBLAS_NUM_THREADS` is needed. BLAS multiplies
 2.5-3.2 times faster than siann's own kernel from 100 queries, which is why the crate links one rather than
 leaving the multiply to NumPy (exact L2 on SIFT1M, on an M3 Max and on 4 Linux CPUs: `benchmarks/cpu_blas.py`, `cpu_blas_*.txt`).
 Called from Rust, Accelerate runs as fast as through NumPy; on Linux OpenBLAS from Rust is 1.1-1.4 times NumPy's
@@ -375,15 +372,14 @@ measured as well: faer, on every core, on the same shapes. BLAS is faster at eve
 Mac, whose Accelerate uses the chip's matrix units, and 1.1-10.4 times with OpenBLAS on Linux, most for single
 queries and small batches (`numpy_gemm.py`, `faer_gemm/`, `gemm_*.txt`).
 
-siann's threads are rayon's, one per core by default; on a Mac with performance and efficiency cores the Python
-package takes one per performance core instead (unless `RAYON_NUM_THREADS` is set). With one per core, on an M3
-Max, after routing's measurement (a long run of small searches) some of siann's threads ran on the efficiency
-cores, and exact search through Accelerate, which multiplies on each core cluster's own matrix unit, ran about 30%
-slower at 8 queries for the rest of the process, siann's kernel at times 20% slower; with one per performance core
-neither slowed (`benchmarks/threads_efficiency_cores.py`, `threads_efficiency_cores.txt`). Exact search's
-products go to a buffer each thread keeps across calls: with a fresh one for every block of every call, the same
-measurement left exact search through the BLAS far slower even on the performance cores alone. A Rust service
-sizes its own threads (rayon's global pool); on such a Mac, one per performance core.
+siann's threads are rayon's: one per core, and on a Mac with performance and efficiency cores one per performance
+core (the Python package sets this; `RAYON_NUM_THREADS` overrides it). Accelerate multiplies on each core
+cluster's own matrix unit, and threads that run on the efficiency cores are slower: on an M3 Max with one thread
+per core, exact search through Accelerate ran about 30% slower at 8 queries once threads had moved there, and
+siann's kernel at times 20% slower; with one per performance core neither slows
+(`benchmarks/threads_efficiency_cores.py`, `threads_efficiency_cores.txt`). A Rust service sizes its own threads
+(rayon's global pool): on such a Mac, one per performance core. Exact search's products go to a buffer each
+thread keeps across calls, of up to 1 MB, rather than one allocated for every block.
 
 - **L2 through BLAS, in cache-sized tiles:** the products of a tile of queries with a block of the base, ranked
   by a Rust top-k that keeps each query's best k across blocks. The tile size decides the speed: products of 4-8
