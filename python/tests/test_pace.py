@@ -4,6 +4,8 @@ import time
 
 from siann import _pace
 
+import pytest
+
 
 def test_first_call_is_small_then_sized_by_the_rate():
     kind = ("test", "sized")
@@ -77,3 +79,45 @@ def test_a_graph_search_at_a_new_width_starts_small(monkeypatch):
     first_wide = len(sizes)
     g._search_siann(q, 10, 1000)
     assert sizes[first_wide] == (1000, _pace.FIRST)   # width 1,000: its own band, its first call small
+
+
+MACOS_TIMEOUT = ("[METAL] Command buffer execution failed: Caused GPU Timeout Error "
+                 "(00000002:kIOGPUCommandBufferCallbackErrorTimeout)")
+
+
+def test_a_call_that_times_out_is_retried_smaller(monkeypatch):
+    """A call the operating system stops (simulated: any call over 40 items) is retried in halves from its start;
+    every item is covered once, in order, and no later call of the kind is as large."""
+    kind = ("test", "timeout")
+    _pace.record(kind, work=1e9, seconds=1.0)                 # a rate that sizes every call at the whole search
+    calls = []
+
+    def call(a, b):
+        calls.append((a, b))
+        if b - a > 40:
+            raise RuntimeError(MACOS_TIMEOUT)
+        return list(range(a, b))
+
+    out = _pace.paced(kind, 100, 1.0, 1000, call)
+    assert [i for part in out for i in part] == list(range(100))
+    assert calls[:3] == [(0, 100), (0, 50), (0, 25)]
+    assert all(b - a <= 25 for a, b in calls[2:])
+    assert _pace.items(kind, per_item=1.0, most=1000) == 25
+    calls.clear()
+    _pace.paced(kind, 100, 1.0, 1000, call)
+    assert max(b - a for a, b in calls) == 25                 # the next search starts within the cap
+
+
+def test_other_errors_and_a_single_item_timeout_are_raised():
+    def other(a, b):
+        raise RuntimeError("out of memory")
+
+    with pytest.raises(RuntimeError, match="out of memory"):
+        _pace.paced(("test", "other"), 100, 1.0, 1000, other)
+
+    def always(a, b):
+        raise RuntimeError(MACOS_TIMEOUT)
+
+    with pytest.raises(RuntimeError, match="GPU Timeout"):
+        _pace.paced(("test", "always"), 100, 1.0, 1000, always)
+    assert _pace.items(("test", "always"), per_item=1.0, most=1000) == 1

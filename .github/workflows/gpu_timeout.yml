@@ -1,0 +1,20 @@
+name: GPU timeout check (temporary)
+# started by hand: provokes a real macOS GPU timeout and checks siann's retry (benchmarks/gpu_timeout_check.py)
+on: workflow_dispatch
+jobs:
+  timeout:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            crates/siann
+            crates/siann-py
+      - uses: astral-sh/setup-uv@v10.3.3
+      - name: Build the package
+        run: uv sync --group dev
+      - name: The check
+        run: uv run python benchmarks/gpu_timeout_check.py
