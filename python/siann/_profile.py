@@ -32,7 +32,7 @@ class Profile:
     when a GPU is available: 1 means always the GPU, ``None`` always the CPU. ``rates`` holds the
     measured queries per second, as ``(metric, device, batch, rate)``. ``ivf``, if set, holds approximate
     search's thresholds for every index given the profile: ``cpu_below``, the batch size below which an IVF
-    search runs on the CPU (a single query split over 4 threads), and ``gpu_list_from`` and
+    search runs on the CPU (a single query split over threads), and ``gpu_list_from`` and
     ``cpu_list_from``, the batch sizes from which a scan reads each list once for all the queries that
     probe it, and ``cpu_blas_from``, the batch size from which the CPU's other scan finds each query's lists
     through BLAS (L2, cosine and inner product). Without them (siann's default), each index measures its own when it is built: they depend

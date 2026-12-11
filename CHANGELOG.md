@@ -16,6 +16,21 @@ serving API) changes only with a new major version. Earlier releases are describ
   had been 1.4-2.5 times slower; on 4 Linux ARM CPUs at 6, where at 2-4 it had been up to 1.36 times slower
   (`cpu_constants_blas_from.txt`).
 
+- **`tune()` measures the CPU's choices on this machine.** Before routing, `index.tune()` (and `tune=True`) times
+  the threads and pieces a split single query takes and the batch size from which exact search goes through the
+  BLAS, interleaved on the index's queries, a default kept unless another value is at least 10% faster; the plan
+  says what was measured, and a saved index keeps the values on the machine that measured them. An exact index's
+  `tune()`, refused before, measures the BLAS's batch size. Each index keeps its own values (the Rust crate's
+  `Index::cpu_choices`).
+- **One thread per performance core on a Mac with two kinds of cores.** With one per core (16 on an M3 Max, 4 of
+  them efficiency cores), routing's measurement left some of siann's threads on the efficiency cores, and exact
+  search through Accelerate about 30% slower at 8 queries for the rest of the process; the Python package now
+  takes one thread per performance core there, unless `RAYON_NUM_THREADS` is set
+  (`benchmarks/threads_efficiency_cores.py`, `threads_efficiency_cores.txt`).
+- **Exact search through the BLAS keeps its products buffer per thread,** across calls, rather than a fresh one
+  for every block of every call, which left it far slower after other allocations had been freed (routing's
+  measurement), even on the performance cores alone.
+
 ## 2.5.2
 
 - **A GPU call that macOS stops for running too long is computed again.** On a slow GPU (GitHub's macOS runner) a

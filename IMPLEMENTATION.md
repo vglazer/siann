@@ -211,7 +211,7 @@ flowchart TB
     coarse --> mode{"scan"}
     mode -- "query-major" --> qm["each query walks its own lists"]
     mode -- "list-major, large batches" --> grp["group the queries by list"] --> lm["read each list once<br/>for all the queries that probe it"]
-    mode -- "split, one query" --> sp["one query's lists over<br/>4 threads of its own"]
+    mode -- "split, one query" --> sp["one query's lists in pieces<br/>over threads of its own"]
     qm --> merge["each query's best k"]
     lm --> merge
     sp --> merge
@@ -372,6 +372,16 @@ then spin after each call and cost NumPy's path 8-22% (`cpu_blas_linux*.txt`). A
 measured as well: faer, on every core, on the same shapes. BLAS is faster at every shape, 1.2-5.0 times on the
 Mac, whose Accelerate uses the chip's matrix units, and 1.1-10.4 times with OpenBLAS on Linux, most for single
 queries and small batches (`numpy_gemm.py`, `faer_gemm/`, `gemm_*.txt`).
+
+siann's threads are rayon's, one per core by default; on a Mac with performance and efficiency cores the Python
+package takes one per performance core instead (unless `RAYON_NUM_THREADS` is set). With one per core, on an M3
+Max, after routing's measurement (a long run of small searches) some of siann's threads ran on the efficiency
+cores, and exact search through Accelerate, which multiplies on each core cluster's own matrix unit, ran about 30%
+slower at 8 queries for the rest of the process, siann's kernel at times 20% slower; with one per performance core
+neither slowed (`benchmarks/threads_efficiency_cores.py`, `threads_efficiency_cores.txt`). Exact search's
+products go to a buffer each thread keeps across calls: with a fresh one for every block of every call, the same
+measurement left exact search through the BLAS far slower even on the performance cores alone. A Rust service
+sizes its own threads (rayon's global pool); on such a Mac, one per performance core.
 
 - **L2 through BLAS, in cache-sized tiles:** the products of a tile of queries with a block of the base, ranked
   by a Rust top-k that keeps each query's best k across blocks. The tile size decides the speed: products of 4-8

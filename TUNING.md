@@ -104,6 +104,18 @@ construction: it counts results rather than timing them. A tuned index loaded on
 its routes; on another it takes siann's defaults, unless loaded with `remeasure=True`, which measures them there
 ([IMPLEMENTATION](IMPLEMENTATION.md#saving-and-loading)).
 
+Before routing, `tune` also measures two choices of how the CPU searches, whose best values depend on the machine:
+the threads and pieces a single query split over threads takes (4 threads in 16 pieces by default), and the batch
+size from which exact search goes through the BLAS rather than siann's own kernel (16 queries on macOS, 6
+elsewhere). The defaults were chosen across an M3 Max and 4 Linux ARM CPUs, whose own best values differ: 8
+threads on the Linux CPUs, 4 on the M3 Max; the BLAS from 6 queries on the Linux CPUs, from 16-24 on the M3 Max
+(`benchmarks/cpu_constants.py`, `cpu_constants_*.txt`). On another machine, `tune` measures them there; as for the
+routes, a default is kept unless another value is at least 10% faster, the plan says what was measured ("the CPU
+measured in 1.7 s: a single query split over 4 threads in 16 pieces; exact search through the BLAS from 16
+queries"), and a saved index keeps them on the machine that measured them. An exact index has no routes to
+measure: its `tune()` measures the BLAS's batch size alone (`siann.tune` measures where its searches run, on the
+CPU or the GPU).
+
 To choose the path of one search yourself, pass `path=`: `index.search(xq, 10, path="cpu-graph")` searches
 the graph on the CPU whatever the batch size, at its calibrated width. `index.paths` lists the paths an index
 has: exact search ("cpu-exact", "gpu-exact"), the IVF's scans ("cpu-split", "cpu-query", "cpu-query-blas",
@@ -124,7 +136,7 @@ p = siann.Profile(siann.DEFAULT_PROFILE.cpu_below, "my thresholds",
 index = siann.Index(xb, "l2", recall=0.95, profile=p)
 ```
 
-`cpu_below` is the batch size from which searches go to the GPU (a single query on the CPU is split over 4
+`cpu_below` is the batch size from which searches go to the GPU (a single query on the CPU is split over
 threads), and `gpu_list_from` and `cpu_list_from` the sizes from which each device reads each list once
 for all the queries that probe it. `cpu_blas_from` (L2, cosine and inner product) is the size from which the
 CPU's other scan finds each query's lists with one BLAS matrix multiply for the batch; it pays on machines
