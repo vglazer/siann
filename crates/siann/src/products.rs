@@ -2,7 +2,6 @@
 //! by NumPy's `@` (Accelerate on a Mac) and ranked here.
 
 use rayon::prelude::*;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::Result;
 use super::kernels::TopK;
@@ -101,20 +100,6 @@ impl L2TopK {
 /// on an M3 Max (Accelerate) at 16 and 24 queries, on 4 Linux ARM CPUs (siann's OpenBLAS) at 6 for both.
 pub const BLAS_FROM: usize = if cfg!(target_os = "macos") { 16 } else { 6 };
 
-static BLAS_FROM_NOW: AtomicUsize = AtomicUsize::new(BLAS_FROM);
-
-/// The batch size exact search goes through the BLAS from, in this process (see [`BLAS_FROM`]).
-pub fn blas_from() -> usize {
-    BLAS_FROM_NOW.load(Ordering::Relaxed)
-}
-
-/// Sets it for this process, in place of [`BLAS_FROM`]: for benchmarks that time other values
-/// (benchmarks/cpu_constants.py).
-#[doc(hidden)]
-pub fn set_blas_from(queries: usize) {
-    BLAS_FROM_NOW.store(queries, Ordering::Relaxed);
-}
-
 /// The query tile and base block exact search through BLAS takes for `nq` queries: up to 512 queries, and a block
 /// of about 2^22 products (16 MB), rounded down to a power of two. Products of 4-8 million values were fast on SIFT
 /// and GloVe; smaller ones pay per-call overhead, larger ones fall out of cache (BENCHMARKS.md).
@@ -123,6 +108,19 @@ pub fn default_tiles(nq: usize) -> (usize, usize) {
     let target = (1usize << 22) / qtile;
     (qtile, 1usize << (usize::BITS - 1 - target.leading_zeros()))
 }
+
+thread_local! {
+    /// Each thread's buffer for exact search's products, kept across calls. With a fresh one per block and call
+    /// (about 100 KB at 32 queries), exact search through the BLAS stayed far slower after routing's measurement,
+    /// for the rest of the process, even on one thread per performance core (an M3 Max; the trigger:
+    /// benchmarks/threads_efficiency_cores.py); likely the cost of fresh memory once other allocations had been
+    /// freed, not confirmed.
+    static PRODUCTS: std::cell::RefCell<Vec<f32>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The most products (1 MB) a thread's buffer keeps; larger blocks (large batches, where a call's work dwarfs its
+/// allocation) take a buffer of their own.
+const KEPT_PRODUCTS: usize = 1 << 18;
 
 /// Exact L2 by the products of a BLAS matrix multiply (`crate::blas`), ranked by |x|^2 - 2 q.x: for each tile of
 /// queries and block of the base, one multiply, then the top-k update. `norms` are the base vectors' squared norms
@@ -143,30 +141,35 @@ pub fn exact_blas(x: &[f32], norms: &[f32], d: usize, q: &[f32], k: usize) -> Re
         let qs = &q[s * d..(s + qtile).min(nq) * d];
         let rows = qs.len() / d;
         let starts: Vec<usize> = (0..n).step_by(block).collect();
-        // each of rayon's jobs keeps one products buffer and one best-k per query across the blocks it takes
-        let fresh = || {
-            (
-                Vec::<f32>::new(),
-                (0..rows).map(|_| TopK::new(k)).collect::<Vec<TopK>>(),
-            )
-        };
+        // each of rayon's jobs keeps one best-k per query across the blocks it takes; the products go to its
+        // thread's buffer (PRODUCTS), kept across calls
+        let fresh = || (0..rows).map(|_| TopK::new(k)).collect::<Vec<TopK>>();
         let tops = starts
             .par_iter()
-            .try_fold(
-                fresh,
-                |(mut p, mut tops), &b| -> Result<(Vec<f32>, Vec<TopK>)> {
-                    let e = (b + block).min(n);
-                    p.resize(rows * (e - b), 0.0);
-                    crate::blas::products_in_job(qs, &x[b * d..e * d], d, &mut p)?;
+            .try_fold(fresh, |mut tops, &b| -> Result<Vec<TopK>> {
+                let e = (b + block).min(n);
+                let m = rows * (e - b);
+                let rank = |p: &mut [f32], tops: &mut [TopK]| -> Result<()> {
+                    crate::blas::products_in_job(qs, &x[b * d..e * d], d, p)?;
                     for (top, row) in tops.iter_mut().zip(p.chunks(e - b)) {
                         for (j, (&pv, &nv)) in row.iter().zip(&norms[b..e]).enumerate() {
                             top.push(nv - 2.0 * pv, (b + j) as u32);
                         }
                     }
-                    Ok((p, tops))
-                },
-            )
-            .map(|r| r.map(|(_, tops)| tops))
+                    Ok(())
+                };
+                if m <= KEPT_PRODUCTS {
+                    PRODUCTS.with_borrow_mut(|p| {
+                        if p.len() < m {
+                            p.resize(m, 0.0);
+                        }
+                        rank(&mut p[..m], &mut tops)
+                    })?;
+                } else {
+                    rank(&mut vec![0.0; m], &mut tops)?;
+                }
+                Ok(tops)
+            })
             .try_reduce(
                 || (0..rows).map(|_| TopK::new(k)).collect(),
                 |mut a, b| {

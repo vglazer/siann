@@ -13,7 +13,10 @@ why. ``siann.tune`` measures a profile of where exact search runs on your hardwa
 """
 from importlib.metadata import version as _version
 
-from . import _build  # noqa: F401  (first: checks the processor before the Rust extension loads)
+from . import (
+           _build,  # noqa: F401  (first: checks the processor before the Rust extension loads)
+           _threads,  # noqa: F401  (then: siann's threads sized, before any search)
+)
 from ._index import METRICS, GraphStats, Index, Plan, SearchResult
 from ._index import _gpu_available as gpu_available
 from ._profile import DEFAULT as DEFAULT_PROFILE

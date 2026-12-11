@@ -454,6 +454,7 @@ class Index:
         options it was built with, the GPU backend resolved and checked (refused with ``device="gpu"`` where
         there is no GPU, or the index would not fit on it), nothing searched or changed yet. Returns whether
         searches may use the GPU."""
+        self._cpu_choices: dict = {}   # the CPU's choices tune measured (siann._cpu_choices)
         self._lock = threading.RLock()                     # held by changes; searches take a snapshot under it
         self._gpu, self._gpu_arg = _resolve_gpu(gpu), gpu
         if device == "gpu" and self._gpu is None:
@@ -641,6 +642,7 @@ class Index:
         build_device = self._build_device()
         ivf = IVF(self._x, ivf_metric, nlist, "uint8" if st == "uint8" else "float", build_device, gpu=self._gpu)
         ivf.serve_as = (self.metric, self._ids)
+        ivf.cpu_choices = self._cpu_choices
         lines.append(f"approximate search: an IVF of {ivf.nlist:,} lists"
                      + (" (about 4 sqrt(n))" if not nlist or nlist == default_nlist(n) else "")
                      + f", built in {ivf.build_seconds:.1f} s (siann's k-means, 10 iterations)")
@@ -894,7 +896,9 @@ class Index:
             self._routes = dict(self._profile.ivf)
             return f"routing from the profile: {describe_routes(self._routes, on_gpu)}"
         if not self._tune:
+            self._cpu_choices.clear()
             return self._default_routes(on_gpu)
+        cpu_line = self._measure_cpu_choices(queries if queries is not None else self._cal_q)
         # the calibration queries (or those given to tune), topped up with distinct base vectors to the largest
         # batch timed
         given = queries is not None
@@ -928,7 +932,39 @@ class Index:
         self._graph_only_routes()
         freed = self._release_unrouted()
         return (f"routing measured in {time.perf_counter() - t:.1f} s: {describe_routes(self._routes, on_gpu)}"
-                + self._freed_words(freed))
+                + self._freed_words(freed) + f"; {cpu_line}")
+
+    def _measure_cpu_choices(self, q: np.ndarray | None) -> str:
+        """Times the CPU's choices on this machine (siann._cpu_choices: a split single query's threads and
+        pieces, where there is an IVF; the batch size exact search goes through the BLAS from, where one is linked
+        and the metric uses it) on ``q``, or base vectors where there are fewer than 64; returns the plan's
+        words."""
+        from ._cpu import blas_available, cpu_defaults
+        from ._cpu_choices import NEVER, measure_blas_from, measure_split
+        from ._ivf import CALIBRATION_K
+        t = time.perf_counter()
+        if q is None or len(q) < 64:
+            rng = np.random.default_rng(2)
+            q = self._x[np.sort(rng.choice(self.n, size=min(self.n, 64), replace=False))]
+        q = np.ascontiguousarray(q, dtype=np.float32)
+        k = min(CALIBRATION_K, self.n)
+        self._cpu_choices.clear()
+        threads, pieces, blas_from = cpu_defaults()
+        if self._ivf is not None:
+            (threads, pieces), _ = measure_split(self._ivf.core("ivf"), q, k, self._nprobe)
+            self._cpu_choices["split"] = [threads, pieces]
+        blas = blas_available() and self.metric in ("l2", "ip", "cosine")
+        if blas:
+            blas_from, _ = measure_blas_from(self._core(), q, k)
+            self._cpu_choices["blas_from"] = int(blas_from)
+        words = []
+        if self._ivf is not None:
+            words.append(f"a single query split over {threads} threads in {pieces} pieces")
+        if blas:
+            words.append("exact search through the BLAS " + ("never" if blas_from >= NEVER else
+                                                             f"from {blas_from:,} queries"))
+        return f"the CPU measured in {time.perf_counter() - t:.1f} s: " + "; ".join(words) if words else \
+            "the CPU: nothing to measure"
 
     def _scan_arg(self) -> str:
         """The scan for the graph build: as named, or under "auto" siann's default, timed when tuning."""
@@ -973,14 +1009,23 @@ class Index:
             self._routes.pop("table")
 
     def tune(self, queries: ArrayLike | None = None) -> None:
-        """Measures routing on this machine: every path timed at batch sizes from 1 to 4,096, on ``queries`` if
-        given (representative ones; up to 1,000 used), else the calibration sample, each batch size routed to the
-        fastest. The index stays tuned: growth and ``calibrate`` measure again, and a saved index keeps the routes on
-        this machine (on another, siann's defaults, unless loaded with ``remeasure=True``). Calibration (the search
-        widths for the recall target) is unchanged."""
-        if self._ivf is None:
-            raise ValueError("tune measures an approximate index's routing; exact search routes by the profile "
-                             "(siann.tune)")
+        """Measures how to search on this machine, on ``queries`` if given (representative ones; up to 1,000
+        used), else the calibration sample: the CPU's choices (the threads and pieces a single query split over
+        threads takes, and the batch size from which exact search goes through the BLAS; siann's defaults suit
+        the machines they were measured on, an M3 Max and 4 Linux ARM CPUs), then routing, every path timed at
+        batch sizes from 1 to 4,096, each batch size routed to the fastest. An exact index measures the BLAS's
+        batch size alone (siann.tune measures where its searches run, on the CPU or the GPU). The index stays
+        tuned: growth and ``calibrate`` measure again, and a saved index keeps what was measured on this machine
+        (on another, siann's defaults, unless loaded with ``remeasure=True``). Calibration (the search widths for
+        the recall target) is unchanged."""
+        if self._ivf is None:                  # exact search: the CPU's kernel or the BLAS (siann.tune: CPU or GPU)
+            q = None if queries is None else self._checked_queries(queries)[:1000]
+            self._tune = True
+            line = self._measure_cpu_choices(q)
+            self._build_reasons = tuple(r for r in self._build_reasons if not r.startswith("the CPU"))
+            self._build_reasons += (line,)
+            self._refresh_plan()
+            return
         q = None if queries is None else self._calibration_sample(self._checked_queries(queries))[0]
         self._tune = True
         routing = self._route(q)
@@ -1033,7 +1078,7 @@ class Index:
                                "require_recall": self._require_recall, "graph_knn_scan": self._knn_scan,
                                "tune": self._tune,
                                "graph_builder": self._graph_builder, "graph_search": self._graph_search},
-                "tested_n": self._tested_n}
+                "tested_n": self._tested_n, "cpu_choices": dict(self._cpu_choices)}
         graph = self._ivf.graph if self._ivf is not None else None
         if graph is not None:
             from ._graph import DEGREE, mlxvs_version
@@ -1168,6 +1213,8 @@ class Index:
                           args.get("storage") or "auto",
                           ids=np.asarray(data["ids"], dtype=np.int64) if "ids" in data else None,
                           clustered=tuple(meta.get("clustered") or (None, None)))
+        if self._tune and same and not remeasure:      # measured on this machine: kept, as its routes are
+            self._cpu_choices.update(meta.get("cpu_choices") or {})
         plugin_reasons = self._load_plugins(args.get("graph_builder", "auto"), args.get("graph_search", "auto"))
         self._storage, self._nprobe, self._routes = meta["storage"], meta["nprobe"], dict(meta["routes"])
         if meta["kind"] != "ivf" and "calibration_queries" in data:
@@ -1187,6 +1234,7 @@ class Index:
             self._ivf = IVF(self._x, meta["ivf_metric"], len(built.centroids),
                             "uint8" if self._storage == "uint8" else "float", "cpu", built=built, gpu=self._gpu)
             self._ivf.serve_as = (self.metric, self._ids)
+            self._ivf.cpu_choices = self._cpu_choices
             self._cal_q = np.ascontiguousarray(data["calibration_queries"], dtype=np.float32)
             self._cal_ids = data.get("calibration_ids")
             if self._cal_ids is None and meta.get("calibration") == "given":
@@ -1683,6 +1731,7 @@ class Index:
         old_graph = self._ivf.graph
         self._ivf = IVF(self._x, self._ivf.metric, built.nlist, storage, build_dev, built=built, gpu=self._gpu)
         self._ivf.serve_as = (self.metric, self._ids)
+        self._ivf.cpu_choices = self._cpu_choices
         if self._cal_ids is not None:                  # calibrated on its own vectors: a fresh sample of them
             self._cal_q, self._cal_ids, k1, _ = self._calibration_sample()
         else:
@@ -1762,6 +1811,9 @@ class Index:
                 self._layouts["core"] = Core(lend(self._x), self.metric,
                                              None if self._ids is None else np.ascontiguousarray(self._ids,
                                                                                                  dtype=np.int64))
+                self._layouts["core_state"] = {}
+            from ._ivf import apply_choices
+            apply_choices(self._layouts["core"], self._cpu_choices, self._layouts["core_state"])
             return self._layouts["core"]
 
     def _scores(self, q: np.ndarray, idx: np.ndarray) -> np.ndarray:

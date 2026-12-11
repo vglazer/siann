@@ -58,6 +58,7 @@ class IVF:
         self._centroid_core = None                     # the centroids in siann's exact kernel, for nearest_lists
         self._core = None                              # siann's CPU core (siann._cpu.Core), made on first use
         self.serve_as = (metric, None)                 # the core's metric and ids: the index's (siann.Index sets them)
+        self.cpu_choices: dict = {}                    # the CPU's choices tune() measured (siann.Index shares its own)
 
     @property
     def graph(self):
@@ -88,6 +89,7 @@ class IVF:
                 c.set_ivf(self.centroids(), np.ascontiguousarray(self.built.assign, dtype=np.int64), self.metric,
                           self.storage == "uint8", 1)
                 st["lists"] = True
+            apply_choices(c, self.cpu_choices, st)
             g = self._graph
             if need == "graph" and g is not None and st["graph"] != (g, g.cpu_rows, g.entries):
                 c.set_graph(np.ascontiguousarray(g.links(), dtype=np.int64), g.ef or 64, g.cpu_rows == "float16",
@@ -134,7 +136,7 @@ class IVF:
     def search(self, q: np.ndarray, k: int, nprobe: int, path: str, coarse: str = "auto",
                width: int | None = None) -> np.ndarray:
         """The k nearest by one path: "gpu-query", "gpu-list", "cpu-query", "cpu-query-blas" (its coarse
-        step through BLAS), "cpu-list" or "cpu-split" (one query at a time, spread over 4 threads); -1 where
+        step through BLAS), "cpu-list" or "cpu-split" (one query at a time, spread over threads); -1 where
         fewer than k were found. ``coarse`` ("auto", "blas" or "rust") overrides how the CPU's batch paths
         find each query's lists ("auto": as the path says; the list-major scan through BLAS). ``width``: a graph
         path's search width (its calibrated one where None).
@@ -397,7 +399,19 @@ def measure_routes(ivf: IVF, q: np.ndarray, nprobe: int, gpu: bool, k: int = CAL
     return routes, rates
 
 
-PATH_WORDS = {"cpu-split": "the CPU, split over 4 threads", "cpu-query": "the CPU, query-major",
+def apply_choices(core, choices: dict, state: dict) -> None:
+    """Sets the CPU's choices ``index.tune()`` measured on ``core`` (siann._cpu.Core), or siann's defaults where
+    it measured none, if they differ from those last set (``state["choices"]``); the split once the core has its
+    IVF."""
+    from ._cpu import cpu_defaults
+    threads, pieces, blas_from = cpu_defaults()
+    want = (tuple(choices.get("split", (threads, pieces))), int(choices.get("blas_from", blas_from)))
+    if state.get("choices") != (want, state.get("lists", False)):
+        core.set_cpu_choices(split=want[0], blas_from=want[1])
+        state["choices"] = (want, state.get("lists", False))
+
+
+PATH_WORDS = {"cpu-split": "the CPU, split over threads", "cpu-query": "the CPU, query-major",
               "cpu-query-blas": "the CPU, query-major (coarse step through BLAS)", "cpu-list": "the CPU, list-major",
               "cpu-graph": "the CPU, through the graph", "cpu-exact": "the CPU, by exact search",
               "gpu-query": "the GPU, query-major", "gpu-list": "the GPU, list-major",
@@ -420,7 +434,7 @@ def describe_table(table: list) -> str:
     return "queries per search " + "; ".join(parts)
 
 
-SINGLE_WORDS = {"cpu-split": "on the CPU, split over 4 threads", "cpu-graph": "on the CPU, through the graph",
+SINGLE_WORDS = {"cpu-split": "on the CPU, split over threads", "cpu-graph": "on the CPU, through the graph",
                 "cpu-exact": "on the CPU, by exact search", "gpu-exact": "on the GPU, by exact search",
                 "gpu-query": "on the GPU, query-major", "gpu-list": "on the GPU, list-major",
                 "gpu-graph": "on the GPU, through the graph",
@@ -448,7 +462,7 @@ def describe_routes(routes: dict, gpu: bool) -> str:
     if ci > 1:
         notes.insert(0, "through the graph" + ("" if ci >= min(c, NEVER) else f" below {ci:,} queries"))
     cpu_list = f" ({'; '.join(notes)})" if notes else ""
-    single = "through the graph" if ci > 1 else "split over 4 threads"
+    single = "through the graph" if ci > 1 else "split over threads"
     if routes.get("table"):
         return describe_table(routes["table"])
     measured = routes.get("single")

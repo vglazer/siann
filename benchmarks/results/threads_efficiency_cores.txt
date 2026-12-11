@@ -1,0 +1,21 @@
+An M3 Max (12 performance cores, 4 efficiency), macOS: benchmarks/threads_efficiency_cores.py, twice at siann's
+threads (one per performance core) and twice with RAYON_NUM_THREADS=16 (one per core), both with exact search's
+products buffer kept per thread.
+
+siann 2.5.2; threads: 12
+fresh: queries per second, BLAS / siann's kernel: at 8 queries 31,679 / 23,393, at 32 60,701 / 34,116
+after routing: queries per second, BLAS / siann's kernel: at 8 queries 32,888 / 23,501, at 32 60,073 / 34,075
+after routing, again: queries per second, BLAS / siann's kernel: at 8 queries 32,776 / 23,595, at 32 58,069 / 34,070
+siann 2.5.2; threads: 12
+fresh: queries per second, BLAS / siann's kernel: at 8 queries 33,147 / 23,709, at 32 60,684 / 34,021
+after routing: queries per second, BLAS / siann's kernel: at 8 queries 32,279 / 23,479, at 32 59,765 / 34,099
+after routing, again: queries per second, BLAS / siann's kernel: at 8 queries 32,395 / 23,539, at 32 58,517 / 33,985
+
+siann 2.5.2; threads: rayon default (one per core or RAYON_NUM_THREADS)
+fresh: queries per second, BLAS / siann's kernel: at 8 queries 34,119 / 22,457, at 32 56,765 / 33,159
+after routing: queries per second, BLAS / siann's kernel: at 8 queries 22,843 / 20,104, at 32 46,111 / 26,846
+after routing, again: queries per second, BLAS / siann's kernel: at 8 queries 22,242 / 20,475, at 32 49,364 / 26,903
+siann 2.5.2; threads: rayon default (one per core or RAYON_NUM_THREADS)
+fresh: queries per second, BLAS / siann's kernel: at 8 queries 33,212 / 20,089, at 32 53,595 / 26,760
+after routing: queries per second, BLAS / siann's kernel: at 8 queries 23,561 / 20,286, at 32 50,218 / 26,705
+after routing, again: queries per second, BLAS / siann's kernel: at 8 queries 24,568 / 23,214, at 32 52,823 / 34,103

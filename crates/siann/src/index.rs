@@ -18,7 +18,7 @@ use super::graph::{ENTRIES, Graph, Rows};
 use super::ivf::{Ivf, Stored};
 use super::metric::Kind;
 use super::npz::Npz;
-use super::products::{blas_from, exact_blas};
+use super::products::{BLAS_FROM, exact_blas};
 use super::routes::{Can, Routes};
 use super::vectors::{Shared, Vectors};
 use super::{Mat, ops};
@@ -167,6 +167,8 @@ pub struct Index {
     norms: OnceLock<Vec<f32>>,
     approx: Option<Approx>,
     recall: Option<f64>,
+    /// The batch size exact search goes through the BLAS from: [`BLAS_FROM`] unless set.
+    blas_from: usize,
 }
 
 fn field<'a>(v: &'a Value, key: &str) -> Result<&'a Value, Error> {
@@ -210,6 +212,7 @@ impl Index {
             norms: OnceLock::new(),
             approx: None,
             recall: None,
+            blas_from: BLAS_FROM,
         })
     }
 
@@ -286,6 +289,24 @@ impl Index {
             ef,
         ));
         Ok(())
+    }
+
+    /// The CPU's choices of how to search this index: the threads and pieces a split single query takes (`None`
+    /// without an IVF), and the batch size exact search goes through the BLAS from.
+    pub fn cpu_choices(&self) -> (Option<(usize, usize)>, usize) {
+        (self.approx.as_ref().map(|a| a.ivf.split()), self.blas_from)
+    }
+
+    /// Sets them, in place of `ivf::SPLIT`, `ivf::SPLIT_TASKS` and `products::BLAS_FROM` (the Python package's
+    /// `index.tune()`, which times them on this machine); `split` is ignored without an IVF.
+    #[doc(hidden)]
+    pub fn set_cpu_choices(&mut self, split: Option<(usize, usize)>, blas_from: Option<usize>) {
+        if let (Some((threads, tasks)), Some(a)) = (split, self.approx.as_mut()) {
+            a.ivf.set_split(threads, tasks);
+        }
+        if let Some(b) = blas_from {
+            self.blas_from = b.max(1);
+        }
     }
 
     /// Sets the routes (the JSON the index file keeps), for [`Index::search`]'s own choice of path.
@@ -806,12 +827,12 @@ impl Index {
     }
 
     /// Exact search, as the Python package's search on the CPU runs it: L2 and inner product through the BLAS
-    /// from `products::BLAS_FROM` queries where one is linked, siann's own kernel otherwise.
+    /// from `blas_from` queries where one is linked, siann's own kernel otherwise.
     fn exact(&self, q: &[f32], nq: usize, k: usize, blas: bool) -> Result<Vec<u32>, Error> {
         if blas
             && blas::available()
             && matches!(self.kernel, Kind::L2 | Kind::Ip)
-            && nq >= blas_from()
+            && nq >= self.blas_from
         {
             let norms = self.norms.get_or_init(|| {
                 if matches!(self.kernel, Kind::L2) {

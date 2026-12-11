@@ -564,6 +564,23 @@ impl Core {
         })
     }
 
+    /// The CPU's choices for this index: ((threads, pieces) of a split single query, or None without an IVF;
+    /// the batch size exact search goes through the BLAS from).
+    fn cpu_choices(&self) -> PyResult<(Option<(usize, usize)>, usize)> {
+        Ok(self.get()?.cpu_choices())
+    }
+
+    /// Sets them (`index.tune()`; benchmarks/cpu_constants.py); a value not given is kept.
+    #[pyo3(signature = (split=None, blas_from=None))]
+    fn set_cpu_choices(
+        &self,
+        split: Option<(usize, usize)>,
+        blas_from: Option<usize>,
+    ) -> PyResult<()> {
+        self.get_mut()?.set_cpu_choices(split, blas_from);
+        Ok(())
+    }
+
     /// Adds the graph (siann::Index::set_graph): links (n, degree) int64; its CPU search reads float16 copies of
     /// the rows where `half`, and starts from about `entries` entry vectors.
     #[pyo3(signature = (links, ef, half = false, entries = siann::graph::ENTRIES))]
@@ -951,25 +968,31 @@ impl Routes {
     }
 }
 
-/// Sets, for this process, the CPU's fixed choices that benchmarks/cpu_constants.py times: the threads and pieces
-/// a split single query takes (`ivf::SPLIT`, `ivf::SPLIT_TASKS`) and the batch size exact search goes through the
-/// BLAS from (`products::BLAS_FROM`). Not for use outside benchmarks.
+/// The CPU's default choices: the threads and pieces a split single query takes (siann::ivf::SPLIT, SPLIT_TASKS)
+/// and the batch size exact search goes through the BLAS from (siann::products::BLAS_FROM).
 #[pyfunction]
-#[pyo3(signature = (split_threads=None, split_tasks=None, blas_from=None))]
-fn _set_cpu_constants(
-    split_threads: Option<usize>,
-    split_tasks: Option<usize>,
-    blas_from: Option<usize>,
-) {
-    if split_threads.is_some() || split_tasks.is_some() {
-        siann::ivf::set_split(
-            split_threads.unwrap_or(siann::ivf::SPLIT),
-            split_tasks.unwrap_or(siann::ivf::SPLIT_TASKS),
-        );
-    }
-    if let Some(b) = blas_from {
-        siann::products::set_blas_from(b);
-    }
+fn cpu_defaults() -> (usize, usize, usize) {
+    (
+        siann::ivf::SPLIT,
+        siann::ivf::SPLIT_TASKS,
+        siann::products::BLAS_FROM,
+    )
+}
+
+/// The engine's threads: rayon's global pool (siann._threads sizes it at import).
+#[pyfunction]
+fn cpu_threads() -> usize {
+    rayon::current_num_threads()
+}
+
+/// Sizes rayon's global pool (the engine's threads) to `n` threads, if it has not started yet (siann._threads, at
+/// import: one thread per performance core on macOS). Returns whether it did.
+#[pyfunction]
+fn set_threads(n: usize) -> bool {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(n)
+        .build_global()
+        .is_ok()
 }
 
 #[pymodule]
@@ -998,7 +1021,9 @@ fn _cpu(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(crossover_with_margin, m)?)?;
     m.add_function(wrap_pyfunction!(ranked_with_margin, m)?)?;
     m.add_function(wrap_pyfunction!(default_routes, m)?)?;
-    m.add_function(wrap_pyfunction!(_set_cpu_constants, m)?)?;
+    m.add_function(wrap_pyfunction!(cpu_defaults, m)?)?;
+    m.add_function(wrap_pyfunction!(set_threads, m)?)?;
+    m.add_function(wrap_pyfunction!(cpu_threads, m)?)?;
     m.add_class::<Core>()?;
     m.add_class::<L2TopK>()?;
     m.add_function(wrap_pyfunction!(widen_f16, m)?)?;

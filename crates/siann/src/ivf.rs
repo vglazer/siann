@@ -5,7 +5,6 @@
 
 use rayon::prelude::*;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// The order of a coarse step's candidates (distance, list): nearer first and, at equal distances (-0.0 equal to
@@ -126,17 +125,6 @@ pub const SPLIT: usize = 4;
 /// but 1.17-1.64 on the M3 Max.
 pub const SPLIT_TASKS: usize = 16;
 
-static SPLIT_NOW: AtomicUsize = AtomicUsize::new(SPLIT);
-static SPLIT_TASKS_NOW: AtomicUsize = AtomicUsize::new(SPLIT_TASKS);
-
-/// Sets the split's threads and pieces for this process, in place of [`SPLIT`] and [`SPLIT_TASKS`]: for
-/// benchmarks that time other values (benchmarks/cpu_constants.py).
-#[doc(hidden)]
-pub fn set_split(threads: usize, tasks: usize) {
-    SPLIT_NOW.store(threads.max(1), Ordering::Relaxed);
-    SPLIT_TASKS_NOW.store(tasks.max(1), Ordering::Relaxed);
-}
-
 /// How one query is searched: lists to scan, and parallel tasks (one: this thread).
 #[derive(Clone, Copy)]
 struct Probe {
@@ -170,9 +158,23 @@ pub struct Ivf {
     /// The centroids' squared norms, for a coarse step from BLAS products.
     cnorms: Vec<f32>,
     lists: Lists,
+    /// A split query's threads and pieces: [`SPLIT`] and [`SPLIT_TASKS`] unless set ([`Ivf::set_split`]).
+    split: (usize, usize),
 }
 
 impl Ivf {
+    /// The threads and pieces a split query takes.
+    pub fn split(&self) -> (usize, usize) {
+        self.split
+    }
+
+    /// Sets the threads and pieces a split query takes, in place of [`SPLIT`] and [`SPLIT_TASKS`] (the Python
+    /// package's `index.tune()`, which times them on this machine; at least one each).
+    #[doc(hidden)]
+    pub fn set_split(&mut self, threads: usize, tasks: usize) {
+        self.split = (threads.max(1), tasks.max(1));
+    }
+
     /// From base vectors `xb` and centroids `cents` (rows of `d`), searched by `metric`, each base vector
     /// in the list of its nearest centroid by `assign` (found by exact search), or in the list `lists`
     /// gives it; the lists store `stored` (the base vectors themselves, or the same in a smaller type).
@@ -240,6 +242,7 @@ impl Ivf {
             centroids,
             cnorms,
             lists,
+            split: (SPLIT, SPLIT_TASKS),
         })
     }
 
@@ -315,10 +318,7 @@ impl Ivf {
         };
         let per = nprobe.min(self.nlist);
         let probe = |i: usize| given.as_ref().map(|g| &g[i * per..(i + 1) * per]);
-        let (threads, tasks) = (
-            SPLIT_NOW.load(Ordering::Relaxed),
-            SPLIT_TASKS_NOW.load(Ordering::Relaxed),
-        );
+        let (threads, tasks) = self.split;
         let pool = if split {
             Some(split_pool(threads)?)
         } else {
