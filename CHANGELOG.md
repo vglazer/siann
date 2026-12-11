@@ -8,8 +8,9 @@ serving API) changes only with a new major version. Earlier releases are describ
 
 - **A GPU call that macOS stops for running too long is computed again.** On a slow GPU (GitHub's macOS runner) a
   call can still run past macOS's limit. MLX reports such a call not from the call itself but from the next GPU
-  command or synchronization, so each call is now followed by a synchronization, which charges the error to the
-  call that caused it. That call is computed again in calls sized by its own measured rate (about half a second
+  command or synchronization, so each call of at least 0.1 s is now followed by a synchronization, which charges
+  the error to the call that caused it (shorter calls go without: a synchronization costs about 30 us, 8% of a
+  small search's call on an M3 Max, `benchmarks/settle_cost.py`, `settle_cost.txt`). That call is computed again in calls sized by its own measured rate (about half a second
   each), and no later call of its kind and width band is larger. There is one retry: after a few timeouts macOS
   stops running the process's GPU work at all ("Ignored (for causing prior/excessive GPU errors)"), so a second
   timeout is raised, as before. On the runner a 13-second call of 10,000 queries timed out, was computed again in

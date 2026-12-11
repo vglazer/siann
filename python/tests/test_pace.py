@@ -102,6 +102,7 @@ def simulated_gpu(monkeypatch, too_long: int, per_item_s: float = 0.001):
             raise RuntimeError(pending.pop())
 
     monkeypatch.setattr(_pace, "settle", settle)
+    monkeypatch.setattr(_pace, "SETTLE_FROM", 0.0)
     return calls, call
 
 
@@ -157,3 +158,14 @@ def test_a_timeout_raised_by_the_call_is_earlier_work_s_the_call_is_made_again(m
     out = _pace.paced(("test", "earlier"), 10, 1.0, 1000, call)
     assert [i for part in out for i in part] == list(range(10))
     assert calls[0] == calls[1]                               # the same call again, not smaller
+
+
+def test_short_calls_are_not_followed_by_a_synchronization(monkeypatch):
+    """A synchronization costs about 30 us; a call too short to have timed out goes without."""
+    settled = []
+    monkeypatch.setattr(_pace, "settle", lambda: settled.append(1))
+    _pace.paced(("test", "short"), 10, 1.0, 1000, lambda a, b: list(range(a, b)))
+    assert not settled
+    monkeypatch.setattr(_pace, "SETTLE_FROM", 0.0)
+    _pace.paced(("test", "short"), 10, 1.0, 1000, lambda a, b: list(range(a, b)))
+    assert settled

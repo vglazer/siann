@@ -1,0 +1,7 @@
+siann 2.5.2, GPU backend mlx; SIFT's first 200,000, width 25; median [min, max] over 15 rounds
+   1 queries a call, settle   every call:  370.5 us [361.5, 387.7]; against never, per round: median +29.0 us [+17.0, +46.7]
+   1 queries a call, settle   from 0.1 s:  340.4 us [334.5, 362.9]; against never, per round: median +1.1 us [-11.6, +16.8]
+   1 queries a call, settle        never:  341.6 us [334.4, 355.0]; against never, per round: median +0.0 us [+0.0, +0.0]
+ 100 queries a call, settle   every call:  424.2 us [412.2, 436.9]; against never, per round: median +29.7 us [-116.0, +43.1]
+ 100 queries a call, settle   from 0.1 s:  396.7 us [385.7, 409.2]; against never, per round: median -1.6 us [-146.3, +13.2]
+ 100 queries a call, settle        never:  397.4 us [384.4, 538.8]; against never, per round: median +0.0 us [+0.0, +0.0]

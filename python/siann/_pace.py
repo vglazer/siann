@@ -12,6 +12,7 @@ FIRST = 16               # items in a kind's first call, before its rate is know
 
 _rates: dict = {}        # kind -> the fastest rate measured, units of work per second
 _caps: dict = {}         # kind -> the most items a call may take, after a call of that kind timed out
+SETTLE_FROM = 0.1        # seconds: a call shorter than this cannot have run into macOS's limit (several seconds)
 TIMEOUT = ("kIOGPUCommandBufferCallbackErrorTimeout", "GPU Timeout")   # in the error MLX raises when macOS stops it
 _lock = threading.Lock()
 
@@ -54,7 +55,9 @@ def settle() -> None:
     """Raise any error from GPU work already finished. MLX raises a command that macOS stopped for running too
     long not from the evaluation that waited for it but from the next command or synchronization (GitHub's macOS
     runner: benchmarks/results/gpu_timeout_check.txt), so each call is followed by this, to charge the error to the call
-    that caused it. Its results were correct there all the same; they are computed again regardless."""
+    that caused it. Its results were correct there all the same; they are computed again regardless. Only after
+    calls of at least ``SETTLE_FROM`` seconds: a synchronization costs about 30 us (siann's graph on an M3 Max's
+    GPU, 1 and 100 queries: benchmarks/settle_cost.py), 8% of a small search's call."""
     import sys
     mx = sys.modules.get("mlx.core")
     if mx is not None:
@@ -93,7 +96,8 @@ def paced(kind, n_items: int, per_item: float, most: int, call, width: int | Non
             retried = True
             continue
         try:
-            settle()
+            if time.perf_counter() - t >= SETTLE_FROM:
+                settle()
         except RuntimeError as e:
             if retried or stop - start <= 1 or not timed_out(e):
                 raise
