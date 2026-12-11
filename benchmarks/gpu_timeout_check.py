@@ -1,5 +1,6 @@
-"""A real macOS GPU timeout and siann's retry (siann._pace): run by hand on GitHub's macOS runner
-(.github/workflows/gpu_timeout.yml), whose GPU macOS stops after a few seconds. A graph's GPU search of 10,000
+"""A real macOS GPU timeout and siann's retry (siann._pace), on GitHub's macOS runner, whose GPU macOS stops after
+a few seconds (this Mac's never did: run there through a workflow started by hand, removed after the run). Output
+and the earlier probe of where the error is raised: results/gpu_timeout_check.txt. A graph's GPU search of 10,000
 queries at width 1,024 is run in calls sized as usual (the reference), then with its rate overstated so that its
 first call takes every query (about 13 s there). It passes when that call timed out, the search finished with
 the reference's results, and a later search ran.

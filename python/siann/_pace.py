@@ -53,7 +53,7 @@ def cap(kind, n: int, seconds: float) -> None:
 def settle() -> None:
     """Raise any error from GPU work already finished. MLX raises a command that macOS stopped for running too
     long not from the evaluation that waited for it but from the next command or synchronization (GitHub's macOS
-    runner: benchmarks/gpu_timeout_check.py), so each call is followed by this, to charge the error to the call
+    runner: benchmarks/results/gpu_timeout_check.txt), so each call is followed by this, to charge the error to the call
     that caused it. Its results were correct there all the same; they are computed again regardless."""
     import sys
     mx = sys.modules.get("mlx.core")

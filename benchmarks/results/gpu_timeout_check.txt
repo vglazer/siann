@@ -1,0 +1,40 @@
+GitHub's macOS runner (macos-latest), siann at 52e299e: where a macOS GPU timeout is raised (that commit's
+benchmarks/gpu_timeout_check.py; Actions run 48708430168). The fourth case ran after macOS had stopped the process's GPU work.
+
+10,000 queries at width 1024; then synchronize, then a tiny search
+  reference, calls of 200: ok, 14.08 s
+  synchronize: ok, 0.00 s
+  one long call: ok, 13.20 s
+  synchronize: RAISED after 0.93 s: [METAL] Command buffer execution failed: Caused GPU Timeout Error (00000002:kIOGPUCommandBufferCallbackErrorTi
+  tiny search (100 queries, width 64): ok, 0.02 s
+  tiny search again: ok, 0.01 s
+  long call's rows differing from the reference: 0 of 10,000
+10,000 queries at width 1024; then a tiny search
+  reference, calls of 200: ok, 14.12 s
+  synchronize: ok, 0.00 s
+  one long call: ok, 13.11 s
+  tiny search (100 queries, width 64): RAISED after 0.01 s: [METAL] Command buffer execution failed: Caused GPU Timeout Error (00000002:kIOGPUCommandBufferCallbackErrorTi
+  tiny search again: ok, 0.00 s
+  long call's rows differing from the reference: 0 of 10,000
+40,000 queries at width 1024; then synchronize, then a tiny search
+  reference, calls of 200: ok, 56.13 s
+  synchronize: ok, 0.00 s
+  one long call: ok, 52.61 s
+  synchronize: RAISED after 0.00 s: [METAL] Command buffer execution failed: Caused GPU Timeout Error (00000002:kIOGPUCommandBufferCallbackErrorTi
+  tiny search (100 queries, width 64): RAISED after 0.00 s: [METAL] Command buffer execution failed: Ignored (for causing prior/excessive GPU errors) (00000004:kIOGPUComm
+  tiny search again: RAISED after 0.00 s: [METAL] Command buffer execution failed: Ignored (for causing prior/excessive GPU errors) (00000004:kIOGPUComm
+  long call's rows differing from the reference: 0 of 40,000
+40,000 queries at width 1024; then a tiny search
+  reference, calls of 200: RAISED after 0.00 s: [METAL] Command buffer execution failed: Ignored (for causing prior/excessive GPU errors) (00000004:kIOGPUComm
+  synchronize: RAISED after 0.00 s: [METAL] Command buffer execution failed: Ignored (for causing prior/excessive GPU errors) (00000004:kIOGPUComm
+  one long call: RAISED after 0.01 s: [METAL] Command buffer execution failed: Ignored (for causing prior/excessive GPU errors) (00000004:kIOGPUComm
+  tiny search (100 queries, width 64): RAISED after 0.00 s: [METAL] Command buffer execution failed: Ignored (for causing prior/excessive GPU errors) (00000004:kIOGPUComm
+  tiny search again: RAISED after 0.00 s: [METAL] Command buffer execution failed: Ignored (for causing prior/excessive GPU errors) (00000004:kIOGPUComm
+
+GitHub's macOS runner, siann at 306e5e5: the retry (benchmarks/gpu_timeout_check.py; Actions run 48709815864)
+
+10,000 queries at width 1024, sized as usual: 13.4 s, 0 timeouts
+  a call of 10,000 queries timed out after 13.1 s: computed again in calls of at most 382
+the same with the first call taking every query: 26.4 s, 1 timeouts
+afterwards, a small search: (100, 10)
+PASS: a real timeout was charged to its call and computed again; results match; the GPU works afterwards
