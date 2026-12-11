@@ -1,8 +1,8 @@
 """The CPU's fixed choices that ``index.tune()`` times on this machine: the threads and pieces a single query
 split over threads takes (the IVF's "cpu-split"; siann::ivf::SPLIT and SPLIT_TASKS by default) and the batch size
 from which exact search goes through the BLAS (siann::products::BLAS_FROM). Each default was chosen across two
-machines (benchmarks/cpu_constants.py: an M3 Max and 4 Linux ARM CPUs), and each machine's best differs: 8
-threads on the 4 Linux CPUs, 4 on the M3 Max; the BLAS from 6 queries there, 16-24 on the M3 Max. Timed
+machines, and each machine's best differs (benchmarks/cpu_constants.py): 8 threads on 4 Linux ARM CPUs, 4 on an
+M3 Max; the BLAS from 16-24 queries on the M3 Max, about 24 on GitHub's x86-64 runner, from one on its ARM one. Timed
 interleaved (siann._timing), on the index's own queries; a default is kept unless another is MARGIN faster
 (siann::routes)."""
 from __future__ import annotations

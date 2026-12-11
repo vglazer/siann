@@ -11,11 +11,12 @@ serving API) changes only with a new major version. Earlier releases are describ
   It is now cut into 16 pieces on the same 4 threads (`ivf::SPLIT_TASKS`): single SIFT1M and Music-100 queries at
   recall 0.95 and 0.99 took 0.60-0.81 of the time on 4 Linux ARM CPUs, and 1.00-1.08 on an M3 Max
   (`benchmarks/cpu_constants.py`, `cpu_constants_split.txt`).
-- **Exact search through the BLAS from 16 queries on macOS and 6 elsewhere** (`products::BLAS_FROM`, was 10 and 1),
-  where the BLAS overtook siann's kernel: on an M3 Max at 16 (SIFT1M) and 24 (Music-100) queries, where at 10-12 it
-  had been 1.4-2.5 times slower; on 4 Linux ARM CPUs at 6, where at 2-4 it had been up to 1.36 times slower
-  (`cpu_constants_blas_from.txt`).
-
+- **Exact search through the BLAS from 16 queries on macOS, 24 on x86-64, and 1 on other processors**
+  (`products::BLAS_FROM`, was 10 on macOS and 1 elsewhere), where the BLAS overtook siann's kernel: on an M3 Max at
+  16 (SIFT1M) and 24 (Music-100) queries, where at 10-12 it had been 1.4-2.5 times slower
+  (`benchmarks/cpu_constants.py`, `cpu_constants_blas_from.txt`); on GitHub's x86-64 runner at about 24, where at
+  2-16 it had been 1.1-2.7 times slower; on its ARM runner from one query
+  (`cpu_constants_blas_from_runners.txt`).
 - **`tune()` measures the CPU's choices on this machine.** Before routing, `index.tune()` (and `tune=True`) times
   the threads and pieces a split single query takes and the batch size from which exact search goes through the
   BLAS, interleaved on the index's queries, a default kept unless another value is at least 10% faster; the plan

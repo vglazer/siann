@@ -96,9 +96,17 @@ impl L2TopK {
 }
 
 /// The batch size from which exact L2 and inner product go through the BLAS (`crate::blas`), where one is linked;
-/// below it, siann's own kernel. Where the BLAS overtook the kernel (SIFT1M and Music-100, benchmarks/cpu_constants.py):
-/// on an M3 Max (Accelerate) at 16 and 24 queries, on 4 Linux ARM CPUs (siann's OpenBLAS) at 6 for both.
-pub const BLAS_FROM: usize = if cfg!(target_os = "macos") { 16 } else { 6 };
+/// below it, siann's own kernel. Where the BLAS overtook the kernel (benchmarks/cpu_constants.py): on an M3 Max
+/// (Accelerate) at 16 and 24 queries (SIFT1M, Music-100); on GitHub's x86-64 runner (siann's OpenBLAS) at about 24
+/// (clustered vectors in 128 and 100 dimensions: cpu_constants_blas_from_runners.txt); on its ARM runner
+/// (Neoverse) from one query. `index.tune()` measures it on another machine.
+pub const BLAS_FROM: usize = if cfg!(target_os = "macos") {
+    16
+} else if cfg!(target_arch = "x86_64") {
+    24
+} else {
+    1
+};
 
 /// The query tile and base block exact search through BLAS takes for `nq` queries: up to 512 queries, and a block
 /// of about 2^22 products (16 MB), rounded down to a power of two. Products of 4-8 million values were fast on SIFT

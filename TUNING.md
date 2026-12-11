@@ -106,9 +106,10 @@ its routes; on another it takes siann's defaults, unless loaded with `remeasure=
 
 Before routing, `tune` also measures two choices of how the CPU searches, whose best values depend on the machine:
 the threads and pieces a single query split over threads takes (4 threads in 16 pieces by default), and the batch
-size from which exact search goes through the BLAS rather than siann's own kernel (16 queries on macOS, 6
-elsewhere). The defaults were chosen across an M3 Max and 4 Linux ARM CPUs, whose own best values differ: 8
-threads on the Linux CPUs, 4 on the M3 Max; the BLAS from 6 queries on the Linux CPUs, from 16-24 on the M3 Max
+size from which exact search goes through the BLAS rather than siann's own kernel (16 queries on macOS, 24 on
+x86-64, 1 on other processors). The split's default was chosen across an M3 Max and 4 Linux ARM CPUs, whose own
+best values differ (8 threads on the Linux CPUs, 4 on the M3 Max); the BLAS's from where it overtook the kernel
+on an M3 Max (16-24 queries) and on GitHub's x86-64 and ARM runners (about 24, and from one query)
 (`benchmarks/cpu_constants.py`, `cpu_constants_*.txt`). On another machine, `tune` measures them there; as for the
 routes, a default is kept unless another value is at least 10% faster, the plan says what was measured ("the CPU
 measured in 1.7 s: a single query split over 4 threads in 16 pieces; exact search through the BLAS from 16
