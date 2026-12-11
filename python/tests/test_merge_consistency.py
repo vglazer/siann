@@ -43,7 +43,7 @@ def recall(found: np.ndarray, truth: np.ndarray) -> float:
 def check(index: siann.Index, q: np.ndarray, target: float, when: str) -> None:
     plan = str(index.plan)
     if index.kind == "exact":
-        assert index.graph_recall is None and index.graph_recalls is None, when
+        assert index.graph_recall is None, when
         return
     paths = set(index.paths)
     routed = {index._ivf_path(b, None) for b in BATCHES}
@@ -52,10 +52,9 @@ def check(index: siann.Index, q: np.ndarray, target: float, when: str) -> None:
     kept = index.graph_recall is not None
     assert kept == ("kept below the target" in plan), when
     if kept:
-        assert index.graph_recalls["cpu"] == index.graph_recall, when
-        assert f"CPU search reached recall@10 {index.graph_recall:.3f}" in plan, when
+        assert f"CPU search reached recall@10 {index.graph_recall['cpu']:.3f}" in plan, when
     else:
-        assert index.graph_recalls is None, when
+        assert index.graph_recall is None, when
 
     graph = index._ivf.graph
     if graph is not None:

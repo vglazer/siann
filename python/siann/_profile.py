@@ -12,8 +12,6 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from ._renamed import renamed_gpu
-
 if TYPE_CHECKING:
     import os
     from collections.abc import Sequence
@@ -150,7 +148,6 @@ def threshold_with_margin(cpu: dict[int, float], gpu: dict[int, float], default:
     return None if t >= NEVER else t
 
 
-@renamed_gpu
 def tune(xb: ArrayLike, xq: ArrayLike | None = None, metrics: Sequence[str] | None = None,
          batches: Sequence[int] = BATCHES, k: int = 10, budget: float = 60.0,
          seed: int = 0, backend: str = "auto") -> Profile:

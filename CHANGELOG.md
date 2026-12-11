@@ -25,6 +25,11 @@ Changes of API, which make this release 3.0.0:
   out below the target): batches of 2 queries and more went to the GPU's IVF, a different method from the one asked
   for (recall 0.96 from the IVF where the graph reached 0.28: the quickstart notebook's kept graph). They now go to
   the graph on the CPU, and the plan says so.
+- **`index.graph_recall` is a dict, by device,** `{"cpu": ..., "gpu": ...}` (the GPU's where its search ran), and
+  `index.graph_recalls` is removed: with one GPU graph search, the two said the same. A file saved before keeps
+  its recalls, its GPU searches' under "gpu".
+- **`gpu=` is no longer refused with a message naming `backend=`,** its name since 1.0; it is an unknown argument
+  like any other.
 - **The Rust crate's `blas::THREADED` and `blas::products`, deprecated in 2.4.0 and 2.3.1, are removed;** use
   `blas::products_threaded`.
 - **A saved index loads as it was saved, on any machine, and `Index.load`'s `remeasure=` is removed** (the change

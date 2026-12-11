@@ -285,7 +285,7 @@ on its own, so results can depend on the batch size's route; the plan says so.
 only the clusters it starts in. siann measures that when it builds the graph and declines it, the plan saying
 why. To keep it anyway, to study it or to search it at whatever recall it reaches, pass
 `require_recall=False` with `kind="graph"` (every batch through the graph): `index.graph_recall` gives the
-recall@10 it reached.
+recall@10 it reached, on the CPU and on the GPU.
 """),
     code("""
 far = rng.standard_normal((1000, 128), dtype=np.float32)          # 1,000 tight clusters, far apart
@@ -295,7 +295,7 @@ t_truth = siann.Index(t_xb, "l2").search(t_xq[1000:], 10).indices
 declined = siann.Index(t_xb, "l2", recall=0.95, calibration_queries=t_xq[:1000])
 print(next(line.strip() for line in str(declined.plan).splitlines() if "graph" in line))
 kept = siann.Index(t_xb, "l2", recall=0.95, calibration_queries=t_xq[:1000], kind="graph", require_recall=False)
-print(f"kept: recall@10 {kept.graph_recall:.3f} on the calibration sample, "
+print(f"kept: recall@10 {kept.graph_recall['cpu']:.3f} on the calibration sample, "
       f"{recall(kept.search(t_xq[1000:], 10).indices, t_truth):.3f} on other queries, against the target 0.95")
 """),
     md("""

@@ -25,7 +25,6 @@ if TYPE_CHECKING:
 
 from . import _backends
 from ._cpu import DEFAULT_ROUTES, FORMAT, FORMAT_VERSION, NEVER
-from ._renamed import renamed_gpu
 
 METRICS = ("l2", "l1", "linf", "cosine", "ip")
 DISTANCES = ("l2", "l1", "linf")          # smaller is nearer; cosine and ip are similarities
@@ -308,7 +307,7 @@ class Index:
     reach the target is dropped (with ``kind="graph"``, an error), and where exact search beats the IVF on the
     calibration sample it is kept alone. ``require_recall=False`` (with
     ``kind="graph"`` only) keeps a graph that cannot reach the target instead, searched at its widest width;
-    ``index.graph_recall`` then gives the recall@10 it reached on the calibration sample, which the saved
+    ``index.graph_recall`` then gives the recall@10 it reached on the calibration sample (``["cpu"]``), which the saved
     index keeps too. ``kind="exact"``, ``"ivf"`` (no graph) or ``"graph"`` (every
     batch through the graph) overrides the choice, ``nlist`` the number of lists and ``storage`` ("float32" or
     "uint8") the lists' type, and ``search(..., nprobe=)`` sends a search through the IVF at that
@@ -357,7 +356,6 @@ class Index:
     _graph_reached = None      # a kept graph's recall@10, below the target (require_recall=False)
     _graph_reached_all = None  # and each of its searches' ({"cpu": ..., "gpu-siann": ..., ...})
 
-    @renamed_gpu
     def __init__(self, xb: ArrayLike, metric: str = "l2", recall: float | None = None, *, device: str = "auto",
                  backend: str = "auto", profile: Profile | None = None, kind: str = "auto", nlist: int | None = None,
                  storage: str = "auto", calibration_queries: ArrayLike | None = None, graph_builder: str = "auto",
@@ -404,24 +402,20 @@ class Index:
         self._finish_plan(list(reasons), device, gpu)
 
     @property
-    def graph_recall(self) -> float | None:
-        """The recall@10 a graph kept with ``require_recall=False`` reached at its widest search on the
-        calibration sample, below the target; None for any other index."""
-        return self._graph_reached
-
-    @property
-    def graph_recalls(self) -> dict[str, float] | None:
-        """For a graph kept with ``require_recall=False``, the recall@10 each of its searches reached at its widest
-        on the calibration sample: "cpu" (``graph_recall``, the search the index uses) and, where they ran,
-        "gpu-siann" (siann's GPU search) and "gpu-" plus a plug-in's name (its search). The GPU searches start
-        from as many vectors as their width, the CPU's from 256, so they can reach more on data whose clusters the
-        graph does not link; those short of the target are not used. None for any other index."""
+    def graph_recall(self) -> dict[str, float] | None:
+        """For a graph kept with ``require_recall=False``, the recall@10 its searches reached at their widest on
+        the calibration sample, below the target: "cpu", the search the index uses, and "gpu" where the GPU's
+        graph search ran. The GPU's starts from as many vectors as its width, the CPU's from 256, so it can reach
+        more on data whose clusters the graph does not link; short of the target, it is not used. None for any
+        other index."""
         return None if self._graph_reached_all is None else dict(self._graph_reached_all)
 
     def _set_graph_reached(self, reached_gpu, reached_cpu: float) -> None:
-        """Records a kept graph's recall@10 at its widest search, on the CPU and by each GPU search."""
+        """Records a kept graph's recall@10 at its widest search, on the CPU and by the GPU's search."""
         self._graph_reached = reached_cpu
-        self._graph_reached_all = {"cpu": reached_cpu, **{f"gpu-{s}": r for s, r in (reached_gpu or {}).items()}}
+        self._graph_reached_all = {"cpu": reached_cpu}
+        if reached_gpu:
+            self._graph_reached_all["gpu"] = next(iter(reached_gpu.values()))
 
     def _set_plugins(self, builder: str, search: str) -> None:
         """graph_builder= and graph_search=, checked (siann._graph.check_choices)."""
@@ -763,8 +757,8 @@ class Index:
     def _settle_graph(self, g, k1: int, dev: str, made: str | None = None, kept: bool = False):
         """The graph's searches made ready, at its build and at every merge alike: their widths calibrated to the
         target (_calibrate_graph), the GPU searches short of it left out (_leave_out_short), and with ``kept`` (a
-        graph whose CPU search falls short, kept all the same) its recalls recorded (graph_recall,
-        graph_recalls), else cleared. Returns the CPU search's recall and the plan's lines on the graph."""
+        graph whose CPU search falls short, kept all the same) its recalls recorded (graph_recall), else
+        cleared. Returns the CPU search's recall and the plan's lines on the graph."""
         reached_gpu, reached_cpu = self._calibrate_graph(g, k1, dev)
         kept = kept and reached_cpu < self.recall
         short = self._leave_out_short(g, reached_gpu)
@@ -1174,7 +1168,6 @@ class Index:
         return index
 
     @classmethod
-    @renamed_gpu
     def load(cls, path: str | os.PathLike[str], *, device: str = "auto", backend: str = "auto",
              profile: Profile | None = None) -> Index:
         """An index saved by ``index.save(path)``, as it was saved, on any machine: what depends on the data (its
@@ -1262,7 +1255,11 @@ class Index:
                 g.entries = meta["graph"].get("entries", g.entries)    # files from before the choice: the default
                 self._ivf.graph = g
                 self._graph_reached = meta["graph"].get("reached_recall")
-                self._graph_reached_all = meta["graph"].get("reached_recalls")
+                saved = meta["graph"].get("reached_recalls")      # "gpu-siann" or "gpu-mlxvs" before 3.0.0: "gpu"
+                if saved is None and self._graph_reached is not None:         # files from before the GPU's
+                    saved = {"cpu": self._graph_reached}
+                self._graph_reached_all = None if saved is None else {
+                    ("gpu" if k.startswith("gpu") else k): v for k, v in saved.items()}
                 from ._ivf import CALIBRATION_K
                 k1 = (CALIBRATION_K + 1) if self._cal_ids is not None else min(CALIBRATION_K, len(self._x))
                 if g.ef is None:                            # a file from before the CPU graph search

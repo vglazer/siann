@@ -85,11 +85,11 @@ def test_recall_on_torch(tmp_path):
     np.testing.assert_array_equal(again, found)
 
 
-def test_gpu_was_renamed_backend():
+def test_gpu_is_not_an_argument():
     x = clustered(100, 4, 0)
     for call in (lambda: siann.Index(x, "l2", gpu="torch"), lambda: siann.tune(x, gpu="torch"),
                  lambda: siann.Index.load("index.siann", gpu="torch")):
-        with pytest.raises(TypeError, match="takes backend=.*called gpu= before siann 1.0"):
+        with pytest.raises(TypeError, match="gpu"):
             call()
 
 
