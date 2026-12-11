@@ -17,8 +17,9 @@ let found = index.search(&queries, 10)?;      // queries: row by row, index.dim(
 - **Methods:** exact search, the IVF and CAGRA graphs, for L2, cosine, inner product, L1 and L-infinity; vectors
   stored as float32 or bytes (and, for the graph's search from 256 dimensions, float16 copies, as the file says),
   and the index's own ids.
-- **The same choices as Python:** each batch takes the CPU path the index measured fastest for its size when it
-  was built, at the calibrated widths (nprobe, the graph's ef); `search_with` names a method and a width instead,
+- **The same choices as Python:** each batch takes the CPU path the file's routes give for its size (siann's
+  defaults, or those `index.tune()` measured), with the CPU's choices it measured, at the calibrated widths
+  (nprobe, the graph's ef); `search_with` names a method and a width instead,
   or one path (`Method::Path`, `Index::paths`), as Python's `search(path=...)` does.
 - **Scores** are each metric's natural value: the distance for L2, L1 and L-infinity, the similarity for cosine
   and inner product.

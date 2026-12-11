@@ -122,9 +122,11 @@ dimensions. A file the Rust crate loads gives it its own copy.
 `index.save(path)` writes one NumPy `.npz` file, read back with pickling disabled: the vectors, the IVF's
 centroids and lists, the graph's links, the calibration sample, and a JSON header with the settings, the routes
 and the plan. Data decisions (the lists, nprobe, the graph and its widths, the choice of method) are kept, so a
-loaded index returns the same neighbors anywhere; machine decisions are kept on the same machine: the profile, and the routes of an
-index tuned there. On another machine the profile is this process's and the routes siann's defaults
-(`remeasure=True` measures them there, `remeasure=False` keeps what was saved). The Rust crate reads the same file.
+loaded index returns the same neighbors anywhere; machine decisions are kept on the same machine: the profile, and the routes and
+the CPU's choices (a split query's threads and pieces, the BLAS's batch size) of an index tuned there. On another
+machine the profile is this process's and the routes and choices siann's defaults (`remeasure=True` measures them
+there, `remeasure=False` keeps what was saved). The Rust crate reads the same file, and takes its routes and
+choices as saved.
 
 ### Changing an index
 

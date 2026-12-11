@@ -114,3 +114,15 @@ def test_threads_are_the_performance_cores_on_a_mac_with_two_kinds():
         assert _threads.THREADS in (None, cores)          # None where RAYON_NUM_THREADS was set
         if _threads.THREADS:
             assert _cpu.cpu_threads() == cores
+
+
+@blas
+def test_the_rust_crate_takes_the_saved_choices(tmp_path):
+    """A Rust service loading the file searches with the choices tune() measured, as it takes the saved routes."""
+    from siann._cpu import Core
+    index = siann.Index(data(), "l2", recall=0.9, kind="ivf", device="cpu")
+    index.tune(data(300, seed=1))
+    path = str(tmp_path / "index.siann")
+    index.save(path)
+    split, blas_from = index._cpu_choices["split"], index._cpu_choices["blas_from"]
+    assert Core.load(path).cpu_choices() == (tuple(split), blas_from)

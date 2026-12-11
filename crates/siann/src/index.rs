@@ -380,6 +380,23 @@ impl Index {
             }
             index.set_routes(meta.get("routes").unwrap_or(&Value::Null));
         }
+        // the CPU's choices `index.tune()` measured, kept as the routes are
+        if let Some(c) = meta.get("cpu_choices") {
+            let split = c.get("split").and_then(Value::as_array).and_then(|v| {
+                match (
+                    v.first().and_then(Value::as_u64),
+                    v.get(1).and_then(Value::as_u64),
+                ) {
+                    (Some(t), Some(p)) => Some((t as usize, p as usize)),
+                    _ => None,
+                }
+            });
+            let blas_from = c
+                .get("blas_from")
+                .and_then(Value::as_u64)
+                .map(|b| b as usize);
+            index.set_cpu_choices(split, blas_from);
+        }
         Ok(index)
     }
 

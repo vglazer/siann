@@ -74,7 +74,7 @@ Music-100 at nprobe 25 the CPU wins up to 64 and the GPU's query-major scan at e
 
 A graph adds paths of its own, and a band of batch sizes where it wins: on SIFT1M at recall 0.95 the plan
 reads "queries per search 1-127: the CPU, through the graph; 128 and up: the GPU, through the graph", and on
-Music-100 "1: the CPU, split over 4 threads; 2-3: the CPU, query-major; 4-127: the CPU, through the graph;
+Music-100 "1: the CPU, split over threads; 2-3: the CPU, query-major; 4-127: the CPU, through the graph;
 128 and up: the GPU, through the graph" (`graph_index_*.txt`). Exact search is a route too, taken at the batch
 sizes where it is fastest.
 

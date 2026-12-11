@@ -25,8 +25,9 @@ cells = [
 
 siann is fast nearest-neighbor search on the CPU (Linux, macOS and Windows) and on Apple and NVIDIA GPUs, with few dependencies: exact
 search, an IVF and CAGRA graphs, with the same methods and neighbors on each, so an index you build on one
-machine is searched on another, in Python or from Rust. By default it picks the method and, for each batch size, the device, from measurements on your
-data and machine, and with a recall target it calibrates how deep to search; `index.plan` says what it chose.
+machine is searched on another, in Python or from Rust. It picks the method and, for each batch size, the device, by sensible defaults, or
+from timings on your machine with `index.tune()`, and with a recall target it calibrates how deep to search on your data; `index.plan`
+says what it chose.
 
 The sections:
 
@@ -329,12 +330,21 @@ siann needs no other library for graphs. Optional plug-ins can build them faster
 ## 5. Where searches run: the CPU or the GPU, by batch size
 
 A GPU call has a fixed cost that a large batch spreads thin, so the CPU wins small batches and the GPU large
-ones; where they cross depends on the metric, the method, the data and the machine. When an index is built,
-siann times every path (each method on each device) at batch sizes from 1 to 4,096, and each search takes the
-fastest for its size. The plan's routing line gives the result:
+ones; where they cross depends on the metric, the method, the data and the machine. siann routes each batch size
+by defaults that time nothing: the CPU for single queries and small batches, the GPU for large ones, the graph
+wherever there is one; the plan's routing line says so. `index.tune()` (or `tune=True` at the build) times every
+path (each method on each device) on this machine, at batch sizes from 1 to 4,096, and routes each size to the
+fastest; first it times two choices of how the CPU searches: the threads and pieces of a single query split over
+threads, and the batch size from which exact search goes through the BLAS. The plan then says what was measured:
 """),
     code("""
-print(next(line.strip() for line in str(approx.plan).splitlines() if line.lstrip().startswith("routing")))
+def routing(ix):
+    return next(line.strip() for line in str(ix.plan).splitlines() if line.lstrip().startswith("routing"))
+
+
+print(routing(approx))
+approx.tune()
+print(routing(approx))
 print(l1.paths)
 for p in ("cpu-graph", "cpu-list"):
     print(f"{p}: recall@10 {recall(l1.search(g_rest, 10, path=p).indices, l1_truth):.3f}, "
@@ -373,6 +383,7 @@ goes to the GPU. The default profile was tuned on an Apple M3 Max with about a m
 `siann.tune` measures your own vectors on your machine (here two metrics, about half a minute). A profile
 applies only where you pass it: `profile=` for one index, `siann.use_profile(profile)` for the process;
 `profile.save(path)` and `siann.Profile.load(path)` keep it. `index.route(batch)` says where a batch goes.
+On the CPU, `index.tune()` on an exact index measures the batch size from which its search goes through the BLAS.
 """),
     code("""
 profile = siann.tune(xb, metrics=("l2", "cosine"), budget=30)
@@ -475,8 +486,10 @@ print(f"calibrated on 1,000 real queries: nprobe {empty.nprobe}, "
 
 `index.save(path)` writes everything the index built (vectors, lists, graph, calibration, routes, profile),
 merging pending additions first and keeping the ids. `siann.Index.load(path)` reads it back without
-rebuilding and returns the same neighbors. On another machine it keeps the calibration, which depends only on
-the data, and re-measures the routes, which depend on the machine; the plan says which it did.
+rebuilding and returns the same neighbors. It keeps the calibration, which depends only on the data, anywhere;
+the routes and the CPU's choices `index.tune()` measured, which depend on the machine, it keeps on the machine
+that measured them, and on another takes siann's defaults (`remeasure=True` measures them there). The plan says
+which it did.
 
 The same file can be served from a Rust service, with no Python, through the
 [siann crate](https://crates.io/crates/siann): it is the engine this notebook's CPU searches have been running all

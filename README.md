@@ -52,8 +52,8 @@ that suits it: GPUs build and take large batches, CPUs answer single queries and
 2. **Study it in Python,** on a laptop or in a notebook: `index.plan` says what was chosen and why, every choice
    can be pinned and compared, exact search checks the neighbors, `index.calibrate(queries)` retargets it as real
    queries arrive, and `index.add()` grows it, new vectors linked into the graph without a rebuild.
-3. **Tune it for the servers.** Loaded on a machine like them, the index times its CPU paths there, at every
-   batch size, and `save` keeps those routes beside the calibration.
+3. **Tune it for the servers.** On a machine like them, `index.tune()` (or loading with `remeasure=True`) times
+   the CPU's choices and paths there, at every batch size, and `save` keeps them beside the calibration.
 4. **Serve it from Rust.** The [siann crate](https://crates.io/crates/siann) loads the file on each server, with no
    Python, and answers each batch on the path measured fastest for its size. It is the engine the Python package
    itself runs on the CPU, so what was measured in research is what runs in production: the same neighbors and
@@ -73,7 +73,9 @@ that suits it: GPUs build and take large batches, CPUs answer single queries and
   on every build and close to the fastest in most cases, but not all: on some machines and data another path is
   faster (Music-100's batches on 4 Linux CPUs: 0.65-0.95 of the fastest). `tune=True`, or `index.tune()` at any
   time, times every path, exact search included, at 1 to 4,096 queries per batch on your machine, and routes each
-  batch size to the fastest ([TUNING](TUNING.md#approximate-search-where-each-batch-runs)).
+  batch size to the fastest; first it times two choices of how the CPU searches whose best values depend on the
+  machine: the threads and pieces of a single query split over threads, and the batch size from which exact
+  search goes through the BLAS ([TUNING](TUNING.md#approximate-search-where-each-batch-runs)).
 - **A graph where it pays, by any metric.** siann's own graphs serve L1 and L-infinity as well (by L1 on SIFT1M,
   6.2 times siann's IVF at recall 0.95); a graph built on one machine is searched on another at the width
   calibrated for it, and a graph that cannot reach the target is declined, unless asked to keep it.
