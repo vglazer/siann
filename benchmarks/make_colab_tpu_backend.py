@@ -14,7 +14,7 @@ from make_colab_tpu import TORCH_INSTALL, WHICH_TPU
 
 HERE = Path(__file__).parent
 TOTAL = 900
-BRANCH = "v3.2"
+BRANCH = "main"
 
 SIANN_INSTALL = f'''
 # siann from its repository's branch {BRANCH!r} (its TPU backend is not yet released): Rust for the build, then pip
