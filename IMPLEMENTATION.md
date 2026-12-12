@@ -426,10 +426,12 @@ does:
   queries siann's GPU leads 2.3 times ([Exact search on a Mac](BENCHMARKS.md#exact-search-on-a-mac)).
 - **Its CPU flat index for inner product in batches of 10,000 on a Mac** (0.79 times) ([Exact search on a
   Mac](BENCHMARKS.md#exact-search-on-a-mac)).
-- **Its HNSW on a Mac's CPU for DBpedia's batches of 100 at recall 0.95** (0.82 times), and for GloVe's batches at
-  0.99, where siann's IVF reaches recall 0.990 and FAISS's HNSW at most 0.959 (0.66-0.72 times) ([Approximate
+- **Its HNSW on a Mac's CPU for GloVe's batches at recall 0.99,** where siann's IVF reaches recall 0.989 and FAISS's
+  HNSW at most 0.959 (0.57-0.62 times) ([Approximate search on a Mac](BENCHMARKS.md#approximate-search-on-a-mac)).
+- **Its GPU IVF for single queries on a Mac** (siann's GPU 0.30-0.76 times): a GPU call's fixed cost falls on one
+  query; siann routes single queries to its CPU, and from 100 queries siann's GPU leads 2.4-36 times ([Approximate
   search on a Mac](BENCHMARKS.md#approximate-search-on-a-mac)).
-- **On 4-CPU Linux machines,** on synthetic data: its HNSW leads siann's IVF at all but one batch size measured,
+- **On 4-CPU Linux machines,** on synthetic data: its HNSW leads siann's IVF at every batch size measured,
   and its IVF leads siann's in batches of 10 and 100 on ARM ([On Linux](BENCHMARKS.md#on-linux)); siann's graph there is in [The graph on
   Linux CPUs](BENCHMARKS.md#the-graph-on-linux-cpus).
 - **Its GPU brute force on NVIDIA, for L2, inner product and cosine, up to batches of about 100** (0.75-0.91

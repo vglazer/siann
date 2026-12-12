@@ -170,7 +170,7 @@ def main():
     print(f"{'event':34s}" + "".join(f"{k:>16s}" for k in keys))
     for t, what, s in rec.events:
         print(f"{what:34s}" + "".join(f"{s[k]:16.2f}" for k in keys))
-    # the peak of each field between consecutive marks, labelled by the phase that was running
+    # the peak of each field between consecutive marks, labeled by the phase that was running
     print("\npeaks while each phase ran (GiB):")
     marks = rec.events
     for (t1, w1, _), (t2, _, _) in itertools.pairwise(marks):

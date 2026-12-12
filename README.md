@@ -15,7 +15,7 @@ index file goes from the first experiment to a Rust service.**
 
 - **Fast.** Against FAISS on the same hardware, CPU against CPU and GPU against GPU: on a Mac, exact search in
   batches 1.6-5.9 times as fast on either device (but for large inner-product batches on the CPU, 0.79 times), and
-  approximate search on the CPU at the same recall 1.1-4.7 times FAISS's HNSW for single queries; on an NVIDIA T4,
+  approximate search on the CPU at the same recall 1.0-4.3 times FAISS's HNSW for single queries; on an NVIDIA T4,
   siann's IVF and graph 1.5-3.3 times FAISS's GPU IVF in batches. [How it compares](#how-it-compares) has every
   case, including those where FAISS is faster.
 - **The same everywhere.** Exact search, an IVF and CAGRA graphs (a graph index designed for GPUs), by L2, cosine,
@@ -104,7 +104,9 @@ search at matched recall. [BENCHMARKS](BENCHMARKS.md) has the measurements, each
 reproduce them.
 
 The Mac numbers are from a dedicated Apple M3 Max, the NVIDIA numbers from a Tesla T4 rented on Kaggle, and the
-Linux numbers from shared machines, which are noisier.
+Linux numbers from shared machines, which are noisier. The Mac's approximate search and the Linux CPUs are measured
+with siann 3.2.0, tuned on each machine (`tune=True`), as it would be deployed; exact search on the Mac and the NVIDIA
+figures with siann 2.3.0 ([BENCHMARKS](BENCHMARKS.md) gives each).
 
 **On a Mac** (an Apple M3 Max, FAISS 1.16). Exact search, siann's CPU against FAISS's CPU and siann's GPU
 against FAISS's GPU (its Metal path), by queries per search:
@@ -122,22 +124,33 @@ fastest CPU path:
 
 | Dataset | Recall target | 1 query | 100 queries | 9,000 queries |
 | --- | --- | --- | --- | --- |
-| SIFT1M | 0.95 | **1.55x** (graph) | **1.45x** (graph) | **1.47x** (graph) |
-| | 0.99 | **1.63x** (graph) | **1.54x** (graph) | **1.64x** (graph) |
-| Music-100 | 0.95 | **1.32x** (graph) | **1.35x** (graph) | **1.37x** (graph) |
-| | 0.99 | **2.24x** (graph) | **2.10x** (graph) | **2.34x** (graph) |
-| GloVe | 0.95 | **4.65x** (IVF) | **2.08x** (graph) | **2.17x** (graph) |
-| | 0.99 | **2.04x†** (IVF) | 0.72x† (IVF) | 0.66x† (IVF) |
-| DBpedia | 0.95 | **1.08x** (graph) | 0.82x (graph) | **1.13x** (graph) |
-| | 0.99 | **1.79x** (graph) | **1.73x** (graph) | **1.74x** (graph) |
+| SIFT1M | 0.95 | **1.38x** (graph) | **1.25x** (graph) | **1.30x** (graph) |
+| | 0.99 | **1.59x** (graph) | **1.37x** (graph) | **1.46x** (graph) |
+| Music-100 | 0.95 | **1.21x** (graph) | **1.25x** (graph) | **1.28x** (graph) |
+| | 0.99 | **2.29x** (graph) | **1.99x** (graph) | **2.25x** (graph) |
+| GloVe | 0.95 | **4.33x** (IVF) | **2.87x** (graph) | **3.19x** (graph) |
+| | 0.99 | **2.16x†** (IVF) | 0.62x† (IVF) | 0.57x† (IVF) |
+| DBpedia | 0.95 | 1.00x (graph) | **1.13x** (graph) | **1.13x** (graph) |
+| | 0.99 | **1.71x** (graph) | **1.72x** (graph) | **1.73x** (graph) |
 
 Exact search runs on SIFT (L2, L1), GloVe (cosine), Music-100 (inner product) and 200,000 Gaussian vectors
 (L-infinity), against FAISS's flat index (on its GPU in calls of at most 1,000 queries); FAISS has no GPU path for
 L1 and L-infinity. FAISS's HNSW is its fastest variant (byte vectors on SIFT, float16 on DBpedia). † FAISS's HNSW
-reaches at most 0.959 on GloVe (efSearch 1,024), siann 0.989-0.990: there siann's figure is at higher recall.
-Approximate search on the GPU has no ratio: FAISS's GPU IVF on a Mac was measured at nprobe 8 to 64 only, none at
-siann's recall (`faiss_metal.py`); siann routes large batches to its GPU, and
-[BENCHMARKS](BENCHMARKS.md#approximate-search-on-a-mac) has its rates.
+reaches at most 0.959 on GloVe (efSearch 1,024), siann 0.989: there siann's figure is at higher recall.
+Approximate search on the GPU, siann's against FAISS's GPU IVF (through Metal, as many lists as siann's IVF, at the
+recall siann reached); in brackets, siann's fastest GPU path:
+
+| Dataset | Recall target | 1 query | 100 queries | 9,000 queries |
+| --- | --- | --- | --- | --- |
+| SIFT1M | 0.95 | 0.70x (graph) | **3.99x** (graph) | **28.50x** (graph) |
+| | 0.99 | 0.59x (graph) | **6.46x** (graph) | **35.85x** (graph) |
+| Music-100 | 0.95 | 0.76x (IVF) | **2.42x** (IVF) | **7.86x** (graph) |
+| | 0.99 | 0.44x (IVF) | **2.98x** (IVF) | **6.99x** (graph) |
+| GloVe | 0.95 | 0.32x (IVF) | **3.87x** (IVF) | **8.09x** (IVF) |
+| | 0.99 | 0.30x (IVF) | **5.79x** (IVF) | **7.77x** (IVF) |
+
+siann routes single queries to its CPU, where a GPU call's fixed cost does not apply. DBpedia has no GPU row: FAISS's
+GPU IVF, run in a process of its own, does not fit in the Mac's 64 GB beside the rest of the comparison.
 
 **On an NVIDIA GPU** (a Tesla T4 on Kaggle, FAISS 1.14; 200,000 vectors of 128 dimensions), siann's GPU against
 FAISS's GPU:
@@ -158,11 +171,11 @@ siann's search is 2.4-3.6 times as fast for single queries and 1.7-2.4 times in 
 queries at recall 0.99 cuVS's is 15-19% faster: `graph_search="cuvs"` searches with it ([PLUGINS](PLUGINS.md)).
 
 **On Linux CPUs** siann's lead is smaller, and FAISS leads in more cases. On GitHub's shared 4-CPU runners
-(x86-64 and ARM; synthetic data, one pass each, which differ by up to about 30%), siann's exact search is 0.83-3.7
-times FAISS's for L2 and inner product, 1.7-5.7 times for L1 and 14-44 times for L-infinity. In approximate search
-there, siann's IVF is 6.7-8.6 times FAISS's IVF on single queries and 1.12-1.74 times from 10 queries, and
-FAISS's HNSW is 1.3-2.6 times as fast as siann's IVF. With siann's graph, on SIFT1M and Music-100 in a 4-CPU Linux
-container, siann is 0.95-1.49 times FAISS's HNSW. [BENCHMARKS](BENCHMARKS.md#on-linux) has the tables.
+(x86-64 and ARM; synthetic data, one pass each, which differ by up to about 30%), siann's exact search is 0.83-3.8
+times FAISS's for L2 and inner product, 1.5-5.0 times for L1 and 14-36 times for L-infinity. In approximate search
+there, siann's IVF is 6.2-6.3 times FAISS's IVF on single queries and 0.83-1.78 times from 10 queries, and FAISS's
+HNSW is 1.04-2.5 times as fast as siann's IVF. With siann's graph, on SIFT1M and Music-100 in a 4-CPU Linux
+container, siann is 0.95-1.49 times FAISS's HNSW (siann 2.3.1). [BENCHMARKS](BENCHMARKS.md#on-linux) has the tables.
 
 ## Install
 

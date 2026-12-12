@@ -1,0 +1,549 @@
+{
+ "0.95": {
+  "siann": {
+   "built": 150.67728337505832,
+   "kind": "graph",
+   "nprobe": 60,
+   "ef": 63,
+   "itopk": 64,
+   "nlist": 3980,
+   "tuned": true,
+   "plan_measured": [
+    "graph index: CAGRA (32 links per vector), built in 76.5 s by siann (each vector's nearest by the gpu scan); on the GPU, siann's Metal search width 64 reaches recall@10 0.951; on the CPU, over float16 copies of the rows, ef 63 reaches 0.951 (target 0.95, on the same sample) from about 16 entry vectors; a distance rule saved 15% of the distances, below 25%: not used",
+    "routing measured in 20.1 s: queries per search 1-63: the CPU, through the graph; 64 and up: the GPU, through the graph; freed the GPU copies no batch size routes to (exact search's, the IVF's lists), made again if a search asks for them; the CPU measured in 21.4 s: a single query split over 4 threads in 16 pieces; exact search through the BLAS from 6 queries"
+   ],
+   "rows": [
+    {
+     "batch": 1,
+     "path": "cpu-graph",
+     "label": "graph, CPU",
+     "recall": 0.9502111111111111,
+     "qps": 3016.555444833289,
+     "low": 2947.552396951657,
+     "high": 3056.5296651571007,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    },
+    {
+     "batch": 1,
+     "path": "gpu-graph",
+     "label": "graph, GPU",
+     "recall": 0.9505555555555556,
+     "qps": 415.46901548277077,
+     "low": 414.728351634521,
+     "high": 417.31453869511546,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    },
+    {
+     "batch": 1,
+     "path": "cpu-split",
+     "label": "IVF, CPU, split over threads",
+     "recall": 0.9477888888888889,
+     "qps": 900.0654797907337,
+     "low": 899.3410456520118,
+     "high": 901.4656515337148,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    },
+    {
+     "batch": 1,
+     "path": "cpu-query",
+     "label": "IVF, CPU, query-major",
+     "recall": 0.9477888888888889,
+     "qps": 489.78776082496967,
+     "low": 484.39487164676785,
+     "high": 490.3209620664848,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    },
+    {
+     "batch": 1,
+     "path": "gpu-query",
+     "label": "IVF, GPU, query-major",
+     "recall": 0.9477222222222222,
+     "qps": 212.66082313862702,
+     "low": 211.3598192173007,
+     "high": 212.78681588491028,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    },
+    {
+     "batch": 100,
+     "path": "cpu-graph",
+     "label": "graph, CPU",
+     "recall": 0.9502111111111111,
+     "qps": 12568.784028491007,
+     "low": 12566.417297838228,
+     "high": 12575.45759595009,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    },
+    {
+     "batch": 100,
+     "path": "gpu-graph",
+     "label": "graph, GPU",
+     "recall": 0.9505555555555556,
+     "qps": 20399.408685482078,
+     "low": 20070.585669679116,
+     "high": 20545.111261389986,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    },
+    {
+     "batch": 100,
+     "path": "cpu-query",
+     "label": "IVF, CPU, query-major",
+     "recall": 0.9477888888888889,
+     "qps": 1098.1070036710134,
+     "low": 1097.588136457079,
+     "high": 1098.8698417194707,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    },
+    {
+     "batch": 100,
+     "path": "cpu-query-blas",
+     "label": "IVF, CPU, query-major, BLAS coarse step",
+     "recall": 0.9477888888888889,
+     "qps": 1236.5730446595896,
+     "low": 1236.4187524599915,
+     "high": 1236.914200203981,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    },
+    {
+     "batch": 100,
+     "path": "cpu-list",
+     "label": "IVF, CPU, list-major",
+     "recall": 0.9477888888888889,
+     "qps": 2374.5837452309697,
+     "low": 2362.695459561603,
+     "high": 2387.3668208537497,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    },
+    {
+     "batch": 100,
+     "path": "gpu-query",
+     "label": "IVF, GPU, query-major",
+     "recall": 0.9477222222222222,
+     "qps": 6176.408125925279,
+     "low": 6128.401357470605,
+     "high": 6181.527817457064,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    },
+    {
+     "batch": 100,
+     "path": "gpu-list",
+     "label": "IVF, GPU, list-major",
+     "recall": 0.9477222222222222,
+     "qps": 3659.517994046608,
+     "low": 3639.6592085122443,
+     "high": 3671.2285646601413,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    },
+    {
+     "batch": "all",
+     "path": "cpu-graph",
+     "label": "graph, CPU",
+     "recall": 0.9502111111111111,
+     "qps": 13050.051364648869,
+     "low": 13040.973223512727,
+     "high": 13071.700819442809,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    },
+    {
+     "batch": "all",
+     "path": "gpu-graph",
+     "label": "graph, GPU",
+     "recall": 0.9505555555555556,
+     "qps": 20848.92582203226,
+     "low": 20823.86941700965,
+     "high": 20866.359660502374,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    },
+    {
+     "batch": "all",
+     "path": "cpu-query-blas",
+     "label": "IVF, CPU, query-major, BLAS coarse step",
+     "recall": 0.9477888888888889,
+     "qps": 1252.469227079996,
+     "low": 1252.1557586558195,
+     "high": 1254.025661857609,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    },
+    {
+     "batch": "all",
+     "path": "cpu-list",
+     "label": "IVF, CPU, list-major",
+     "recall": 0.9477888888888889,
+     "qps": 5116.05571152673,
+     "low": 5103.157733669147,
+     "high": 5210.829058227588,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    },
+    {
+     "batch": "all",
+     "path": "gpu-query",
+     "label": "IVF, GPU, query-major",
+     "recall": 0.9477222222222222,
+     "qps": 7151.592302411681,
+     "low": 7132.505573252761,
+     "high": 7151.635401045366,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    },
+    {
+     "batch": "all",
+     "path": "gpu-list",
+     "label": "IVF, GPU, list-major",
+     "recall": 0.9477222222222222,
+     "qps": 22702.124618574864,
+     "low": 22532.484350307568,
+     "high": 22737.045581986145,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    }
+   ]
+  },
+  "faiss": [
+   {
+    "batch": 1,
+    "storage": "float32",
+    "ef": 62,
+    "recall": 0.9481111111111111,
+    "built": 96.73317500005942,
+    "qps": 2505.018445919603,
+    "low": 2461.1427163952744,
+    "high": 2529.706334475924,
+    "timed": "2026-12-12T14:45:24Z",
+    "tuned": true
+   },
+   {
+    "batch": 100,
+    "storage": "float32",
+    "ef": 62,
+    "recall": 0.9481111111111111,
+    "built": 96.73317500005942,
+    "qps": 7560.232477070599,
+    "low": 7557.727977048987,
+    "high": 7578.9922778975815,
+    "timed": "2026-12-12T14:45:24Z",
+    "tuned": true
+   },
+   {
+    "batch": "all",
+    "storage": "float32",
+    "ef": 62,
+    "recall": 0.9481111111111111,
+    "built": 96.73317500005942,
+    "qps": 7780.19003291159,
+    "low": 7775.835618792722,
+    "high": 7796.353474795587,
+    "timed": "2026-12-12T14:45:24Z",
+    "tuned": true
+   },
+   {
+    "batch": 1,
+    "storage": "float16",
+    "ef": 62,
+    "recall": 0.9477888888888889,
+    "built": 66.80391899996903,
+    "qps": 3005.841141016872,
+    "low": 2986.3420490690987,
+    "high": 3013.4771484253106,
+    "timed": "2026-12-12T14:45:24Z",
+    "tuned": true
+   },
+   {
+    "batch": 100,
+    "storage": "float16",
+    "ef": 62,
+    "recall": 0.9477888888888889,
+    "built": 66.80391899996903,
+    "qps": 11108.104897175343,
+    "low": 11090.762832402126,
+    "high": 11151.40301144153,
+    "timed": "2026-12-12T14:45:24Z",
+    "tuned": true
+   },
+   {
+    "batch": "all",
+    "storage": "float16",
+    "ef": 62,
+    "recall": 0.9477888888888889,
+    "built": 66.80391899996903,
+    "qps": 11556.769639667926,
+    "low": 11555.371774271043,
+    "high": 11566.876386504864,
+    "timed": "2026-12-12T14:45:24Z",
+    "tuned": true
+   }
+  ],
+  "faiss_gpu": []
+ },
+ "0.99": {
+  "siann": {
+   "built": 244.83792174991686,
+   "kind": "graph",
+   "nprobe": 300,
+   "ef": 457,
+   "itopk": null,
+   "nlist": 3980,
+   "tuned": true,
+   "plan_measured": [
+    "graph index: CAGRA (32 links per vector), built in 79.9 s by siann (each vector's nearest by the gpu scan); on the CPU, over float16 copies of the rows, ef 457 reaches 0.990 (target 0.99, on the same sample) from about 256 entry vectors; a distance rule saved 10% of the distances, below 25%: not used",
+    "routing measured in 64.7 s: queries per search 1 and up: the CPU, through the graph; freed the GPU copies no batch size routes to (exact search's, the IVF's lists, the graph's rows), made again if a search asks for them; the CPU measured in 25.3 s: a single query split over 4 threads in 16 pieces; exact search through the BLAS from 6 queries"
+   ],
+   "rows": [
+    {
+     "batch": 1,
+     "path": "cpu-graph",
+     "label": "graph, CPU",
+     "recall": 0.9892222222222222,
+     "qps": 658.9246177199448,
+     "low": 658.6922415032839,
+     "high": 661.710698604153,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    },
+    {
+     "batch": 1,
+     "path": "cpu-split",
+     "label": "IVF, CPU, split over threads",
+     "recall": 0.9894333333333334,
+     "qps": 237.36325293217436,
+     "low": 237.2699586947924,
+     "high": 237.62390225237047,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    },
+    {
+     "batch": 1,
+     "path": "cpu-query",
+     "label": "IVF, CPU, query-major",
+     "recall": 0.9894333333333334,
+     "qps": 121.30241152259687,
+     "low": 121.06883569924435,
+     "high": 121.66222227776177,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    },
+    {
+     "batch": 1,
+     "path": "gpu-query",
+     "label": "IVF, GPU, query-major",
+     "recall": 0.9893444444444445,
+     "qps": 46.93596404195209,
+     "low": 46.90337735798531,
+     "high": 47.13950680067452,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    },
+    {
+     "batch": 100,
+     "path": "cpu-graph",
+     "label": "graph, CPU",
+     "recall": 0.9892222222222222,
+     "qps": 2900.443269909375,
+     "low": 2892.7579192060552,
+     "high": 2906.7833602954474,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    },
+    {
+     "batch": 100,
+     "path": "cpu-query",
+     "label": "IVF, CPU, query-major",
+     "recall": 0.9894333333333334,
+     "qps": 253.57599746354109,
+     "low": 253.4329484189909,
+     "high": 253.58397180631738,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    },
+    {
+     "batch": 100,
+     "path": "cpu-query-blas",
+     "label": "IVF, CPU, query-major, BLAS coarse step",
+     "recall": 0.9894333333333334,
+     "qps": 262.47671273280605,
+     "low": 262.4134489684246,
+     "high": 262.71145063922984,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    },
+    {
+     "batch": 100,
+     "path": "cpu-list",
+     "label": "IVF, CPU, list-major",
+     "recall": 0.9894333333333334,
+     "qps": 920.296665730423,
+     "low": 913.2871912882046,
+     "high": 920.8495907637899,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    },
+    {
+     "batch": 100,
+     "path": "gpu-query",
+     "label": "IVF, GPU, query-major",
+     "recall": 0.9893444444444445,
+     "qps": 1411.5391671444129,
+     "low": 1407.9779100968615,
+     "high": 1415.714095668991,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    },
+    {
+     "batch": 100,
+     "path": "gpu-list",
+     "label": "IVF, GPU, list-major",
+     "recall": 0.9893444444444445,
+     "qps": 2545.366476748734,
+     "low": 2544.614661281216,
+     "high": 2549.609011062167,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    },
+    {
+     "batch": "all",
+     "path": "cpu-graph",
+     "label": "graph, CPU",
+     "recall": 0.9892222222222222,
+     "qps": 2964.1624119888356,
+     "low": 2963.4743958027398,
+     "high": 2966.6598117627923,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    },
+    {
+     "batch": "all",
+     "path": "cpu-query-blas",
+     "label": "IVF, CPU, query-major, BLAS coarse step",
+     "recall": 0.9894333333333334,
+     "qps": 262.28475746853627,
+     "low": 262.0700721353464,
+     "high": 262.55611918280056,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    },
+    {
+     "batch": "all",
+     "path": "cpu-list",
+     "label": "IVF, CPU, list-major",
+     "recall": 0.9894333333333334,
+     "qps": 1223.0428545117616,
+     "low": 1221.6546429930188,
+     "high": 1256.277388327977,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    },
+    {
+     "batch": "all",
+     "path": "gpu-query",
+     "label": "IVF, GPU, query-major",
+     "recall": 0.9893444444444445,
+     "qps": 1503.1812428526296,
+     "low": 1503.147580761832,
+     "high": 1506.2742598982595,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    },
+    {
+     "batch": "all",
+     "path": "gpu-list",
+     "label": "IVF, GPU, list-major",
+     "recall": 0.9893444444444445,
+     "qps": 4989.817423753897,
+     "low": 4798.8186355979915,
+     "high": 5030.142781584652,
+     "timed": "2026-12-12T14:45:24Z",
+     "tuned": true
+    }
+   ]
+  },
+  "faiss": [
+   {
+    "batch": 1,
+    "storage": "float32",
+    "ef": 688,
+    "recall": 0.9892333333333333,
+    "built": 96.73317500005942,
+    "qps": 333.4129923084367,
+    "low": 332.5576835523046,
+    "high": 333.96449530914276,
+    "timed": "2026-12-12T14:45:24Z",
+    "tuned": true
+   },
+   {
+    "batch": 100,
+    "storage": "float32",
+    "ef": 688,
+    "recall": 0.9892333333333333,
+    "built": 96.73317500005942,
+    "qps": 1148.5248394950172,
+    "low": 1145.7995168943066,
+    "high": 1150.9890530744958,
+    "timed": "2026-12-12T14:45:24Z",
+    "tuned": true
+   },
+   {
+    "batch": "all",
+    "storage": "float32",
+    "ef": 688,
+    "recall": 0.9892333333333333,
+    "built": 96.73317500005942,
+    "qps": 1163.551710400976,
+    "low": 1163.408132056236,
+    "high": 1164.4824443724779,
+    "timed": "2026-12-12T14:45:24Z",
+    "tuned": true
+   },
+   {
+    "batch": 1,
+    "storage": "float16",
+    "ef": 692,
+    "recall": 0.9892333333333333,
+    "built": 66.80391899996903,
+    "qps": 384.29791117831934,
+    "low": 382.46269716627,
+    "high": 384.34030002826063,
+    "timed": "2026-12-12T14:45:24Z",
+    "tuned": true
+   },
+   {
+    "batch": 100,
+    "storage": "float16",
+    "ef": 692,
+    "recall": 0.9892333333333333,
+    "built": 66.80391899996903,
+    "qps": 1686.0486370224755,
+    "low": 1685.591769657836,
+    "high": 1688.1567840765429,
+    "timed": "2026-12-12T14:45:24Z",
+    "tuned": true
+   },
+   {
+    "batch": "all",
+    "storage": "float16",
+    "ef": 692,
+    "recall": 0.9892333333333333,
+    "built": 66.80391899996903,
+    "qps": 1714.321333970854,
+    "low": 1713.3404672867339,
+    "high": 1715.3456891449537,
+    "timed": "2026-12-12T14:45:24Z",
+    "tuned": true
+   }
+  ],
+  "faiss_gpu": []
+ }
+}
