@@ -24,9 +24,11 @@ import urllib.request
 import siann
 
 import numpy as np
+from timing import interleaved
 
 K = 10
-MIN_TIMED = 0.5          # seconds of timed calls per measurement, at least
+MIN_TIMED = 0.5          # seconds of timed calls per measurement, at least (shared among the interleaved rounds)
+ROUNDS = 3               # interleaved rounds of every candidate at each batch size
 TEXMEX_URL = "ftp://ftp.irisa.fr/local/texmex/corpus/sift.tar.gz"
 SIFT_URL = "http://ann-benchmarks.com/sift-128-euclidean.hdf5"
 
@@ -77,16 +79,36 @@ def load_sift() -> tuple[np.ndarray, np.ndarray]:
             return np.asarray(f["train"], dtype=np.float32), np.asarray(f["test"], dtype=np.float32)
 
 
-def rate(call, q, b):
-    """Queries per second: a warm-up call, then distinct batches of b for at least MIN_TIMED seconds."""
+def rate(call, q, b, seconds=MIN_TIMED):
+    """Queries per second: a warm-up call, then distinct batches of b for at least ``seconds``."""
     call(q[:b])
     done, start, s = 0, time.perf_counter(), b
-    while time.perf_counter() - start < MIN_TIMED or done == 0:
+    while time.perf_counter() - start < seconds or done == 0:
         if s + b > len(q):
             s = b
         call(q[s:s + b])
         s, done = s + b, done + b
     return done / (time.perf_counter() - start)
+
+
+def compare(rows, test, batches, deadline):
+    """Each row's queries per second at each batch size, the rows (label, call, found) timed together:
+    timing.interleaved, ROUNDS rounds, every row in each, the order reversed every other round, each round on the
+    test queries rotated alike for every row, MIN_TIMED shared among the rounds; the median round. Returns
+    {label: [rate per batch size]} (nan where a batch would take more than half the queries, or the deadline
+    passed)."""
+    cells = {label: [] for label, _, _ in rows}
+    shift = len(test) // ROUNDS
+    for b in batches:
+        if 2 * b > len(test) or deadline.over(f"batch {b:,} of " + ", ".join(cells)):
+            for c in cells.values():
+                c.append(float("nan"))
+            continue
+        cases = {label: (lambda r, call=call, b=b: rate(call, np.roll(test, max(r, 0) * shift, axis=0), b,
+                                                         MIN_TIMED / ROUNDS)) for label, call, _ in rows}
+        for label, st in interleaved(cases, ROUNDS).items():
+            cells[label].append(st.median)
+    return cells
 
 
 def recall(found, truth) -> float:
@@ -128,17 +150,18 @@ def main() -> None:
     head = "".join(f"{f'batch {b:,}':>13s}" for b in args.batches)
     out = [f"\n  recall@10 and queries per second; {'':36s}{head}"]
 
-    def row(label, call, found):
-        cells = []
-        for b in args.batches:
-            if deadline.over(f"{label}, batch {b:,}"):
-                return
-            cells.append(rate(call, test, b) if 2 * b <= len(test) else float("nan"))
-        out.append(f"    {label:56s} recall {recall(found, truth):.3f}" + "".join(f"{c:>13,.0f}" for c in cells))
-        print(out[-1], flush=True)
+    def group(rows):
+        """The rows timed together (compare), each printed with its recall."""
+        rows = [r for r in rows if r is not None]
+        cells = compare(rows, test, args.batches, deadline)
+        for label, _, found in rows:
+            out.append(f"    {label:56s} recall {recall(found, truth):.3f}"
+                       + "".join(f"{c:>13,.0f}" for c in cells[label]))
+            print(out[-1], flush=True)
 
-    row("siann's exact search on the GPU", lambda qq: exact.search(qq, K, device="gpu"), truth)
-    faiss = Faiss(xb, test, truth, deadline, row)
+    faiss = Faiss(xb, test, truth, deadline)
+    group([("siann's exact search on the GPU", lambda qq: exact.search(qq, K, device="gpu"), truth),
+           faiss.flat_case()])
     for target in args.targets:
         if deadline.over(f"the build at {target}"):
             break
@@ -150,24 +173,24 @@ def main() -> None:
               flush=True)
         print("\n".join("    " + line for line in str(index.plan).splitlines()[1:]), flush=True)
         g = index._ivf.graph
-        reached = None
+        reached, rows = None, []
         for device in ("gpu", "cpu"):
             found = index.search(test, K, path=f"{device}-graph").indices
             reached = reached or recall(found, truth)
             width = f"width {g.itopk}" if device == "gpu" else f"ef {g.ef}"
-            row(f"siann's graph on the {device.upper()} (target {target}, {width})",
-                lambda qq, device=device: index.search(qq, K, path=f"{device}-graph"), found)
-        faiss.ivf_row(reached)
-    faiss.flat_row()
+            rows.append((f"siann's graph on the {device.upper()} (target {target}, {width})",
+                         lambda qq, device=device: index.search(qq, K, path=f"{device}-graph"), found))
+        group(rows + [faiss.ivf_case(reached)])
     print("\n".join(out), flush=True)
 
 
 class Faiss:
-    """FAISS's GPU indexes, loaded when first needed (after siann's first rows): its GPU IVF at the smallest
-    nprobe reaching a recall siann's GPU search reached, and its GPU brute force."""
+    """FAISS's GPU indexes, loaded when first needed: its GPU IVF at the smallest nprobe reaching a recall siann's
+    GPU search reached, and its GPU brute force, each given as a row (label, call, found) to time beside siann's
+    (compare); None where FAISS is missing or the deadline passed."""
 
-    def __init__(self, xb, test, truth, deadline, row):
-        self.xb, self.test, self.truth, self.deadline, self.row = xb, test, truth, deadline, row
+    def __init__(self, xb, test, truth, deadline):
+        self.xb, self.test, self.truth, self.deadline = xb, test, truth, deadline
         self.faiss = self.res = self.ivf = None
         self.missing = None
 
@@ -187,16 +210,16 @@ class Faiss:
                 print(f"\n  {self.missing}: its rows skipped", flush=True)
         return self.faiss is not None
 
-    def flat_row(self) -> None:
+    def flat_case(self):
         if self.deadline.over("FAISS's GPU brute force") or not self.load():
-            return
+            return None
         flat = self.faiss.GpuIndexFlatL2(self.res, self.xb.shape[1])
         flat.add(self.xb)
-        self.row("FAISS's GPU brute force (GpuIndexFlatL2)", lambda qq: flat.search(qq, K), flat.search(self.test, K)[1])
+        return ("FAISS's GPU brute force (GpuIndexFlatL2)", lambda qq: flat.search(qq, K), flat.search(self.test, K)[1])
 
-    def ivf_row(self, reached: float) -> None:
+    def ivf_case(self, reached: float):
         if self.deadline.over("FAISS's GPU IVF") or not self.load():
-            return
+            return None
         from siann._ivf import default_nlist
         faiss, test, truth = self.faiss, self.test, self.truth
         nlist = default_nlist(len(self.xb))
@@ -222,8 +245,8 @@ class Faiss:
             else:
                 lo = mid
         ivf.nprobe = hi
-        self.row(f"FAISS's GPU IVF (GpuIndexIVFFlat), nprobe {hi} (siann's {reached:.3f})",
-                 lambda qq: ivf.search(qq, K), ivf.search(test, K)[1])
+        return (f"FAISS's GPU IVF (GpuIndexIVFFlat), nprobe {hi} (siann's {reached:.3f})",
+                lambda qq: ivf.search(qq, K), ivf.search(test, K)[1])
 
 
 if __name__ == "__main__":

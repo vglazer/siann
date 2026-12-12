@@ -18,9 +18,11 @@ import siann
 from siann import _backends
 
 import numpy as np
+from timing import interleaved
 
 K = 10
-MIN_TIMED = 0.5          # seconds of timed calls per measurement, at least
+MIN_TIMED = 0.5          # seconds of timed calls per measurement, at least (shared among interleaved rounds)
+ROUNDS = 3               # interleaved rounds of siann and FAISS at each batch size
 
 
 class Deadline:
@@ -36,11 +38,11 @@ class Deadline:
         return True
 
 
-def rate(call, q, b):
-    """Queries per second: a warm-up call, then distinct batches of b for at least MIN_TIMED seconds."""
+def rate(call, q, b, seconds=MIN_TIMED):
+    """Queries per second: a warm-up call, then distinct batches of b for at least ``seconds``."""
     call(q[:b])
     done, start, s = 0, time.perf_counter(), b
-    while time.perf_counter() - start < MIN_TIMED or done == 0:
+    while time.perf_counter() - start < seconds or done == 0:
         if s + b > len(q):
             s = b
         call(q[s:s + b])
@@ -155,12 +157,22 @@ def main() -> None:
         theirs = flat.search(np.ascontiguousarray(queries[:200]), K)[1]
         mine = indexes[metric].search(xq[:200], K, device="gpu").indices
         shared = np.mean([len(set(m) & set(t)) / K for m, t in zip(mine, theirs, strict=True)])
+        shift = len(xq) // ROUNDS
         for b in batches:
             if (metric, b) not in ours or deadline.over(f"FAISS {metric}, batch {b}"):
                 continue
-            r = rate(lambda q, flat=flat: flat.search(q, K), np.ascontiguousarray(queries), b)
-            print(f"    {metric:7s} {b:>6,} {ours[metric, b]:>10,.0f} {r:>10,.0f} {ours[metric, b] / r:>6.2f}x "
-                  f"{shared:>7.4f}", flush=True)
+            # siann and FAISS timed together, interleaved, each round on the queries rotated alike (siann takes the
+            # raw queries, FAISS the normalized ones for cosine)
+            st = interleaved({
+                "siann": lambda r, index=indexes[metric], b=b: rate(lambda q: index.search(q, K, device="gpu"),
+                                                                    np.roll(xq, max(r, 0) * shift, axis=0), b,
+                                                                    MIN_TIMED / ROUNDS),
+                "FAISS": lambda r, flat=flat, b=b: rate(lambda q: flat.search(q, K),
+                                                        np.ascontiguousarray(np.roll(queries, max(r, 0) * shift,
+                                                                                     axis=0)), b, MIN_TIMED / ROUNDS),
+            }, ROUNDS)
+            mine_r, r = st["siann"].median, st["FAISS"].median
+            print(f"    {metric:7s} {b:>6,} {mine_r:>10,.0f} {r:>10,.0f} {mine_r / r:>6.2f}x {shared:>7.4f}", flush=True)
         del flat
 
 

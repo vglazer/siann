@@ -77,6 +77,7 @@ vectors. Copy the output of the last step back.
 """)
     s.shell("Which GPU", 0, "nvidia-smi --query-gpu=name,memory.total --format=csv")
     s.code("Install siann and FAISS", 2, INSTALL)
+    s.write("timing.py", (HERE / "timing.py").read_text(encoding="utf-8"))
     s.write("nvidia_exact.py", (HERE / "nvidia_exact.py").read_text(encoding="utf-8"))
     s.shell("Check and benchmark", 3, f"python -u nvidia_exact.py --budget {BUDGET}")
     out = HERE / "colab" / "nvidia_exact.ipynb"

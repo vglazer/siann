@@ -8,7 +8,8 @@ vectors, the queries and the graph to DIR/<dataset>_cagra.npz, a file that needs
 only layer: the same graph, FAISS's code), siann's CPU IVF (siann.Index, its nprobe set by hand) and FAISS's
 own HNSW (M = 32, built here; on SIFT also with byte vectors, its fastest there). Each is set to the smallest
 ef or nprobe whose recall@10 on the queries reaches each target, then timed at batch sizes of 1, 10 and 100
-(queries per second, the best of three passes). All threads of the machine.
+(queries per second, the median of interleaved rounds, every contender in each: timing.interleaved). All threads
+of the machine.
 
     uv run --group bench python cpu_graph.py --export /tmp/graphs --dataset sift   # on the Mac
     python cpu_graph.py --run /tmp/graphs --dataset sift                          # anywhere
@@ -26,6 +27,7 @@ from siann._cpu import Core, recall_of, scores
 
 import faiss
 import numpy as np
+from timing import interleaved
 
 K = 10
 METRIC = {"sift": "l2", "music100": "ip"}
@@ -88,19 +90,25 @@ def agreement(xb, xq, found, truth, metric):
     return recall_of(found, scores(xb, xq, found, metric), np.ascontiguousarray(kth), metric == "ip")
 
 
-def rate(fn, q, b):
-    q = q[:max(b, min(len(q), 200 * b))]
+ROUNDS = 3               # interleaved rounds of every contender at each batch size
 
-    def run():
-        for s in range(0, len(q), b):
-            fn(q[s:s + b])
-    run()
-    best = float("inf")
-    for _ in range(3):
-        t = time.perf_counter()
-        run()
-        best = min(best, time.perf_counter() - t)
-    return len(q) / best
+
+def rates(searches: dict, q: np.ndarray, b: int) -> dict:
+    """Each search's queries per second at b queries per call, timed together (timing.interleaved: ROUNDS rounds,
+    every search in each after a warm-up, the order reversed every other round, each round one pass over up to
+    200 calls' queries, rotated alike for every search); the median round of each."""
+    n = max(b, min(len(q), 200 * b))
+    shift = len(q) // ROUNDS
+
+    def timer(fn):
+        def run(r):
+            qq = np.roll(q, max(r, 0) * shift, axis=0)[:n]
+            t = time.perf_counter()
+            for s in range(0, len(qq), b):
+                fn(qq[s:s + b])
+            return len(qq) / (time.perf_counter() - t)
+        return run
+    return {k: st.median for k, st in interleaved({k: timer(f) for k, f in searches.items()}, ROUNDS).items()}
 
 
 def smallest(recall_at, want, lo, hi):
@@ -174,12 +182,18 @@ def run(path, dataset, nq, only_graph=False, targets=TARGETS, float32=False):
 
 
 def compare(contenders, rec, xq, targets):
-    """Each contender at the smallest setting reaching each target, timed at each batch size."""
+    """Each contender at the smallest setting reaching each target, all of them timed together at each batch
+    size (rates: interleaved)."""
     for target in targets:
         print(f"\n  recall {target}: {'setting':>12s} {'recall':>7s}" + "".join(f"{f'batch {b}':>11s}" for b in BATCHES))
+        settings = {}
         for label, (_, knob, search, (lo, hi)) in contenders.items():
-            p, got = smallest(lambda v, search=search: rec(search(xq, v)), target, lo, hi)
-            cells = "".join(f"{rate(lambda q, p=p, search=search: search(q, p), xq, b):11,.0f}" for b in BATCHES)
+            settings[label] = smallest(lambda v, search=search: rec(search(xq, v)), target, lo, hi)
+        searches = {label: (lambda q, p=settings[label][0], search=c[2]: search(q, p)) for label, c in contenders.items()}
+        by_batch = {b: rates(searches, xq, b) for b in BATCHES}
+        for label, (_, knob, _search, _r) in contenders.items():
+            p, got = settings[label]
+            cells = "".join(f"{by_batch[b][label]:11,.0f}" for b in BATCHES)
             print(f"  {label:24s} {f'{knob} {p}':>12s} {got:7.3f}{cells}", flush=True)
 
 
@@ -236,15 +250,22 @@ def run_index(folder, dataset, queries=2000, tune=True):
     for b in BATCHES:
         found = np.concatenate([index.search(xq[s:s + b], K).indices for s in range(0, len(xq), b)])
         got = rec(found)
-        line = (f"  {b:6d} {index._ivf_path(b, None):>14s} {got:7.3f} "
-                f"{rate(lambda q: index.search(q, K), xq, b):9,.0f}")
-        for _, h in hnsw:
+        matched, searches = [], {"siann": lambda q: index.search(q, K)}
+        for name, h in hnsw:                           # each HNSW at the efSearch matching siann's recall here
             def at(ef, h=h):
                 h.hnsw.efSearch = ef
                 return rec(h.search(xq, K)[1].astype(np.int64))
             ef, r_h = smallest(at, got, K, 1024)
-            h.hnsw.efSearch = ef
-            line += f"  {ef:>18d} {r_h:7.3f} {rate(lambda q, h=h: h.search(q, K), xq, b):9,.0f}"
+            matched.append((name, ef, r_h))
+
+            def search(q, h=h, ef=ef):
+                h.hnsw.efSearch = ef
+                return h.search(q, K)
+            searches[name] = search
+        r = rates(searches, xq, b)                     # siann and the HNSWs timed together, interleaved
+        line = f"  {b:6d} {index._ivf_path(b, None):>14s} {got:7.3f} {r['siann']:9,.0f}"
+        for name, ef, r_h in matched:
+            line += f"  {ef:>18d} {r_h:7.3f} {r[name]:9,.0f}"
         print(line, flush=True)
 
 
@@ -261,7 +282,16 @@ def main() -> None:
     p.add_argument("--only-graph", action="store_true", help="only siann's and FAISS's search of the same graph")
     p.add_argument("--targets", default=",".join(map(str, TARGETS)))
     p.add_argument("--float32", action="store_true", help="siann reads float32 rows even for byte data")
+    p.add_argument("--base", type=int, default=0, help="the first N base vectors only (0: all), for a quick check")
     a = p.parse_args()
+    if a.base:
+        import datasets
+        full = datasets.load
+
+        def first(name, queries):
+            xb, xq = full(name, queries)
+            return np.ascontiguousarray(xb[:a.base]), xq
+        datasets.load = first
     if a.export:
         os.makedirs(a.export, exist_ok=True)
         export(os.path.join(a.export, f"{a.dataset}_cagra.npz"), a.dataset)

@@ -17,9 +17,11 @@ import time
 import siann
 
 import numpy as np
+from timing import interleaved
 
 BATCHES = (1, 10, 100, 1000)
 K = 10
+ROUNDS = 5           # interleaved rounds of every candidate at each batch size
 
 
 def machine() -> str:
@@ -41,20 +43,23 @@ def clustered(n: int, rng: np.random.Generator, centers: np.ndarray, w: np.ndarr
     return z @ w + 0.1 * rng.standard_normal((n, w.shape[1]), dtype=np.float32)
 
 
-def rate(search, xq: np.ndarray, batch: int) -> float:
-    """Queries per second searching ``batch`` queries per call: the median of 3 passes after a warm-up,
-    over at least 100 queries (single queries) and up to all of xq."""
-    q = xq[:max(min(len(xq), 100 * batch), min(len(xq), 100))]
-    def run():
-        for s in range(0, len(q), batch):
-            search(q[s:s + batch])
-    run()
-    times = []
-    for _ in range(3):
-        t = time.perf_counter()
-        run()
-        times.append(time.perf_counter() - t)
-    return len(q) / sorted(times)[1]
+def rates(searches: dict, xq: np.ndarray, batch: int, rounds: int = ROUNDS) -> dict:
+    """Each search's queries per second at ``batch`` queries per call, timed interleaved (timing.interleaved: every
+    search in each of ``rounds`` rounds, the order reversed every other round, after a warm-up each): one pass a
+    round over at least 100 queries (single queries) and up to all of xq, rotated by round alike for every search;
+    the median round of each."""
+    n = max(min(len(xq), 100 * batch), min(len(xq), 100))
+    shift = len(xq) // max(rounds, 1)
+
+    def timer(search):
+        def run(r):
+            q = np.roll(xq, max(r, 0) * shift, axis=0)[:n]
+            t = time.perf_counter()
+            for s in range(0, len(q), batch):
+                search(q[s:s + batch])
+            return len(q) / (time.perf_counter() - t)
+        return run
+    return {k: st.median for k, st in interleaved({k: timer(f) for k, f in searches.items()}, rounds).items()}
 
 
 def single_queries(index, xq: np.ndarray, rounds: int = 5) -> None:
@@ -112,13 +117,18 @@ def main() -> None:
         truth_l2 = truth if m == "l2" else truth_l2
         agree = recall(index.search(xq, K).indices, truth)
         cells = []
+        searches = {"siann": lambda q, index=index: index.search(q, K)}
+        if not a.siann_only:
+            searches["FAISS"] = lambda q, flat=flat: flat.search(q, K)
         for b in BATCHES:
-            ours = rate(lambda q: index.search(q, K), xq, b)
+            r = rates(searches, xq, b)
+            ours = r["siann"]
             if a.siann_only:
                 cells.append(f"{ours:>26,.0f}")
             else:
-                theirs = rate(lambda q: flat.search(q, K), xq, b)
-                cells.append(f"{f'{ours:,.0f} / {theirs:,.0f} ({ours / theirs:.2f})':>26s}")
+                theirs = r["FAISS"]
+                cell = f"{ours:,.0f} / {theirs:,.0f} ({ours / theirs:.2f})"
+                cells.append(f"{cell:>26s}")
         print(f"  {m:6s}" + "".join(cells) + f"   {agree:.4f}", flush=True)
 
     print(f"\napproximate search, L2: siann.Index(recall={a.target}) calibrated on 1,000 separate queries")
@@ -126,46 +136,53 @@ def main() -> None:
     index = siann.Index(xb, "l2", recall=a.target, kind="ivf", device="cpu", calibration_queries=cq, tune=True)
     built = time.perf_counter() - t
     ours_recall = recall(index.search(xq, K).indices, truth_l2)
-    ours = [rate(lambda q: index.search(q, K), xq, b) for b in BATCHES]
     nlist = index._ivf.nlist
     print(f"  siann IVF ({nlist:,} lists, nprobe {index.nprobe}, built in {built:.1f} s): recall {ours_recall:.3f}")
     for line in index.plan.reasons:
         if line.startswith(("routing", "NumPy's OpenBLAS")):
             print(f"  {line}")
+    searches = {"siann": lambda q: index.search(q, K)}
+    found = {}
+    if not a.siann_only:
+        # FAISS's indexes built and set to the first setting reaching siann's recall, before any timing, so that
+        # siann and they are timed together, interleaved, at each batch size
+        def matched(name, search, settings, set_setting):
+            for s in settings:
+                set_setting(s)
+                r = recall(search(xq), truth_l2)
+                if r >= ours_recall:
+                    searches[name] = search
+                    found[name] = (s, r)
+                    return
+            print(f"  {name}: recall {r:.3f} at most, below siann's", flush=True)
+
+        quantizer = faiss.IndexFlatL2(a.d)
+        ivf = faiss.IndexIVFFlat(quantizer, a.d, nlist)
+        t = time.perf_counter()
+        ivf.train(xb)
+        ivf.add(xb)
+        print(f"  FAISS IVF-Flat ({nlist:,} lists) built in {time.perf_counter() - t:.1f} s")
+        matched("FAISS IVF-Flat, nprobe", lambda q: ivf.search(q, K)[1],
+                [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32, 48, 64, 96, 128, 256, 512],
+                lambda s: setattr(ivf, "nprobe", s))
+        hnsw = faiss.IndexHNSWFlat(a.d, 32)
+        t = time.perf_counter()
+        hnsw.add(xb)
+        print(f"  FAISS HNSW (M 32) built in {time.perf_counter() - t:.1f} s")
+        matched("FAISS HNSW, efSearch", lambda q: hnsw.search(q, K)[1],
+                [10, 12, 14, 16, 20, 24, 32, 48, 64, 96, 128, 192, 256, 512],
+                lambda s: setattr(hnsw.hnsw, "efSearch", s))
+    by_batch = {b: rates(searches, xq, b) for b in BATCHES}               # interleaved at each batch size
+    ours = [by_batch[b]["siann"] for b in BATCHES]
+    print(f"  siann IVF, queries per second (median of {ROUNDS} interleaved rounds):")
     print("  " + "".join(f"{b:>10,}" for b in BATCHES))
     print("  " + "".join(f"{r:10,.0f}" for r in ours), flush=True)
     single_queries(index, xq)
-    if a.siann_only:
-        return
-
-    def matched(name, search, settings, set_setting):
-        """The first setting whose recall reaches siann's, and its speed by batch size."""
-        for s in settings:
-            set_setting(s)
-            r = recall(search(xq), truth_l2)
-            if r >= ours_recall:
-                rates = [rate(search, xq, b) for b in BATCHES]
-                print(f"  {name} at {s} (recall {r:.3f}): "
-                      + ", ".join(f"{b:,}: {x:,.0f} (siann {o / x:.2f}x)" for b, x, o in zip(BATCHES, rates, ours)),
-                      flush=True)
-                return
-        print(f"  {name}: recall {r:.3f} at most, below siann's", flush=True)
-
-    quantizer = faiss.IndexFlatL2(a.d)
-    ivf = faiss.IndexIVFFlat(quantizer, a.d, nlist)
-    t = time.perf_counter()
-    ivf.train(xb)
-    ivf.add(xb)
-    print(f"  FAISS IVF-Flat ({nlist:,} lists) built in {time.perf_counter() - t:.1f} s")
-    matched("FAISS IVF-Flat, nprobe", lambda q: ivf.search(q, K)[1], [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32, 48, 64, 96, 128, 256, 512],
-            lambda s: setattr(ivf, "nprobe", s))
-    hnsw = faiss.IndexHNSWFlat(a.d, 32)
-    t = time.perf_counter()
-    hnsw.add(xb)
-    print(f"  FAISS HNSW (M 32) built in {time.perf_counter() - t:.1f} s")
-    matched("FAISS HNSW, efSearch", lambda q: hnsw.search(q, K)[1], [10, 12, 14, 16, 20, 24, 32, 48, 64, 96, 128, 192, 256, 512],
-            lambda s: setattr(hnsw.hnsw, "efSearch", s))
-
+    for name, (setting, r) in found.items():
+        theirs = [by_batch[b][name] for b in BATCHES]
+        print(f"  {name} at {setting} (recall {r:.3f}): "
+              + ", ".join(f"{b:,}: {x:,.0f} (siann {o / x:.2f}x)" for b, x, o in zip(BATCHES, theirs, ours, strict=True)),
+              flush=True)
 
 if __name__ == "__main__":
     main()

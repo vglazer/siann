@@ -24,7 +24,8 @@ from siann.ivf_triton import CudaIVF
 
 import numpy as np
 import torch
-from nvidia_graph import Deadline, Faiss, load_sift, rate, recall
+from nvidia_graph import ROUNDS, Deadline, Faiss, compare, load_sift, recall
+from timing import interleaved
 
 K = 10
 
@@ -124,16 +125,16 @@ def main() -> None:
     head = "".join(f"{f'batch {b:,}':>13s}" for b in args.batches)
     out = [f"\n  recall@10 and queries per second; {'':36s}{head}"]
 
-    def row(label, call, found):
-        cells = []
-        for b in args.batches:
-            if deadline.over(f"{label}, batch {b:,}"):
-                return
-            cells.append(rate(call, test, b) if 2 * b <= len(test) else float("nan"))
-        out.append(f"    {label:56s} recall {recall(found, truth):.3f}" + "".join(f"{c:>13,.0f}" for c in cells))
-        print(out[-1], flush=True)
+    def group(rows):
+        """The rows timed together (nvidia_graph.compare: interleaved), each printed with its recall."""
+        rows = [r for r in rows if r is not None]
+        cells = compare(rows, test, args.batches, deadline)
+        for label, _, found in rows:
+            out.append(f"    {label:56s} recall {recall(found, truth):.3f}"
+                       + "".join(f"{c:>13,.0f}" for c in cells[label]))
+            print(out[-1], flush=True)
 
-    faiss = Faiss(xb, test, truth, deadline, row)
+    faiss = Faiss(xb, test, truth, deadline)
     gpu = None
     for target in args.targets:
         if deadline.over(f"the build at {target}"):
@@ -147,32 +148,39 @@ def main() -> None:
         gpu = CudaIVF(xb, index._ivf.built, "l2", storage, device=device)
         print(f"\n  siann.Index at recall={target}, kind='ivf': built in {t1 - t:.1f} s, nprobe {nprobe} of "
               f"{index._ivf.nlist:,} lists; on the GPU ({storage}) in {time.perf_counter() - t1:.1f} s", flush=True)
-        reached = None
+        reached, rows = None, []
         for which in ("triton", "torch"):
             found = scan(gpu, which, test, K, nprobe)
             reached = reached or recall(found, truth)
-            row(f"siann's IVF on the GPU, {which} scan (nprobe {nprobe})",
-                lambda qq, which=which: scan(gpu, which, qq, K, nprobe), found)
-        row(f"siann's IVF on the CPU (nprobe {nprobe})", lambda qq: index.search(qq, K, device="cpu"),
-            index.search(test, K, device="cpu").indices)
-        faiss.ivf_row(reached)
+            rows.append((f"siann's IVF on the GPU, {which} scan (nprobe {nprobe})",
+                         lambda qq, which=which, gpu=gpu: scan(gpu, which, qq, K, nprobe), found))
+        rows.append((f"siann's IVF on the CPU (nprobe {nprobe})", lambda qq, index=index: index.search(qq, K, device="cpu"),
+                     index.search(test, K, device="cpu").indices))
+        group(rows + [faiss.ivf_case(reached)])
     if gpu is not None and not deadline.over("the graph build's step"):
         rows = xb[np.random.default_rng(1).choice(len(xb), min(args.build_rows, len(xb)), replace=False)]
-        knn = gpu.search(rows[:256], 65, 16)
-        t = time.perf_counter()
         knn = gpu.search(rows, 65, 16)
-        ivf_rate = len(rows) / (time.perf_counter() - t)
-        ex = exact.search(rows[:256], 65, device="gpu").indices
-        t = time.perf_counter()
         ex = exact.search(rows, 65, device="gpu").indices
-        exact_rate = len(rows) / (time.perf_counter() - t)
+        shift = len(rows) // ROUNDS
+
+        def per_second(call):
+            def run(r):                               # each round on the rows rotated alike for both
+                rr = np.roll(rows, max(r, 0) * shift, axis=0)
+                t = time.perf_counter()
+                call(rr)
+                return len(rr) / (time.perf_counter() - t)
+            return run
+        st = interleaved({"ivf": per_second(lambda rr: gpu.search(rr, 65, 16)),
+                          "exact": per_second(lambda rr: exact.search(rr, 65, device="gpu"))}, ROUNDS)
+        ivf_rate, exact_rate = st["ivf"].median, st["exact"].median
         share = np.mean([len(set(f) & set(e)) / 65 for f, e in zip(knn, ex, strict=True)])
         out.append(f"\n  the graph build's step, each of {len(rows):,} base vectors' 64 nearest (k = 65): Triton IVF "
                    f"scan at nprobe 16 {ivf_rate:,.0f}/s (holding {share:.3f} of the true ones), exact search "
                    f"on the GPU {exact_rate:,.0f}/s; for all {len(xb):,}: {len(xb) / ivf_rate:.1f} s against "
                    f"{len(xb) / exact_rate:.1f} s")
         print(out[-1], flush=True)
-    faiss.flat_row()
+    group([("siann's exact search on the GPU", lambda qq: exact.search(qq, K, device="gpu"), truth),
+           faiss.flat_case()])
     print("\n".join(out), flush=True)
 
 

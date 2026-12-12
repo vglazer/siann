@@ -23,7 +23,7 @@ import time
 import siann
 
 import numpy as np
-from nvidia_graph import Deadline, load_sift, rate, recall
+from nvidia_graph import Deadline, compare, load_sift, recall
 
 K = 10
 
@@ -71,19 +71,19 @@ def main() -> None:
     head = "".join(f"{f'batch {b:,}':>13s}" for b in args.batches)
     out = [f"\n  SIFT's first {len(xb):,}: recall@10 and queries per second; {'':16s}{head}"]
 
-    def row(label, call, found):
-        cells = []
-        for b in args.batches:
-            if deadline.over(f"{label}, batch {b:,}"):
-                return
-            cells.append(rate(call, test, b))
-        out.append(f"    {label:56s} recall {recall(found, truth):.3f}" + "".join(f"{c:>13,.0f}" for c in cells))
-        print(out[-1], flush=True)
+    def group(rows):
+        """The rows timed together (nvidia_graph.compare: interleaved), each printed with its recall."""
+        cells = compare(rows, test, args.batches, deadline)
+        for label, _, found in rows:
+            out.append(f"    {label:56s} recall {recall(found, truth):.3f}"
+                       + "".join(f"{c:>13,.0f}" for c in cells[label]))
+            print(out[-1], flush=True)
 
     for target in args.targets:
         for builder in ("auto", "siann"):
             if deadline.over(f"the build at {target}, graph_builder={builder!r}"):
                 break
+            rows = []                                  # both searches of this graph, timed together
             for search in ("siann", "cuvs"):
                 t = time.perf_counter()
                 index = siann.Index(xb, "l2", backend="torch", recall=target, kind="graph", calibration_queries=cal,
@@ -97,13 +97,14 @@ def main() -> None:
                     out.append(f"  target {target}, the graph by {g.builder} ({g.build_seconds:.1f} s)")
                 label = f"siann's Triton search, width {g.itopk}" if search == "siann" else f"cuVS's search, width {g.itopk}"
                 found = index._ivf.search(test, K, index.nprobe, "gpu-graph")
-                row(label, lambda qq, index=index: index._ivf.search(qq, K, index.nprobe, "gpu-graph"), found)
+                rows.append((label, lambda qq, index=index: index._ivf.search(qq, K, index.nprobe, "gpu-graph"), found))
                 if builder == "auto" and search == "cuvs" and g._cuvs is not None:
                     for algo in ("multi_cta", "auto"):          # siann's calls take single_cta
                         w = g.itopk
                         found = g._cuvs.search(test, K, w, algo)
-                        row(f"cuVS's search alone, algo {algo}, width {w}", lambda qq, algo=algo, w=w, g=g:
-                            g._cuvs.search(qq, K, w, algo), found)
+                        rows.append((f"cuVS's search alone, algo {algo}, width {w}", lambda qq, algo=algo, w=w, g=g:
+                                     g._cuvs.search(qq, K, w, algo), found))
+            group(rows)
     print("\n".join(out), flush=True)
 
 

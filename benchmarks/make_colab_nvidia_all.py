@@ -61,6 +61,7 @@ then cuVS as siann's plug-in (nvidia_cuvs.py). Copy the whole output back.
 """)
     s.shell("Which GPU", 0, "nvidia-smi --query-gpu=name,memory.total --format=csv")
     s.code("Install siann and FAISS", 2, install + 'pip("h5py")\n')
+    s.write("timing.py", (HERE / "timing.py").read_text(encoding="utf-8"))
     for name in ("nvidia_exact.py", "nvidia_graph.py", "nvidia_ivf.py", "nvidia_cuvs.py"):
         s.write(name, (HERE / name).read_text(encoding="utf-8"))
     s.shell("Exact search against FAISS", 4, f"python -u nvidia_exact.py --budget {RUN_BUDGET}")

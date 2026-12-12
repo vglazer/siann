@@ -1,7 +1,9 @@
 """Exact search on a Mac against FAISS, every path pinned: siann's exact search on the CPU and on the GPU
 (`search(path="cpu-exact")`, `path="gpu-exact"`), against FAISS's flat index on the CPU and, for L2 and inner
 product, on the GPU through Metal; queries per second at 1 query, batches of 100 and one batch of 10,000, each
-query searched once after a warm-up on others. siann's neighbors are checked against FAISS's (ties counted as
+query searched once after a warm-up on others, the paths in one process interleaved (timing.interleaved: --rounds
+rounds, every path in each, the order reversed every other round, each round's queries rotated alike for every
+path; the median and the lowest and highest round). siann's neighbors are checked against FAISS's (ties counted as
 found). FAISS's GPU exact search runs in calls of at most 1,000 queries against a million vectors, and stops if
 the machine's free memory runs low (its GPU memory is counted outside the process and returned only when it ends,
 so it runs in a process of its own: --sides faiss-gpu; see faiss_metal.py). siann's index is tuned on this machine
@@ -26,6 +28,7 @@ import numpy as np
 from backends import agreement
 from datasets import load
 from faiss_metal import MAX_DISTANCES, MIN_FREE_GB, free_gb
+from timing import interleaved
 
 K = 10
 CASES = {"sift": ("sift", "l2"), "glove": ("glove", "l2"), "music100": ("music100", "ip"),
@@ -72,6 +75,7 @@ def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--case", required=True, choices=sorted(CASES))
     p.add_argument("--untuned", action="store_true", help="siann's defaults, without index.tune()")
+    p.add_argument("--rounds", type=int, default=3, help="interleaved rounds of every path (timing.interleaved)")
     p.add_argument("--sides", default="siann,faiss-cpu",
                    help="siann, faiss-cpu, faiss-gpu: which to time in this process (FAISS's GPU in a fresh process "
                         "of its own: its GPU memory is returned only when the process ends)")
@@ -115,17 +119,26 @@ def main() -> None:
         paths["FAISS GPU"] = lambda q: fgpu.search(q, K)
     chunk = max(1, int(MAX_DISTANCES // n))
     rows = out.setdefault("rates", {})
+    shift = len(xq) // max(a.rounds, 1)                               # each round's queries: xq rotated by this
     for b, calls in ((1, SINGLE), (BATCH, CALLS), (LARGE, 1)):
-        for name, fn in paths.items():
+        def timer(name, fn, b=b, calls=calls):
             gpu_faiss = name == "FAISS GPU"
-            if gpu_faiss and b == LARGE:                              # in calls of `chunk`, timed on a few
-                m = min(b, chunk * GPU_LARGE_CALLS)
-                qps = rate(fn, xq[:m], m, 1, chunk=chunk, guard=True)
-            else:
-                qps = rate(fn, xq, b, calls, chunk=min(chunk, b) if gpu_faiss else None, guard=gpu_faiss)
-            rows.setdefault(str(b), {})[name] = qps
-            print(f"    batch {b:>6,}: {name:10s} {qps:12,.0f} queries/s", flush=True)
-            path.write_text(json.dumps(out, indent=1), encoding="utf-8")             # kept, should a later call stop
+
+            def run(r):
+                q = np.roll(xq, max(r, 0) * shift, axis=0)             # round r's queries, alike for every path
+                if gpu_faiss and b == LARGE:                          # in calls of `chunk`, timed on a few
+                    m = min(b, chunk * GPU_LARGE_CALLS)
+                    return rate(fn, q[:m], m, 1, chunk=chunk, guard=True)
+                return rate(fn, q, b, calls, chunk=min(chunk, b) if gpu_faiss else None, guard=gpu_faiss)
+            return run
+        # the paths in this process, interleaved (FAISS's GPU runs in a process of its own: --sides faiss-gpu)
+        stats = interleaved({name: timer(name, fn) for name, fn in paths.items()}, rounds=a.rounds, warm=False)
+        for name, st in stats.items():
+            rows.setdefault(str(b), {})[name] = st.median
+            out.setdefault("spread", {}).setdefault(str(b), {})[name] = [st.low, st.high]
+            print(f"    batch {b:>6,}: {name:10s} {st.median:12,.0f} queries/s ({st.low:,.0f}-{st.high:,.0f})",
+                  flush=True)
+        path.write_text(json.dumps(out, indent=1), encoding="utf-8")                 # kept, should a later call stop
     out["best"] = {}
     for b, r in rows.items():
         sian = [k for k in r if k.startswith("siann")]
