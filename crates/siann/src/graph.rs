@@ -206,7 +206,8 @@ thread_local! {
 }
 
 /// A stopping rule for the graph search beside its width (Distance Adaptive Beam Search): stop before expanding a
-/// candidate whose score is more than `factor` times the k-th nearest found so far's. A rule on distances, stop
+/// candidate whose score is more than `factor` times the [`STOP_K`]-th nearest found so far's (the k-th where a
+/// search asks for more). A rule on distances, stop
 /// beyond (1 + gamma) times the k-th's distance, is factor (1 + gamma)^2 on squared L2 (and so on cosine, searched
 /// as L2 over unit vectors) and 1 + gamma on L1 and L-infinity; the inner product's scores are not distances, and
 /// it has no such rule.
@@ -214,6 +215,11 @@ thread_local! {
 pub struct Stop {
     pub factor: f32,
 }
+
+/// The nearest found that the stopping rule measures against, at least (the k calibration tunes it at): measured
+/// against the first found, a search for one neighbor stopped almost at once (recall@1 0.76 against the width's
+/// 0.97 on GloVe-100, the rule tuned at 10).
+pub const STOP_K: usize = 10;
 
 /// A graph over n vectors of d dimensions: `links` holds each vector's `degree` neighbors in turn.
 pub struct Graph {
@@ -509,14 +515,15 @@ impl Graph {
             let mut todo: BinaryHeap<std::cmp::Reverse<Near>> = BinaryHeap::new();
             let (mut ids, mut dists) = ([0u32; MAX_DEGREE], [0.0f32; MAX_DEGREE]);
             let mut best: BinaryHeap<Near> = BinaryHeap::with_capacity(ef + 1);
-            // the k nearest found, farthest on top: kept only for the stopping rule
+            // the max(k, STOP_K) nearest found, farthest on top: kept only for the stopping rule
             let stop = self.stop;
+            let kr = k.max(STOP_K);
             let mut topk: BinaryHeap<Near> =
-                BinaryHeap::with_capacity(if stop.is_some() { k + 1 } else { 0 });
+                BinaryHeap::with_capacity(if stop.is_some() { kr + 1 } else { 0 });
             let keep = |topk: &mut BinaryHeap<Near>, c: Near| {
-                if stop.is_some() && (topk.len() < k || c < *topk.peek().unwrap()) {
+                if stop.is_some() && (topk.len() < kr || c < *topk.peek().unwrap()) {
                     topk.push(c);
-                    if topk.len() > k {
+                    if topk.len() > kr {
                         topk.pop();
                     }
                 }
@@ -557,7 +564,7 @@ impl Graph {
                 if best.len() >= ef && c > *best.peek().unwrap() {
                     break;
                 }
-                if let (Some(s), Some(kth)) = (stop, topk.peek().filter(|_| topk.len() >= k))
+                if let (Some(s), Some(kth)) = (stop, topk.peek().filter(|_| topk.len() >= kr))
                     && kth.0 > 0.0
                     && c.0 > s.factor * kth.0
                 {

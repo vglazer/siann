@@ -681,7 +681,7 @@ class Index:
         from ._graph import STOP_GAIN
         tried = getattr(self, "_stop_tried", None)
         if g.stop is not None:
-            words = f", stopping a search once its next candidate is beyond {g.stop:.4f} times the k-th found's score (k the search's)"
+            words = f", stopping a search once its next candidate is beyond {g.stop:.4f} times the 10th found's score (the k-th for k above 10)"
             if tried and tried[2] is not None:
                 words += f" ({1 - tried[2] / tried[3]:.0%} fewer distances than the width alone; ef {g.ef} a cap)"
             return words
