@@ -54,11 +54,13 @@ def padded_base(xb: np.ndarray, bn: int):
 
 
 def jax_side(kind: str, bq: int, bn: int, dynamic: bool, interpret: bool = False):
-    """The JAX function jax_op wraps: arrays in (the padded base, its norms, queries padded to bq), indices out."""
+    """The JAX function jax_op wraps: arrays in (the padded base, its norms, queries padded to bq), indices out.
+    jax_op requires each argument's type annotated."""
+    import jax
     from tpu_select_probe import pallas_fused, pallas_select
     fn = pallas_fused if kind == "fused" else pallas_select
 
-    def run(x, norms, q):
+    def run(x: jax.Array, norms: jax.Array, q: jax.Array) -> jax.Array:
         return fn(x, norms, q, K, bq, bn, dynamic, interpret)
     return run
 
