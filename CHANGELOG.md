@@ -4,7 +4,7 @@ siann's releases, newest first. From 1.0.0 the API (the names `siann` exports, a
 serving API) changes only with a new major version. Earlier releases are described on
 [GitHub](https://github.com/vglazer/siann/releases).
 
-## Unreleased
+## 3.2.0
 
 - **An experimental TPU backend.** With `backend="torch"` on a Google Cloud TPU (TorchTPU, `pip install
   "siann[tpu]"`), exact search runs on the TPU by L2, cosine and inner product, for k up to 128, through siann's
