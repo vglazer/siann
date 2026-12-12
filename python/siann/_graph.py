@@ -114,7 +114,7 @@ def triton_search(gpu_backend: str | None) -> bool:
     if gpu_backend != "torch":
         return False
     from . import _backends
-    return _backends.get("torch").device() not in (None, "mps")
+    return _backends.get("torch").nvidia
 
 
 class Graph:

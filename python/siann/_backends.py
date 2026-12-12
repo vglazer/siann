@@ -61,6 +61,16 @@ class Backend:
         """The GPU IVF over the lists ``built`` (siann.ivf_build), stored as ``lists`` ("float16" or "uint8")."""
         raise NotImplementedError
 
+    @property
+    def approximate(self) -> bool:
+        """Whether this device runs siann's approximate searches and builds (the IVF, graphs): every GPU but a
+        TPU, which runs exact search alone (siann.tpu)."""
+        return True
+
+    def exact_supports(self, metric: str, k: int) -> bool:
+        """Whether exact search by ``metric`` (siann's kernel metric: cosine as "ip") for k neighbors runs here."""
+        return True
+
 
 class MLX(Backend):
     name, build_device = "mlx", "gpu"
@@ -131,7 +141,8 @@ class Torch(Backend):
 
     @functools.cache  # noqa: B019 (one instance per process)
     def device(self) -> str | None:
-        """"mps", "cuda", or None where PyTorch is missing or finds neither (checked once per process)."""
+        """"mps", "cuda", "tpu" (TorchTPU, experimental: siann.tpu), or None where PyTorch is missing or finds none
+        of them (checked once per process)."""
         import os
         forced = os.environ.get("SIANN_TORCH_DEVICE")
         try:
@@ -140,12 +151,32 @@ class Torch(Backend):
                 return forced
             if torch.backends.mps.is_available():
                 return "mps"
-            return "cuda" if torch.cuda.is_available() else None
+            if torch.cuda.is_available():
+                return "cuda"
+            from . import tpu
+            return "tpu" if tpu.available() else None
         except Exception:  # noqa: BLE001 (any failure to load or query PyTorch means no usable GPU)
             return None
 
     def available(self) -> bool:
         return self.device() is not None
+
+    @property
+    def nvidia(self) -> bool:
+        """Whether siann's NVIDIA code serves this device (cuBLAS and its Triton kernels): CUDA, or PyTorch's CPU
+        device under Triton's interpreter, as tests run it (SIANN_TORCH_DEVICE=cpu). Every device-specific choice
+        asks this rather than "not MPS", so that another device is never taken for NVIDIA."""
+        return self.device() in ("cuda", "cpu")
+
+    @property
+    def approximate(self) -> bool:
+        return self.device() != "tpu"
+
+    def exact_supports(self, metric: str, k: int) -> bool:
+        if self.device() == "tpu":
+            from . import tpu
+            return tpu.supports(metric, k)
+        return True
 
     @property
     def max_tile(self) -> int:
@@ -155,7 +186,8 @@ class Torch(Backend):
 
     @property
     def label(self) -> str:
-        return {"mps": "PyTorch (MPS)", "cuda": "PyTorch (CUDA)"}.get(self.device(), f"PyTorch ({self.device()})")
+        return {"mps": "PyTorch (MPS)", "cuda": "PyTorch (CUDA)", "tpu": "PyTorch (TPU, experimental)"}.get(
+            self.device(), f"PyTorch ({self.device()})")
 
     def missing(self) -> str:
         return "PyTorch finds no GPU (is PyTorch installed? pip install siann[torch])"
@@ -165,6 +197,8 @@ class Torch(Backend):
             import torch
             if self.device() == "mps":
                 return int(torch.mps.recommended_max_memory())
+            if self.device() == "tpu":
+                return int(torch.tpu.get_device_properties(0).hbm_bytes_per_chip)
             return int(torch.cuda.mem_get_info()[1]) if self.device() == "cuda" else None
         except Exception:  # noqa: BLE001 (no limit known)
             return None
@@ -177,14 +211,20 @@ class Torch(Backend):
             torch.cuda.empty_cache()
 
     def copy(self, x, metric):
-        if self.device() != "mps":
+        if self.device() == "tpu":
+            from . import tpu
+            return tpu.copy(x, metric)
+        if self.nvidia:
             from .triton_kernels import copy
             return copy(x, metric, self.device())
         xt = to_torch(x, "mps")
         return xt, ((xt * xt).sum(1) if metric == "l2" else None)
 
     def exact(self, copy, q, k, metric, tile):
-        if self.device() != "mps":
+        if self.device() == "tpu":
+            from . import tpu
+            return tpu.knn(copy, q, k)
+        if self.nvidia:
             from ._pace import paced
             from .triton_kernels import knn
             work = copy["n"] * copy["x"].shape[1]
@@ -195,7 +235,7 @@ class Torch(Backend):
         return torch_knn(xt, norms, q, k, metric, tile=tile)
 
     def nearest(self, x, c, metric, tile):
-        if self.device() != "mps":
+        if self.nvidia or self.device() == "tpu":
             return super().nearest(x, c, metric, tile)
 
         from .torch_kernels import torch_knn
@@ -205,7 +245,9 @@ class Torch(Backend):
                                for s in range(0, len(x), tile)])
 
     def ivf(self, x, built, metric, lists):
-        if self.device() != "mps":
+        if self.device() == "tpu":
+            raise RuntimeError("a TPU runs exact search alone: the IVF searches on the CPU")
+        if self.nvidia:
             from .ivf_triton import CudaIVF
             return CudaIVF(x, built, metric, lists, device=self.device())
         from .ivf_torch import TorchIVF

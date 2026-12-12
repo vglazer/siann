@@ -552,6 +552,14 @@ class Index:
             reasons.append(f"GPU found, but {self._too_big}: every search on the CPU")
         elif device != "auto":
             reasons.append(f"device={device!r} given")
+        elif gpu and not _backends.get(self._gpu).approximate:      # a TPU (experimental): exact search alone
+            can = self._exact_on_gpu()
+            reasons.append("TPU found (experimental): " + (
+                "approximate searches on the CPU (the TPU runs exact search alone)" if self._ivf is not None else
+                f"exact search on the TPU from {self._exact_gpu_from():,} queries per batch" if can and
+                self._exact_gpu_from() is not None else
+                f"exact search on the CPU (the TPU's kernel is for L2, cosine and inner product, not {self.metric})"
+                if not can else "exact search on the CPU"))
         elif gpu and self._ivf is not None:
             reasons.append("GPU found: approximate searches routed as above")
         elif gpu:
@@ -695,7 +703,7 @@ class Index:
         plug-in's that graph_search= names), and on the CPU. Returns their recalls: {search: recall} on the GPU
         (None where it cannot search it), and the CPU's."""
         reached_gpu = None
-        if g.on_gpu and self._gpu_usable() and dev == "gpu":
+        if g.on_gpu and self._approx_gpu() and dev == "gpu":
             g.itopk, r, _, _ = self._calibrate(self._ivf, self._cal_q, self._cal_ids, k1, self.recall, "gpu",
                                                graph="gpu")
             reached_gpu = {g.gpu_search: r}
@@ -783,7 +791,7 @@ class Index:
         from ._graph import Graph, why_not
         if kind not in ("auto", "graph"):
             return []
-        on_gpu = self._gpu if self._gpu_usable() else None
+        on_gpu = self._gpu if self._approx_gpu() else None
         reason = why_not(self._ivf.metric)
         if reason:
             if kind == "graph":
@@ -852,6 +860,16 @@ class Index:
         """Whether searches may run on the GPU: there is one, the index fits it and device="cpu" was not given."""
         return self._gpu is not None and not self._too_big and self._device != "cpu"
 
+    def _approx_gpu(self) -> bool:
+        """Whether approximate searches and builds (the IVF's lists, graphs) may run on the GPU: it is usable, and
+        not a TPU, which runs exact search alone (siann.tpu)."""
+        return self._gpu_usable() and _backends.get(self._gpu).approximate
+
+    def _exact_on_gpu(self, k: int = 10) -> bool:
+        """Whether exact search for k neighbors can run on this GPU (a TPU: L2, cosine and inner product, k up to
+        128)."""
+        return self._gpu is not None and _backends.get(self._gpu).exact_supports(self._kernel_metric, k)
+
     def _graph_rows(self):
         """Where the graph's Triton search finds the rows on the GPU: exact search's copy (made on first use)."""
         if self._gpu != "torch":
@@ -861,7 +879,7 @@ class Index:
 
     def _build_device(self) -> str:
         """Where building runs (k-means, list assignment): "gpu" (MLX), "torch" or "cpu"."""
-        if self._gpu is None or self._device == "cpu":
+        if self._gpu is None or self._device == "cpu" or not _backends.get(self._gpu).approximate:
             return "cpu"
         return "torch" if self._gpu == "torch" else "gpu"
 
@@ -937,7 +955,7 @@ class Index:
         """Sets the IVF's routes: by siann's defaults, or (tuned) measured on ``queries`` or the
         calibration sample; returns the plan's line."""
         from ._ivf import ROUTE_BATCHES, describe_routes, measure_routes
-        on_gpu = self._gpu is not None and self._device != "cpu"
+        on_gpu = self._gpu is not None and self._device != "cpu" and _backends.get(self._gpu).approximate
         if not self._tune:
             self._cpu_choices.clear()
             return self._default_routes(on_gpu)
@@ -1015,7 +1033,7 @@ class Index:
         if blas:
             blas_from, _ = measure_blas_from(self._core(), q, k)
             self._cpu_choices["blas_from"] = int(blas_from)
-        if self._ivf is None and self._gpu_usable() and self._device == "auto":
+        if self._ivf is None and self._gpu_usable() and self._device == "auto" and self._exact_on_gpu():
             from ._cpu_choices import EXACT_BATCHES, measure_exact_gpu_from
             from ._ivf import clear_gpu_cache
             want = max(EXACT_BATCHES)
@@ -1067,7 +1085,7 @@ class Index:
         self._routes["cpu_ivf_from"] = NEVER
         for key in ("single", "exact_from"):
             self._routes.pop(key, None)
-        if self._ivf.graph.on_gpu and self._gpu_usable():
+        if self._ivf.graph.on_gpu and self._approx_gpu():
             self._routes["graph_from"] = 1
             table = [[b, [p for p in paths if p.endswith("graph")]] for b, paths in self._routes.get("table") or []]
             self._routes["table"] = [entry for entry in table if entry[1]]
@@ -1310,7 +1328,7 @@ class Index:
                 self._clustered = (len(self._x), float(sizes.max() / sizes.mean()))
             if meta.get("graph"):
                 from ._graph import Graph
-                on_gpu = self._gpu if gpu and self._gpu_usable() else None
+                on_gpu = self._gpu if gpu and self._approx_gpu() else None
                 g = Graph(self._x, meta["ivf_metric"], self._storage, links=data["graph"], gpu=on_gpu,
                           rows=self._graph_rows(), builder=self._graph_builder, searcher=self._graph_search)
                 g.short = set(meta["graph"].get("short", ()))
@@ -1415,7 +1433,7 @@ class Index:
         if self._device != "auto":
             return self._device
         t = self._exact_gpu_from()
-        return "cpu" if t is None or batch < t else "gpu"
+        return "cpu" if t is None or batch < t or not self._exact_on_gpu() else "gpu"
 
     def _exact_gpu_from(self) -> int | None:
         """The batch size from which exact search runs on the GPU (None: always the CPU): measured by
@@ -1484,13 +1502,15 @@ class Index:
         "cpu-list" (list-major), "gpu-query" and "gpu-list"; for a graph "cpu-graph" and "gpu-graph" (by siann's
         search, or the plug-in's graph_search= names). ``index.plan`` says which routing chooses for each batch."""
         gpu = self._gpu is not None and not self._too_big
-        out = ["cpu-exact"] + (["gpu-exact"] if gpu else [])
+        approx = gpu and _backends.get(self._gpu).approximate           # a TPU: exact search alone
+        out = ["cpu-exact"] + (["gpu-exact"] if gpu and self._exact_on_gpu() else [])
         if self._ivf is not None:
-            out += ["cpu-split", "cpu-query", "cpu-query-blas", "cpu-list"] + (["gpu-query", "gpu-list"] if gpu else [])
+            out += ["cpu-split", "cpu-query", "cpu-query-blas", "cpu-list"] + (["gpu-query", "gpu-list"] if approx
+                                                                              else [])
             graph = self._ivf.graph
             if graph is not None:
                 out.append("cpu-graph")
-                if gpu and graph.on_gpu:
+                if approx and graph.on_gpu:
                     out.append("gpu-graph")
         return tuple(out)
 
@@ -1799,7 +1819,7 @@ class Index:
         self._nprobe, reached, _, _ = self._calibrate(self._ivf, self._cal_q, self._cal_ids, k1, self.recall, dev)
         if old_graph is not None:
             from ._graph import Graph
-            on_gpu = self._gpu if self._gpu_usable() else None
+            on_gpu = self._gpu if self._approx_gpu() else None
             if reason or had_dead or b is None:
                 # rows gone or moved, or the lists re-clustered (the index doubled, or its lists grew lopsided): a
                 # new graph, which also bounds how far graphs extended merge after merge drift from a rebuilt one
@@ -1852,6 +1872,8 @@ class Index:
         self._build_reasons = (self._empty_line(),)
 
     def _search_gpu(self, q: np.ndarray, k: int) -> np.ndarray:
+        if not self._exact_on_gpu(k):                    # a TPU's exact search: L2 and inner product, k up to 128
+            return self._search_cpu(q, k)
         return _exact_gpu(self._x, self._layouts, q, k, self._kernel_metric, self._gpu or "mlx")
 
     def _search_cpu(self, q: np.ndarray, k: int) -> np.ndarray:

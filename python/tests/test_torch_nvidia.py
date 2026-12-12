@@ -55,14 +55,11 @@ def test_ivf_scan_finds_what_the_cpu_ivf_finds(metric, storage):
 
 
 def test_the_ivf_searches_on_the_gpu():
-    import siann._ivf
     rng = np.random.default_rng(7)
     xb = rng.standard_normal((4000, 16), dtype=np.float32)
     xq = rng.standard_normal((30, 16), dtype=np.float32)
-    with pytest.MonkeyPatch.context() as m:
-        m.setattr(siann._ivf, "ROUTE_BATCHES", (1, 2, 4))
-        index = siann.Index(xb, "l2", backend="torch", recall=0.9, calibration_queries=xq, kind="ivf")
-    assert index._ivf_path(64, "gpu") == "gpu-query"
+    index = siann.Index(xb, "l2", backend="torch", recall=0.9, calibration_queries=xq, kind="ivf")
+    assert index._ivf_path(64, "gpu") == "gpu-query"                 # siann's default routes, untuned
     assert "lists stored as float16 on the GPU" in str(index.plan)
     gpu, cpu = index.search(xq, 10, device="gpu").indices, index.search(xq, 10, device="cpu").indices
     assert np.mean([len(set(a) & set(b)) / 10 for a, b in zip(gpu, cpu, strict=True)]) >= 0.98
@@ -118,18 +115,15 @@ def test_graph_kernel_with_fewer_vectors_than_k():
 
 @pytest.fixture(scope="module")
 def graph_index():
-    """A graph index (kind="graph") on the NVIDIA path, routing timed at batches of 1-4 only, and the build's 64
-    nearest of each vector found by the CPU's scan (each GPU search through Triton's interpreter takes a tenth
-    of a second per query; the GPU's scan is tested above)."""
-    import siann._graph_build
-    import siann._ivf
+    """A graph index (kind="graph") on the NVIDIA path, untuned (siann's default routes), the build's 64 nearest of
+    each vector found by the CPU's scan, named (each GPU search through Triton's interpreter takes a tenth of a
+    second per query; the GPU's scan is the IVF's, tested above)."""
     rng = np.random.default_rng(7)
     xb = rng.standard_normal((2000, 16), dtype=np.float32)
     xq = rng.standard_normal((24, 16), dtype=np.float32)
-    with pytest.MonkeyPatch.context() as m:
-        m.setattr(siann._ivf, "ROUTE_BATCHES", (1, 2, 4))
-        m.setattr(siann._graph_build, "fastest_path", lambda *a: "cpu-query")
-        index = siann.Index(xb, "l2", backend="torch", recall=0.9, kind="graph", calibration_queries=xq)
+    index = siann.Index(xb, "l2", backend="torch", recall=0.9, kind="graph", calibration_queries=xq,
+                        graph_knn_scan="cpu")
+    assert "each vector's nearest by the cpu scan" in str(index.plan)        # the scan asked for is the one used
     return index, xb, xq
 
 
@@ -158,16 +152,18 @@ def test_graph_saved_and_loaded_keeps_its_gpu_width(graph_index, tmp_path):
 READ_ONLY = """
 import warnings
 import numpy as np
-import siann, siann._graph_build, siann._ivf
-siann._ivf.ROUTE_BATCHES = (1, 2, 4)
-siann._graph_build.fastest_path = lambda *a: "cpu-query"
+import siann
 rng = np.random.default_rng(3)
 xb, xq = rng.standard_normal((2000, 16), dtype=np.float32), rng.standard_normal((24, 16), dtype=np.float32)
 xb.flags.writeable = xq.flags.writeable = False
 extra = {} if KIND == "exact" else {"recall": 0.9, "kind": KIND, "calibration_queries": xq}
+if KIND == "graph":
+    extra["graph_knn_scan"] = "cpu"                     # the CPU's scan: Triton's interpreter is slow
 with warnings.catch_warnings(record=True) as seen:
     warnings.simplefilter("always")
-    siann.Index(xb, "l2", backend="torch", **extra).search(xq, 10, device="gpu")
+    index = siann.Index(xb, "l2", backend="torch", **extra)
+    index.search(xq, 10, device="gpu")
+assert KIND != "graph" or "nearest by the cpu scan" in str(index.plan)
 print(sum("not writable" in str(w.message) for w in seen))
 """
 
