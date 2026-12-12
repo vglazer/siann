@@ -105,6 +105,7 @@ def main() -> None:
     truth_l2 = None
     for m in ("l2", "ip", "l1", "linf"):
         index = siann.Index(xb, m, device="cpu")
+        index.tune(cq)                                   # exact search measures this machine only when asked
         flat = faiss.IndexFlat(a.d, faiss_metric[m])
         flat.add(xb)
         truth = flat.search(xq, K)[1]
@@ -122,7 +123,7 @@ def main() -> None:
 
     print(f"\napproximate search, L2: siann.Index(recall={a.target}) calibrated on 1,000 separate queries")
     t = time.perf_counter()
-    index = siann.Index(xb, "l2", recall=a.target, kind="ivf", device="cpu", calibration_queries=cq)
+    index = siann.Index(xb, "l2", recall=a.target, kind="ivf", device="cpu", calibration_queries=cq, tune=True)
     built = time.perf_counter() - t
     ours_recall = recall(index.search(xq, K).indices, truth_l2)
     ours = [rate(lambda q: index.search(q, K), xq, b) for b in BATCHES]

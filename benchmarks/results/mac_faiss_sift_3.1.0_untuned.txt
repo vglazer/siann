@@ -1,0 +1,112 @@
+warning: `VIRTUAL_ENV=/Users/glazer/repos/cagra-structure/.venv` does not match the project environment path `/Users/glazer/repos/siann/.venv` and will be ignored; use `--active` to target the active environment instead
+sift, l2: 1,000,000 vectors, 128 dimensions; 1,000 calibration queries, 9,000 test queries; siann 3.1.0, FAISS 1.16.0; 3 rounds
+  target 0.95
+    target 0.95: graph, CPU                                 recall 0.956
+    target 0.95: graph, GPU                                 recall 0.957
+    target 0.95: IVF, CPU, split over threads               recall 0.953
+    target 0.95: IVF, CPU, query-major                      recall 0.953
+    target 0.95: IVF, GPU, query-major                      recall 0.953
+    target 0.95: graph, CPU                                 recall 0.956
+    target 0.95: graph, GPU                                 recall 0.957
+    target 0.95: IVF, CPU, query-major                      recall 0.953
+    target 0.95: IVF, CPU, query-major, BLAS coarse step    recall 0.953
+    target 0.95: IVF, CPU, list-major                       recall 0.953
+    target 0.95: IVF, GPU, query-major                      recall 0.953
+    target 0.95: IVF, GPU, list-major                       recall 0.953
+    target 0.95: graph, CPU                                 recall 0.956
+    target 0.95: graph, GPU                                 recall 0.957
+    target 0.95: IVF, CPU, query-major, BLAS coarse step    recall 0.953
+    target 0.95: IVF, CPU, list-major                       recall 0.953
+    target 0.95: IVF, GPU, query-major                      recall 0.953
+    target 0.95: IVF, GPU, list-major                       recall 0.953
+  FAISS HNSW, float32: built in 9.5 s
+  FAISS HNSW, bytes: built in 5.9 s
+    FAISS HNSW float32: ef 40, recall 0.954
+    FAISS HNSW bytes: ef 40, recall 0.954
+    FAISS GPU IVF (4,000 lists): nprobe 45, recall 0.954
+  target 0.99
+    target 0.99: graph, CPU                                 recall 0.992
+    target 0.99: graph, GPU                                 recall 0.992
+    target 0.99: IVF, CPU, split over threads               recall 0.992
+    target 0.99: IVF, CPU, query-major                      recall 0.992
+    target 0.99: IVF, GPU, query-major                      recall 0.992
+    target 0.99: graph, CPU                                 recall 0.992
+    target 0.99: graph, GPU                                 recall 0.992
+    target 0.99: IVF, CPU, query-major                      recall 0.992
+    target 0.99: IVF, CPU, query-major, BLAS coarse step    recall 0.992
+    target 0.99: IVF, CPU, list-major                       recall 0.992
+    target 0.99: IVF, GPU, query-major                      recall 0.992
+    target 0.99: IVF, GPU, list-major                       recall 0.992
+    target 0.99: graph, CPU                                 recall 0.992
+    target 0.99: graph, GPU                                 recall 0.992
+    target 0.99: IVF, CPU, query-major, BLAS coarse step    recall 0.992
+    target 0.99: IVF, CPU, list-major                       recall 0.992
+    target 0.99: IVF, GPU, query-major                      recall 0.992
+    target 0.99: IVF, GPU, list-major                       recall 0.992
+    FAISS HNSW float32: ef 111, recall 0.992
+    FAISS HNSW bytes: ef 111, recall 0.992
+    FAISS GPU IVF (4,000 lists): nprobe 145, recall 0.992
+
+target 0.95: siann built in 13.7 s (nprobe 45, 4,000 lists, CPU graph ef 43, GPU graph width 44); queries per second, median over rounds (range)
+  batch 1: siann graph, CPU                                 recall 0.956       22,867 (22,706-23,025)
+  batch 1: siann graph, GPU                                 recall 0.957        2,171 (2,139-2,193)
+  batch 1: siann IVF, CPU, split over threads               recall 0.953       11,419 (11,350-11,526)
+  batch 1: siann IVF, CPU, query-major                      recall 0.953        7,175 (7,020-7,482)
+  batch 1: siann IVF, GPU, query-major                      recall 0.953        1,843 (1,835-1,857)
+  batch 1: FAISS HNSW, float32, ef 40                        recall 0.954        9,596 (9,194-9,818)
+  batch 1: FAISS HNSW, bytes, ef 40                        recall 0.954       16,546 (15,956-16,749)
+  batch 1: FAISS GPU IVF, nprobe 45                         recall 0.954        3,139 (3,123-3,238)
+  batch 1: CPU: siann graph, CPU / FAISS HNSW bytes: 1.38x; GPU: siann graph, GPU / FAISS GPU IVF: 0.69x
+  batch 100: siann graph, CPU                                 recall 0.956      194,832 (186,747-202,584)
+  batch 100: siann graph, GPU                                 recall 0.957      147,390 (146,502-148,703)
+  batch 100: siann IVF, CPU, query-major                      recall 0.953       48,929 (47,936-50,133)
+  batch 100: siann IVF, CPU, query-major, BLAS coarse step    recall 0.953       40,164 (39,102-40,176)
+  batch 100: siann IVF, CPU, list-major                       recall 0.953       20,517 (20,090-21,679)
+  batch 100: siann IVF, GPU, query-major                      recall 0.953      100,537 (100,079-100,769)
+  batch 100: siann IVF, GPU, list-major                       recall 0.953       36,882 (36,787-36,935)
+  batch 100: FAISS HNSW, float32, ef 40                        recall 0.954       83,213 (82,992-84,543)
+  batch 100: FAISS HNSW, bytes, ef 40                        recall 0.954      151,769 (151,759-152,643)
+  batch 100: FAISS GPU IVF, nprobe 45                         recall 0.954       34,740 (34,159-35,412)
+  batch 100: CPU: siann graph, CPU / FAISS HNSW bytes: 1.28x; GPU: siann graph, GPU / FAISS GPU IVF: 4.24x
+  batch all: siann graph, CPU                                 recall 0.956      288,701 (256,605-297,294)
+  batch all: siann graph, GPU                                 recall 0.957    1,416,486 (1,392,426-1,431,004)
+  batch all: siann IVF, CPU, query-major, BLAS coarse step    recall 0.953       56,855 (56,760-57,540)
+  batch all: siann IVF, CPU, list-major                       recall 0.953       39,927 (39,447-45,642)
+  batch all: siann IVF, GPU, query-major                      recall 0.953      233,440 (233,191-233,570)
+  batch all: siann IVF, GPU, list-major                       recall 0.953      215,850 (213,915-219,533)
+  batch all: FAISS HNSW, float32, ef 40                        recall 0.954      104,555 (104,460-104,639)
+  batch all: FAISS HNSW, bytes, ef 40                        recall 0.954      223,160 (222,907-231,827)
+  batch all: FAISS GPU IVF, nprobe 45                         recall 0.954       49,033 (48,880-49,303)
+  batch all: CPU: siann graph, CPU / FAISS HNSW bytes: 1.29x; GPU: siann graph, GPU / FAISS GPU IVF: 28.89x
+
+target 0.99: siann built in 14.3 s (nprobe 115, 4,000 lists, CPU graph ef 111, GPU graph width 111); queries per second, median over rounds (range)
+  batch 1: siann graph, CPU                                 recall 0.992       10,733 (10,437-10,860)
+  batch 1: siann graph, GPU                                 recall 0.992        1,178 (1,154-1,186)
+  batch 1: siann IVF, CPU, split over threads               recall 0.992        8,019 (7,974-8,129)
+  batch 1: siann IVF, CPU, query-major                      recall 0.992        4,182 (4,176-4,241)
+  batch 1: siann IVF, GPU, query-major                      recall 0.992        1,122 (1,108-1,124)
+  batch 1: FAISS HNSW, float32, ef 111                       recall 0.992        4,094 (3,783-4,169)
+  batch 1: FAISS HNSW, bytes, ef 111                       recall 0.992        6,565 (6,515-6,873)
+  batch 1: FAISS GPU IVF, nprobe 145                        recall 0.992        1,882 (1,835-1,911)
+  batch 1: CPU: siann graph, CPU / FAISS HNSW bytes: 1.63x; GPU: siann graph, GPU / FAISS GPU IVF: 0.63x
+  batch 100: siann graph, CPU                                 recall 0.992       96,820 (95,564-100,743)
+  batch 100: siann graph, GPU                                 recall 0.992       89,712 (88,177-90,112)
+  batch 100: siann IVF, CPU, query-major                      recall 0.992       22,922 (22,799-22,957)
+  batch 100: siann IVF, CPU, query-major, BLAS coarse step    recall 0.992       19,594 (19,493-19,958)
+  batch 100: siann IVF, CPU, list-major                       recall 0.992       12,729 (12,708-12,828)
+  batch 100: siann IVF, GPU, query-major                      recall 0.992       61,948 (61,746-62,093)
+  batch 100: siann IVF, GPU, list-major                       recall 0.992       28,095 (28,041-28,120)
+  batch 100: FAISS HNSW, float32, ef 111                       recall 0.992       39,142 (38,731-39,168)
+  batch 100: FAISS HNSW, bytes, ef 111                       recall 0.992       72,029 (70,954-72,432)
+  batch 100: FAISS GPU IVF, nprobe 145                        recall 0.992       13,326 (13,264-13,385)
+  batch 100: CPU: siann graph, CPU / FAISS HNSW bytes: 1.34x; GPU: siann graph, GPU / FAISS GPU IVF: 6.73x
+  batch all: siann graph, CPU                                 recall 0.992      132,825 (131,660-132,967)
+  batch all: siann graph, GPU                                 recall 0.992      573,922 (569,973-575,089)
+  batch all: siann IVF, CPU, query-major, BLAS coarse step    recall 0.992       24,021 (23,982-24,187)
+  batch all: siann IVF, CPU, list-major                       recall 0.992       21,527 (21,489-21,581)
+  batch all: siann IVF, GPU, query-major                      recall 0.992      110,483 (110,392-110,811)
+  batch all: siann IVF, GPU, list-major                       recall 0.992      113,437 (112,948-113,783)
+  batch all: FAISS HNSW, float32, ef 111                       recall 0.992       45,003 (44,973-45,055)
+  batch all: FAISS HNSW, bytes, ef 111                       recall 0.992       92,849 (92,588-93,059)
+  batch all: FAISS GPU IVF, nprobe 145                        recall 0.992       16,201 (16,183-16,237)
+  batch all: CPU: siann graph, CPU / FAISS HNSW bytes: 1.43x; GPU: siann graph, GPU / FAISS GPU IVF: 35.42x

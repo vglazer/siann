@@ -1,0 +1,16 @@
+INTEL(R) XEON(R) PLATINUM 8573C, 4 threads, Linux; siann 3.1.0, FAISS 1.16.1
+200,000 x 128 clustered vectors, 1,000 queries, k = 10; queries per second by batch size
+
+exact search, siann / FAISS (ratio); siann's neighbors against FAISS's
+  metric                         1                        10                       100                     1,000   agree
+  l2                           605                       690                     3,932                     4,300   1.0000
+  ip                           608                       962                     3,978                     4,308   1.0000
+  l1                           630                       687                       771                       833   1.0000
+  linf                         607                       687                       779                       831   1.0000
+
+approximate search, L2: siann.Index(recall=0.95) calibrated on 1,000 separate queries
+  siann IVF (1,789 lists, nprobe 9, built in 8.0 s): recall 0.962
+  routing: siann's defaults, not measured (index.tune() measures them on this machine): queries per search 1: the CPU, split over threads; 2 and up: the CPU, query-major (coarse step through BLAS)
+           1        10       100     1,000
+      11,091    32,028    63,853    71,056
+  single queries, each path pinned (median of 5 interleaved streams of 1,000): cpu-split 11,405, cpu-query 14,199, cpu-query-blas 19,082, cpu-list 6,203; routed to cpu-split, 0.60 of the fastest (cpu-query-blas)

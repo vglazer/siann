@@ -1,5 +1,5 @@
 """siann alone against FAISS on a Mac, every row pinned to one device and one method: siann's index built with
-its own graph builder and searched by its own code (graph_builder="siann", graph_search="siann"; mlxvs is never
+its own graph builder and searched by its own code, tuned on this machine (tune=True; --untuned for its defaults) (graph_builder="siann", graph_search="siann"; mlxvs is never
 imported), at recall targets 0.95 and 0.99 calibrated on 1,000 of the dataset's queries, each path timed on its
 own through Index.search(path=...) (the graph on the CPU and on the GPU; the IVF's scans on the CPU and the
 GPU); against FAISS's HNSW (M = 32, float32 and its compressed storage: bytes on
@@ -49,6 +49,22 @@ PATHS = {
 }
 
 
+def release_gpu_cache() -> None:
+    """Returns the buffers siann's GPU backends keep cached after freeing them (the exact search for the true
+    neighbors leaves a copy of the base vectors' size there), so that FAISS's GPU worker, whose memory guard counts
+    them as used, starts with them free."""
+    import gc
+
+    from siann import _backends
+    gc.collect()
+    for name, module in (("mlx", "mlx.core"), ("torch", "torch")):
+        if module not in sys.modules:                   # only a backend in use: importing PyTorch here would load
+            continue                                    # a second OpenMP runtime beside FAISS's, which aborts
+        b = _backends.get(name)
+        if b.available():
+            b.clear_cache()
+
+
 def rate(fn, q, b):
     """Queries per second, b queries per call, each query searched once after a warm-up on others (a tenth);
     where b takes every query, one call, best of three."""
@@ -94,26 +110,30 @@ def batched(fn, q, b=1000):
     return np.concatenate([fn(q[s:s + b]) for s in range(0, len(q), b)])
 
 
-def siann_unit(xb, metric, cal, test, target, rec):
+def siann_unit(xb, metric, cal, test, target, rec, tune=True):
     """siann's index at ``target``, and each path's recall and a timer for each batch size: ``timers[(b, path)]``
-    takes the round's queries and returns queries per second."""
+    takes the round's queries and returns queries per second. With ``tune`` (the default), built with
+    ``tune=True``: the graph build's scan, the CPU's choices and the routes measured on this machine, on the
+    calibration queries; the build time includes that measurement."""
     t = time.perf_counter()
     try:
         index = siann.Index(xb, metric, recall=target, kind="graph", graph_builder="siann", graph_search="siann",
-                            calibration_queries=cal)
+                            calibration_queries=cal, tune=tune)
         kind = "graph"
     except RuntimeError as e:                    # the graph's widest search short of the target: the IVF alone
         print(f"    {e}; the IVF alone", flush=True)
-        index = siann.Index(xb, metric, recall=target, kind="ivf", calibration_queries=cal)
+        index = siann.Index(xb, metric, recall=target, kind="ivf", calibration_queries=cal, tune=tune)
         kind = "ivf"
     built = time.perf_counter() - t
+    measured = [line for line in index.plan.reasons if line.startswith(("routing", "the CPU")) or "scan)" in line]
     assert "mlxvs" not in sys.modules, "mlxvs was imported"
     graph = index._ivf.graph
 
     def pinned(path):
         return lambda q: index.search(q, K, path=path).indices
     out = {"built": built, "kind": kind, "nprobe": index.nprobe, "ef": graph and graph.ef,
-           "itopk": graph and graph.itopk, "nlist": index._ivf.nlist, "rows": []}
+           "itopk": graph and graph.itopk, "nlist": index._ivf.nlist, "tuned": tune, "plan_measured": measured,
+           "rows": []}
     recalls, timers = {}, {}
     for b, paths in PATHS.items():
         for path, label in paths:
@@ -217,6 +237,7 @@ def faiss_gpu_worker(a) -> None:
     cpu.add(xb)
     res = faiss.StandardGpuResources()
     gpu = faiss.index_cpu_to_gpu(res, 0, cpu)
+    del cpu                                     # the GPU holds its own copy: the CPU's would only cost memory
 
     def search(q, nprobe, chunk):
         params = faiss.SearchParametersIVF(nprobe=nprobe)
@@ -259,6 +280,10 @@ def main() -> None:
     p.add_argument("--targets", default="0.95,0.99")
     p.add_argument("--rounds", type=int, default=3)
     p.add_argument("--fresh", action="store_true", help="discard saved results and start over")
+    p.add_argument("--untuned", action="store_true",
+                   help="siann's defaults, without tune=True (results saved as mac_faiss_<dataset>_<version>_untuned)")
+    p.add_argument("--no-faiss-gpu", action="store_true",
+                   help="leave out FAISS's GPU IVF (its worker's copies of DBpedia do not fit in 64 GB beside the rest)")
     p.add_argument("--faiss-gpu-worker", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--nlist", type=int, default=0, help=argparse.SUPPRESS)
     a = p.parse_args()
@@ -267,7 +292,8 @@ def main() -> None:
         return
     metric = METRIC[a.dataset]
     tag = a.dataset + (f"_{a.base // 1000}k" if a.base else "")
-    path = Path(__file__).parent / "results" / f"mac_faiss_{tag}_{siann.__version__}.json"
+    path = (Path(__file__).parent / "results" /
+            f"mac_faiss_{tag}_{siann.__version__}{'_untuned' if a.untuned else ''}.json")
     saved = {} if a.fresh or not path.exists() else json.loads(path.read_text(encoding="utf-8"))
 
     def save():
@@ -290,12 +316,19 @@ def main() -> None:
         if key in saved:
             continue
         print(f"  target {target}", flush=True)
-        unit, timers = siann_unit(xb, metric, cal, test, target, rec)
+        unit, timers = siann_unit(xb, metric, cal, test, target, rec, tune=not a.untuned)
         want = min(r["recall"] for r in unit["rows"])
         hnsws = hnsws or faiss_builds(xb, metric, a.dataset)
         hrows, htimers = faiss_unit(hnsws, test, want, rec)
-        gpu = gpu or FaissGpu(a.dataset, a.base, a.queries, unit["nlist"])
-        grows, gtimers = gpu.unit(want, shift)
+        if a.no_faiss_gpu:
+            grows, gtimers = [], {}
+        elif gpu is None:
+            release_gpu_cache()                         # buffers freed searches left cached count against the guard
+            from faiss_metal import free_gb
+            print(f"  {free_gb():.1f} GB free before FAISS's GPU worker starts", flush=True)
+            gpu = FaissGpu(a.dataset, a.base, a.queries, unit["nlist"])
+        if not a.no_faiss_gpu:
+            grows, gtimers = gpu.unit(want, shift)
         timers = {**timers, **htimers}
         cases = {c: (lambda r, t=t: t(np.roll(test, max(r, 0) * shift, axis=0))) for c, t in timers.items()}
         cases.update({c: (lambda r, t=t: t(r)) for c, t in gtimers.items()})
@@ -321,6 +354,8 @@ def main() -> None:
                  else "no graph: its widest search fell short of the target")
         print(f"\ntarget {key}: siann built in {s['built']:.1f} s (nprobe {s['nprobe']}, {s['nlist']:,} lists, "
               f"{graph}); queries per second, median over rounds (range)")
+        for line in s.get("plan_measured", []):
+            print(f"  {line}")
         for b in PATHS:
             mine = [r for r in s["rows"] if r["batch"] == b]
             for r in mine:
@@ -330,15 +365,16 @@ def main() -> None:
                 if r["batch"] == b:
                     print(f"  batch {b}: FAISS HNSW, {r['storage']}, ef {r['ef']:<4d}{'':21s} recall {r['recall']:.3f} "
                           f"{r['qps']:12,.0f} ({r['low']:,.0f}-{r['high']:,.0f})")
-            g = next(r for r in unit["faiss_gpu"] if r["batch"] == b)
-            print(f"  batch {b}: FAISS GPU IVF, nprobe {g['nprobe']:<4d}{'':22s} recall {g['recall']:.3f} "
-                  f"{g['qps']:12,.0f} ({g['low']:,.0f}-{g['high']:,.0f})")
+            g = next((r for r in unit["faiss_gpu"] if r["batch"] == b), None)       # none with --no-faiss-gpu
+            if g:
+                print(f"  batch {b}: FAISS GPU IVF, nprobe {g['nprobe']:<4d}{'':22s} recall {g['recall']:.3f} "
+                      f"{g['qps']:12,.0f} ({g['low']:,.0f}-{g['high']:,.0f})")
             cpu = max((r for r in mine if r["path"].startswith("cpu")), key=lambda r: r["qps"], default=None)
             gpu_best = max((r for r in mine if r["path"].startswith("gpu")), key=lambda r: r["qps"], default=None)
             hnsw = max((r for r in unit["faiss"] if r["batch"] == b), key=lambda r: r["qps"])
             print(f"  batch {b}: CPU: siann {cpu['label'] if cpu else '-'} / FAISS HNSW {hnsw['storage']}: "
                   f"{ratio(cpu and cpu['qps'], hnsw['qps'])}; GPU: siann {gpu_best['label'] if gpu_best else '-'} / "
-                  f"FAISS GPU IVF: {ratio(gpu_best and gpu_best['qps'], g['qps'])}")
+                  f"FAISS GPU IVF: {ratio(gpu_best and gpu_best['qps'], g and g['qps'])}")
 
 
 if __name__ == "__main__":
