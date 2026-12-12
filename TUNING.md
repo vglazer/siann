@@ -169,6 +169,10 @@ print(index.plan)                                 # says what was measured
 index.save("index.siann")                         # and keeps it with the index
 ```
 
+- **When to tune:** siann's defaults are chosen for a typical laptop (8-16 cores: an Apple M-series chip, or a recent
+  Intel or AMD one). On a server, a cloud VM or a container held to a few CPUs, whose sizes vary, tune: untuned on
+  GitHub's 4-CPU runners, siann's single queries took a path 0.59 times as fast as the fastest there on x86-64 and
+  0.78 times on ARM (`x86_cpu_linux_*_3.1.0_untuned.txt`).
 - **What it measures:** for an exact index, the batch size from which its searches run on the GPU (where there
   is one) and the batch size from which the CPU's exact search goes through the BLAS; for an approximate
   index, the CPU's choices and then every path's speed at 1 to 4,096 queries per batch, the routes

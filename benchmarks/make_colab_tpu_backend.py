@@ -29,10 +29,11 @@ if not os.path.exists(os.path.join(cargo, "cargo")):
                    capture_output=True)
 os.environ["PATH"] = cargo + os.pathsep + os.environ["PATH"]
 r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--force-reinstall", "--no-deps",
-                    f"git+https://github.com/vglazer/siann@{{BRANCH}}"], capture_output=True, text=True)
+                    f"git+https://github.com/vglazer/siann@{{BRANCH}}"], check=False, capture_output=True, text=True)
 print("siann built and installed" if r.returncode == 0 else "the build failed:\\n" + r.stderr[-3000:])
-r = subprocess.run([sys.executable, "-c", "import siann, siann.tpu; print('siann', siann.__version__, '| TPU "
-                    "backend found by PyTorch:', siann.tpu.available())"], capture_output=True, text=True)
+probe = ("import siann, siann.tpu; print('siann', siann.__version__, '| TPU backend found by PyTorch:', "
+         "siann.tpu.available())")
+r = subprocess.run([sys.executable, "-c", probe], check=False, capture_output=True, text=True)
 print((r.stdout + r.stderr).strip()[-2000:])
 '''
 

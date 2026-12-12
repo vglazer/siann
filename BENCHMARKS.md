@@ -40,7 +40,7 @@ Every ratio compares the same device: siann's CPU against FAISS's CPU, siann's G
 | --- | --- | --- |
 | macOS, Apple silicon | a dedicated Apple M3 Max (16 CPU cores, 40-core GPU, 64 GB), quiet during each run | every Mac number; other Apple chips are not measured |
 | NVIDIA GPUs | a Tesla T4 rented on Kaggle, in runs of about 5 minutes | one older, smaller GPU, and collections of 200,000 vectors |
-| Linux | GitHub's shared 4-CPU runners (an AMD EPYC and an ARM processor), and a 4-CPU Docker container on the M3 Max | how siann compares on a small machine; noisy (passes differ by up to about 30%), and nothing about large servers |
+| Linux | GitHub's shared 4-CPU runners (an AMD EPYC and an ARM processor), and a 4-CPU Docker container on the M3 Max | how siann compares on a small machine, smaller than a typical laptop (4 shared virtual CPUs); noisy (passes differ by up to about 30%), and nothing about large servers |
 | Windows | not benchmarked (tested on every commit) | |
 
 - **Data:** SIFT1M (L2), GloVe-100 (cosine), Music-100 (inner product), DBpedia OpenAI 1M (cosine, 1,536

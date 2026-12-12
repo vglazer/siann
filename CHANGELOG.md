@@ -4,6 +4,18 @@ siann's releases, newest first. From 1.0.0 the API (the names `siann` exports, a
 serving API) changes only with a new major version. Earlier releases are described on
 [GitHub](https://github.com/vglazer/siann/releases).
 
+## Unreleased
+
+- **An experimental TPU backend.** With `backend="torch"` on a Google Cloud TPU (TorchTPU, `pip install
+  "siann[tpu]"`), exact search runs on the TPU by L2, cosine and inner product, for k up to 128, through siann's
+  kernel in Pallas (JAX's kernel language), which PyTorch calls through TorchTPU's `jax_op`: full float32
+  precision, the neighbors the CPU finds, and no distance matrix in memory. The kernel searched a million vectors
+  2.5 times as fast as PyTorch's own exact search on a TPU v5e. Approximate search and building stay on the CPU,
+  and `index.plan` says so. Checked in CI on an emulated TPU (PyTorch's CPU device, the kernel interpreted); not
+  yet run on a TPU itself ([BACKENDS](BACKENDS.md#pytorch-tpu-experimental)).
+- **siann's NVIDIA code is chosen by an explicit test** (CUDA, or PyTorch's CPU device under Triton's interpreter,
+  as CI runs it), where it was "any PyTorch device but Apple's": another device is never taken for NVIDIA.
+
 ## 3.1.0
 
 - **The CPU graph search stops on distance where that pays.** Before it expands a candidate more than (1 + gamma)

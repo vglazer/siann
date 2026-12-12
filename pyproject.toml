@@ -36,13 +36,17 @@ Repository = "https://github.com/vglazer/siann"
 
 [project.optional-dependencies]
 torch = ["torch>=2.15.0"]
+# the experimental TPU backend (siann.tpu): PyTorch on a TPU through TorchTPU, siann's kernel in JAX's Pallas. TorchTPU
+# runs on Cloud TPU VMs (Linux); install PyTorch's CPU build alongside it (see BACKENDS)
+tpu = ["torch_tpu>=0.2; sys_platform == 'linux'", "jax>=0.11; sys_platform == 'linux'"]
 # mlxvs, an optional plug-in on Apple silicon: faster graph builds on the GPU, and its search timed beside siann's
 # (siann builds and searches graphs itself without it)
 mlxvs = ["mlxvs>=0.16.1; sys_platform == 'darwin' and platform_machine == 'arm64'"]
 
 [dependency-groups]
 # the tests in python/tests
-dev = ["pytest>=8", "scipy>=1.13", "nbformat>=5", "nbclient>=0.10", "ipykernel>=6", "matplotlib>=3.8"]
+dev = ["pytest>=8", "scipy>=1.13", "nbformat>=5", "nbclient>=0.10", "ipykernel>=6", "matplotlib>=3.8",
+       "jax>=0.11; sys_platform != 'win32'"]  # the TPU kernel's tests, through Pallas's interpreter
 # the benchmarks and checks in benchmarks/: FAISS as the baseline, the other frameworks, the datasets
 bench = [
     "faiss-cpu>=1.16.0",

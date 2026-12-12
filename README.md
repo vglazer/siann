@@ -20,16 +20,24 @@ index file goes from the first experiment to a Rust service.**
   case, including those where FAISS is faster.
 - **The same everywhere.** Exact search, an IVF and CAGRA graphs (a graph index designed for GPUs), by L2, cosine,
   inner product, L1 and L-infinity, each in siann's own code on every device: Rust on the CPU (Linux, macOS and
-  Windows; x86-64 and ARM), Metal on Apple's GPU, Triton on NVIDIA's. Every device finds the same neighbors, up to
+  Windows; x86-64 and ARM), Metal on Apple's GPU, Triton on NVIDIA's, and, experimentally, exact search on Google's
+  TPUs in Pallas ([BACKENDS](BACKENDS.md#pytorch-tpu-experimental)). Every device finds the same neighbors, up to
   near-ties, and an index saved on one machine loads on another, in Python or in a Rust service. AMD GPUs should
   work through PyTorch's ROCm builds, but are untested.
+- **A like-for-like benchmark across hardware.** One index, calibrated to one recall target and searched by the same
+  algorithms on the CPU, Apple's GPU and NVIDIA's (and, for exact search, a TPU), each device checked to find the
+  same neighbors: a difference in speed is the hardware's, not a different index or a different recall. A CAGRA
+  graph cuVS built joins in without a rebuild, searched by siann on every device or by cuVS's own search on
+  NVIDIA, on the same graph; `index.graph_stats` counts each search's work, to study a graph apart from any
+  hardware.
 - **It chooses, explains, and lets you override.** Give a recall target and siann calibrates how deep to search on
-  your data. How each search runs (the method, the device, the CPU's settings) follows sensible defaults that need
-  no tuning; `index.tune()`, the one way to measure your machine, times them there instead, and a saved index keeps
-  what was measured and loads as it was saved. `index.plan` says what siann chose and why, and every choice can be
+  your data. How each search runs (the method, the device, the CPU's settings) follows defaults chosen for a
+  typical laptop, which need no tuning there; on a server or a cloud VM, whose sizes vary, `index.tune()`, the one
+  way to measure your machine, times them there instead, and a saved index keeps what was measured and loads as it
+  was saved. `index.plan` says what siann chose and why, and every choice can be
   overridden ([What siann chooses for you](#what-siann-chooses-for-you)).
-- **Few dependencies.** NumPy, plus MLX on Apple silicon or PyTorch for NVIDIA GPUs: no FAISS, no CUDA toolkit, no
-  compiler, since the GPU kernels compile as siann runs. The CPU engine is Rust inside the wheels, its BLAS built
+- **Few dependencies.** NumPy, plus MLX on Apple silicon or PyTorch for NVIDIA GPUs (and TorchTPU with JAX for a
+  TPU): no FAISS, no CUDA toolkit, no compiler, since the GPU kernels compile as siann runs. The CPU engine is Rust inside the wheels, its BLAS built
   in; the Rust crate needs only rayon and serde_json.
 
 **Scope.** siann searches dense vectors in memory on one machine, up to tens of millions of vectors. It has no
