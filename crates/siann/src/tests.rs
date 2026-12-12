@@ -4,7 +4,7 @@
 
 use super::elem::widen_half;
 use super::flat::Flat;
-use super::graph::{ENTRIES, FEW_ENTRIES, Graph, Rows};
+use super::graph::{ENTRIES, FEW_ENTRIES, Graph, Rows, Stop};
 use super::ivf::{Ivf, Stored};
 use super::kernels::TopK;
 use super::metric::{Kind, score};
@@ -325,6 +325,67 @@ fn counting_a_graph_search_changes_nothing_it_finds() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn the_distance_rule_only_stops_a_search_earlier() {
+    // with the rule, a search takes the plain search's steps until it stops: never more distances at the same
+    // width, the same search where the rule never fires, and at k = 1 a search measured against the 10th found
+    // (STOP_K) as at k = 10; the inner product (scores, not distances) and factors below 1 are refused
+    let (n, d, deg) = (1500, 8, 24);
+    let x = data(n, d, 21);
+    let q = data(60, d, 22);
+    for kind in [Kind::L2, Kind::L1, Kind::Linf, Kind::Ip] {
+        let nn = Flat::new(&x, d, kind)
+            .search(&x, deg + 1, 32, true)
+            .unwrap();
+        let links: Vec<i64> = nn
+            .chunks(deg + 1)
+            .flat_map(|r| r[1..].iter().map(|&i| i as i64))
+            .collect();
+        let mut g = Graph::new(
+            &x,
+            d,
+            kind,
+            Rows::F32(x.clone().into()),
+            &links,
+            deg,
+            ENTRIES,
+        )
+        .unwrap();
+        let plain = g.search_stats(&q, 10, 64, false).unwrap();
+        if matches!(kind, Kind::Ip) {
+            assert!(g.set_stop(Some(Stop { factor: 1.1 })).is_err());
+            continue;
+        }
+        assert!(g.set_stop(Some(Stop { factor: 0.5 })).is_err());
+        assert!(g.set_stop(Some(Stop { factor: f32::NAN })).is_err());
+        g.set_stop(Some(Stop { factor: 1e30 })).unwrap();
+        let never = g.search_stats(&q, 10, 64, false).unwrap();
+        assert_eq!(never.nearest, plain.nearest);
+        assert_eq!(never.distances, plain.distances);
+        g.set_stop(Some(Stop { factor: 1.02 })).unwrap();
+        assert_eq!(g.stop(), Some(Stop { factor: 1.02 }));
+        let ruled = g.search_stats(&q, 10, 64, false).unwrap();
+        assert!(
+            ruled
+                .distances
+                .iter()
+                .zip(&plain.distances)
+                .all(|(r, p)| r <= p)
+        );
+        assert!(ruled.distances.iter().sum::<u32>() < plain.distances.iter().sum::<u32>());
+        let one = g.search_stats(&q, 1, 64, false).unwrap();
+        assert_eq!(one.distances, ruled.distances);
+        for i in 0..60 {
+            assert_eq!(one.nearest[i], ruled.nearest[i * 10]);
+        }
+        g.set_stop(None).unwrap();
+        assert_eq!(
+            g.search_stats(&q, 10, 64, false).unwrap().nearest,
+            plain.nearest
+        );
     }
 }
 

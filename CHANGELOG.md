@@ -4,6 +4,15 @@ siann's releases, newest first. From 1.0.0 the API (the names `siann` exports, a
 serving API) changes only with a new major version. Earlier releases are described on
 [GitHub](https://github.com/vglazer/siann/releases).
 
+## Unreleased
+
+- **The CPU graph search stops on distance where that pays.** Before it expands a candidate more than (1 + gamma)
+  times as far as the 10th nearest found so far (the k-th for k above 10), its width then a cap of 1.5 times the
+  calibrated one. Calibration tunes gamma to the recall target and keeps the rule where it saves at least 25% of
+  the distances; the saved index keeps the choice, and the plan says what was decided. GloVe-100 searches 1.50
+  times as fast at recall 0.95 (36% fewer distances); SIFT1M saves too little and searches as before. Never for
+  the inner product; files saved before load without it.
+
 ## 3.0.0
 
 Changes of API, which make this release 3.0.0:

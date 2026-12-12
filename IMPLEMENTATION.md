@@ -273,7 +273,16 @@ separate clusters keeps 256: from 16, most clusters would have no entry vector a
 of indexes timed alternately in one process), about 16 entry vectors search SIFT1M 1.07-1.08 times as fast as 256
 (single queries and batches of 100 and 9,000), its first 100,000 vectors 1.08-1.13 times and 10,000 1.16-1.17
 times, and Music-100 (inner product) 1.04-1.07 times; GloVe-100 keeps 256 (16 save too little), unchanged
-(`graph_entries.py --ab`, `graph_entries_ab.json`). From 256 dimensions it reads float16 copies of the rows, converted by the processor's own
+(`graph_entries.py --ab`, `graph_entries_ab.json`).
+Where it pays, the search also stops on distance (Distance Adaptive Beam Search): before it expands a candidate
+more than (1 + gamma) times as far as the 10th nearest found so far (the k-th where a search asks for more than
+10), its width then a cap of 1.5 times the calibrated one. On the inner product, whose scores are not distances,
+it never does. Calibration tunes gamma on the calibration sample to the smallest that reaches the target and keeps
+the rule where it saves at least 25% of the distances; the saved index keeps the choice, and the plan says what was
+decided. The rule costs bookkeeping beside each step, so smaller savings do not pay: at matched recall on a Mac
+(M3 Max, interleaved), SIFT1M by L2, L1 and L-infinity save 11-14% of the distances and search 0.92-1.11 times as
+fast, while GloVe-100 saves 36% and searches 1.50 times as fast, single queries and batches of 1,000 alike
+(`graph_stop.py`, `graph_stop.json`, `graph_stop_sift_l1_linf.json`). From 256 dimensions it reads float16 copies of the rows, converted by the processor's own
 instruction inside the distance loop (`fcvtl` on ARM, F16C on x86-64) with the arithmetic in the same order, so
 the distances equal those of the rows widened; the finish scores results from the float32 vectors. On DBpedia
 (1,536 dimensions) that is 1.16 times faster for single queries and 1.55 times in batches of 100.
