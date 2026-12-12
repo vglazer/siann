@@ -4,7 +4,7 @@ siann's releases, newest first. From 1.0.0 the API (the names `siann` exports, a
 serving API) changes only with a new major version. Earlier releases are described on
 [GitHub](https://github.com/vglazer/siann/releases).
 
-## Unreleased
+## 3.1.0
 
 - **The CPU graph search stops on distance where that pays.** Before it expands a candidate more than (1 + gamma)
   times as far as the 10th nearest found so far (the k-th for k above 10), its width then a cap of 1.5 times the
