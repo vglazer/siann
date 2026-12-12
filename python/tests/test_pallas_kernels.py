@@ -4,6 +4,9 @@ Skipped where JAX is not installed."""
 import numpy as np
 import pytest
 
+# CI turns EncodingWarning into an error; JAX raises one itself when it first compiles, not the code under test
+pytestmark = pytest.mark.filterwarnings("ignore::EncodingWarning")
+
 pytest.importorskip("jax")
 from siann import pallas_kernels as pk
 
