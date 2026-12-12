@@ -245,12 +245,18 @@ def test_a_file_choosing_mlxvs_loads_without_it(tmp_path, monkeypatch):
     assert again._ivf.graph.gpu_search == "siann" and "GPU search width calibrated here" in text
 
 
-def test_kind_graph_stays_on_the_graph_when_its_gpu_search_is_left_out():
-    """kind="graph": every batch through the graph. Where the GPU's graph search falls short of the target and is
-    left out, batches go to the graph on the CPU, not to the GPU's IVF."""
-    x, q = clustered(20_000, 16, 5), clustered(400, 16, 6)
-    index = siann.Index(x, "l2", recall=0.9, kind="graph", calibration_queries=q[:200])
+@pytest.mark.skipif(not siann.gpu_available(), reason="no GPU available")
+def test_kind_graph_stays_on_the_graph_when_its_gpu_search_is_left_out(monkeypatch):
+    """kind="graph": every batch through the graph. A kept graph searched at its widest on the CPU (wider than
+    siann's defaults route to: they treat it as absent) whose GPU search falls short and is left out sends every
+    batch to the graph on the CPU, not to the GPU's IVF."""
+    monkeypatch.setattr(_graph, "MAX_ITOPK", 12)                 # the GPU's search falls short
+    rng = np.random.default_rng(0)
+    far = rng.standard_normal((200, 32), dtype=np.float32)       # tight clusters far apart: the CPU's search too
+    x = far[rng.integers(0, 200, 20_000)] + 0.3 * rng.standard_normal((20_000, 32), dtype=np.float32)
+    q = far[rng.integers(0, 200, 300)] + 0.3 * rng.standard_normal((300, 32), dtype=np.float32)
+    index = siann.Index(x, "l2", recall=0.95, kind="graph", calibration_queries=q, graph_builder="siann",
+                        require_recall=False)
     g = index._ivf.graph
-    g.short.add(g.gpu_search)                          # as when its widest GPU search falls short
-    index._route()
-    assert {index._ivf_path(b, None) for b in (1, 100, 5000)} == {"cpu-graph"}
+    assert g.ef > 512 and not g.on_gpu                           # the state: wide on the CPU, left out on the GPU
+    assert {index._ivf_path(b, None) for b in (1, 16, 256, 4096)} == {"cpu-graph"}
