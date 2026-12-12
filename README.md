@@ -14,7 +14,7 @@ GPUs. siann calibrates to your data, chooses how to search, says why, and measur
 index file goes from the first experiment to a Rust service.**
 
 - **Fast.** Against FAISS on the same hardware, CPU against CPU and GPU against GPU: on a Mac, exact search in
-  batches 1.6-5.9 times as fast on either device (but for large inner-product batches on the CPU, 0.79 times), and
+  batches 1.6-5.3 times as fast on either device (but for large inner-product batches on the CPU, 0.79 times), and
   approximate search on the CPU at the same recall 1.0-4.3 times FAISS's HNSW for single queries; on an NVIDIA T4,
   siann's IVF and graph 1.3-3.1 times FAISS's GPU IVF in batches. [How it compares](#how-it-compares) has every
   case, including those where FAISS is faster.
@@ -105,8 +105,8 @@ reproduce them.
 
 The Mac numbers are from a dedicated Apple M3 Max, the NVIDIA numbers from a Tesla T4 rented on Kaggle, and the
 Linux numbers from shared machines, which are noisier. The Mac's approximate search and the Linux CPUs are measured
-with siann 3.2.0, tuned on each machine (`tune=True`), as it would be deployed, and the NVIDIA figures with siann
-3.2.0; exact search on the Mac with siann 2.3.0 ([BENCHMARKS](BENCHMARKS.md) gives each).
+with siann 3.2.0, tuned on each machine (`tune=True`), as it would be deployed, and the NVIDIA figures and the Mac's
+exact search by L1 and L-infinity with siann 3.2.0; the Mac's other exact search with siann 2.3.0 ([BENCHMARKS](BENCHMARKS.md) gives each).
 
 **On a Mac** (an Apple M3 Max, FAISS 1.16). Exact search, siann's CPU against FAISS's CPU and siann's GPU
 against FAISS's GPU (its Metal path), by queries per search:
@@ -116,8 +116,8 @@ against FAISS's GPU (its Metal path), by queries per search:
 | L2 | **1.66x** | **4.03x** | **1.65x** | 0.66x | **2.27x** | **5.30x** |
 | Cosine | **1.77x** | **3.40x** | **1.72x** | 0.74x | **2.41x** | **5.21x** |
 | Inner product | **1.03x** | **3.24x** | 0.79x | **1.92x** | **4.29x** | **5.17x** |
-| L1 | **1.82x** | **2.56x** | **3.03x** | FAISS: none | FAISS: none | FAISS: none |
-| L-infinity | **8.86x** | **5.47x** | **5.86x** | FAISS: none | FAISS: none | FAISS: none |
+| L1 | **2.04x** | **1.95x** | **2.36x** | FAISS: none | FAISS: none | FAISS: none |
+| L-infinity | **11.38x** | **4.72x** | **5.24x** | FAISS: none | FAISS: none | FAISS: none |
 
 Approximate search on the CPU, against FAISS's HNSW (a graph index) at the same recall; in brackets, siann's
 fastest CPU path:
