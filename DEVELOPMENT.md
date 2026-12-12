@@ -31,7 +31,11 @@ for c in siann siann-py; do (cd crates/$c && cargo fmt --check && cargo clippy -
 
 CI runs the tests and the Rust checks on Linux, macOS and Windows, and ruff on Linux. The GPU backend runs
 only on Apple silicon and GitHub's Mac runners may lack a usable GPU, so the GPU tests skip in CI; run them
-locally on a Mac before each release. The encoding flags make any text read or written
+locally on a Mac before each release. A further job runs NVIDIA's code path (and the TPU path) on PyTorch's CPU
+device through Triton's interpreter; it takes about an hour, so it runs only when a change touches what it tests
+(the Triton and GPU-path modules, its tests, CI or the dependencies: the job "What changed" decides and says why),
+or when CI is started by hand (Actions, CI, Run workflow, with "triton" ticked). A release does not run it: each
+change ran it on its way to main where needed. The encoding flags make any text read or written
 without a named encoding an error, so always pass `encoding="utf-8"`.
 
 After any change to a kernel, also run every kernel and index against NumPy's exact search:
@@ -70,7 +74,7 @@ cd benchmarks && uv run python check_kernels.py                                 
 ```
 
 Both must pass, with no Apple GPU, MLX, PyTorch or plug-in test skipped (the NVIDIA tests skip on a Mac; CI
-runs NVIDIA's code path through Triton's interpreter). Then commit the new version, push, and create a release
+runs NVIDIA's code path through Triton's interpreter, when a change needs it). Then commit the new version, push, and create a release
 on GitHub whose tag is `v` followed by the version (for example `v0.1.0`). The release workflow
 (`.github/workflows/release.yml`) checks that the tag matches the version, runs CI, builds a wheel (a built
 package, so that users need no Rust compiler) for each platform:
