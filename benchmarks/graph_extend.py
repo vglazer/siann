@@ -72,6 +72,8 @@ def main() -> None:
     a.add_argument("--rounds", type=int, default=10)
     a.add_argument("--step", type=int, default=10_000)
     a.add_argument("--mlxvs", action="store_true", help="also mlxvs's graph, grown by mlxvs's extend and by siann's")
+    a.add_argument("--scan", default="timed", choices=("timed", "auto", "cpu", "cpu-blas", "gpu"),
+                   help="the graph build's neighbor scan: timed (the default, as tune=True times it), auto (siann's default rule), cpu, cpu-blas or gpu")
     args = a.parse_args()
     lines = []
 
@@ -90,7 +92,7 @@ def main() -> None:
     out = {"base": BASE, "rounds": args.rounds, "step": args.step, "graphs": {}}
 
     t = time.perf_counter()
-    rebuilt, _ = build_links(x, "l2")
+    rebuilt, _ = build_links(x, "l2", scan=args.scan)
     rebuild_s = time.perf_counter() - t
     say(f"  rebuilt over {end:,} by siann's builder in {rebuild_s:.2f} s")
     out["rebuild_seconds"] = rebuild_s
@@ -98,7 +100,7 @@ def main() -> None:
                                        truth_test, say)
 
     starts = {}
-    starts["siann's own"], _ = build_links(x[:BASE], "l2")
+    starts["siann's own"], _ = build_links(x[:BASE], "l2", scan=args.scan)
     g = _cuvs.read_cagra(ROOT / "data" / "sift_200k.cagra")
     assert np.array_equal(g["vectors"], x[:BASE])
     starts["cuVS's, pruned to 32"] = prune_links(x[:BASE], g["links"], "l2")

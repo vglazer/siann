@@ -102,6 +102,7 @@ def main() -> None:
     a.add_argument("--targets", type=float, nargs="+", default=[0.95, 0.99])
     a.add_argument("--batches", type=int, nargs="+", default=[1, 100, 1000])
     a.add_argument("--gaussian", action="store_true", help="Gaussian stand-in data, for a dry run")
+    a.add_argument("--untuned", action="store_true", help="siann's defaults, without tune=True")
     args = a.parse_args()
     deadline = Deadline(args.budget)
     t0 = time.perf_counter()
@@ -121,6 +122,8 @@ def main() -> None:
           f"queries, {len(cal):,} for calibration; siann {siann.__version__} "
           f"({time.perf_counter() - t0:.0f} s so far)", flush=True)
     exact = siann.Index(xb, "l2", backend="torch")
+    if not args.untuned:                            # timed below: exact search measures only when asked
+        exact.tune(cal)
     truth = exact.search(test, K, device="gpu").indices
     head = "".join(f"{f'batch {b:,}':>13s}" for b in args.batches)
     out = [f"\n  recall@10 and queries per second; {'':36s}{head}"]
@@ -141,7 +144,8 @@ def main() -> None:
             break
         t = time.perf_counter()
         index = siann.Index(xb, "l2", backend="torch", recall=target, kind="graph", calibration_queries=cal,
-                            graph_builder="siann", graph_search="siann")    # siann alone, cuVS installed or not
+                            graph_builder="siann", graph_search="siann",    # siann alone, cuVS installed or not
+                            tune=not args.untuned)
         print(f"\n  siann.Index at recall={target}, kind='graph': built in {time.perf_counter() - t:.1f} s",
               flush=True)
         print("\n".join("    " + line for line in str(index.plan).splitlines()[1:]), flush=True)

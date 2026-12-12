@@ -4,7 +4,9 @@ product, on the GPU through Metal; queries per second at 1 query, batches of 100
 query searched once after a warm-up on others. siann's neighbors are checked against FAISS's (ties counted as
 found). FAISS's GPU exact search runs in calls of at most 1,000 queries against a million vectors, and stops if
 the machine's free memory runs low (its GPU memory is counted outside the process and returned only when it ends,
-so it runs in a process of its own: --sides faiss-gpu; see faiss_metal.py).
+so it runs in a process of its own: --sides faiss-gpu; see faiss_metal.py). siann's index is tuned on this machine
+(`index.tune()` on the first 1,000 queries: the batch size from which exact search goes through BLAS, and the GPU's
+threshold); --untuned keeps siann's defaults, saved apart (`mac_exact_<case>_untuned.json`).
 
 Cases: sift (L2), glove (cosine: served normalized, searched by L2), music100 (inner product), sift-l1 (L1),
 gaussian-linf (L-infinity, 200,000 Gaussian vectors of 128 dimensions).
@@ -69,6 +71,7 @@ def rate(fn, q, b, calls, chunk=None, guard=False):
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--case", required=True, choices=sorted(CASES))
+    p.add_argument("--untuned", action="store_true", help="siann's defaults, without index.tune()")
     p.add_argument("--sides", default="siann,faiss-cpu",
                    help="siann, faiss-cpu, faiss-gpu: which to time in this process (FAISS's GPU in a fresh process "
                         "of its own: its GPU memory is returned only when the process ends)")
@@ -85,7 +88,7 @@ def main() -> None:
     n, d = xb.shape
     print(f"{a.case}: {n:,} x {d}, {metric}; siann {siann.__version__}, FAISS {faiss.__version__}; "
           f"timing {a.sides}", flush=True)
-    path = Path(__file__).with_name("results") / f"mac_exact_{a.case}.json"
+    path = Path(__file__).with_name("results") / f"mac_exact_{a.case}{'_untuned' if a.untuned else ''}.json"
     out = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     out.update({"case": a.case, "metric": metric, "n": n, "d": d})
 
@@ -95,6 +98,10 @@ def main() -> None:
     paths = {}
     if "siann" in sides:
         index = siann.Index(xb, metric)
+        if not a.untuned:                           # exact search measures this machine only when asked
+            index.tune(xq[:1000])
+        out["tuned"] = not a.untuned
+        out["plan_measured"] = [line for line in index.plan.reasons if line.startswith("the CPU")]
         check = xq[:1000]
         found = index.search(check, K, path="cpu-exact").indices
         out["agreement"] = agreement(xb, check, found, fcpu.search(check, K)[1].astype(np.int64), metric)

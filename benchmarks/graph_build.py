@@ -63,6 +63,8 @@ def main() -> None:
     p.add_argument("--recall", type=float, default=0.95)
     p.add_argument("--queries", type=int, default=2000)
     p.add_argument("--knn-nprobe", type=int, default=None, help="the rough graph's probes (siann's default if not given)")
+    p.add_argument("--scan", default="timed", choices=("timed", "auto", "cpu", "cpu-blas", "gpu"),
+                   help="the graph build's neighbor scan: timed (the default, as tune=True times it), auto (siann's default rule), cpu, cpu-blas or gpu")
     p.add_argument("--only-siann", action="store_true", help="siann's graph alone (no mlxvs or cuVS rows)")
     p.add_argument("--builder", choices=("both", "siann", "mlxvs"), default="both",
                    help="the graph(s) to build, first thing in the process")
@@ -82,7 +84,7 @@ def main() -> None:
           f"search on {len(q):,} test queries", flush=True)
     # the graphs first, before anything else has run in the process
     graphs = {}
-    kw = {"nprobe": a.knn_nprobe} if a.knn_nprobe else {}
+    kw = ({"nprobe": a.knn_nprobe} if a.knn_nprobe else {}) | {"scan": a.scan}
     if a.builder in ("both", "siann"):
         t = time.perf_counter()
         links, times = build_links(xb, metric, **kw)

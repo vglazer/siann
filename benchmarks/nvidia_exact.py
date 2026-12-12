@@ -95,6 +95,7 @@ def main() -> None:
     p.add_argument("--d", type=int, default=128)
     p.add_argument("--batches", default="1,100,1000")
     p.add_argument("--budget", type=float, default=200)
+    p.add_argument("--untuned", action="store_true", help="siann's defaults, without index.tune()")
     a = p.parse_args()
     deadline = Deadline(a.budget)
     batches = [int(b) for b in a.batches.split(",")]
@@ -113,6 +114,8 @@ def main() -> None:
         if deadline.over(f"the check from {metric}"):
             return
         index = siann.Index(xb, metric, backend="torch")
+        if not a.untuned:                           # exact search measures this machine only when asked
+            index.tune(xq[:1000])
         t = time.perf_counter()
         gpu = index.search(xq[:200], K, device="gpu").indices
         cpu = index.search(xq[:200], K, device="cpu").indices

@@ -183,32 +183,38 @@ def compare(contenders, rec, xq, targets):
             print(f"  {label:24s} {f'{knob} {p}':>12s} {got:7.3f}{cells}", flush=True)
 
 
-def export_index(folder, dataset):
+def export_index(folder, dataset, tune=True):
     """A siann.Index built on the Mac (recall target 0.95, calibrated on 1,000 of the queries; its graph built on
-    the GPU by mlxvs), saved with the dataset's other queries for testing elsewhere."""
+    the GPU by mlxvs; tuned on the Mac unless ``tune`` is False), saved with its calibration queries and the
+    dataset's other queries for testing elsewhere (where run_index tunes it again for that machine)."""
     from datasets import load
     xb, xq = load(dataset, 10_000)
     t = time.perf_counter()
-    index = siann.Index(xb, METRIC[dataset], recall=0.95, calibration_queries=xq[:1000])
+    index = siann.Index(xb, METRIC[dataset], recall=0.95, calibration_queries=xq[:1000], tune=tune)
     print(f"{dataset}: siann.Index built on the Mac in {time.perf_counter() - t:.1f} s\n{index.plan}")
     index.save(os.path.join(folder, f"{dataset}.siann"))
     np.save(os.path.join(folder, f"{dataset}_test_queries.npy"), np.ascontiguousarray(xq[1000:]))
+    np.save(os.path.join(folder, f"{dataset}_calibration_queries.npy"), np.ascontiguousarray(xq[:1000]))
 
 
-def run_index(folder, dataset, queries=2000):
+def run_index(folder, dataset, queries=2000, tune=True):
     """The index saved by export_index, loaded here (or with ``folder`` None, built here, graph and all, as a user
     of this machine would build it) and searched at its own routes, against FAISS's HNSW built here at the
-    efSearch that matches its recall at each batch size."""
+    efSearch that matches its recall at each batch size. With ``tune`` (the default) the index is tuned on this
+    machine (built with tune=True, or a loaded one tuned again: a saved index keeps the machine that tuned it)."""
     faiss.omp_set_num_threads(cpus())
     t = time.perf_counter()
     if folder is None:
         from datasets import load
         xb0, xq0 = load(dataset, 10_000)
-        index = siann.Index(xb0, METRIC[dataset], recall=0.95, calibration_queries=xq0[:1000])
+        index = siann.Index(xb0, METRIC[dataset], recall=0.95, calibration_queries=xq0[:1000], tune=tune)
         xq = np.ascontiguousarray(xq0[-queries:], dtype=np.float32)
     else:
         index = siann.Index.load(os.path.join(folder, f"{dataset}.siann"))
         xq = np.load(os.path.join(folder, f"{dataset}_test_queries.npy"))
+        if tune:                                    # this machine's measurements, not the exporting one's
+            cal = os.path.join(folder, f"{dataset}_calibration_queries.npy")
+            index.tune(np.load(cal) if os.path.exists(cal) else xq[:1000])
     loaded = time.perf_counter() - t
     xb = np.ascontiguousarray(index._x)
     metric = METRIC[dataset]
@@ -251,6 +257,7 @@ def main() -> None:
     p.add_argument("--run-index", help="load the saved siann.Index from this folder and search it here")
     p.add_argument("--build-index", action="store_true", help="build the siann.Index here and search it here")
     p.add_argument("--queries", type=int, default=2000)
+    p.add_argument("--untuned", action="store_true", help="siann's defaults: neither built with tune=True nor tuned")
     p.add_argument("--only-graph", action="store_true", help="only siann's and FAISS's search of the same graph")
     p.add_argument("--targets", default=",".join(map(str, TARGETS)))
     p.add_argument("--float32", action="store_true", help="siann reads float32 rows even for byte data")
@@ -260,11 +267,11 @@ def main() -> None:
         export(os.path.join(a.export, f"{a.dataset}_cagra.npz"), a.dataset)
     if a.export_index:
         os.makedirs(a.export_index, exist_ok=True)
-        export_index(a.export_index, a.dataset)
+        export_index(a.export_index, a.dataset, tune=not a.untuned)
     if a.run_index:
-        run_index(a.run_index, a.dataset)
+        run_index(a.run_index, a.dataset, tune=not a.untuned)
     if a.build_index:
-        run_index(None, a.dataset, a.queries)
+        run_index(None, a.dataset, a.queries, tune=not a.untuned)
     if a.run:
         run(os.path.join(a.run, f"{a.dataset}_cagra.npz"), a.dataset, a.queries, a.only_graph,
             tuple(map(float, a.targets.split(","))), a.float32)

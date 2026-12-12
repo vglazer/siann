@@ -100,6 +100,7 @@ def main() -> None:
     a.add_argument("--batches", type=int, nargs="+", default=[1, 100, 1000])
     a.add_argument("--build-rows", type=int, default=20_000, help="base vectors whose 64 nearest are timed")
     a.add_argument("--gaussian", action="store_true", help="Gaussian stand-in data, for a dry run")
+    a.add_argument("--untuned", action="store_true", help="siann's defaults, without tune=True")
     args = a.parse_args()
     deadline = Deadline(args.budget)
     device = os.environ.get("SIANN_TORCH_DEVICE", "cuda")
@@ -138,7 +139,8 @@ def main() -> None:
         if deadline.over(f"the build at {target}"):
             break
         t = time.perf_counter()
-        index = siann.Index(xb, "l2", backend="torch", recall=target, kind="ivf", calibration_queries=cal)
+        index = siann.Index(xb, "l2", backend="torch", recall=target, kind="ivf", calibration_queries=cal,
+                            tune=not args.untuned)
         nprobe = index.nprobe
         storage = "uint8" if index._storage == "uint8" else "float16"
         t1 = time.perf_counter()

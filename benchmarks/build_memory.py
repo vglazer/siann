@@ -101,6 +101,7 @@ def main():
     p.add_argument("--device", default="cpu")
     p.add_argument("--cache-cap", type=float, default=None, help="GiB: MLX's cache limit set before the build")
     p.add_argument("--builder", default="auto", help="graph_builder=")
+    p.add_argument("--untuned", action="store_true", help="siann's defaults, without tune=True")
     p.add_argument("--brief", action="store_true", help="one line: build seconds, peaks, search speed")
     a = p.parse_args()
     tracemalloc.start(8)
@@ -132,7 +133,7 @@ def main():
             return wrapped
         setattr(mod, name, make())
     start = time.perf_counter()
-    index = siann.Index(x, a.metric, recall=0.95, kind=a.kind, device=a.device,
+    index = siann.Index(x, a.metric, recall=0.95, kind=a.kind, device=a.device, tune=not a.untuned,
                         **({"graph_builder": a.builder} if a.kind == "graph" else {}))
     seconds = time.perf_counter() - start
     rec.mark("built")

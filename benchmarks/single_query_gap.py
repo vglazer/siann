@@ -50,11 +50,12 @@ def per_query(fn, q):
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--dataset", default="sift", choices=sorted(METRIC))
+    p.add_argument("--untuned", action="store_true", help="siann's defaults, without tune=True")
     a = p.parse_args()
     xb, xq = load(a.dataset, 10_000)
     metric = METRIC[a.dataset]
     t = time.perf_counter()
-    index = siann.Index(xb, metric, recall=0.95, calibration_queries=xq[:1000])
+    index = siann.Index(xb, metric, recall=0.95, calibration_queries=xq[:1000], tune=not a.untuned)
     built = time.perf_counter() - t
     g = index._ivf.graph
     test = np.ascontiguousarray(xq[1000:1000 + TEST], dtype=np.float32)
