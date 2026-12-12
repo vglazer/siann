@@ -137,6 +137,12 @@ The search width siann's graph needed on the CPU at recall 0.95, on about a mill
   at many more candidates to tell them apart. The same holds query by query within a dataset: the queries whose
   neighbors stand out least are the ones that miss. Random vectors, with no structure at all, are the extreme
   (above).
+- **Queries that differ in difficulty pay for the hardest ones.** A search width calibrated to a recall target
+  has to suit the queries whose neighbors stand out least, so on data like GloVe most queries search far wider
+  than they need. Where that waste is large, siann's CPU graph search also stops on distance: each query ends once
+  its next candidate lies well beyond its 10th nearest found ([Implementation](IMPLEMENTATION.md)). On GloVe that
+  saves 36% of the distances and searches 1.5 times as fast; on SIFT, whose search is short, there is little to
+  save and the search runs as before.
 - **Inner product can be harder than cosine on the same vectors, where their lengths vary a lot.** By inner product,
   long vectors are near to many queries and short ones to few, so a graph gathers links on the long ones and leaves
   some short ones that no search reaches. Where lengths hardly vary, the two rank alike. Where the application
