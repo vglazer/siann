@@ -205,6 +205,16 @@ thread_local! {
     static VISITED: RefCell<(u8, Vec<u8>)> = const { RefCell::new((0, Vec::new())) };
 }
 
+/// A stopping rule for the graph search beside its width (Distance Adaptive Beam Search): stop before expanding a
+/// candidate whose score is more than `factor` times the k-th nearest found so far's. A rule on distances, stop
+/// beyond (1 + gamma) times the k-th's distance, is factor (1 + gamma)^2 on squared L2 (and so on cosine, searched
+/// as L2 over unit vectors) and 1 + gamma on L1 and L-infinity; the inner product's scores are not distances, and
+/// it has no such rule.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stop {
+    pub factor: f32,
+}
+
 /// A graph over n vectors of d dimensions: `links` holds each vector's `degree` neighbors in turn.
 pub struct Graph {
     pub d: usize,
@@ -215,6 +225,8 @@ pub struct Graph {
     links: Vec<u32>,
     /// Where every search starts: the vector nearest the mean, and others spread evenly through the rows.
     entries: Vec<u32>,
+    /// The stopping rule every search applies beside its width, if any.
+    stop: Option<Stop>,
 }
 
 impl Graph {
@@ -291,7 +303,29 @@ impl Graph {
                 .map(|&l| if l < 0 { u32::MAX } else { l as u32 })
                 .collect(),
             entries,
+            stop: None,
         })
+    }
+
+    /// Sets the stopping rule every search applies beside its width (None: the width alone).
+    pub fn set_stop(&mut self, stop: Option<Stop>) -> Result<()> {
+        if let Some(s) = stop
+            && !(s.factor.is_finite() && s.factor >= 1.0)
+        {
+            return Err("a stopping rule needs a finite factor of at least 1".into());
+        }
+        if stop.is_some() && matches!(self.metric, Kind::Ip) {
+            return Err(
+                "the inner product's scores are not distances: it has no stopping rule".into(),
+            );
+        }
+        self.stop = stop;
+        Ok(())
+    }
+
+    /// The stopping rule every search applies beside its width, if any.
+    pub fn stop(&self) -> Option<Stop> {
+        self.stop
     }
 
     /// The indices of each query's k nearest found, flattened, nearest first (u32::MAX where fewer were found),
@@ -475,6 +509,18 @@ impl Graph {
             let mut todo: BinaryHeap<std::cmp::Reverse<Near>> = BinaryHeap::new();
             let (mut ids, mut dists) = ([0u32; MAX_DEGREE], [0.0f32; MAX_DEGREE]);
             let mut best: BinaryHeap<Near> = BinaryHeap::with_capacity(ef + 1);
+            // the k nearest found, farthest on top: kept only for the stopping rule
+            let stop = self.stop;
+            let mut topk: BinaryHeap<Near> =
+                BinaryHeap::with_capacity(if stop.is_some() { k + 1 } else { 0 });
+            let keep = |topk: &mut BinaryHeap<Near>, c: Near| {
+                if stop.is_some() && (topk.len() < k || c < *topk.peek().unwrap()) {
+                    topk.push(c);
+                    if topk.len() > k {
+                        topk.pop();
+                    }
+                }
+            };
             let entry_dists: Vec<f32> = if q8.is_none() {
                 let row = |i: u32| &rows[i as usize * d..(i as usize + 1) * d];
                 self.entries
@@ -501,6 +547,7 @@ impl Graph {
                         counts.reached.push((e, 0));
                     }
                     best.push(start);
+                    keep(&mut topk, start);
                     if best.len() > ef {
                         best.pop();
                     }
@@ -508,6 +555,12 @@ impl Graph {
             }
             while let Some(std::cmp::Reverse(c)) = todo.pop() {
                 if best.len() >= ef && c > *best.peek().unwrap() {
+                    break;
+                }
+                if let (Some(s), Some(kth)) = (stop, topk.peek().filter(|_| topk.len() >= k))
+                    && kth.0 > 0.0
+                    && c.0 > s.factor * kth.0
+                {
                     break;
                 }
                 if STATS {
@@ -576,6 +629,7 @@ impl Graph {
                             counts.reached.push((nb, counts.hops));
                         }
                         best.push(cand);
+                        keep(&mut topk, cand);
                         if best.len() > ef {
                             best.pop();
                         }

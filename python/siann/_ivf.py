@@ -94,7 +94,10 @@ class IVF:
             if need == "graph" and g is not None and st["graph"] != (g, g.cpu_rows, g.entries):
                 c.set_graph(np.ascontiguousarray(g.links(), dtype=np.int64), g.ef or 64, g.cpu_rows == "float16",
                             g.entries)
-                st["graph"] = (g, g.cpu_rows, g.entries)
+                st["graph"], st["stop"] = (g, g.cpu_rows, g.entries), None
+            if g is not None and st["graph"] is not None and st["graph"][0] is g and st.get("stop") != g.stop:
+                c.set_graph_stop(g.stop)
+                st["stop"] = g.stop
             return c
 
     @property
