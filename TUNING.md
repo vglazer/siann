@@ -17,7 +17,7 @@ search, where the same sample of queries calibrates the index and times its rout
 
 | Decision | Measured on, by default | To improve it |
 | --- | --- | --- |
-| nprobe and the graph's search widths, for a recall target | 1,000 of the index's own vectors, when it is built | pass `calibration_queries=`, a sample of your queries, or later `index.calibrate(queries)` |
+| nprobe and the graph's search widths, for a recall target (on the CPU, also whether the search stops on distance: where that saves at least 25% of the distances) | 1,000 of the index's own vectors, when it is built | pass `calibration_queries=`, a sample of your queries, or later `index.calibrate(queries)` |
 | Exact search, the IVF or the graph, CPU or GPU, which scan, by batch size | siann's defaults, the same on every build (no timing) | `tune=True` or `index.tune()` to time every path at 1 to 4,096 queries per batch on your machine; `kind="exact"`, `"ivf"` or `"graph"` to choose the method; `path=` for one search |
 | How the CPU searches: a split single query's threads and pieces, the batch size exact search goes through the BLAS from | siann's defaults, chosen across an M3 Max, 4 Linux ARM CPUs and GitHub's x86-64 and ARM runners | `tune=True` or `index.tune()` |
 | Exact search: CPU or GPU | siann's default threshold for the metric, from an Apple M3 Max and about a million vectors | `index.tune()` on your data and machine |

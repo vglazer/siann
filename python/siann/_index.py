@@ -672,8 +672,23 @@ class Index:
             gpu = "on the GPU, " + ", ".join(f"{g.search_label(s)} width {g.itopk} reaches recall@10 {r:.3f}"
                                              for s, r in reached_gpu.items()) + "; "
         rows = ", over float16 copies of the rows" if g.cpu_rows == "float16" and self._storage != "uint8" else ""
-        return (f"graph index: CAGRA ({DEGREE} links per vector), {made}; {gpu}on the CPU{rows}, ef {g.ef} reaches "
+        line = (f"graph index: CAGRA ({DEGREE} links per vector), {made}; {gpu}on the CPU{rows}, ef {g.ef} reaches "
                 f"{reached_cpu:.3f} (target {self.recall}, on the same sample) from about {g.entries} entry vectors")
+        return line + self._stop_words(g)
+
+    def _stop_words(self, g) -> str:
+        """The plan's words for the CPU search's distance rule: kept, tried and not kept, or nothing."""
+        from ._graph import STOP_GAIN
+        tried = getattr(self, "_stop_tried", None)
+        if g.stop is not None:
+            words = f", stopping a search once its next candidate is beyond {g.stop:.4f} times the 10th found's score (the k-th for k above 10)"
+            if tried and tried[2] is not None:
+                words += f" ({1 - tried[2] / tried[3]:.0%} fewer distances than the width alone; ef {g.ef} a cap)"
+            return words
+        if tried and tried[2] is not None:
+            return (f"; a distance rule saved {1 - tried[2] / tried[3]:.0%} of the distances, below {STOP_GAIN:.0%}: "
+                    "not used")
+        return ""
 
     def _calibrate_graph(self, g, k1: int, dev: str):
         """The graph's search widths for the target: on the GPU, by the search that runs there (siann's, or the
@@ -688,9 +703,60 @@ class Index:
         g.entries = GRAPH_ENTRIES
         g.ef, reached_cpu, _, _ = self._calibrate(self._ivf, self._cal_q, self._cal_ids, k1, self.recall, dev,
                                                   graph="cpu")
+        g.stop = None
         if reached_cpu >= self.recall:
             reached_cpu = self._fewer_entries(g, k1, dev, reached_cpu)
+            reached_cpu = self._distance_rule(g, k1, reached_cpu)
         return reached_gpu, reached_cpu
+
+    def _distance_rule(self, g, k1: int, reached: float) -> float:
+        """The CPU search's distance rule (STOP_CAP, STOP_GAIN in siann._graph): gamma tuned on the calibration
+        sample to the smallest (bisection) that reaches the target, the width a cap of STOP_CAP times the calibrated
+        one; kept (g.stop, g.ef the cap) where it saves at least STOP_GAIN of the distances per calibration query.
+        Records what was tried (self._stop_tried) for the plan. Returns the recall reached."""
+        from ._cpu import without_own
+        from ._graph import MAX_EF, STOP_CAP, STOP_GAIN, STOP_METRICS
+        from ._ivf import CALIBRATION_K, recall_of
+        self._stop_tried = None
+        if g.metric not in STOP_METRICS and self._ivf.metric not in STOP_METRICS:
+            return reached
+        q, ids = self._cal_q, self._cal_ids
+        core = self._ivf.core
+        exact = core().rows(np.ascontiguousarray(q, dtype=np.float32), int(k1), "cpu-exact")
+        truth = exact if ids is None else without_own(np.ascontiguousarray(exact, dtype=np.int64),
+                                                      np.ascontiguousarray(ids, dtype=np.int64), CALIBRATION_K)
+        larger = self.metric in ("cosine", "ip")
+        tscores = self._scores(q, truth)
+        kth = tscores.min(axis=1) if larger else tscores.max(axis=1)
+        square = self._ivf.metric == "l2"                   # squared L2 scores: the factor is (1 + gamma)^2
+
+        def run(ef: int, gamma: float | None) -> tuple[float, float]:
+            g.stop = None if gamma is None else float((1 + gamma) ** 2 if square else 1 + gamma)
+            found = g.search_cpu(q, k1, ef)                      # rows, as calibration counts them
+            dists = core("graph").graph_stats(q, k1, ef)[3]       # the distances each query computed
+            g.stop = None
+            if ids is not None:
+                found = without_own(np.ascontiguousarray(found, dtype=np.int64),
+                                    np.ascontiguousarray(ids, dtype=np.int64), CALIBRATION_K)
+            return recall_of(found, kth, self._scores(q, found), larger), float(np.mean(dists))
+
+        width = g.ef
+        _, fixed_work = run(width, None)
+        cap = min(MAX_EF, max(width, int(np.ceil(STOP_CAP * width))))
+        lo, hi = 0.0, 1.0
+        if run(cap, hi)[0] < self.recall:
+            self._stop_tried = (None, cap, None, fixed_work)
+            return reached
+        for _ in range(16):
+            mid = (lo + hi) / 2
+            lo, hi = (lo, mid) if run(cap, mid)[0] >= self.recall else (mid, hi)
+        stop_reached, stop_work = run(cap, hi)
+        self._stop_tried = (hi, cap, stop_work, fixed_work)
+        if stop_work <= (1 - STOP_GAIN) * fixed_work:
+            g.stop = float((1 + hi) ** 2 if square else 1 + hi)
+            g.ef = cap
+            return stop_reached
+        return reached
 
     def _fewer_entries(self, g, k1: int, dev: str, reached: float) -> float:
         """The CPU search calibrated again from fewer entry vectors (GRAPH_FEW_ENTRIES), kept where it reaches the
@@ -1090,7 +1156,7 @@ class Index:
                              "short": sorted(graph.short),
                              "rows": graph.cpu_rows, "reached_recall": self._graph_reached,
                              "reached_recalls": self._graph_reached_all,
-                             "knn_scan": graph.knn_scan, "entries": graph.entries}
+                             "knn_scan": graph.knn_scan, "entries": graph.entries, "stop": graph.stop}
         bytes_ok = self._storage == "uint8"                 # every coordinate an integer 0-255: stored as bytes
         arrays = {"meta": np.frombuffer(json.dumps(meta).encode("utf-8"), dtype=np.uint8),
                   "x": self._x.astype(np.uint8) if bytes_ok else self._x}
@@ -1259,6 +1325,7 @@ class Index:
                 g.itopk, g.ef = widths.get(g.gpu_search), meta["graph"].get("ef")
                 g.builder, g.knn_scan = meta["graph"].get("builder"), meta["graph"].get("knn_scan")
                 g.entries = meta["graph"].get("entries", g.entries)    # files from before the choice: the default
+                g.stop = meta["graph"].get("stop")                     # files from before the rule: off
                 self._ivf.graph = g
                 self._graph_reached = meta["graph"].get("reached_recall")
                 saved = meta["graph"].get("reached_recalls")      # "gpu-siann" or "gpu-mlxvs" before 3.0.0: "gpu"

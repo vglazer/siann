@@ -291,6 +291,19 @@ impl Index {
         Ok(())
     }
 
+    /// Sets the graph search's stopping rule beside its width (`siann::graph::Stop`: its factor on scores; None:
+    /// the width alone).
+    #[doc(hidden)] // the Python package's: a prototype of the distance rule, not part of the crate's API
+    pub fn set_graph_stop(&mut self, factor: Option<f32>) -> Result<(), Error> {
+        let (g, _) = self
+            .approx
+            .as_mut()
+            .and_then(|a| a.graph.as_mut())
+            .ok_or("the index has no graph")?;
+        g.set_stop(factor.map(|factor| crate::graph::Stop { factor }))?;
+        Ok(())
+    }
+
     /// The CPU's choices of how to search this index: the threads and pieces a split single query takes (`None`
     /// without an IVF), and the batch size exact search goes through the BLAS from.
     pub fn cpu_choices(&self) -> (Option<(usize, usize)>, usize) {

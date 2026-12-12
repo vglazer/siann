@@ -23,6 +23,13 @@ MAX_EF = 1024            # the widest CPU search
 # the target and save at least FEW_ENTRIES_GAIN of the distances (on a graph that is one connected mass; on one of
 # separate clusters, fewer would leave most clusters without an entry vector)
 FEW_ENTRIES_GAIN = 0.1
+# The CPU search's distance rule (siann::graph::Stop): stop before a candidate more than (1 + gamma) times as far as
+# the k-th nearest found, the width then a cap of STOP_CAP times the calibrated one; kept only where it reaches the
+# target with at least STOP_GAIN fewer distances per calibration query than the width alone (its bookkeeping costs
+# time: on SIFT1M 11% fewer distances ran 5-12% slower, on GloVe 36% fewer 1.5 times faster, benchmarks/graph_stop.py)
+STOP_GAIN = 0.25
+STOP_CAP = 1.5
+STOP_METRICS = ("l2", "l1", "linf")              # the IVF's metrics with distances (cosine arrives as L2)
 METRICS = {"l2": "l2", "ip": "inner_product"}     # mlxvs's (and CAGRA's): cosine arrives as L2 on unit vectors
 ALL_METRICS = ("l1", "l2", "linf", "ip")         # siann's own builder and searches: any of siann's metrics
 BUILDERS = ("auto", "siann", "cuvs", "mlxvs")    # graph_builder=
@@ -131,6 +138,7 @@ class Graph:
         self.itopk = self.ef = None                    # the GPU's and the CPU's calibrated search widths
         from ._cpu import GRAPH_ENTRIES
         self.entries = GRAPH_ENTRIES                   # how many entry vectors the CPU's search starts from
+        self.stop = None                               # the CPU search's distance rule, its factor on scores (None: off)
         self.short: set[str] = set()                   # GPU searches whose widest falls short of the recall target
         # what the CPU's search reads: the rows as float32, or float16 copies (half the memory per distance); bytes
         # where the IVF stores bytes, whatever this says
@@ -334,6 +342,6 @@ class Graph:
                   searcher=self.searcher)
         g.builder, g.build_seconds, g.knn_scan = self.builder, self.build_seconds, self.knn_scan
         g.extends, g.extend_seconds = self.extends + 1, time.perf_counter() - t
-        g.itopk, g.ef, g.entries = self.itopk, self.ef, self.entries
+        g.itopk, g.ef, g.entries, g.stop = self.itopk, self.ef, self.entries, self.stop
         return g
 

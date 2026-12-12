@@ -600,6 +600,13 @@ impl Core {
         })
     }
 
+    /// The graph search's stopping rule beside its width (siann::Index::set_graph_stop): stop before a candidate
+    /// whose score is more than `factor` times the k-th nearest found's; None: the width alone.
+    #[pyo3(signature = (factor = None))]
+    fn set_graph_stop(&self, factor: Option<f32>) -> PyResult<()> {
+        self.get_mut()?.set_graph_stop(factor).map_err(core_error)
+    }
+
     /// The candidate rows (nq, k) int64 of one CPU path (siann::Index::rows); `coarse` "auto", "blas" or "rust".
     #[pyo3(signature = (xq, k, path, width = 0, coarse = "auto"))]
     fn rows<'py>(
