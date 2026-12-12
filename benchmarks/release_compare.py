@@ -27,7 +27,11 @@ choose them; with --batches, sizes between those routing measures (it measures p
 hides. With --isolate each build is saved once and each group of paths (routing; the CPU's approximate paths; the
 CPU's exact search; the GPU's) timed in a process of its own on the loaded index, the groups interleaved by rounds:
 paths timed in one process affect one another (exact search on every core slows what follows it; a GPU call just
-after the CPU's runs slower)."""
+after the CPU's runs slower).
+
+Each finished build is kept in --envs/checkpoint.json: a run killed part way resumes from there when run again
+with the same settings (--fresh starts over).
+"""
 from __future__ import annotations
 
 import argparse
@@ -237,6 +241,9 @@ def main() -> None:
                          "CPU's exact search; the GPU's) timed in a process of its own, interleaved by rounds")
     ap.add_argument("--tune", action="store_true", help="indexes built with tune=True: routing measured at build "
                     "(siann 2.5.0 on; earlier releases always measured it)")
+    ap.add_argument("--fresh", action="store_true",
+                    help="discard the checkpoint (--envs/checkpoint.json: each finished build, kept so that a run "
+                         "killed part way resumes from there) and start over")
     ap.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--worker-build", help=argparse.SUPPRESS)
     ap.add_argument("--worker-round", help=argparse.SUPPRESS)
@@ -257,21 +264,53 @@ def main() -> None:
         ap.error("name at least one release or a wheel")
     a.envs.mkdir(parents=True, exist_ok=True)
     pythons = [environment(a.envs, r, None) for r in a.releases]
+    labels = list(a.releases)
     if a.wheel:
         pythons.append(environment(a.envs, None, a.wheel))
+        w = Path(a.wheel).stat()                            # a rebuilt wheel is another candidate
+        labels.append(f"{Path(a.wheel).name}:{w.st_size}:{int(w.st_mtime)}")
+    # the checkpoint: each finished build, under its dataset, release and build number, for the run's settings
+    checkpoint = a.envs / "checkpoint.json"
+    settings = {"queries": a.queries, "rounds": a.rounds, "batches": a.batches, "devices": a.devices,
+                "paths": a.paths, "isolate": a.isolate, "tune": a.tune}
+    done = {}
+    if checkpoint.exists() and not a.fresh:
+        saved = json.loads(checkpoint.read_text(encoding="utf-8"))
+        if saved.get("settings") == settings:
+            done = saved["builds"]
+        else:
+            print("the checkpoint was made with other settings: not used", flush=True)
+
+    def keep(key, result):
+        done[key] = result
+        checkpoint.write_text(json.dumps({"settings": settings, "builds": done}), encoding="utf-8")
     for dataset in a.dataset:
         builds = [[] for _ in pythons]                          # each release's builds, in the order run
+        resumed = 0
         for i in range(a.builds):
             for j in (range(len(pythons)) if i % 2 == 0 else reversed(range(len(pythons)))):
-                if a.isolate:
-                    builds[j].append(isolated(pythons[j], dataset, a, a.envs / f"index-{j}.siann"))
+                key = f"{dataset}|{labels[j]}|{i}"
+                if key in done:
+                    builds[j].append(done[key])
+                    resumed += 1
                     continue
-                out = subprocess.run([str(pythons[j]), __file__, "--worker", "--dataset", dataset, "--queries",
-                                      str(a.queries), "--rounds", str(a.rounds), "--devices", a.devices,
-                                      "--batches", *map(str, a.batches)] + (["--paths", *a.paths] if a.paths else [])
-                                     + (["--tune"] if a.tune else []),
-                                     check=True, capture_output=True, text=True, encoding="utf-8").stdout
-                builds[j].append(json.loads(out.strip().splitlines()[-1]))
+                if a.isolate:
+                    result = isolated(pythons[j], dataset, a, a.envs / f"index-{j}.siann")
+                else:
+                    out = subprocess.run([str(pythons[j]), __file__, "--worker", "--dataset", dataset, "--queries",
+                                          str(a.queries), "--rounds", str(a.rounds), "--devices", a.devices,
+                                          "--batches", *map(str, a.batches)]
+                                         + (["--paths", *a.paths] if a.paths else []) + (["--tune"] if a.tune else []),
+                                         check=True, capture_output=True, text=True, encoding="utf-8").stdout
+                    result = json.loads(out.strip().splitlines()[-1])
+                result["finished"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                builds[j].append(result)
+                keep(key, result)
+        if resumed:
+            stamps = sorted(f["finished"] for runs in builds for f in runs if "finished" in f)
+            print(f"\n{dataset}: {resumed} of {a.builds * len(pythons)} builds resumed from the checkpoint "
+                  f"(finished {stamps[0]} to {stamps[-1]}): builds timed apart in time compare less closely",
+                  flush=True)
         target = "exact search" if dataset in EXACT else "recall target 0.95"
         print(f"\n{dataset} ({METRICS[dataset]}, {target}), {a.queries:,} queries, queries per second; "
               f"{a.builds} builds each, {a.rounds} rounds each")

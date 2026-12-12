@@ -29,6 +29,9 @@ number) searches both sets in one process, alternating their passes, the best of
 drift between runs falls on both alike; writes `results/graph_entries_ab.json`.
 
 (`entries16`: siann 2.2.0's engine rebuilt with 16 entry vectors in place of 256, searching the 2.2.0 indexes.)
+
+A killed run resumes: indexes already built are kept, and --time and --ab save each case as it finishes and
+skip saved ones when run again with the same siann and indexes (--fresh redoes everything).
 """
 import argparse
 import json
@@ -49,14 +52,31 @@ LADDER = (10, 12, 14, 16, 20, 24, 28, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160,
 RESULTS = Path(__file__).resolve().parent / "results"
 
 
+def resumed(path: Path, fresh: bool, **same) -> dict | None:
+    """The results saved so far at ``path`` (each finished case), where they were made with the same siann and the
+    same ``same`` fields; None to start over."""
+    if fresh or not path.exists():
+        return None
+    out = json.loads(path.read_text(encoding="utf-8"))
+    if out.get("siann") != siann.__version__ or any(out.get(k) != v for k, v in same.items()):
+        print(f"{path.name} was made with another siann or other indexes: starting over", flush=True)
+        return None
+    if out["cases"]:
+        print(f"resuming {path.name}: {', '.join(out['cases'])} already timed", flush=True)
+    return out
+
+
 def data(dataset, n):
     xb, xq = load(dataset, 10_000)
     return (xb if n is None else np.ascontiguousarray(xb[:n])), xq
 
 
-def build(directory: Path) -> None:
+def build(directory: Path, fresh: bool = False) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     for name, dataset, n, metric in CASES:
+        if (directory / f"{name}.siann").exists() and not fresh:
+            print(f"{name}: already built in {directory}", flush=True)
+            continue
         xb, xq = data(dataset, n)
         t = time.perf_counter()
         index = siann.Index(xb, metric, recall=0.95, kind="graph", calibration_queries=xq[:1000],
@@ -81,10 +101,15 @@ def qps(index, xq, ef, batch):
     return count / best
 
 
-def time_label(label: str, directory: Path) -> None:
-    out = {"label": label, "siann": siann.__version__, "machine": platform.platform(),
-           "processor": platform.processor(), "cases": {}}
+def time_label(label: str, directory: Path, fresh: bool = False) -> None:
+    path = RESULTS / f"graph_entries_{label}.json"
+    out = resumed(path, fresh, label=label, directory=str(directory)) or {
+        "label": label, "directory": str(directory), "siann": siann.__version__, "machine": platform.platform(),
+        "processor": platform.processor(), "cases": {}}
+    RESULTS.mkdir(exist_ok=True)
     for name, dataset, n, metric in CASES:
+        if name in out["cases"]:
+            continue
         _, xq = data(dataset, n)
         xq = np.ascontiguousarray(xq[1000:10_000])
         index = siann.Index.load(directory / f"{name}.siann", device="cpu")
@@ -103,16 +128,20 @@ def time_label(label: str, directory: Path) -> None:
                   + ", ".join(f"batch {b}: {v:,.0f} q/s" for b, v in rows[-1]["qps"].items()), flush=True)
         out["cases"][name] = {"calibrated_ef": cal, "entries": getattr(index._ivf.graph, "entries", 256),
                               "rows": rows}
-    RESULTS.mkdir(exist_ok=True)
-    (RESULTS / f"graph_entries_{label}.json").write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
+        path.write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")     # each case kept as it finishes
 
 
-def time_ab(dir_a: Path, dir_b: Path, passes: int = 5) -> None:
+def time_ab(dir_a: Path, dir_b: Path, passes: int = 5, fresh: bool = False) -> None:
     """Both sets of indexes searched in one process, their passes alternated (a, b, a, b, ...), the best of
     ``passes`` each: machine drift (5% between runs an hour apart) falls on both alike."""
-    out = {"siann": siann.__version__, "machine": platform.platform(), "processor": platform.processor(),
-           "a": str(dir_a), "b": str(dir_b), "passes": passes, "cases": {}}
+    path = RESULTS / "graph_entries_ab.json"
+    out = resumed(path, fresh, a=str(dir_a), b=str(dir_b), passes=passes) or {
+        "siann": siann.__version__, "machine": platform.platform(), "processor": platform.processor(),
+        "a": str(dir_a), "b": str(dir_b), "passes": passes, "cases": {}}
+    RESULTS.mkdir(exist_ok=True)
     for name, dataset, n, metric in CASES:
+        if name in out["cases"]:
+            continue
         _, xq = data(dataset, n)
         xq = np.ascontiguousarray(xq[1000:10_000])
         pair = {s: siann.Index.load(d / f"{name}.siann", device="cpu") for s, d in (("a", dir_a), ("b", dir_b))}
@@ -148,8 +177,7 @@ def time_ab(dir_a: Path, dir_b: Path, passes: int = 5) -> None:
                 f"{s} recall {rows[s]['recall']:.4f}, " + ", ".join(f"{b}: {v:,.0f}" for b, v in rows[s]["qps"].items())
                 for s in pair), flush=True)
         out["cases"][name] = case
-    RESULTS.mkdir(exist_ok=True)
-    (RESULTS / "graph_entries_ab.json").write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
+        path.write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")     # each case kept as it finishes
     print(f"queries per second at recall 0.95, b / a (a: {dir_a.name}, b: {dir_b.name})")
     for name, case in out["cases"].items():
         parts = []
@@ -190,15 +218,18 @@ def main() -> None:
     p.add_argument("--time", nargs=2, metavar=("LABEL", "DIR"))
     p.add_argument("--compare", nargs=2, metavar=("A", "B"))
     p.add_argument("--ab", nargs=2, metavar=("DIR_A", "DIR_B"))
+    p.add_argument("--fresh", action="store_true",
+                   help="rebuild and re-time everything (else built indexes and timed cases are kept, and a run "
+                        "killed part way resumes)")
     a = p.parse_args()
     if a.build:
-        build(Path(a.build))
+        build(Path(a.build), a.fresh)
     if a.time:
-        time_label(a.time[0], Path(a.time[1]))
+        time_label(a.time[0], Path(a.time[1]), a.fresh)
     if a.compare:
         compare(*a.compare)
     if a.ab:
-        time_ab(Path(a.ab[0]), Path(a.ab[1]))
+        time_ab(Path(a.ab[0]), Path(a.ab[1]), fresh=a.fresh)
 
 
 if __name__ == "__main__":
