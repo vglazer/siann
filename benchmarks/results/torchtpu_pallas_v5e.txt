@@ -1,0 +1,155 @@
+Colab, TPU v5e, 2026-12-12: benchmarks/colab/torchtpu_pallas.ipynb (8f59a1b, branch tpu-probe), step 6 (torchtpu_pallas_probe.py), Run All
+
+TorchTPU ?, PyTorch 2.14.1+cpu, JAX 0.11.2, on TPU v5e (?): 200,000 Gaussian vectors, 128 dimensions, k = 10; float32 matmul precision highest
+  14 methods; NumPy's neighbors for 50 queries computed
+
+  batch 100: first call (compile included) and the check against NumPy on 50 queries
+    PyTorch addmm + topk, eager                  first call   0.33 s; recall 1.0000, exact matches 1.00
+    PyTorch addmm + topk, compiled               first call   2.63 s; recall 1.0000, exact matches 1.00
+    Pallas fused, static, 8 x 1024               first call   0.47 s; recall 1.0000, exact matches 1.00
+    Pallas fused, dynamic, 8 x 1024              first call   0.14 s; recall 1.0000, exact matches 1.00
+    Pallas select, dynamic, 8 x 1024             first call   0.32 s; recall 1.0000, exact matches 1.00
+    Pallas fused, static, 32 x 1024              first call   0.29 s; recall 1.0000, exact matches 1.00
+    Pallas fused, dynamic, 32 x 1024             first call   0.17 s; recall 1.0000, exact matches 1.00
+    Pallas select, dynamic, 32 x 1024            first call   0.32 s; recall 1.0000, exact matches 1.00
+    Pallas fused, static, 128 x 1024             first call   0.82 s; recall 1.0000, exact matches 1.00
+    Pallas fused, dynamic, 128 x 1024            first call   0.34 s; recall 1.0000, exact matches 1.00
+    Pallas select, dynamic, 128 x 1024           first call   0.34 s; recall 1.0000, exact matches 1.00
+    Pallas fused, static, 32 x 2048              first call   0.44 s; recall 1.0000, exact matches 1.00
+    Pallas fused, dynamic, 32 x 2048             first call   0.25 s; recall 1.0000, exact matches 1.00
+    Pallas select, dynamic, 32 x 2048            first call   0.33 s; recall 1.0000, exact matches 1.00
+  batch 100: queries per second, median of 7 interleaved rounds [lowest, highest round]
+    PyTorch addmm + topk, eager                      69,902   [57,083, 71,532]
+    PyTorch addmm + topk, compiled                   66,827   [61,212, 72,174]
+    Pallas fused, static, 8 x 1024                   12,331   [12,183, 12,414]
+    Pallas fused, dynamic, 8 x 1024                  25,695   [25,160, 26,207]
+    Pallas select, dynamic, 8 x 1024                 36,985   [36,175, 38,043]
+    Pallas fused, static, 32 x 1024                  34,355   [33,857, 35,297]
+    Pallas fused, dynamic, 32 x 1024                 62,287   [60,239, 64,201]
+    Pallas select, dynamic, 32 x 1024                67,907   [64,815, 70,390]
+    Pallas fused, static, 128 x 1024                 80,160   [75,789, 82,995]
+    Pallas fused, dynamic, 128 x 1024               104,654   [102,478, 109,862]
+    Pallas select, dynamic, 128 x 1024               91,440   [89,502, 93,675]
+    Pallas fused, static, 32 x 2048                  51,915   [49,936, 52,721]
+    Pallas fused, dynamic, 32 x 2048                 77,470   [74,150, 78,963]
+    Pallas select, dynamic, 32 x 2048                84,314   [81,859, 85,818]
+
+  batch 1,000: first call (compile included) and the check against NumPy on 50 queries
+    PyTorch addmm + topk, eager                  first call   0.33 s; recall 1.0000, exact matches 1.00
+    PyTorch addmm + topk, compiled               first call   2.45 s; recall 1.0000, exact matches 1.00
+    Pallas fused, static, 8 x 1024               first call   0.34 s; recall 1.0000, exact matches 1.00
+    Pallas fused, dynamic, 8 x 1024              first call   0.30 s; recall 1.0000, exact matches 1.00
+    Pallas select, dynamic, 8 x 1024             first call   0.30 s; recall 1.0000, exact matches 1.00
+    Pallas fused, static, 32 x 1024              first call   0.31 s; recall 1.0000, exact matches 1.00
+    Pallas fused, dynamic, 32 x 1024             first call   0.28 s; recall 1.0000, exact matches 1.00
+    Pallas select, dynamic, 32 x 1024            first call   0.28 s; recall 1.0000, exact matches 1.00
+    Pallas fused, static, 128 x 1024             first call   0.82 s; recall 1.0000, exact matches 1.00
+    Pallas fused, dynamic, 128 x 1024            first call   0.36 s; recall 1.0000, exact matches 1.00
+    Pallas select, dynamic, 128 x 1024           first call   0.28 s; recall 1.0000, exact matches 1.00
+    Pallas fused, static, 32 x 2048              first call   0.44 s; recall 1.0000, exact matches 1.00
+    Pallas fused, dynamic, 32 x 2048             first call   0.28 s; recall 1.0000, exact matches 1.00
+    Pallas select, dynamic, 32 x 2048            first call   0.27 s; recall 1.0000, exact matches 1.00
+  batch 1,000: queries per second, median of 7 interleaved rounds [lowest, highest round]
+    PyTorch addmm + topk, eager                      98,387   [95,911, 98,922]
+    PyTorch addmm + topk, compiled                  105,672   [103,759, 106,210]
+    Pallas fused, static, 8 x 1024                   13,405   [13,377, 13,418]
+    Pallas fused, dynamic, 8 x 1024                  29,347   [29,142, 29,454]
+    Pallas select, dynamic, 8 x 1024                 45,865   [45,538, 46,106]
+    Pallas fused, static, 32 x 1024                  48,569   [48,125, 48,776]
+    Pallas fused, dynamic, 32 x 1024                 92,923   [91,876, 93,026]
+    Pallas select, dynamic, 32 x 1024               109,770   [109,222, 110,609]
+    Pallas fused, static, 128 x 1024                129,026   [127,085, 129,726]
+    Pallas fused, dynamic, 128 x 1024               184,961   [178,217, 186,240]
+    Pallas select, dynamic, 128 x 1024              178,016   [174,180, 179,594]
+    Pallas fused, static, 32 x 2048                  76,211   [75,949, 76,333]
+    Pallas fused, dynamic, 32 x 2048                121,869   [121,045, 122,660]
+    Pallas select, dynamic, 32 x 2048               148,080   [147,410, 149,557]
+
+Step 7 (tpu_select_probe.py, the same kernels from JAX, in its own process after step 6; not interleaved with step 6)
+
+  select static  blocks 8 x 512: recall 1.0000, exact matches 1.0000
+  select dynamic blocks 8 x 512: recall 1.0000, exact matches 1.0000
+  fused  static  blocks 8 x 512: recall 1.0000, exact matches 1.0000
+  fused  dynamic blocks 8 x 512: recall 1.0000, exact matches 1.0000
+  select static  blocks 16 x 1024: recall 1.0000, exact matches 1.0000
+  select dynamic blocks 16 x 1024: recall 1.0000, exact matches 1.0000
+  fused  static  blocks 16 x 1024: recall 1.0000, exact matches 1.0000
+  fused  dynamic blocks 16 x 1024: recall 1.0000, exact matches 1.0000
+JAX 0.11.2 on TPU v5 lite: 200,000 Gaussian vectors, 128 dimensions, k = 10
+
+  queries per second (compile seconds), then recall@10 and exact matches on 50 queries
+                                                          batch 100  batch 1,000
+  matmul (HIGHEST) + lax.top_k                          94,783 (3.8) 109,664 (5.5)   recall 1.0000, exact 1.00
+  matmul (HIGHEST) + top_k in two stages                 9,659 (5.2)   9,413 (5.8)   recall 1.0000, exact 1.00
+  matmul (HIGHEST) + approx_min_k                      246,610 (3.6) 517,993 (5.3)   recall 0.9860, exact 0.88
+  matmul (DEFAULT) + approx_min_k                      316,526 (2.9)1,850,995 (3.5)   recall 0.9820, exact 0.64
+  Pallas fused, static passes, 8 x 1024                 12,366 (0.2)  13,401 (0.3)   recall 1.0000, exact 1.00
+  Pallas fused, dynamic passes, 8 x 1024                26,357 (0.1)  29,603 (0.2)   recall 1.0000, exact 1.00
+  Pallas select, dynamic passes, 8 x 1024               37,493 (0.9)  46,594 (2.3)   recall 1.0000, exact 1.00
+  Pallas fused, static passes, 32 x 1024                34,486 (0.3)  48,975 (0.3)   recall 1.0000, exact 1.00
+  Pallas fused, dynamic passes, 32 x 1024               62,552 (0.2)  94,079 (0.2)   recall 1.0000, exact 1.00
+  Pallas select, dynamic passes, 32 x 1024              67,060 (1.1) 112,924 (1.4)   recall 1.0000, exact 1.00
+  Pallas fused, static passes, 128 x 1024               79,143 (0.8) 131,461 (0.8)   recall 1.0000, exact 1.00
+  Pallas fused, dynamic passes, 128 x 1024              99,070 (0.3) 189,069 (0.3)   recall 1.0000, exact 1.00
+  Pallas select, dynamic passes, 128 x 1024             89,853 (1.1) 182,628 (1.4)   recall 1.0000, exact 1.00
+  Pallas fused, static passes, 32 x 2048                49,821 (0.4)  76,233 (0.4)   recall 1.0000, exact 1.00
+  Pallas fused, dynamic passes, 32 x 2048               76,941 (0.2) 123,307 (0.3)   recall 1.0000, exact 1.00
+  Pallas select, dynamic passes, 32 x 2048              76,265 (1.1) 151,697 (1.4)   recall 1.0000, exact 1.00
+
+Follow-up in the same Colab session (scripts from steps 4-5), each command in its own process:
+  python -u torchtpu_pallas_probe.py --blocks 128x1024,256x1024,512x1024,128x2048,256x2048 --batches 100 1000 10000 --budget 240
+  python -u torchtpu_pallas_probe.py --n 1000000 --blocks 128x1024,256x1024,256x2048 --batches 1000 10000 --rounds 5 --budget 300
+Medians (queries per second) [lowest, highest round]; every method that ran: recall 1.0000, exact matches 1.00.
+
+200,000 vectors                          batch 100                    batch 1,000                  batch 10,000
+  PyTorch addmm + topk, eager            69,232 [57,263, 70,271]      99,255 [96,650, 99,632]      101,637 [99,477, 103,438]
+  PyTorch addmm + topk, compiled         70,097 [63,842, 71,061]      106,699 [105,853, 107,109]   105,429 [105,190, 112,763]
+  Pallas fused, static, 128 x 1024       78,711 [70,024, 81,302]      129,636 [128,487, 131,203]   132,759 [132,505, 139,104]
+  Pallas fused, dynamic, 128 x 1024      102,669 [100,150, 107,157]   188,545 [186,733, 189,307]   197,454 [196,695, 205,893]
+  Pallas select, dynamic, 128 x 1024     93,427 [89,009, 96,406]      180,016 [178,925, 181,905]   185,139 [184,193, 194,713]
+  Pallas fused, static, 256 x 1024       54,417 [52,451, 56,062]      155,893 [154,884, 156,616]   155,442 [153,930, 166,252]
+  Pallas fused, dynamic, 256 x 1024      48,138 [47,189, 48,485]      123,655 [121,365, 124,205]   126,278 [125,062, 130,737]
+  Pallas select, dynamic, 256 x 1024     45,784 [43,809, 46,665]      119,898 [119,227, 120,169]   121,648 [120,716, 126,243]
+  Pallas fused, static, 512 x 1024       27,744 [26,321, 28,022]      143,661 [143,289, 145,509]   139,507 [132,226, 152,221]
+  Pallas fused, dynamic, 512 x 1024      22,631 [22,154, 22,958]      97,743 [96,543, 98,750]      97,784 [96,894, 101,725]
+  Pallas select, dynamic, 512 x 1024     21,721 [21,466, 22,122]      95,042 [94,009, 95,790]      95,665 [94,636, 98,844]
+  Pallas fused, static, 128 x 2048       88,180 [81,871, 91,454]      156,849 [154,870, 157,751]   157,829 [157,435, 167,888]
+  Pallas fused, dynamic, 128 x 2048      107,593 [97,544, 109,885]    195,205 [193,983, 197,036]   201,690 [200,505, 212,709]
+  Pallas select, dynamic, 128 x 2048     93,888 [85,916, 98,926]      185,828 [168,498, 187,360]   189,927 [188,337, 200,042]
+  Pallas fused, static, 256 x 2048       59,608 [57,716, 60,852]      177,790 [176,856, 178,533]   172,646 [171,389, 189,575]
+  Pallas fused, dynamic, 256 x 2048      53,615 [52,484, 55,924]      145,035 [142,301, 146,835]   146,860 [146,043, 153,978]
+  Pallas select, dynamic, 256 x 2048     51,010 [48,327, 52,697]      137,922 [136,552, 138,900]   139,740 [138,713, 145,510]
+First calls (compile included): PyTorch eager 0.33-0.44 s, compiled 0.06-2.31 s; Pallas 128 x 1024 0.27-1.01 s,
+256 x 1024 0.48-1.62 s, 512 x 1024 1.11-3.58 s, 128 x 2048 0.43-1.46 s, 256 x 2048 0.96-2.94 s (static slowest).
+
+1,000,000 vectors (5 rounds)             batch 1,000                  batch 10,000
+  PyTorch addmm + topk, eager            21,521 [21,393, 21,585]      failed: out of HBM (37.7 GB of temporaries, 15.75 GB available)
+  PyTorch addmm + topk, compiled         22,808 [22,756, 22,866]      failed: out of HBM (37.3 GB)
+  Pallas fused, static, 128 x 1024       27,302 [27,240, 27,379]      28,074 [28,065, 28,078]
+  Pallas fused, dynamic, 128 x 1024      50,956 [50,715, 51,286]      53,101 [53,079, 53,163]
+  Pallas select, dynamic, 128 x 1024     47,347 [47,254, 47,485]      failed: out of HBM (38.2 GB: XLA's distance matrix)
+  Pallas fused, static, 256 x 1024       33,028 [32,884, 33,103]      33,606 [33,593, 33,610]
+  Pallas fused, dynamic, 256 x 1024      37,351 [37,292, 37,442]      38,482 [38,416, 38,508]
+  Pallas select, dynamic, 256 x 1024     35,482 [35,455, 35,659]      failed: out of HBM (38.7 GB)
+  Pallas fused, static, 256 x 2048       37,631 [37,577, 37,655]      38,346 [38,330, 38,358]
+  Pallas fused, dynamic, 256 x 2048      45,730 [45,396, 45,760]      47,065 [47,017, 47,163]
+  Pallas select, dynamic, 256 x 2048     42,432 [42,275, 42,614]      failed: out of HBM (38.7 GB)
+
+Third follow-up, same session:
+  python -u torchtpu_pallas_probe.py --n 1000000 --blocks 128x2048,128x4096,64x2048,64x4096 --batches 1000 10000 --rounds 5 --budget 200
+1,000,000 vectors (5 rounds)             batch 1,000                  batch 10,000
+  PyTorch addmm + topk, eager            21,541 [21,426, 21,610]      failed: out of HBM (37.7 GB of temporaries, 15.75 GB available)
+  PyTorch addmm + topk, compiled         22,829 [22,754, 22,862]      failed: out of HBM (37.3 GB)
+  Pallas fused, static, 128 x 2048       32,852 [32,809, 32,878]      33,905 [33,894, 33,914]
+  Pallas fused, dynamic, 128 x 2048      56,168 [55,722, 56,427]      58,683 [58,622, 58,700]
+  Pallas select, dynamic, 128 x 2048     52,060 [51,799, 52,208]      failed: out of HBM (38.2 GB)
+  Pallas fused, static, 128 x 4096       35,887 [35,738, 36,111]      37,166 [37,146, 37,176]
+  Pallas fused, dynamic, 128 x 4096      55,834 [55,547, 56,121]      58,424 [58,378, 58,472]
+  Pallas select, dynamic, 128 x 4096     51,958 [51,582, 52,100]      failed: out of HBM (38.3 GB)
+  Pallas fused, static, 64 x 2048        28,768 [28,751, 28,793]      29,781 [29,773, 29,785]
+  Pallas fused, dynamic, 64 x 2048       52,155 [52,099, 52,529]      54,661 [54,614, 54,685]
+  Pallas select, dynamic, 64 x 2048      48,492 [48,412, 48,587]      failed (out of HBM)
+  Pallas fused, static, 64 x 4096        30,054 [30,038, 30,101]      31,152 [31,138, 31,158]
+  Pallas fused, dynamic, 64 x 4096       57,174 [57,013, 57,236]      59,888 [59,818, 59,967]
+  Pallas select, dynamic, 64 x 4096      52,375 [52,153, 52,445]      failed (out of HBM)
+Every method that ran: recall 1.0000, exact matches 1.00. First calls 0.29-3.34 s (static and 4096 slowest).
