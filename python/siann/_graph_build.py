@@ -79,7 +79,7 @@ def default_scan(metric: str, on_gpu: bool, gpu: str | None, d: int) -> str:
     there. PyTorch on a Mac (MPS) keeps the CPU's scans: its GPU scan has not been timed against them."""
     if on_gpu and gpu == "torch":
         from ._backends import get
-        if get("torch").device() == "cuda":
+        if get("torch").device() != "mps":           # NVIDIA (or its path emulated: SIANN_TORCH_DEVICE=cpu)
             return "gpu-query"
     elif on_gpu and gpu == "mlx" and d >= GPU_SCAN_FROM:
         return "gpu-query"

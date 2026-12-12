@@ -66,8 +66,9 @@ def test_scans_that_cannot_run_are_refused(data):
 
 
 def test_the_default_scan_follows_the_dimension_and_the_gpu(monkeypatch):
-    # an Apple GPU's scan (MLX) from GPU_SCAN_FROM dimensions, the CPU's below; NVIDIA's at every dimension;
-    # PyTorch on a Mac (MPS) and no GPU keep the CPU's: through BLAS for L2 and inner product, the CPU's own otherwise
+    # an Apple GPU's scan (MLX) from GPU_SCAN_FROM dimensions, the CPU's below; NVIDIA's at every dimension (and
+    # its path emulated on PyTorch's CPU device, as CI tests it); PyTorch on a Mac (MPS) and no GPU keep the CPU's:
+    # through BLAS for L2 and inner product, the CPU's own otherwise
     from siann import _backends
     from siann._graph_build import GPU_SCAN_FROM, default_scan
     assert default_scan("l2", True, "mlx", GPU_SCAN_FROM) == "gpu-query"
@@ -76,7 +77,7 @@ def test_the_default_scan_follows_the_dimension_and_the_gpu(monkeypatch):
     assert default_scan("l2", False, "mlx", 4096) == "cpu-query-blas"
     assert default_scan("ip", False, None, 4096) == "cpu-query-blas"
     torch = _backends.get("torch")
-    for device, want in (("cuda", "gpu-query"), ("mps", "cpu-query-blas")):
+    for device, want in (("cuda", "gpu-query"), ("cpu", "gpu-query"), ("mps", "cpu-query-blas")):
         monkeypatch.setattr(torch, "device", lambda device=device: device)
         assert default_scan("l2", True, "torch", 100) == want
         assert default_scan("l2", True, "torch", 4096) == want
