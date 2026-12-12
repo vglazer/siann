@@ -12,6 +12,11 @@ serving API) changes only with a new major version. Earlier releases are describ
   the distances; the saved index keeps the choice, and the plan says what was decided. GloVe-100 searches 1.50
   times as fast at recall 0.95 (36% fewer distances); SIFT1M saves too little and searches as before. Never for
   the inner product; files saved before load without it.
+- **On a Mac, high-dimensional graphs build on the GPU by default.** The graph build's scan for each vector's
+  nearest (`graph_knn_scan="auto"`, untuned) now runs on an Apple GPU from 768 dimensions, where it overtakes the
+  CPU's through BLAS: DBpedia's graph (1,536 dimensions) builds 3.3 times as fast on an M3 Max. Below 768 the CPU's
+  scan stays the default. PyTorch on a Mac now keeps the CPU's scans at every dimension, as was intended (the GPU
+  scan by default is for NVIDIA). `tune=True` times the scans, as before.
 
 ## 3.0.0
 

@@ -322,8 +322,8 @@ class Index:
     plug-in's, which is then calibrated to the target and routed as siann's would be.
 
     ``graph_knn_scan`` chooses how siann's builder finds each vector's nearest: "auto" (siann's default: the GPU's
-    scan on NVIDIA, else the CPU's through BLAS for L2, cosine and inner product, the CPU's own otherwise; the
-    fastest, timed, with ``tune=True``), "cpu", "cpu-blas" (L2, cosine and inner product) or "gpu". The scans find
+    scan on NVIDIA and, from 768 dimensions, on an Apple GPU through MLX; else the CPU's through BLAS for L2, cosine
+    and inner product, the CPU's own otherwise; the fastest, timed, with ``tune=True``), "cpu", "cpu-blas" (L2, cosine and inner product) or "gpu". The scans find
     nearly the same neighbors, not always the same (BLAS rounds distances differently; the GPU reads float16
     lists); naming one, or the default, repeats a build exactly on the same machine. A scan other than "auto" means
     siann's builder. The plan and the saved index record the scan used.

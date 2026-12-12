@@ -249,7 +249,11 @@ On an NVIDIA GPU the step runs through the IVF's Triton scan: 213,478 vectors pe
 by exact search on the same GPU, 0.9 s against 10.2 s for 200,000 vectors (`nvidia_all_t4.txt`).
 
 Which scan finds the 64 nearest (on the CPU with or without BLAS, or on the GPU) is by default a rule: the GPU's on
-NVIDIA, else the CPU's through BLAS for L2, cosine and inner product, the CPU's own otherwise. With `tune=True` it
+NVIDIA, and on an Apple GPU from 768 dimensions, else the CPU's through BLAS for L2, cosine and inner product, the
+CPU's own otherwise. The scan's distances grow with the dimension and its choice of the nearest does not, so the GPU
+overtakes the CPU as vectors grow: on an M3 Max its scan ran at 0.36 of the CPU's through BLAS at 128 dimensions,
+1.10 at 512 and 2.26 at 1,536 (200,000 clustered vectors), and built DBpedia's graph 3.3 times as fast. The cut at
+768 is a coarse one above that crossover, for Macs whose GPU is smaller beside their CPU. With `tune=True` it
 is timed when the graph is built, interleaved (several rounds, every scan in each, the order reversed every other
 round; the default kept unless another is 10% faster).
 They find nearly the same neighbors, not always the same (near-ties, and the GPU's float16 lists): by the rule, or

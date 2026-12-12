@@ -43,7 +43,7 @@ def knn_graph(x: np.ndarray, metric: str, k: int = KNN_K, nprobe: int = KNN_NPRO
     if scan == "timed":
         path = fastest_path(ivf, x, kk, probes, on_gpu)
     elif scan == "auto":
-        path = default_scan(ivf.metric, on_gpu, gpu)
+        path = default_scan(ivf.metric, on_gpu, gpu, x.shape[1])
     else:
         path = KNN_SCANS[scan]
         if path == "gpu-query" and not on_gpu:
@@ -63,13 +63,25 @@ SAMPLE = 4096             # rows each candidate scan is timed on in each round, 
 SCAN_ROUNDS = 3           # rounds the candidate scans are timed in
 
 
-def default_scan(metric: str, on_gpu: bool, gpu: str | None) -> str:
+GPU_SCAN_FROM = 768      # dimensions from which an Apple GPU's scan (MLX) is the default: a coarse cut, not a measured optimum
+
+
+def default_scan(metric: str, on_gpu: bool, gpu: str | None, d: int) -> str:
     """The scan for each row's k nearest without timing (graph_knn_scan="auto", the default): the GPU's on NVIDIA
-    (a T4's Triton scan, 10.9 times exact search there), else the CPU's through BLAS for L2 and inner product, the
-    CPU's own otherwise. Timed (knn_scans.py, the whole of each collection), the CPU's through BLAS led on 4 Linux CPUs
-    (SIFT1M 1.86x, Music-100 1.37x the scan without) and on SIFT1M on an M3 Max, and trailed the scan without by 5%
-    on Music-100 there; the Mac's GPU scan ran at 0.28-0.51 of the fastest."""
+    (a T4's Triton scan, 10.9 times exact search there) and, from GPU_SCAN_FROM dimensions, on an Apple GPU through
+    MLX; else the CPU's through BLAS for L2 and inner product, the CPU's own otherwise. The scan's distances grow
+    with the dimension and its selection of the nearest does not, so the GPU overtakes the CPU as the dimension
+    grows: on an M3 Max (200,000 clustered vectors, interleaved) the GPU's scan ran at 0.36 of the CPU's through
+    BLAS at 128 dimensions, 1.10 at 512 and 2.26 at 1,536, and built DBpedia's graph (1,536 dimensions) 3.3 times as
+    fast. The cut sits above that crossover, for Macs whose GPU is smaller beside their CPU. Timed on the CPU
+    (knn_scans.py, the whole of each collection), the CPU's through BLAS led on 4 Linux CPUs (SIFT1M 1.86x,
+    Music-100 1.37x the scan without) and on SIFT1M on an M3 Max, and trailed the scan without by 5% on Music-100
+    there. PyTorch on a Mac (MPS) keeps the CPU's scans: its GPU scan has not been timed against them."""
     if on_gpu and gpu == "torch":
+        from ._backends import get
+        if get("torch").device() == "cuda":
+            return "gpu-query"
+    elif on_gpu and gpu == "mlx" and d >= GPU_SCAN_FROM:
         return "gpu-query"
     return "cpu-query-blas" if metric in ("l2", "ip") else "cpu-query"
 
