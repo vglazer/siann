@@ -245,8 +245,8 @@ Linux CPUs without a GPU SIFT1M's takes 49.9 s and searches as well (`benchmarks
 true ones (78% on SIFT1M), and the pruning makes up for it. SIFT1M's graph reaches recall 0.95 at width 40,
 against 35.5 when 64 lists are probed (96% of the true ones), a graph 9% faster to search but twice as slow to
 build, 21.2 s (`graph_build.py --dataset sift --builder siann --knn-nprobe 64`, `graph_build_sift_nprobe64.txt`).
-On an NVIDIA GPU the step runs through the IVF's Triton scan: 213,478 vectors per second on a T4 against 19,657
-by exact search on the same GPU, 0.9 s against 10.2 s for 200,000 vectors (`nvidia_all_t4.txt`).
+On an NVIDIA GPU the step runs through the IVF's Triton scan: 212,700 vectors per second on a T4 against 20,556
+by exact search on the same GPU, 0.9 s against 9.7 s for 200,000 vectors (`nvidia_all_t4_3.2.0.txt`).
 
 Which scan finds the 64 nearest (on the CPU with or without BLAS, or on the GPU) is by default a rule: the GPU's on
 NVIDIA, and on an Apple GPU from 768 dimensions, else the CPU's through BLAS for L2, cosine and inner product, the
@@ -359,8 +359,8 @@ flowchart LR
 - **On NVIDIA:** L2, cosine and inner product as cuBLAS's multiply followed by a Triton selection kernel that keeps
   each query's best k in registers; L1 and L-infinity as one Triton kernel that computes and selects in a pass; the
   IVF as one Triton scan; the graph as a Triton beam search, its candidates in registers. The Triton IVF scan
-  is 36-69 times faster in batches than PyTorch's built-in operations on the same lists, which gather each
-  query's probed lists, padded to the longest, into one tensor before computing a distance (`nvidia_all_t4.txt`).
+  is 33-70 times faster in batches than PyTorch's built-in operations on the same lists, which gather each
+  query's probed lists, padded to the longest, into one tensor before computing a distance (`nvidia_all_t4_3.2.0.txt`).
   Where L2's time goes, and why the selection is siann's rather than `torch.topk`, is in
   [BACKENDS](BACKENDS.md#pytorch-cuda).
 
@@ -434,10 +434,9 @@ does:
 - **On 4-CPU Linux machines,** on synthetic data: its HNSW leads siann's IVF at every batch size measured,
   and its IVF leads siann's in batches of 10 and 100 on ARM ([On Linux](BENCHMARKS.md#on-linux)); siann's graph there is in [The graph on
   Linux CPUs](BENCHMARKS.md#the-graph-on-linux-cpus).
-- **Its GPU brute force on NVIDIA, for L2, inner product and cosine, up to batches of about 100** (0.75-0.91
-  times): both use cuBLAS's multiply, and FAISS's selection is the faster there; at 1,000 queries siann leads for
-  L2 and trails by 3-4% for inner product and cosine ([Exact search on NVIDIA GPUs](BENCHMARKS.md#exact-search-on-nvidia-gpus)).
-- **Its GPU IVF for single queries on NVIDIA** (siann's GPU 0.22-0.33 times): FAISS answers 6,500-7,700 single
-  queries per second on a T4, siann's GPU IVF and graph 1,450-2,400, their fixed cost per call spread over one
+- **Its GPU brute force on NVIDIA, for L2, inner product and cosine** (0.70-0.89 times up to batches of 100,
+  0.91-0.98 at 1,000): both use cuBLAS's multiply, and FAISS's selection is the faster ([Exact search on NVIDIA GPUs](BENCHMARKS.md#exact-search-on-nvidia-gpus)).
+- **Its GPU IVF for single queries on NVIDIA** (siann's GPU 0.22-0.28 times): FAISS answers 6,200-7,700 single
+  queries per second on a T4, siann's GPU IVF and graph 1,380-2,160, their fixed cost per call spread over one
   query; siann routes single queries to its CPU, where FAISS's was not measured. From 100 queries siann's GPU
   leads ([The IVF on NVIDIA GPUs](BENCHMARKS.md#the-ivf-on-nvidia-gpus)).

@@ -16,7 +16,7 @@ index file goes from the first experiment to a Rust service.**
 - **Fast.** Against FAISS on the same hardware, CPU against CPU and GPU against GPU: on a Mac, exact search in
   batches 1.6-5.9 times as fast on either device (but for large inner-product batches on the CPU, 0.79 times), and
   approximate search on the CPU at the same recall 1.0-4.3 times FAISS's HNSW for single queries; on an NVIDIA T4,
-  siann's IVF and graph 1.5-3.3 times FAISS's GPU IVF in batches. [How it compares](#how-it-compares) has every
+  siann's IVF and graph 1.3-3.1 times FAISS's GPU IVF in batches. [How it compares](#how-it-compares) has every
   case, including those where FAISS is faster.
 - **The same everywhere.** Exact search, an IVF and CAGRA graphs (a graph index designed for GPUs), by L2, cosine,
   inner product, L1 and L-infinity, each in siann's own code on every device: Rust on the CPU (Linux, macOS and
@@ -105,8 +105,8 @@ reproduce them.
 
 The Mac numbers are from a dedicated Apple M3 Max, the NVIDIA numbers from a Tesla T4 rented on Kaggle, and the
 Linux numbers from shared machines, which are noisier. The Mac's approximate search and the Linux CPUs are measured
-with siann 3.2.0, tuned on each machine (`tune=True`), as it would be deployed; exact search on the Mac and the NVIDIA
-figures with siann 2.3.0 ([BENCHMARKS](BENCHMARKS.md) gives each).
+with siann 3.2.0, tuned on each machine (`tune=True`), as it would be deployed, and the NVIDIA figures with siann
+3.2.0; exact search on the Mac with siann 2.3.0 ([BENCHMARKS](BENCHMARKS.md) gives each).
 
 **On a Mac** (an Apple M3 Max, FAISS 1.16). Exact search, siann's CPU against FAISS's CPU and siann's GPU
 against FAISS's GPU (its Metal path), by queries per search:
@@ -157,18 +157,18 @@ FAISS's GPU:
 
 | Search | 1 query | 100 queries | 1,000 queries |
 | --- | --- | --- | --- |
-| Exact, L1 and L-infinity | **1.26-1.27x** | **1.13-1.16x** | **1.42-1.45x** |
-| Exact, L2 | 0.91x | 0.83x | **1.09x** |
-| Exact, inner product and cosine | 0.89-0.90x | 0.75-0.76x | 0.96-0.97x |
-| IVF, recall 0.95 / 0.99 | 0.28x / 0.33x | **1.76x** / **2.33x** | **2.66x** / **2.89x** |
-| Graph, recall 0.95 / 0.99 | 0.31x / 0.22x | **1.49x** / **2.09x** | **2.41x** / **3.31x** |
+| Exact, L1 and L-infinity | **1.21-1.23x** | **1.10-1.14x** | **1.38-1.40x** |
+| Exact, L2 | 0.89x | 0.78x | 0.98x |
+| Exact, inner product and cosine | 0.88x | 0.70-0.72x | 0.91-0.93x |
+| IVF, recall 0.95 / 0.99 | 0.26x / 0.28x | **1.65x** / **2.33x** | **2.70x** / **3.06x** |
+| Graph, recall 0.95 / 0.99 | 0.28x / 0.22x | **1.33x** / **1.96x** | **2.17x** / **3.14x** |
 
 Exact search on Gaussian vectors against FAISS's GPU brute force; approximate search on SIFT's first 200,000
 against FAISS's GPU IVF (`GpuIndexIVFFlat`) with as many lists, at the recall siann's target reached. A single
 query costs siann's GPU a call's fixed time, so siann routes single queries to its CPU; FAISS's CPU was not
 measured there. FAISS's graph index on NVIDIA GPUs (`GpuIndexCagra`) runs cuVS's CAGRA search; on the same T4
-siann's search is 2.4-3.6 times as fast for single queries and 1.7-2.4 times in batches of 100, and from 1,000
-queries at recall 0.99 cuVS's is 15-19% faster: `graph_search="cuvs"` searches with it ([PLUGINS](PLUGINS.md)).
+siann's search is 2.2-3.3 times as fast for single queries and 1.7-2.4 times in batches of 100, and from 1,000
+queries at recall 0.99 cuVS's is 4-6% faster: `graph_search="cuvs"` searches with it ([PLUGINS](PLUGINS.md)).
 
 **On Linux CPUs** siann's lead is smaller, and FAISS leads in more cases. On GitHub's shared 4-CPU runners
 (x86-64 and ARM; synthetic data, one pass each, which differ by up to about 30%), siann's exact search is 0.83-3.8
