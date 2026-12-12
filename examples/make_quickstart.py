@@ -395,7 +395,7 @@ machine, as it measures an approximate index's routes. `index.route(batch)` says
 """),
     code("""
 def gpu_line(ix):
-    return next(line.strip() for line in str(ix.plan).splitlines() if line.lstrip().startswith("GPU found"))
+    return next(line.strip() for line in str(ix.plan).splitlines() if "GPU found" in line)
 
 
 print(gpu_line(exact))

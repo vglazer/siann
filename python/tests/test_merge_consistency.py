@@ -9,6 +9,7 @@ Settings that make a graph's searches fall short narrow the widest search siann 
 import siann
 import siann._graph
 from siann import _cpu_choices, _index
+from siann._cpu import blas_available
 
 import numpy as np
 import pytest
@@ -57,7 +58,8 @@ def check(index: siann.Index, q: np.ndarray, target: float, when: str) -> None:
             assert index.route(b) == want, (when, b, t)
         return
     paths = set(index.paths)
-    routed = {index._ivf_path(b, None) for b in BATCHES}
+    table = index._routes.get("table") or []                     # and the first batch size of each row the plan names
+    routed = {index._ivf_path(b, None) for b in sorted(set(BATCHES) | {row[0] for row in table})}
     assert routed <= paths, (when, routed - paths)
     if index._kind_arg == "graph":                              # every batch through the graph
         assert all(p.endswith("graph") for p in routed), (when, routed)
@@ -115,7 +117,9 @@ def test_an_index_agrees_with_itself_through_merges(name, backend, small_limits,
     else:
         index = siann.Index(x, metric, recall=target, kind=kind, device=device, backend=backend,
                             calibration_queries=q, tune=tune, **options)
-    if tune:
+    measurable = (index._ivf is not None or (blas_available() and metric in ("l2", "ip", "cosine"))
+                  or (index._gpu_usable() and index._device == "auto"))
+    if tune and measurable:                                     # a split, the BLAS's batch size or the GPU's
         assert index._cpu_choices, "tuned: the CPU's choices measured"
     check(index, q, target, "built")
 
