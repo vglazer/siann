@@ -5,7 +5,13 @@ cuVS's default degree and at 32, with and without the vectors. Each file is read
 format version, sizes, degree, metric code and how the vectors are stored), and each graph's recall@10 against
 cuVS's brute force is printed. Everything is zipped into cuvs_export.zip, to download.
 
+With --glove, only GloVe-100 instead (ann-benchmarks' glove-100-angular, all 1,183,514 vectors, normalized as
+siann's datasets.py serves them, so that L2 ranks as cosine): cuVS's graph by L2 with its default parameters, saved
+without the vectors (glove_cosine.cagra, about 300 MB; the vectors are the dataset's, normalized), zipped into
+cuvs_glove.zip.
+
     python cuvs_export.py --n 200000            # on an NVIDIA GPU with cuVS (Kaggle, Colab)
+    python cuvs_export.py --glove
 """
 import argparse
 import ast
@@ -20,6 +26,7 @@ import numpy as np
 
 TEXMEX_URL = "ftp://ftp.irisa.fr/local/texmex/corpus/sift.tar.gz"
 SIFT_URL = "http://ann-benchmarks.com/sift-128-euclidean.hdf5"
+GLOVE_URL = "http://ann-benchmarks.com/glove-100-angular.hdf5"
 K = 10
 FIXTURE_N, FIXTURE_D = 2_000, 32
 METRICS = ("sqeuclidean", "inner_product", "cosine")
@@ -56,6 +63,18 @@ def load_sift() -> tuple[np.ndarray, np.ndarray]:
             download(SIFT_URL, "sift.hdf5")
         with h5py.File("sift.hdf5", "r") as f:
             return np.asarray(f["train"], dtype=np.float32), np.asarray(f["test"], dtype=np.float32)
+
+
+def load_glove() -> tuple[np.ndarray, np.ndarray]:
+    """GloVe-100's base vectors and queries from ann-benchmarks (about 460 MB), normalized to unit length as siann's
+    datasets.py serves them."""
+    import h5py
+    if not os.path.exists("glove.hdf5"):
+        download(GLOVE_URL, "glove.hdf5")
+    with h5py.File("glove.hdf5", "r") as f:
+        xb, xq = np.asarray(f["train"], dtype=np.float32), np.asarray(f["test"], dtype=np.float32)
+    return (xb / np.linalg.norm(xb, axis=1, keepdims=True)).astype(np.float32), \
+        (xq / np.linalg.norm(xq, axis=1, keepdims=True)).astype(np.float32)
 
 
 def records(path: str) -> list[str]:
@@ -95,6 +114,7 @@ def main() -> None:
     a = argparse.ArgumentParser()
     a.add_argument("--n", type=int, default=200_000)
     a.add_argument("--queries", type=int, default=1_000)
+    a.add_argument("--glove", action="store_true", help="only GloVe-100, normalized, by L2, saved without vectors")
     args = a.parse_args()
     import cupy as cp
     import cuvs
@@ -135,6 +155,22 @@ def main() -> None:
         print(f"  {name}: {os.path.getsize(name):,} bytes", flush=True)
         for line in records(name):
             print("    " + line, flush=True)
+
+    if args.glove:
+        print("\nGloVe-100, all vectors, normalized, L2 (ranks as cosine), cuVS's default parameters", flush=True)
+        xb, xq = load_glove()
+        xq = np.ascontiguousarray(xq[:args.queries])
+        t = time.perf_counter()
+        index = build(xb, "sqeuclidean", None)
+        cp.cuda.Device().synchronize()
+        print(f"  {len(xb):,} x {xb.shape[1]} built in {time.perf_counter() - t:.1f} s, degree {index.graph_degree}, "
+              f"recall@10 {check(index, xb, xq, 'sqeuclidean'):.3f} on {len(xq):,} queries (width 64)", flush=True)
+        save(index, "glove_cosine.cagra", None)
+        with zipfile.ZipFile("cuvs_glove.zip", "w", zipfile.ZIP_DEFLATED) as z:
+            z.write("glove_cosine.cagra")
+        print(f"\ncuvs_glove.zip: {os.path.getsize('cuvs_glove.zip') / 1e6:.1f} MB: download it from the notebook's "
+              f"output (Kaggle: /kaggle/working)", flush=True)
+        return
 
     print(f"\nfixtures: {FIXTURE_N:,} Gaussian vectors of {FIXTURE_D} dimensions (seed 0), saved as fixture_x.npy",
           flush=True)
