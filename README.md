@@ -30,6 +30,12 @@ index file goes from the first experiment to a Rust service.**
   graph cuVS built joins in without a rebuild, searched by siann on every device or by cuVS's own search on
   NVIDIA, on the same graph; `index.graph_stats` counts each search's work, to study a graph apart from any
   hardware.
+- **A test-bed for research on CAGRA graphs, on any hardware.** Build a CAGRA graph once, on an NVIDIA GPU with
+  cuVS or siann or on a Mac with siann, and study it anywhere, without the GPU: `siann.read_cagra(path)` reads
+  cuVS's graph as cuVS built it, every link kept, on a Mac or any CPU and without cuVS, for your own analysis or
+  search code; `siann.Index.from_cagra` makes a siann index of it, whose `index.graph_stats` counts each search's
+  work; and siann's own graph of the same vectors is one build away, to compare with. Ideas for searching CAGRA
+  graphs can be tried there before they reach a GPU ([PLUGINS](PLUGINS.md#graphs-built-elsewhere)).
 - **It chooses, explains, and lets you override.** Give a recall target and siann calibrates how deep to search on
   your data. How each search runs (the method, the device, the CPU's settings) follows defaults chosen for a
   typical laptop, which need no tuning there; on a server or a cloud VM, whose sizes vary, `index.tune()`, the one
@@ -58,7 +64,8 @@ that suits it: GPUs build and take large batches, CPUs answer single queries and
    instead: an optional plug-in, which siann does not need ([PLUGINS](PLUGINS.md#cuvs)). A CAGRA graph cuVS already
    built and saved becomes a siann index without a rebuild, and without cuVS: `siann.Index.from_cagra(path,
    "cosine", recall=0.95)`; cuVS's default 64 links per vector are pruned to siann's 32, which searches within 4% of
-   the original's speed ([PLUGINS](PLUGINS.md#graphs-built-elsewhere)).
+   the original's speed; `siann.read_cagra(path)` reads the graph as built instead, all 64 links, to study it
+   ([PLUGINS](PLUGINS.md#graphs-built-elsewhere)).
 2. **Study it in Python,** on a laptop or in a notebook: `index.plan` says what was chosen and why, every choice
    can be pinned and compared, exact search checks the neighbors, `index.calibrate(queries)` retargets it as real
    queries arrive, and `index.add()` grows it, new vectors linked into the graph without a rebuild.

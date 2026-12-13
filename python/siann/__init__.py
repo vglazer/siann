@@ -17,16 +17,26 @@ from . import (
            _build,  # noqa: F401  (first: checks the processor before the Rust extension loads)
            _threads,  # noqa: F401  (then: siann's threads sized, before any search)
 )
-from ._index import METRICS, GraphStats, Index, Plan, SearchResult
+from ._index import (
+           METRICS,
+           CagraGraph,
+           GraphStats,
+           Index,
+           Plan,
+           SearchResult,
+           read_cagra,
+)
 from ._index import _gpu_available as gpu_available
 
 __version__ = _version("siann")
 __all__ = [
            "METRICS",
+           "CagraGraph",
            "GraphStats",
            "Index",
            "Plan",
            "SearchResult",
            "__version__",
            "gpu_available",
+           "read_cagra",
 ]

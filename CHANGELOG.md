@@ -13,6 +13,11 @@ serving API) changes only with a new major version. Earlier releases are describ
   2.5 times as fast as PyTorch's own exact search on a TPU v5e. Approximate search and building stay on the CPU,
   and `index.plan` says so. Checked in CI on an emulated TPU (PyTorch's CPU device, the kernel interpreted); not
   yet run on a TPU itself ([BACKENDS](BACKENDS.md#pytorch-tpu-experimental)).
+- **`siann.read_cagra(path)` reads a CAGRA graph built elsewhere as it was built** (`siann.CagraGraph`): a file
+  cuVS or mlxvs saved, every link kept (cuVS's default 64; `Index.from_cagra` prunes them to siann's 32), with its
+  metric, dimensions and the vectors where the file holds them, on any machine and without cuVS or MLX. With
+  `from_cagra`, `graph_stats` and siann's own graph build, it makes siann a test-bed for studying CAGRA graphs, and
+  trying ideas for searching them, away from NVIDIA hardware ([PLUGINS](PLUGINS.md#graphs-built-elsewhere)).
 - **siann's NVIDIA code is chosen by an explicit test** (CUDA, or PyTorch's CPU device under Triton's interpreter,
   as CI runs it), where it was "any PyTorch device but Apple's": another device is never taken for NVIDIA.
 

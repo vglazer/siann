@@ -78,6 +78,36 @@ class GraphStats:
 
 
 @dataclass(frozen=True)
+class CagraGraph:
+    """A CAGRA graph as a file holds it (``read_cagra``): ``links``, each vector's links as built, (n, degree)
+    int32, -1 for an empty slot (cuVS's default degree is 64; nothing is pruned); ``metric``, the one it was built
+    by ("l2", "ip" or "cosine"); ``dimensions``; and ``vectors``, (n, dimensions) as the file stores them, or None
+    where it was saved without them. For studying a graph built elsewhere as it was built; ``Index.from_cagra``
+    makes an index of it instead, its links pruned to siann's 32."""
+    links: np.ndarray
+    metric: str
+    dimensions: int
+    vectors: np.ndarray | None = None
+
+    @property
+    def degree(self) -> int:
+        """Links per vector, as built."""
+        return int(self.links.shape[1])
+
+
+def read_cagra(path: str | os.PathLike[str]) -> CagraGraph:
+    """Reads a CAGRA graph built elsewhere, as built: a file cuVS saved (``cuvs.neighbors.cagra.save``, with or
+    without the vectors) or mlxvs saved (``mlxvs.CagraIndex.save``), without cuVS or MLX. Every link is kept, so a
+    graph cuVS built on an NVIDIA GPU can be studied on any machine as cuVS built it; see ``CagraGraph``."""
+    from ._cuvs import read_cagra as cuvs_file
+    from ._mlxvs import is_mlxvs, read_mlxvs
+    with open(path, "rb") as f:
+        head = f.read(16)
+    g = read_mlxvs(path) if is_mlxvs(head) else cuvs_file(path)
+    return CagraGraph(links=g["links"], metric=g["metric"], dimensions=int(g["d"]), vectors=g["vectors"])
+
+
+@dataclass(frozen=True)
 class Plan:
     """What an index chose and why; ``str(plan)`` explains it."""
     n: int

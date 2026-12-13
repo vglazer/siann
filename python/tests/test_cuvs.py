@@ -52,6 +52,22 @@ def test_files_cuvs_wrote(name, metric, degree, with_vectors):
         assert _cuvs.cagra_bytes(g["links"], 32, metric) == (FILES / name).read_bytes()     # byte for byte
 
 
+@pytest.mark.parametrize(("name", "metric", "degree", "with_vectors"), [
+    ("fixture_sqeuclidean_default_data.cagra", "l2", 64, True),
+    ("fixture_inner_product_32_nodata.cagra", "ip", 32, False),
+    ("fixture_cosine_default_nodata.cagra", "cosine", 64, False)])
+def test_read_cagra_keeps_the_graph_as_built(name, metric, degree, with_vectors):
+    g = siann.read_cagra(FILES / name)
+    raw = _cuvs.read_cagra(FILES / name)
+    assert isinstance(g, siann.CagraGraph)
+    assert (g.metric, g.degree, g.dimensions) == (metric, degree, 32)
+    assert np.array_equal(g.links, raw["links"])                     # every link, none pruned
+    if with_vectors:
+        assert np.array_equal(g.vectors, np.load(FILES / "fixture_x.npy"))
+    else:
+        assert g.vectors is None
+
+
 def test_a_file_with_compressed_vectors_is_refused(tmp_path):
     b = bytearray((FILES / "fixture_sqeuclidean_default_data.cagra").read_bytes())
     tag = 4 + 132 * 5 + (128 + 2000 * 64 * 4) + 132 + 132 - 4      # type string, 5 scalars, the graph, 2 scalars

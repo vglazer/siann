@@ -18,6 +18,16 @@ is what [its documentation](https://docs.rs/siann) shows.
 
 ::: siann.Plan
 
+::: siann.GraphStats
+
+::: siann.METRICS
+
+## Graphs built elsewhere
+
+::: siann.read_cagra
+
+::: siann.CagraGraph
+
 ## The GPU
 
 ::: siann.gpu_available

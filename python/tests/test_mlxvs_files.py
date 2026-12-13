@@ -30,6 +30,12 @@ def test_files_mlxvs_wrote(name, metric, degree, dtype):
         assert np.array_equal(g["vectors"], X.astype(np.float16))
 
 
+def test_read_cagra_reads_mlxvs_files_as_built():
+    g = siann.read_cagra(FILES / "mlxvs_cosine_64.safetensors")
+    assert (g.metric, g.degree, g.dimensions) == ("cosine", 64, 32)
+    assert np.array_equal(g.links, _mlxvs.read_mlxvs(FILES / "mlxvs_cosine_64.safetensors")["links"])
+
+
 def recall(found, truth):
     return np.mean([len(set(f) & set(t)) / 10 for f, t in zip(found, truth, strict=True)])
 

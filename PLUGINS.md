@@ -79,6 +79,10 @@ index.save("graph.siann")                 # served from Rust like any index
   200,000 the pruned graph searches as fast as the 64 links at recall 0.95 and 0.99 (within 4%), and as siann's own
   graph; cutting to the first 32 instead is 16-19% slower at 0.99 (`benchmarks/graph_import.py`). A graph of 32
   links is taken as it is.
+- **To study the graph as it was built,** `siann.read_cagra(path)` reads either file without making an index:
+  a `siann.CagraGraph` with the links as built (all of cuVS's 64, none pruned; -1 for an empty slot), the metric,
+  the dimensions, and the vectors where the file holds them. A graph cuVS built on an NVIDIA GPU can then be
+  analyzed, or searched by your own code, on a Mac or any CPU, beside siann's own graph of the same vectors.
 - **From there it is a siann index:** calibrated, timed and routed on the machine it is loaded on, grown by
   `add()` (siann's extend links new vectors in), saved and served from Rust. On an M3 Max, cuVS's graph of SIFT's
   first 200,000 (built on a T4) imports in 3.1 s and grows to 300,000 by ten merges of 10,000 at 0.76-0.95 s each,
