@@ -195,7 +195,9 @@ silicon, where it installs [MLX](https://github.com/ml-explore/mlx), Apple's arr
 [PyTorch](https://pytorch.org) installed, it also searches on an NVIDIA GPU (`backend="torch"`: exact search, the IVF
 and graphs). Wheels (built packages) cover Linux on x86-64 and ARM, macOS on Apple silicon and Windows on x86-64;
 the x86-64 ones need a processor with AVX2 (Intel from 2013, AMD from 2015), and
-`pip install --no-binary siann siann` builds from source elsewhere, with a [Rust](https://rustup.rs) toolchain.
+`pip install --no-binary siann siann` builds from source elsewhere, with a [Rust](https://rustup.rs) toolchain. On a
+Google Cloud TPU VM, `pip install "siann[tpu]"` adds the experimental TPU backend, for exact search
+([BACKENDS](BACKENDS.md#pytorch-tpu-experimental)).
 
 ## Python
 

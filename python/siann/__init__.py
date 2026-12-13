@@ -1,4 +1,5 @@
-"""siann: fast nearest-neighbor search on any CPU and on Apple and NVIDIA GPUs, with few dependencies.
+"""siann: fast nearest-neighbor search on any CPU and on Apple and NVIDIA GPUs (and, experimentally, exact search on
+TPUs), with few dependencies.
 
 ``siann.Index(xb, metric)`` builds an index over dense base vectors and ``index.search(xq, k)`` returns each
 query's k nearest, exactly; ``siann.Index(xb, metric, recall=0.95)`` builds an IVF and a CAGRA graph instead,
@@ -7,9 +8,9 @@ later, calibrates on representative queries). Each batch size runs where siann's
 ``index.tune()`` measured it fastest: on the CPU (siann's Rust code, with a BLAS it calls) or on the GPU (siann's Metal kernels through MLX or
 PyTorch's MPS backend on Apple's GPU, its Triton kernels through PyTorch on NVIDIA GPUs; ``backend=`` chooses the
 framework). cuVS and mlxvs are optional plug-ins for building and searching graphs (``graph_builder=``,
-``graph_search=``). ``index.add``, ``index.remove`` and ``index.recluster`` change an index, which may start
-empty; ``index.save`` and ``siann.Index.load`` keep it, on any machine; ``index.plan`` says what was chosen and
-why.
+``graph_search=``), and ``siann.read_cagra`` reads a CAGRA graph either built, as built, on any machine.
+``index.add``, ``index.remove`` and ``index.recluster`` change an index, which may start empty; ``index.save`` and
+``siann.Index.load`` keep it, on any machine; ``index.plan`` says what was chosen and why.
 """
 from importlib.metadata import version as _version
 

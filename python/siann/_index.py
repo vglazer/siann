@@ -143,7 +143,8 @@ def _default_gpu() -> str | None:
 
 
 def _gpu_available() -> bool:
-    """Whether a GPU backend finds a GPU."""
+    """Whether a GPU backend finds a GPU: Apple's (MLX or PyTorch), an NVIDIA one (PyTorch), or, experimentally, a
+    TPU (PyTorch through TorchTPU), which runs exact search alone."""
     return _default_gpu() is not None
 
 
@@ -339,8 +340,9 @@ class Index:
     available, each search goes to the GPU or the CPU by its batch size: exact search by siann's threshold for
     the metric, or the one ``index.tune()`` measured; otherwise the CPU), "gpu" or "cpu".
     ``backend`` is the framework siann's GPU work runs through, whenever a search or a build uses the GPU: "auto"
-    (MLX where it finds a GPU, otherwise PyTorch), "mlx" or "torch" (PyTorch on Apple's GPU, or on an NVIDIA GPU);
-    the CPU always runs siann's Rust code. Each device's copy of the vectors is built the first time a search needs it; an index too
+    (MLX where it finds a GPU, otherwise PyTorch), "mlx" or "torch" (PyTorch on Apple's GPU, on an NVIDIA GPU, or,
+    experimentally, on a Google Cloud TPU through TorchTPU, where only exact search by L2, cosine or inner product,
+    k up to 128, runs on the TPU and everything else on the CPU); the CPU always runs siann's Rust code. Each device's copy of the vectors is built the first time a search needs it; an index too
     large for the GPU's memory stays on the CPU. ``index.plan`` says what was chosen and why.
 
     Plug-ins: ``graph_builder`` ("auto", "siann", "cuvs" or "mlxvs") chooses what builds the graph, and

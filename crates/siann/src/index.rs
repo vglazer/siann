@@ -62,8 +62,11 @@ pub const FORMAT_VERSION: u64 = 3;
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct Neighbors {
+    /// The neighbors' row ids, `k` per query, best first; -1 where fewer than `k` were found.
     pub ids: Vec<i64>,
+    /// Their scores, aligned with `ids`: a distance (smaller is nearer) or a similarity (larger is nearer).
     pub scores: Vec<f32>,
+    /// Neighbors per query: the row length of `ids` and `scores`.
     pub k: usize,
 }
 
@@ -77,13 +80,21 @@ pub enum Method {
     Exact,
     /// The IVF, probing `nprobe` lists (the calibrated number where None), by the scan the index routes the
     /// batch's size to.
-    Ivf { nprobe: Option<usize> },
+    Ivf {
+        /// Lists to probe; None for the calibrated number.
+        nprobe: Option<usize>,
+    },
     /// The graph, `ef` candidates wide (the calibrated width where None).
-    Graph { ef: Option<usize> },
+    Graph {
+        /// The search's width; None for the calibrated width.
+        ef: Option<usize>,
+    },
     /// One path, whatever the batch's size: `width` the IVF's nprobe or the graph's ef (the calibrated one
     /// where None; exact search takes none). `Index::paths` lists an index's paths.
     Path {
+        /// The path, whatever the batch's size.
         path: SearchPath,
+        /// The IVF's nprobe or the graph's ef; None for the calibrated one (exact search takes none).
         width: Option<usize>,
     },
 }
@@ -95,11 +106,17 @@ pub enum Method {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SearchPath {
+    /// Exact search ("cpu-exact").
     Exact,
+    /// The graph ("cpu-graph").
     Graph,
+    /// The IVF, query-major ("cpu-query").
     Query,
+    /// The IVF, query-major, each query's lists found through BLAS ("cpu-query-blas").
     QueryBlas,
+    /// The IVF, a single query split over 4 threads ("cpu-split").
     Split,
+    /// The IVF, list-major ("cpu-list").
     List,
 }
 
