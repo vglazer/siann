@@ -20,10 +20,9 @@ Every ratio compares the same device: siann's CPU against FAISS's CPU, siann's G
   (0.57-0.62 times). On the GPU, siann leads FAISS's GPU IVF from batches of 100, 2.4-36 times, and trails it on
   single queries (0.30-0.76 times; siann routes those to its CPU)
   ([Approximate search on a Mac](#approximate-search-on-a-mac)).
-- **Exact search on a Mac:** on the CPU siann leads in 14 of 15 cases, 1.03-11.4 times, all but inner product in
-  batches of 10,000 (0.79 times); on the GPU (L2, cosine and inner product: FAISS has none for L1 and L-infinity)
-  it leads from 100 queries, 2.3-5.3 times, and on single inner-product queries (1.92 times), while FAISS's GPU
-  leads on single L2 and cosine queries (0.66 and 0.74 times) ([Exact search on a Mac](#exact-search-on-a-mac)).
+- **Exact search on a Mac:** on the CPU siann leads in all 15 cases, 1.05-11.4 times; on the GPU (L2, cosine and
+  inner product: FAISS has none for L1 and L-infinity) it leads from 100 queries, 2.6-6.0 times, and on single
+  inner-product queries (1.97 times), while FAISS's GPU leads on single L2 and cosine queries (0.68 and 0.75 times) ([Exact search on a Mac](#exact-search-on-a-mac)).
 - **On an NVIDIA GPU (a T4):** siann's IVF and graph lead FAISS's GPU IVF 1.3-3.1 times in batches, and trail it on
   single queries (0.22-0.28 times; siann routes those to its CPU); in exact search FAISS leads for L2, cosine and
   inner product at every batch size measured (by 2-9% at 1,000), siann for L1 and L-infinity throughout ([On NVIDIA GPUs](#on-nvidia-gpus)).
@@ -146,21 +145,22 @@ figure is at higher recall.
 own: `--sides faiss-gpu`).*
 
 `siann.Index(xb, metric)`, each path pinned, against FAISS 1.16's flat index on the CPU and, for L2 and inner
-product, on the GPU through Metal (siann 2.3.0; L1 and L-infinity siann 3.2.0, each path's median over three
-interleaved rounds). siann's neighbors match FAISS's in every case. Queries per second, each side's
+product, on the GPU through Metal (L2, cosine and inner product siann 3.2.1, L1 and L-infinity siann 3.2.0; each
+path's median over three interleaved rounds, FAISS's GPU at 10,000 queries in one round: each of its calls holds its
+memory until the process ends). siann's neighbors match FAISS's in every case. Queries per second, each side's
 fastest in bold, and siann's against FAISS's on the same device (`mac_exact_*.txt`):
 
 | Case | Batch | siann CPU | siann GPU | FAISS CPU | FAISS GPU | CPU ratio | GPU ratio |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| SIFT1M, L2 | 1 | **196** | 151 | 118 | **230** | **1.66x** | 0.66x |
-|  | 100 | 3,372 | **8,959** | 836 | **3,948** | **4.03x** | **2.27x** |
-|  | 10,000 | 4,680 | **22,243** | 2,841 | **4,199** | **1.65x** | **5.30x** |
-| GloVe, cosine | 1 | **214** | 159 | 121 | **214** | **1.77x** | 0.74x |
-|  | 100 | 2,633 | **8,514** | 774 | **3,536** | **3.40x** | **2.41x** |
-|  | 10,000 | 4,337 | **18,875** | 2,517 | **3,623** | **1.72x** | **5.21x** |
-| Music-100, inner product | 1 | 276 | **483** | **267** | 252 | **1.03x** | **1.92x** |
-|  | 100 | 3,688 | **18,090** | 1,138 | **4,220** | **3.24x** | **4.29x** |
-|  | 10,000 | 5,125 | **23,460** | **6,507** | 4,540 | 0.79x | **5.17x** |
+| SIFT1M, L2 | 1 | **241** | 152 | 118 | **224** | **2.04x** | 0.68x |
+|  | 100 | 4,074 | **9,956** | 760 | **3,816** | **5.36x** | **2.61x** |
+|  | 10,000 | 5,886 | **22,297** | 2,839 | **3,701** | **2.07x** | **6.03x** |
+| GloVe, cosine | 1 | **261** | 159 | 120 | **212** | **2.17x** | 0.75x |
+|  | 100 | 5,389 | **9,578** | 705 | **3,395** | **7.64x** | **2.82x** |
+|  | 10,000 | 5,489 | **18,931** | 2,556 | **3,510** | **2.15x** | **5.39x** |
+| Music-100, inner product | 1 | 307 | **481** | **268** | 244 | **1.14x** | **1.97x** |
+|  | 100 | 4,469 | **18,001** | 1,135 | **4,050** | **3.94x** | **4.44x** |
+|  | 10,000 | 6,439 | **23,607** | **6,113** | 4,214 | **1.05x** | **5.60x** |
 | SIFT1M, L1 | 1 | **241** | 196 | **119** |  | **2.04x** |  |
 |  | 100 | 1,328 | **9,081** | **680** |  | **1.95x** |  |
 |  | 10,000 | 1,611 | **11,279** | **682** |  | **2.36x** |  |
@@ -168,10 +168,12 @@ fastest in bold, and siann's against FAISS's on the same device (`mac_exact_*.tx
 |  | 100 | 5,168 | **32,487** | **1,096** |  | **4.72x** |  |
 |  | 10,000 | 6,423 | **44,101** | **1,225** |  | **5.24x** |  |
 
-- **FAISS's GPU leads on single L2 and cosine queries** (0.66x and 0.74x): a single exact query is a
+- **FAISS's GPU leads on single L2 and cosine queries** (0.68x and 0.75x): a single exact query is a
   matrix-vector product over a million rows, bound by memory, and siann's GPU is slower there than its own CPU,
-  which leads FAISS's CPU (1.66x and 1.77x).
-- **On the CPU, FAISS leads inner product in batches of 10,000** (0.79x); siann leads every other CPU case.
+  which leads FAISS's CPU (2.04x and 2.17x).
+- **On the CPU, siann leads every case;** its narrowest lead is inner product in batches of 10,000 (1.05x).
+- **Tuning neither helps nor hurts exact search on the CPU** (SIFT1M by L1, a tuned index against an untuned one,
+  seven interleaved rounds: 1.00x at 1, 100 and 10,000 queries; `tune_check.py`, `tune_check_sift-l1.txt`).
 - **L1 and L-infinity** have no fast path in FAISS (no matrix-multiply form, no Metal kernel): siann's CPU leads
   FAISS's 1.9-11.4 times, and FAISS has no GPU path to compare siann's with. FAISS's L-infinity is three times its own L1's time.
 

@@ -131,13 +131,16 @@ def main() -> None:
                     return rate(fn, q[:m], m, 1, chunk=chunk, guard=True)
                 return rate(fn, q, b, calls, chunk=min(chunk, b) if gpu_faiss else None, guard=gpu_faiss)
             return run
-        # the paths in this process, interleaved (FAISS's GPU runs in a process of its own: --sides faiss-gpu)
-        stats = interleaved({name: timer(name, fn) for name, fn in paths.items()}, rounds=a.rounds, warm=False)
+        # the paths in this process, interleaved (FAISS's GPU runs in a process of its own: --sides faiss-gpu).
+        # FAISS's GPU at the large batch in one round: each call's memory is held until the process ends, so
+        # more rounds would not fit (about 17 GB a round), and alone in its process it has nothing to interleave with
+        rounds = 1 if b == LARGE and set(paths) == {"FAISS GPU"} else a.rounds
+        stats = interleaved({name: timer(name, fn) for name, fn in paths.items()}, rounds=rounds, warm=False)
         for name, st in stats.items():
             rows.setdefault(str(b), {})[name] = st.median
             out.setdefault("spread", {}).setdefault(str(b), {})[name] = [st.low, st.high]
-            print(f"    batch {b:>6,}: {name:10s} {st.median:12,.0f} queries/s ({st.low:,.0f}-{st.high:,.0f})",
-                  flush=True)
+            print(f"    batch {b:>6,}: {name:10s} {st.median:12,.0f} queries/s "
+                  f"({st.low:,.0f}-{st.high:,.0f}{', one round' if rounds == 1 else ''})", flush=True)
         path.write_text(json.dumps(out, indent=1), encoding="utf-8")                 # kept, should a later call stop
     out["best"] = {}
     for b, r in rows.items():

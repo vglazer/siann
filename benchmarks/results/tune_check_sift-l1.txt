@@ -1,0 +1,6 @@
+sift-l1: 1,000,000 x 128, l1; siann 3.2.1; tuned in 16.7 s
+  tuned: the CPU measured in 16.7 s: exact search on the CPU below 9 queries per batch, on the GPU from 9
+  batch      1: untuned 241 (239-241 over 7 rounds); tuned 242 (238-242 over 7 rounds); tuned / untuned 1.003
+  batch    100: untuned 1,457 (1,393-1,476 over 7 rounds); tuned 1,456 (1,406-1,474 over 7 rounds); tuned / untuned 0.999
+  batch 10,000: untuned 1,670 (1,658-1,715 over 7 rounds); tuned 1,674 (1,647-1,715 over 7 rounds); tuned / untuned 1.002
+  saved tune_check_sift-l1.json

@@ -13,7 +13,7 @@
 GPUs. siann calibrates to your data, chooses how to search, says why, and measures your machine when you ask; one
 index file goes from the first experiment to a Rust service.**
 
-- **Fast.** Usually faster than FAISS on the same hardware. On a Mac, exact search in batches runs 1.6-5.3 times as
+- **Fast.** Usually faster than FAISS on the same hardware. On a Mac, exact search in batches runs 1.1-7.6 times as
   fast, and approximate search 1.0-4.3 times as fast for single queries on the CPU and 2.4-36 times in batches on
   the GPU; on an NVIDIA T4, approximate search in batches runs 1.3-3.1 times as fast. By L1 and L-infinity, for
   which FAISS has no fast path, siann's lead is far larger: up to 5 times by L1 and 36 times by L-infinity on the
@@ -93,9 +93,9 @@ against FAISS's GPU (its Metal path), by queries per search:
 
 | Exact search | CPU: 1 query | 100 | 10,000 | GPU: 1 query | 100 | 10,000 |
 | --- | --- | --- | --- | --- | --- | --- |
-| L2 | **1.66x** | **4.03x** | **1.65x** | 0.66x | **2.27x** | **5.30x** |
-| Cosine | **1.77x** | **3.40x** | **1.72x** | 0.74x | **2.41x** | **5.21x** |
-| Inner product | **1.03x** | **3.24x** | 0.79x | **1.92x** | **4.29x** | **5.17x** |
+| L2 | **2.04x** | **5.36x** | **2.07x** | 0.68x | **2.61x** | **6.03x** |
+| Cosine | **2.17x** | **7.64x** | **2.15x** | 0.75x | **2.82x** | **5.39x** |
+| Inner product | **1.14x** | **3.94x** | **1.05x** | **1.97x** | **4.44x** | **5.60x** |
 | L1 | **2.04x** | **1.95x** | **2.36x** | FAISS: none | FAISS: none | FAISS: none |
 | L-infinity | **11.38x** | **4.72x** | **5.24x** | FAISS: none | FAISS: none | FAISS: none |
 
