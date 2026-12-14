@@ -727,8 +727,10 @@ class Index:
                 words += f" ({1 - tried[2] / tried[3]:.0%} fewer distances than the width alone; ef {g.ef} a cap)"
             return words
         if tried and tried[2] is not None:
-            return (f"; a distance rule saved {1 - tried[2] / tried[3]:.0%} of the distances, below {STOP_GAIN:.0%}: "
-                    "not used")
+            saved = round(1 - tried[2] / tried[3], 2)               # rounded as printed, so that -0.4% reads as none
+            what = (f"saved {saved:.0%} of the distances" if saved > 0 else "saved none of the distances"
+                    if saved == 0 else f"computed {-saved:.0%} more distances")
+            return f"; a distance rule {what}, below {STOP_GAIN:.0%}: not used"
         return ""
 
     def _calibrate_graph(self, g, k1: int, dev: str):

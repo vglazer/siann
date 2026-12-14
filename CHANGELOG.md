@@ -4,6 +4,11 @@ siann's releases, newest first. From 1.0.0 the API (the names `siann` exports, a
 serving API) changes only with a new major version. Earlier releases are described on
 [GitHub](https://github.com/vglazer/siann/releases).
 
+## Unreleased
+
+- `index.plan` says the distance rule "saved none of the distances" where its saving rounds to zero (it said
+  "-0%"), and how many more it computed where it cost more.
+
 ## 3.2.1
 
 - **The TPU backend runs on a TPU.** In 3.2.0 its first search failed on a real TPU: TorchTPU evaluates the

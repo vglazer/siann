@@ -64,3 +64,19 @@ def test_the_inner_product_is_not_offered_a_rule(monkeypatch):
     assert "distance rule" not in graph_line(index) and "stopping a search" not in graph_line(index)
     with pytest.raises(ValueError, match="not distances"):
         index._ivf.core("graph").set_graph_stop(1.1)
+
+
+@pytest.mark.parametrize(("used", "baseline", "words"), [
+    (700, 1000, "saved 30% of the distances"), (1002, 1000, "saved none of the distances"),
+    (1050, 1000, "computed 5% more distances")])
+def test_the_plan_says_what_the_unused_rule_saved(used, baseline, words):
+    """Not kept: the plan says what the rule saved, none where that rounds to zero (not "-0%"), or what it cost."""
+    from types import SimpleNamespace
+
+    from siann._index import Index
+    index = Index.__new__(Index)
+    index._stop_tried = (0.1, 0.95, used, baseline)
+    g = SimpleNamespace(stop=None, ef=40)
+    assert words in index._stop_words(g)
+    assert "-0%" not in index._stop_words(g)
+

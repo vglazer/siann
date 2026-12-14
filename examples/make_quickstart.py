@@ -330,6 +330,25 @@ siann needs no other library for graphs. Optional plug-ins can build them faster
 ([PLUGINS]({GH}PLUGINS.md)); `graph_builder=` and `graph_search=` choose who builds and who searches, and
 `siann.Index.from_cagra(path, metric, recall=...)` imports a graph a plug-in built and saved on its own.
 """),
+    md("""
+A graph NVIDIA's cuVS built on a GPU can also be studied on any machine as cuVS built it: `siann.read_cagra` reads
+it, every edge kept, without cuVS. The repository has a small one, built by cuVS on a T4: 2,000 Gaussian vectors of
+32 dimensions, with cuVS's default 64 edges per node.
+"""),
+    code("""
+from pathlib import Path
+
+name = "python/tests/cuvs_files/fixture_sqeuclidean_default_data.cagra"
+path = next((p for p in (Path(name), Path("..") / name) if p.exists()), None)  # from the repository or examples/
+if path is None:
+    print("this cell reads", name, "from a clone of siann's repository")
+else:
+    g = siann.read_cagra(path)
+    print(f"cuVS's graph as built: {len(g.links):,} nodes, {g.degree} edges each, by {g.metric}; "
+          f"vectors {g.vectors.shape}")
+    imported = siann.Index.from_cagra(path, "l2", recall=0.9)
+    print("as a siann index:", next(ln.strip() for ln in str(imported.plan).splitlines() if "graph index" in ln))
+"""),
 
     # 5. Where searches run
     md("""
