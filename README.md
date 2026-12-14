@@ -88,9 +88,6 @@ beat. Each figure is siann's queries per second divided by FAISS's on the same d
 faster: exact search returning the same neighbors, approximate search at the same recall.
 [BENCHMARKS](BENCHMARKS.md) has the measurements and the scripts that reproduce them.
 
-The Mac numbers are from a dedicated Apple M3 Max, the NVIDIA numbers from a Tesla T4 rented on Kaggle, and the
-Linux numbers from shared machines, which are noisier ([BENCHMARKS](BENCHMARKS.md) gives each run).
-
 **On a Mac** (an Apple M3 Max). Exact search, siann's CPU against FAISS's CPU and siann's GPU
 against FAISS's GPU (its Metal path), by queries per search:
 
