@@ -13,16 +13,16 @@
 GPUs. siann calibrates to your data, chooses how to search, says why, and measures your machine when you ask; one
 index file goes from the first experiment to a Rust service.**
 
-- **Fast.** Usually faster than FAISS on the same hardware: on a Mac, exact search in batches runs 1.6-5.3 times as
-  fast and approximate search 1.0-4.3 times as fast for single queries; on an NVIDIA T4, approximate search in batches
-  runs 1.3-3.1 times as fast. By L1 and L-infinity, for which FAISS has no fast path, siann's lead is far larger: up
-  to 5 times by L1 and 36 times by L-infinity on the CPU. [How it compares](#how-it-compares) has every case,
-  including those where FAISS is faster.
+- **Fast.** Usually faster than FAISS on the same hardware. On a Mac, exact search in batches runs 1.6-5.3 times as
+  fast, and approximate search 1.0-4.3 times as fast for single queries on the CPU and 2.4-36 times in batches on
+  the GPU; on an NVIDIA T4, approximate search in batches runs 1.3-3.1 times as fast. By L1 and L-infinity, for
+  which FAISS has no fast path, siann's lead is far larger: up to 5 times by L1 and 36 times by L-infinity on the
+  CPU. [How it compares](#how-it-compares) has every case, including those where FAISS is faster.
 - **The same everywhere.** Exact search, an IVF and CAGRA graphs (a graph index designed for GPUs), by L2, cosine,
-  inner product, L1 and L-infinity, all in siann's own code: Rust on the CPU, Metal on Apple's GPU, Triton on
-  NVIDIA's, and, experimentally, Pallas for exact search on Google's TPUs
-  ([BACKENDS](BACKENDS.md#pytorch-tpu-experimental)). Every device finds the same neighbors, up to near-ties, and
-  an index saved on one machine loads on another, in Python or in a Rust service.
+  inner product, L1 and L-infinity on every device (FAISS has no GPU search for L1 and L-infinity), all in siann's
+  own code: Rust on the CPU, Metal on Apple's GPU, Triton on NVIDIA's, and, experimentally, Pallas for exact search
+  on Google's TPUs ([BACKENDS](BACKENDS.md#pytorch-tpu-experimental)). Every device finds the same neighbors, up to
+  near-ties, and an index saved on one machine loads on another, in Python or in a Rust service.
 - **A like-for-like benchmark across hardware.** The same index, at the same recall, searched by the same
   algorithms on every device: a difference in speed is the hardware's.
 - **A test-bed for research on CAGRA graphs.** Build a CAGRA graph once, with siann or with NVIDIA's
@@ -30,7 +30,8 @@ index file goes from the first experiment to a Rust service.**
   cuVS's graph as built, `siann.Index.from_cagra` makes a siann index of it, `index.graph_stats` counts each
   search's work, and siann's own graph of the same vectors is one build away, to compare with
   ([PLUGINS](PLUGINS.md#graphs-built-elsewhere)).
-- **It chooses, explains, and lets you override.** Give a recall target and siann calibrates how deep to search.
+- **It chooses, explains, and lets you override.** Give a recall target and siann calibrates how deep to search,
+  instead of you tuning it by hand.
   How each search runs follows defaults chosen for a typical laptop; on a server or a cloud VM, `index.tune()`
   measures the machine instead. `index.plan` says what siann chose and why, and every choice can be overridden
   ([What siann chooses for you](#what-siann-chooses-for-you)).
@@ -66,7 +67,9 @@ that suits it: GPUs build and take large batches, CPUs answer single queries and
 
 - **How hard to search.** A recall target is calibrated when the index is built: the fewest IVF lists and the
   narrowest graph search that reach it on a sample of queries. It holds on average for queries like the sample, so
-  pass representative `calibration_queries=` ([TUNING](TUNING.md) shows how close it lands).
+  pass representative `calibration_queries=` ([TUNING](TUNING.md) shows how close it lands). Where it pays, each
+  graph search also stops early, once the remaining candidates are clearly farther than what it has found: 1.5 times
+  as fast on GloVe ([IMPLEMENTATION](IMPLEMENTATION.md)).
 - **Which method, on which device, for each batch size.** By default, the graph on the CPU for single queries and
   small batches, the GPU for large ones. These defaults are close to the fastest in most cases; `index.tune()`, or
   `tune=True` at the build, measures your machine instead ([TUNING](TUNING.md#how-to-tune)).
