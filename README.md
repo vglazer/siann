@@ -14,7 +14,7 @@ GPUs. siann calibrates to your data, chooses how to search, says why, and measur
 index file goes from the first experiment to a Rust service.**
 
 - **Fast.** Against FAISS on the same hardware, CPU against CPU and GPU against GPU: on a Mac, exact search in
-  batches 1.6-5.3 times as fast on either device (but for large inner-product batches on the CPU, 0.79 times), and
+  batches 1.6-5.3 times as fast on either device in most cases, and
   approximate search on the CPU at the same recall 1.0-4.3 times FAISS's HNSW for single queries; on an NVIDIA T4,
   siann's IVF and graph 1.3-3.1 times FAISS's GPU IVF in batches. [How it compares](#how-it-compares) has every
   case, including those where FAISS is faster.
@@ -26,16 +26,12 @@ index file goes from the first experiment to a Rust service.**
   work through PyTorch's ROCm builds, but are untested.
 - **A like-for-like benchmark across hardware.** One index, calibrated to one recall target and searched by the same
   algorithms on the CPU, Apple's GPU and NVIDIA's (and, for exact search, a TPU), each device checked to find the
-  same neighbors: a difference in speed is the hardware's, not a different index or a different recall. A CAGRA
-  graph cuVS built joins in without a rebuild, searched by siann on every device or by cuVS's own search on
-  NVIDIA, on the same graph; `index.graph_stats` counts each search's work, to study a graph apart from any
-  hardware.
-- **A test-bed for research on CAGRA graphs, on any hardware.** Build a CAGRA graph once, on an NVIDIA GPU with
-  cuVS or siann or on a Mac with siann, and study it anywhere, without the GPU: `siann.read_cagra(path)` reads
-  cuVS's graph as cuVS built it, every link kept, on a Mac or any CPU and without cuVS, for your own analysis or
-  search code; `siann.Index.from_cagra` makes a siann index of it, whose `index.graph_stats` counts each search's
-  work; and siann's own graph of the same vectors is one build away, to compare with. Ideas for searching CAGRA
-  graphs can be tried there before they reach a GPU ([PLUGINS](PLUGINS.md#graphs-built-elsewhere)).
+  same neighbors: a difference in speed is the hardware's, not a different index or a different recall.
+- **A test-bed for research on CAGRA graphs.** Build a CAGRA graph once, with siann or with NVIDIA's
+  [cuVS](https://github.com/rapidsai/cuvs), and study it on any machine, without the GPU: `siann.read_cagra` reads
+  cuVS's graph as built, `siann.Index.from_cagra` makes a siann index of it, `index.graph_stats` counts each
+  search's work, and siann's own graph of the same vectors is one build away, to compare with
+  ([PLUGINS](PLUGINS.md#graphs-built-elsewhere)).
 - **It chooses, explains, and lets you override.** Give a recall target and siann calibrates how deep to search on
   your data. How each search runs (the method, the device, the CPU's settings) follows defaults chosen for a
   typical laptop, which need no tuning there; on a server or a cloud VM, whose sizes vary, `index.tune()`, the one
@@ -59,13 +55,9 @@ that suits it: GPUs build and take large batches, CPUs answer single queries and
 
 1. **Build on a GPU, or bring a graph.** siann builds a graph over a million vectors in 11-17 seconds on a Mac's
    GPU, and on NVIDIA GPUs too, calibrated to a recall target on your queries:
-   `siann.Index(xb, "cosine", recall=0.95, kind="graph", calibration_queries=xq).save("docs.siann")`. On NVIDIA GPUs,
-   [cuVS](https://github.com/rapidsai/cuvs) (NVIDIA's vector search library), if installed, can build the graph
-   instead: an optional plug-in, which siann does not need ([PLUGINS](PLUGINS.md#cuvs)). A CAGRA graph cuVS already
-   built and saved becomes a siann index without a rebuild, and without cuVS: `siann.Index.from_cagra(path,
-   "cosine", recall=0.95)`; cuVS's default 64 links per vector are pruned to siann's 32, which searches within 4% of
-   the original's speed; `siann.read_cagra(path)` reads the graph as built instead, all 64 links, to study it
-   ([PLUGINS](PLUGINS.md#graphs-built-elsewhere)).
+   `siann.Index(xb, "cosine", recall=0.95, kind="graph", calibration_queries=xq).save("docs.siann")`. On NVIDIA GPUs, cuVS
+   can build it instead, an optional plug-in, and a graph cuVS already saved becomes a siann index without a rebuild
+   ([PLUGINS](PLUGINS.md#cuvs)).
 2. **Study it in Python,** on a laptop or in a notebook: `index.plan` says what was chosen and why, every choice
    can be pinned and compared, exact search checks the neighbors, `index.calibrate(queries)` retargets it as real
    queries arrive, and `index.add()` grows it, new vectors linked into the graph without a rebuild.
@@ -88,7 +80,7 @@ that suits it: GPUs build and take large batches, CPUs answer single queries and
 - **Which method, on which device, for each batch size.** By siann's defaults, without timing: the graph on the CPU
   for single queries and small batches, the GPU for large ones, the IVF where there is no graph; exact search on
   the GPU from a batch size set per metric. They are the same on every build and close to the fastest in most
-  cases, but not all (Music-100's batches on 4 Linux CPUs: 0.65-0.95 of the fastest). `index.tune()`, or
+  cases, but not all. `index.tune()`, or
   `tune=True` at the build, measures every path, exact search's device and the CPU's own settings on your machine
   ([TUNING](TUNING.md#how-to-tune)).
 - **A graph where it pays, by any metric.** siann's own graphs serve L1 and L-infinity as well (by L1 on SIFT1M,
@@ -111,11 +103,9 @@ search at matched recall. [BENCHMARKS](BENCHMARKS.md) has the measurements, each
 reproduce them.
 
 The Mac numbers are from a dedicated Apple M3 Max, the NVIDIA numbers from a Tesla T4 rented on Kaggle, and the
-Linux numbers from shared machines, which are noisier. The Mac's approximate search and the Linux CPUs are measured
-with siann 3.2.0, tuned on each machine (`tune=True`), as it would be deployed, and the NVIDIA figures and the Mac's
-exact search by L1 and L-infinity with siann 3.2.0; the Mac's other exact search with siann 2.3.0 ([BENCHMARKS](BENCHMARKS.md) gives each).
+Linux numbers from shared machines, which are noisier ([BENCHMARKS](BENCHMARKS.md) gives each run).
 
-**On a Mac** (an Apple M3 Max, FAISS 1.16). Exact search, siann's CPU against FAISS's CPU and siann's GPU
+**On a Mac** (an Apple M3 Max). Exact search, siann's CPU against FAISS's CPU and siann's GPU
 against FAISS's GPU (its Metal path), by queries per search:
 
 | Exact search | CPU: 1 query | 100 | 10,000 | GPU: 1 query | 100 | 10,000 |
@@ -159,7 +149,7 @@ recall siann reached); in brackets, siann's fastest GPU path:
 siann routes single queries to its CPU, where a GPU call's fixed cost does not apply. DBpedia has no GPU row: FAISS's
 GPU IVF, run in a process of its own, does not fit in the Mac's 64 GB beside the rest of the comparison.
 
-**On an NVIDIA GPU** (a Tesla T4 on Kaggle, FAISS 1.14; 200,000 vectors of 128 dimensions), siann's GPU against
+**On an NVIDIA GPU** (a Tesla T4 on Kaggle; 200,000 vectors of 128 dimensions), siann's GPU against
 FAISS's GPU:
 
 | Search | 1 query | 100 queries | 1,000 queries |
@@ -173,16 +163,15 @@ FAISS's GPU:
 Exact search on Gaussian vectors against FAISS's GPU brute force; approximate search on SIFT's first 200,000
 against FAISS's GPU IVF (`GpuIndexIVFFlat`) with as many lists, at the recall siann's target reached. A single
 query costs siann's GPU a call's fixed time, so siann routes single queries to its CPU; FAISS's CPU was not
-measured there. FAISS's graph index on NVIDIA GPUs (`GpuIndexCagra`) runs cuVS's CAGRA search; on the same T4
-siann's search is 2.2-3.3 times as fast for single queries and 1.7-2.4 times in batches of 100, and from 1,000
-queries at recall 0.99 cuVS's is 4-6% faster: `graph_search="cuvs"` searches with it ([PLUGINS](PLUGINS.md)).
+measured there. FAISS's graph index on NVIDIA GPUs runs cuVS's CAGRA search, which siann can also search with
+(`graph_search="cuvs"`); [PLUGINS](PLUGINS.md#cuvs) compares the two.
 
 **On Linux CPUs** siann's lead is smaller, and FAISS leads in more cases. On GitHub's shared 4-CPU runners
 (x86-64 and ARM; synthetic data, one pass each, which differ by up to about 30%), siann's exact search is 0.83-3.8
 times FAISS's for L2 and inner product, 1.5-5.0 times for L1 and 14-36 times for L-infinity. In approximate search
 there, siann's IVF is 6.2-6.3 times FAISS's IVF on single queries and 0.83-1.78 times from 10 queries, and FAISS's
 HNSW is 1.04-2.5 times as fast as siann's IVF. With siann's graph, on SIFT1M and Music-100 in a 4-CPU Linux
-container, siann is 0.95-1.49 times FAISS's HNSW (siann 2.3.1). [BENCHMARKS](BENCHMARKS.md#on-linux) has the tables.
+container, siann is 0.95-1.49 times FAISS's HNSW. [BENCHMARKS](BENCHMARKS.md#on-linux) has the tables.
 
 ## Install
 
