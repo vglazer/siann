@@ -23,8 +23,8 @@ cells = [
     md(f"""
 # siann quickstart
 
-siann is fast nearest-neighbor search on the CPU (Linux, macOS and Windows) and on Apple and NVIDIA GPUs, with few dependencies: exact
-search, an IVF and CAGRA graphs, with the same methods and neighbors on each, so an index you build on one
+siann is fast nearest-neighbor search on the CPU (Linux, macOS and Windows) and on Apple and NVIDIA GPUs (and exact
+search on Google's TPUs), with few dependencies: exact search, an IVF and CAGRA graphs, with the same methods and neighbors on each, so an index you build on one
 machine is searched on another, in Python or from Rust. It picks the method and, for each batch size, the device, by sensible defaults, or
 from timings on your machine with `index.tune()`, and with a recall target it calibrates how deep to search on your data; `index.plan`
 says what it chose.
@@ -526,7 +526,9 @@ print(routing(loaded))
 - **PyTorch instead of MLX.** siann's GPU kernels run on MLX or on PyTorch's MPS backend: the same Metal
   code, the same neighbors. `backend="torch"` runs every GPU step through PyTorch, without importing MLX, for
   programs that already use it (`pip install siann[torch]`). On a machine with an NVIDIA GPU, the same
-  `backend="torch"` runs exact search, the IVF and graph search there, through siann's Triton kernels.
+  `backend="torch"` runs exact search, the IVF and graph search there, through siann's Triton kernels. On a Google
+  Cloud TPU VM, with `pip install "siann[tpu]"`, the same `backend="torch"` runs exact search on the TPU, through
+  siann's Pallas kernel; the rest stays on the CPU.
 - **Memory.** On Apple silicon the GPU's memory is the machine's. siann splits each GPU search to stay within
   a budget (4 GB, or a quarter of what the GPU can use on smaller machines), which never changes the results,
   and keeps an index too large for the GPU on the CPU. The plan's memory line says which.
