@@ -145,10 +145,11 @@ Exact search on Gaussian vectors; approximate search on SIFT's first 200,000, ag
 recall. siann routes single queries to its CPU. FAISS's graph index on NVIDIA GPUs runs cuVS's search, which siann
 can use too ([PLUGINS](PLUGINS.md#cuvs) compares them).
 
-**On Linux CPUs** siann's lead is smaller, and FAISS leads in more cases. On GitHub's shared 4-CPU runners, siann's
-exact search is 0.83-3.8 times FAISS's for L2 and inner product, 1.5-5.0 times for L1 and 14-36 times for
-L-infinity; FAISS's HNSW is 1.04-2.5 times as fast as siann's IVF. With siann's graph, in a 4-CPU Linux container,
-siann is 0.95-1.49 times FAISS's HNSW. [BENCHMARKS](BENCHMARKS.md#on-linux) has the tables.
+**On Linux CPUs** siann's lead is smaller. On GitHub's shared 4-CPU runners, siann's exact search is 1.5-5.0 times
+FAISS's for L1 and 14-36 times for L-infinity, and 0.83-3.8 times for L2 and inner product, where FAISS leads in
+some cases. In approximate search, in a 4-CPU Linux container, siann's graph is 0.95-1.49 times FAISS's HNSW.
+The runners measured siann's IVF rather than its graph; there FAISS's HNSW is 1.04-2.5 times as fast.
+[BENCHMARKS](BENCHMARKS.md#on-linux) has the tables.
 
 ## Install
 
