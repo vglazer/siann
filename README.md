@@ -20,8 +20,8 @@ index file goes from the first experiment to a Rust service.**
   CPU. [How it compares](#how-it-compares) has every case, including those where FAISS is faster.
 - **The same everywhere.** Exact search, an IVF and CAGRA graphs (a graph index designed for GPUs), by L2, cosine,
   inner product, L1 and L-infinity on every device (FAISS has no GPU search for L1 and L-infinity), all in siann's
-  own code: Rust on the CPU, Metal on Apple's GPU, Triton on NVIDIA's, and, experimentally, Pallas for exact search
-  on Google's TPUs ([BACKENDS](BACKENDS.md#pytorch-tpu-experimental)). Every device finds the same neighbors, up to
+  own code: Rust on the CPU, Metal on Apple's GPU, Triton on NVIDIA's, and Pallas for exact search
+  on Google's TPUs ([BACKENDS](BACKENDS.md#pytorch-tpu)). Every device finds the same neighbors, up to
   near-ties, and an index saved on one machine loads on another, in Python or in a Rust service.
 - **A like-for-like benchmark across hardware.** The same index, at the same recall, searched by the same
   algorithms on every device: a difference in speed is the hardware's.
@@ -163,7 +163,7 @@ Python 3.12 or later. siann runs on the CPU on Linux, macOS and Windows, and on 
 it also searches on NVIDIA GPUs. Wheels cover Linux (x86-64 and ARM), macOS (Apple silicon) and Windows (x86-64);
 the x86-64 ones need AVX2 (Intel from 2013, AMD from 2015), and `pip install --no-binary siann siann` builds from
 source elsewhere, with a [Rust](https://rustup.rs) toolchain. On a Google Cloud TPU VM, `pip install "siann[tpu]"`
-adds the experimental TPU backend ([BACKENDS](BACKENDS.md#pytorch-tpu-experimental)).
+adds the TPU backend ([BACKENDS](BACKENDS.md#pytorch-tpu)).
 
 ## Python
 

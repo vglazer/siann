@@ -141,7 +141,7 @@ class Torch(Backend):
 
     @functools.cache  # noqa: B019 (one instance per process)
     def device(self) -> str | None:
-        """"mps", "cuda", "tpu" (TorchTPU, experimental: siann.tpu), or None where PyTorch is missing or finds none
+        """"mps", "cuda", "tpu" (TorchTPU: siann.tpu), or None where PyTorch is missing or finds none
         of them (checked once per process)."""
         import os
         forced = os.environ.get("SIANN_TORCH_DEVICE")
@@ -186,7 +186,7 @@ class Torch(Backend):
 
     @property
     def label(self) -> str:
-        return {"mps": "PyTorch (MPS)", "cuda": "PyTorch (CUDA)", "tpu": "PyTorch (TPU, experimental)"}.get(
+        return {"mps": "PyTorch (MPS)", "cuda": "PyTorch (CUDA)", "tpu": "PyTorch (TPU)"}.get(
             self.device(), f"PyTorch ({self.device()})")
 
     def missing(self) -> str:

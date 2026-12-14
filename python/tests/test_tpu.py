@@ -40,6 +40,24 @@ def exact(x, q, k, metric):
     return np.stack([np.lexsort((np.arange(len(x)), row))[:k] for row in d])
 
 
+def test_the_kernel_function_s_annotations_resolve_as_torchtpu_reads_them(monkeypatch):
+    """TorchTPU's jax_op evaluates the function's annotations with inspect.signature(..., eval_str=True) in the
+    module's globals; string annotations naming jax, imported lazily, failed there on a real TPU (NameError)."""
+    import inspect
+
+    import jax
+    seen = []
+    monkeypatch.setattr(tpu, "jax_op", lambda name, fn: seen.append(fn) or fn)
+    tpu._op.cache_clear()
+    try:
+        tpu._op(10, True)
+    finally:
+        tpu._op.cache_clear()
+    sig = inspect.signature(inspect.unwrap(seen[0]), eval_str=True)
+    assert all(p.annotation is jax.Array for p in sig.parameters.values())
+    assert sig.return_annotation is jax.Array
+
+
 @pytest.mark.parametrize("metric", ["l2", "ip"])
 def test_exact_search_on_the_tpu_path_matches_numpy(cpu_tpu, metric):
     rng = np.random.default_rng(1)
@@ -93,7 +111,7 @@ def test_an_exact_index_searches_on_the_tpu(tpu_index):
     q = rng.standard_normal((200, 16), dtype=np.float32)
     for metric in ("l2", "cosine", "ip"):
         index = siann.Index(x, metric, backend="torch")
-        assert "TPU found (experimental): exact search on the TPU" in str(index.plan)
+        assert "TPU found: exact search on the TPU" in str(index.plan)
         tpu_index.clear()
         got = index.search(q, 10, device="gpu")
         assert tpu_index, metric                                     # the TPU path ran

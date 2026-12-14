@@ -1,0 +1,48 @@
+Colab, TPU v5e-1, 2026-12-14: benchmarks/colab/tpu_backend.ipynb (siann built from main, 3.2.0 with the annotation fix
+of 3.2.1 patched into the installed siann/tpu.py before step 6; TorchTPU, libtpu 0.0.50, Python 3.13.18). Steps 1 and 6;
+TorchTPU's and JAX's log lines and warnings left out.
+
+step 1 of 6: Which TPU
+TPU_ACCELERATOR_TYPE v5e-1
+
+step 6 of 6: Check siann's TPU backend
+siann 3.2.0; PyTorch's device: tpu; 200,000 x 128 Gaussian vectors
+
+1. the TPU found
+  PASS  PyTorch's backend reports the device 'tpu'
+  PASS  the plan names the TPU: TPU found (experimental): exact search on the TPU from 5 queries per batch
+
+2. exact search on the TPU against siann's on the CPU (ties counted as found)
+  PASS  l2, k = 1, batches 1, 7, 100, 1000, 5000: worst agreement 1.0000
+  PASS  l2, k = 10, batches 1, 7, 100, 1000, 5000: worst agreement 1.0000
+  PASS  l2, k = 100, batches 1, 7, 100, 1000, 5000: worst agreement 1.0000
+  PASS  cosine, k = 1, batches 1, 7, 100, 1000, 5000: worst agreement 1.0000
+  PASS  cosine, k = 10, batches 1, 7, 100, 1000, 5000: worst agreement 1.0000
+  PASS  cosine, k = 100, batches 1, 7, 100, 1000, 5000: worst agreement 1.0000
+  PASS  ip, k = 1, batches 1, 7, 100, 1000, 5000: worst agreement 1.0000
+  PASS  ip, k = 10, batches 1, 7, 100, 1000, 5000: worst agreement 1.0000
+  PASS  ip, k = 100, batches 1, 7, 100, 1000, 5000: worst agreement 1.0000
+
+3. what the TPU's kernel does not cover runs on the CPU
+  PASS  L1: the plan says the CPU
+  PASS  L1: routed to the CPU at any batch
+  PASS  L1: results equal the CPU's
+  PASS  k = 200: results equal the CPU's
+
+4. an IVF index: approximate search on the CPU, exact search on the TPU
+  PASS  the plan says approximate searches stay on the CPU
+  PASS  its only TPU path is exact search: ['gpu-exact']
+  PASS  batches of 1 and 4,096 route to the CPU
+
+5. timing (queries per second; median of interleaved rounds [lowest, highest]); the CPU: 24 CPUs, no BLAS linked (a build from source: the release wheels link one, which is faster for exact search on the CPU)
+    100 queries: first call 0.00 s, the next 0.002 s
+  1,000 queries: first call 0.01 s, the next 0.009 s
+  4,096 queries: first call 0.03 s, the next 0.028 s
+  batch   100: TPU     48,432 [36,953, 51,821]   CPU        995 [992, 3,598]   TPU / CPU 48.66
+  batch 1,000: TPU    100,140 [98,006, 107,193]   CPU        884 [843, 948]   TPU / CPU 113.28
+  batch 4,096: TPU    144,258 [143,350, 148,048]   CPU        832 [829, 859]   TPU / CPU 173.36
+  index.tune() in 22.5 s: TPU found (experimental): exact search on the TPU from 1 queries per batch
+
+all checks passed
+(Before the patch, the same step failed at its first TPU search: NameError: name 'jax' is not defined, from
+torch.tpu.pallas.jax_op evaluating the kernel's string annotations.)

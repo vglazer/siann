@@ -1,5 +1,4 @@
-"""siann: fast nearest-neighbor search on any CPU and on Apple and NVIDIA GPUs (and, experimentally, exact search on
-TPUs), with few dependencies.
+"""siann: fast nearest-neighbor search on any CPU and on Apple and NVIDIA GPUs (and exact search on TPUs), with few dependencies.
 
 ``siann.Index(xb, metric)`` builds an index over dense base vectors and ``index.search(xq, k)`` returns each
 query's k nearest, exactly; ``siann.Index(xb, metric, recall=0.95)`` builds an IVF and a CAGRA graph instead,

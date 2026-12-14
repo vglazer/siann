@@ -1,4 +1,4 @@
-"""siann's TPU backend (experimental) checked on a TPU: siann.Index(backend="torch") on TorchTPU, exact search on the
+"""siann's TPU backend checked on a TPU: siann.Index(backend="torch") on TorchTPU, exact search on the
 TPU through siann's Pallas kernel (siann.tpu), everything else on the CPU.
 
 Checks, each printed PASS or FAIL, then a summary:
@@ -87,7 +87,7 @@ def main() -> None:
     index = siann.Index(xb, "l2", backend="torch")
     plan = str(index.plan)
     check("PyTorch's backend reports the device 'tpu'", _backends.get("torch").device() == "tpu")
-    check("the plan names the TPU", "TPU found (experimental)" in plan,
+    check("the plan names the TPU", "TPU found" in plan,
           next((line.strip() for line in plan.splitlines() if "TPU" in line), "no line names the TPU"))
 
     print("\n2. exact search on the TPU against siann's on the CPU (ties counted as found)", flush=True)

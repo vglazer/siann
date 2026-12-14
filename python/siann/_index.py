@@ -143,8 +143,8 @@ def _default_gpu() -> str | None:
 
 
 def _gpu_available() -> bool:
-    """Whether a GPU backend finds a GPU: Apple's (MLX or PyTorch), an NVIDIA one (PyTorch), or, experimentally, a
-    TPU (PyTorch through TorchTPU), which runs exact search alone."""
+    """Whether a GPU backend finds a GPU: Apple's (MLX or PyTorch), an NVIDIA one (PyTorch), or a TPU (PyTorch
+    through TorchTPU), which runs exact search alone."""
     return _default_gpu() is not None
 
 
@@ -340,8 +340,8 @@ class Index:
     available, each search goes to the GPU or the CPU by its batch size: exact search by siann's threshold for
     the metric, or the one ``index.tune()`` measured; otherwise the CPU), "gpu" or "cpu".
     ``backend`` is the framework siann's GPU work runs through, whenever a search or a build uses the GPU: "auto"
-    (MLX where it finds a GPU, otherwise PyTorch), "mlx" or "torch" (PyTorch on Apple's GPU, on an NVIDIA GPU, or,
-    experimentally, on a Google Cloud TPU through TorchTPU, where only exact search by L2, cosine or inner product,
+    (MLX where it finds a GPU, otherwise PyTorch), "mlx" or "torch" (PyTorch on Apple's GPU, on an NVIDIA GPU, or on
+    a Google Cloud TPU through TorchTPU, where only exact search by L2, cosine or inner product,
     k up to 128, runs on the TPU and everything else on the CPU); the CPU always runs siann's Rust code. Each device's copy of the vectors is built the first time a search needs it; an index too
     large for the GPU's memory stays on the CPU. ``index.plan`` says what was chosen and why.
 
@@ -584,11 +584,12 @@ class Index:
             reasons.append(f"GPU found, but {self._too_big}: every search on the CPU")
         elif device != "auto":
             reasons.append(f"device={device!r} given")
-        elif gpu and not _backends.get(self._gpu).approximate:      # a TPU (experimental): exact search alone
+        elif gpu and not _backends.get(self._gpu).approximate:      # a TPU: exact search alone
             can = self._exact_on_gpu()
-            reasons.append("TPU found (experimental): " + (
+            reasons.append("TPU found: " + (
                 "approximate searches on the CPU (the TPU runs exact search alone)" if self._ivf is not None else
-                f"exact search on the TPU from {self._exact_gpu_from():,} queries per batch" if can and
+                f"exact search on the TPU from {self._exact_gpu_from():,} "
+                f"{'query' if self._exact_gpu_from() == 1 else 'queries'} per batch" if can and
                 self._exact_gpu_from() is not None else
                 f"exact search on the CPU (the TPU's kernel is for L2, cosine and inner product, not {self.metric})"
                 if not can else "exact search on the CPU"))

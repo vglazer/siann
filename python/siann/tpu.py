@@ -1,4 +1,4 @@
-"""Exact search on a Google TPU, from PyTorch (experimental): siann's Pallas kernel (siann.pallas_kernels), called
+"""Exact search on a Google TPU, from PyTorch: siann's Pallas kernel (siann.pallas_kernels), called
 through TorchTPU's ``torch.tpu.pallas.jax_op``, which runs a JAX function on PyTorch tensors on the device "tpu".
 
 ``copy`` puts the base on the TPU once, padded to the kernel's base block, with each row's term of the score (L2
@@ -70,8 +70,12 @@ def _op(k: int, interpret: bool):
 
     from .pallas_kernels import knn
 
-    def run(x: jax.Array, norms: jax.Array, q: jax.Array) -> jax.Array:
+    def run(x, norms, q):
         return knn(x, norms, q, k, interpret=interpret)
+    # TorchTPU's jax_op reads the annotations and evaluates any that are strings in the module's globals, where jax
+    # is not (it is imported here, being optional): give them as the objects themselves, not as this module's
+    # string annotations (from __future__ import annotations).
+    run.__annotations__ = {"x": jax.Array, "norms": jax.Array, "q": jax.Array, "return": jax.Array}
     return jax_op(f"siann::tpu_knn_k{k}", run)
 
 

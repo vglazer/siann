@@ -4,6 +4,17 @@ siann's releases, newest first. From 1.0.0 the API (the names `siann` exports, a
 serving API) changes only with a new major version. Earlier releases are described on
 [GitHub](https://github.com/vglazer/siann/releases).
 
+## 3.2.1
+
+- **The TPU backend runs on a TPU.** In 3.2.0 its first search failed on a real TPU: TorchTPU evaluates the
+  kernel's type annotations, which siann wrote as strings naming JAX, imported only where it is used (`NameError:
+  name 'jax' is not defined`). The annotations are now the types themselves, and a test resolves them as TorchTPU
+  does. Checked on a TPU v5e (Colab): exact search there finds the CPU's neighbors by L2, cosine and inner product, and
+  every other check of `benchmarks/tpu_backend_check.py` passes ([BACKENDS](BACKENDS.md#pytorch-tpu)).
+- **The TPU backend is no longer experimental:** it passes every check on a real TPU. It relies on TorchTPU, whose
+  `jax_op` (which runs siann's kernel from PyTorch) is itself experimental and may change; BACKENDS says so.
+- `index.plan` says "1 query per batch", not "1 queries".
+
 ## 3.2.0
 
 - **An experimental TPU backend.** With `backend="torch"` on a Google Cloud TPU (TorchTPU, `pip install
@@ -12,7 +23,7 @@ serving API) changes only with a new major version. Earlier releases are describ
   precision, the neighbors the CPU finds, and no distance matrix in memory. The kernel searched a million vectors
   2.5 times as fast as PyTorch's own exact search on a TPU v5e. Approximate search and building stay on the CPU,
   and `index.plan` says so. Checked in CI on an emulated TPU (PyTorch's CPU device, the kernel interpreted); not
-  yet run on a TPU itself ([BACKENDS](BACKENDS.md#pytorch-tpu-experimental)).
+  yet run on a TPU itself ([BACKENDS](BACKENDS.md#pytorch-tpu)).
 - **`siann.read_cagra(path)` reads a CAGRA graph built elsewhere as it was built** (`siann.CagraGraph`): a file
   cuVS or mlxvs saved, every link kept (cuVS's default 64; `Index.from_cagra` prunes them to siann's 32), with its
   metric, dimensions and the vectors where the file holds them, on any machine and without cuVS or MLX. With

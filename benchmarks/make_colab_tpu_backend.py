@@ -1,7 +1,7 @@
 """Writes benchmarks/colab/tpu_backend.ipynb, for Colab with a TPU, finishing within 15 minutes when run with Run All:
 TorchTPU installed and checked, siann built from a branch of its repository (its TPU backend is not yet released;
 Rust is installed for the build), then tpu_backend_check.py (embedded here, so the notebook and the script cannot
-drift apart): siann's experimental TPU backend checked, each check PASS or FAIL, and timed against the CPU.
+drift apart): siann's TPU backend checked, each check PASS or FAIL, and timed against the CPU.
 
     python make_colab_tpu_backend.py
 """
@@ -41,7 +41,7 @@ print((r.stdout + r.stderr).strip()[-2000:])
 def main() -> None:
     s = Steps(total=TOTAL)
     s.md(f"""
-# siann's TPU backend (experimental), checked on a TPU
+# siann's TPU backend, checked on a TPU
 
 Run on Colab (Runtime, Change runtime type, a TPU), then Run all: it finishes within 15 minutes. It installs
 TorchTPU and checks its Pallas route, builds siann from its repository's branch `{BRANCH}` (installing Rust for the

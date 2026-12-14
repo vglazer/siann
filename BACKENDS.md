@@ -3,7 +3,7 @@
 *Part of the [siann documentation](README.md#documentation).*
 
 A backend is the framework siann's GPU work runs through, the one `backend=` chooses: MLX or PyTorch's MPS backend
-on Apple's GPU, PyTorch with Triton on NVIDIA GPUs, and, experimentally, PyTorch with Pallas on Google's TPUs. The CPU always runs siann's own Rust code
+on Apple's GPU, PyTorch with Triton on NVIDIA GPUs, and PyTorch with Pallas on Google's TPUs (through TorchTPU, whose APIs are themselves experimental). The CPU always runs siann's own Rust code
 ([IMPLEMENTATION](IMPLEMENTATION.md#on-the-cpu)). siann runs the same kernels and methods on each backend and
 checks every result against exact search. This page describes what each backend offers and its pitfalls; [BENCHMARKS](BENCHMARKS.md) has the full measurements. The comparisons run through
 `benchmarks/backends.py`, which starts each backend in its own process.
@@ -15,7 +15,7 @@ checks every result against exact search. This page describes what each backend 
 | MLX 0.32 | GPU (Metal), CPU | yes: `mx.fast.metal_kernel` | 0.046 s / 0.081 s with siann's kernels |
 | PyTorch 2.15, MPS backend | GPU (Metal), CPU | yes: `torch.mps.compile_shader` | 0.10 s / 0.082 s with siann's kernels |
 | PyTorch, CUDA | NVIDIA GPUs | yes: Triton | on a T4, 200,000 x 128: 0.021 s / 0.066 s with siann's kernels |
-| PyTorch, TPU (experimental) | Google TPUs | yes: Pallas, through TorchTPU | exact search only (L2, cosine, inner product); [below](#pytorch-tpu-experimental) |
+| PyTorch, TPU | Google TPUs | yes: Pallas, through TorchTPU | exact search only (L2, cosine, inner product); [below](#pytorch-tpu) |
 
 For reference, on the CPU: FAISS 1.16, the benchmark siann is measured against, takes 0.39 s / 1.8 s, and siann's
 Rust code 0.47 s for L1.
@@ -122,7 +122,7 @@ AMD's data-center GPUs run 64-thread wavefronts. cuVS, the NVIDIA plug-in, does 
 - **Tested without a GPU:** the same code runs on PyTorch's CPU device through Triton's interpreter
   (`SIANN_TORCH_DEVICE=cpu TRITON_INTERPRET=1`), which is how CI checks it against NumPy.
 
-## PyTorch (TPU, experimental)
+## PyTorch (TPU)
 
 PyTorch on a Google Cloud TPU through [TorchTPU](https://github.com/google-pytorch/torch_tpu) (Google's PyTorch
 backend for TPUs, the device `"tpu"`), with siann's kernel written in Pallas (JAX's kernel language,
@@ -138,14 +138,18 @@ https://download.pytorch.org/whl/cpu`.
   again. L1, L-infinity and larger k search on the CPU.
 - **Approximate search and building run on the CPU:** the IVF, graphs and their builds. A TPU is built for dense
   matrix products, not the scattered reads an IVF scan or a graph search makes. `index.plan` says what runs where.
-- **The kernel's speed,** measured through TorchTPU on a TPU v5e (`benchmarks/torchtpu_pallas_probe.py`,
+- **The kernel's speed,** measured through TorchTPU on a TPU v5e (Colab; `benchmarks/torchtpu_pallas_probe.py`,
   `torchtpu_pallas_v5e.txt`; Gaussian vectors, 128 dimensions, k = 10): over 1,000,000 vectors, 57,174 queries per
   second in batches of 1,000 against PyTorch's own exact search's 22,829 (2.5 times); over 200,000, 1.5-1.9
   times; and batches of 10,000 over a million vectors, whose distance matrix PyTorch's search cannot fit in the
   TPU's 16 GB.
-- **What has been checked:** siann's TPU backend runs in CI on PyTorch's CPU device, with the kernel through
-  Pallas's interpreter and a stand-in for `jax_op` (`python/tests/test_tpu.py`), and has not yet run on a TPU
-  itself; `benchmarks/tpu_backend_check.py` (`benchmarks/colab/tpu_backend.ipynb`) checks it there. The kernel
-  has (above). The backend is experimental, and so is TorchTPU's `jax_op`, which may change.
+- **What has been checked:** on a TPU v5e (Colab), siann's TPU backend passes every check of
+  `benchmarks/tpu_backend_check.py` (`benchmarks/colab/tpu_backend.ipynb`, `tpu_backend_check_v5e.txt`): exact search
+  there finds the CPU's neighbors by L2, cosine and inner product, at k = 1, 10 and 100 and batches of 1 to 5,000;
+  L1 and k above 128 run on the CPU; an IVF index keeps approximate search on the CPU. Over 200,000 vectors of 128
+  dimensions it searched 48,000-144,000 queries per second in batches of 100-4,096. In CI it runs on PyTorch's CPU
+  device, the kernel through Pallas's interpreter and a stand-in for `jax_op` (`python/tests/test_tpu.py`), with a
+  test that the kernel's annotations resolve as TorchTPU reads them. TorchTPU marks its own `jax_op`,
+  through which siann calls the kernel, as experimental, so it may change.
 - **When exact search moves to the TPU:** from siann's default batch size for the metric, measured on a Mac, until
   `index.tune()` measures this machine.
