@@ -13,11 +13,10 @@
 GPUs. siann calibrates to your data, chooses how to search, says why, and measures your machine when you ask; one
 index file goes from the first experiment to a Rust service.**
 
-- **Fast.** Against FAISS on the same hardware, CPU against CPU and GPU against GPU: on a Mac, exact search in
-  batches 1.6-5.3 times as fast on either device in most cases, and
-  approximate search on the CPU at the same recall 1.0-4.3 times FAISS's HNSW for single queries; on an NVIDIA T4,
-  siann's IVF and graph 1.3-3.1 times FAISS's GPU IVF in batches. [How it compares](#how-it-compares) has every
-  case, including those where FAISS is faster.
+- **Fast.** Usually faster than FAISS on the same hardware: on a Mac, exact search in batches runs 1.6-5.3 times as
+  fast and approximate search 1.0-4.3 times as fast for single queries; on an NVIDIA T4, approximate search in batches
+  runs 1.3-3.1 times as fast. [How it compares](#how-it-compares) has every case, including those where FAISS is
+  faster.
 - **The same everywhere.** Exact search, an IVF and CAGRA graphs (a graph index designed for GPUs), by L2, cosine,
   inner product, L1 and L-infinity, each in siann's own code on every device: Rust on the CPU (Linux, macOS and
   Windows; x86-64 and ARM), Metal on Apple's GPU, Triton on NVIDIA's, and, experimentally, exact search on Google's
