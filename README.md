@@ -49,7 +49,7 @@ With siann, one index file and one engine go from the first experiment to the se
 that suits it: GPUs build and take large batches, CPUs answer single queries and serve.
 
 1. **Build on a GPU, or bring a graph.** siann builds a graph over a million vectors in 11-17 seconds on a Mac's
-   GPU, and on NVIDIA GPUs too, calibrated to a recall target on your queries:
+   GPU, and on NVIDIA GPUs too:
    `siann.Index(xb, "cosine", recall=0.95, kind="graph", calibration_queries=xq).save("docs.siann")`. A graph
    NVIDIA's cuVS built can be imported instead ([PLUGINS](PLUGINS.md#cuvs)).
 2. **Study it in Python,** on a laptop or in a notebook: `index.plan` says what was chosen and why, every choice
