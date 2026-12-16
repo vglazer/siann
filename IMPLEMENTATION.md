@@ -417,8 +417,7 @@ thread keeps across calls, of up to 1 MB, rather than one allocated for every bl
 
 ## Where FAISS is faster, and why
 
-The README's [How it compares](README.md#how-it-compares) has how much each side leads; the reasons where FAISS
-does:
+[BENCHMARKS](BENCHMARKS.md) has how much each side leads; the reasons where FAISS does:
 
 - **Its GPU flat index for single L2 and cosine queries on a Mac** (siann's GPU 0.66 and 0.74 times): a single
   exact query is a matrix-vector product over every row, bound by memory, and FAISS's Metal path reads it faster
