@@ -29,11 +29,8 @@ index file goes from the first experiment to a Rust service.**
   cuVS's graph as built, `siann.Index.from_cagra` makes a siann index of it, `index.graph_stats` counts each
   search's work, and siann's own graph of the same vectors is one build away, to compare with
   ([PLUGINS](PLUGINS.md#graphs-built-elsewhere)).
-- **It chooses, explains, and lets you override.** Give a recall target and siann calibrates how deep to search,
-  instead of you tuning it by hand.
-  How each search runs follows defaults chosen for a typical laptop; on a server or a cloud VM, `index.tune()`
-  measures the machine instead. `index.plan` says what siann chose and why, and every choice can be overridden
-  ([What siann chooses for you](#what-siann-chooses-for-you)).
+- **It chooses, explains, and lets you override.** Give a recall target and siann calibrates how deep to search;
+  `index.plan` says what it chose and why ([What siann chooses for you](#what-siann-chooses-for-you)).
 - **Few dependencies.** NumPy, plus MLX on Apple silicon or PyTorch for NVIDIA GPUs: no FAISS, no CUDA toolkit, no
   compiler. The CPU engine is Rust inside the wheels, its BLAS built in; the Rust crate needs only rayon and
   serde_json.
@@ -46,39 +43,27 @@ Start with the [quickstart notebook](https://github.com/vglazer/siann/blob/main/
 
 ## From research to production
 
-With siann, one index file and one engine go from the first experiment to the servers, each step on the hardware
-that suits it: GPUs build and take large batches, CPUs answer single queries and serve.
+One index file and one engine go from the first experiment to the servers:
 
-1. **Build on a GPU, or bring a graph.** siann builds a graph over a million vectors in 11-17 seconds on a Mac's
-   GPU, and on NVIDIA GPUs too:
-   `siann.Index(xb, "cosine", recall=0.95, kind="graph", calibration_queries=xq).save("docs.siann")`. A graph
-   NVIDIA's cuVS built can be imported instead ([PLUGINS](PLUGINS.md#cuvs)).
-2. **Study it in Python,** on a laptop or in a notebook: `index.plan` says what was chosen and why, every choice
-   can be pinned and compared, exact search checks the neighbors, `index.calibrate(queries)` retargets it as real
-   queries arrive, and `index.add()` grows it, new vectors linked into the graph without a rebuild.
-3. **Tune it for the servers.** On a machine like them, `index.tune()` times the CPU's choices and paths there,
-   at every batch size, and `save` keeps them beside the calibration; a saved index loads as it was saved.
-4. **Serve it from Rust.** The [siann crate](https://crates.io/crates/siann) loads the file on each server, without
-   Python. It is the engine the Python package runs on the CPU, so production gives the same neighbors and scores
-   as research.
+1. **Build** it on a GPU (a graph over a million vectors in 11-17 seconds on a Mac's GPU), or import a graph cuVS
+   built ([PLUGINS](PLUGINS.md#cuvs)).
+2. **Study** it in Python: `index.plan` explains each choice, `index.calibrate(queries)` retargets it as real queries
+   arrive, `index.add()` grows it without a rebuild. An index can start empty, keep your own ids, and be searched
+   from several threads while it grows.
+3. **Tune** it on a machine like the servers with `index.tune()`; `save` keeps the result.
+4. **Serve** it from the [Rust crate](https://crates.io/crates/siann), without Python: the same engine, so the same
+   neighbors.
 
 ## What siann chooses for you
 
-- **How hard to search.** A recall target is calibrated when the index is built: the fewest IVF lists and the
-  narrowest graph search that reach it on a sample of queries. It holds on average for queries like the sample, so
-  pass representative `calibration_queries=` ([TUNING](TUNING.md) shows how close it lands). Where it pays, each
-  graph search also stops early, once the remaining candidates are clearly farther than what it has found: 1.5 times
-  as fast on GloVe ([IMPLEMENTATION](IMPLEMENTATION.md)).
-- **Which method, on which device, for each batch size.** By default, the graph on the CPU for single queries and
-  small batches, the GPU for large ones. These defaults are close to the fastest in most cases; `index.tune()`, or
-  `tune=True` at the build, measures your machine instead ([TUNING](TUNING.md#how-to-tune)).
-- **A graph where it pays, by any metric,** L1 and L-infinity included. A graph that cannot reach the target is
-  declined, unless asked to keep it.
-- **As the index changes,** it merges added vectors, extends its graph, recalibrates, and switches methods once
-  another is faster. It can start empty, keep your own ids, and be searched from several threads while it changes.
+- **How deep to search:** calibrated to your recall target on a sample of your queries, each graph search stopping
+  early where that pays, 1.5 times as fast on GloVe ([TUNING](TUNING.md)).
+- **Which method and device for each batch size:** by default the graph on the CPU for single queries and small
+  batches, the GPU for large ones; `index.tune()` measures your machine instead ([TUNING](TUNING.md#how-to-tune)).
+- **When to adapt as the index grows:** it recalibrates as vectors are added and switches methods once another is
+  faster.
 
-GPU searches stay within a memory budget, and an index too large for the GPU stays on the CPU
-([IMPLEMENTATION](IMPLEMENTATION.md) explains each choice).
+Every choice can be overridden; [IMPLEMENTATION](IMPLEMENTATION.md) explains each one.
 
 ## How it compares
 
