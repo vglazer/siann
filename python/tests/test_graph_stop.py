@@ -1,4 +1,4 @@
-"""The CPU graph search's distance rule, as calibration chooses it: kept where it saves at least STOP_GAIN of the
+"""The CPU graph search's Adaptive Beam Search, as calibration chooses it: kept where it saves at least STOP_GAIN of the
 distances (here the threshold is moved, since small random data saves little), the width then a cap of STOP_CAP
 times the calibrated one; the plan says what was decided; a kept rule still reaches the target, and an index
 saved with it loads with it and finds the same neighbors. The inner product, whose scores are not distances, is
@@ -35,7 +35,7 @@ def test_a_rule_that_saves_enough_is_kept_and_saved(metric, monkeypatch, tmp_pat
     g = index._ivf.graph
     assert g.stop is not None and g.stop >= 1.0
     assert g.ef == min(siann._graph.MAX_EF, max(plain_width, int(np.ceil(siann._graph.STOP_CAP * plain_width))))
-    assert "stopping a search once its next candidate is beyond" in graph_line(index)
+    assert "Adaptive Beam Search: stopping a search once its next candidate is beyond" in graph_line(index)
     truth = index.search(q, 10, path="cpu-exact").indices
     found = index.search(q, 10, path="cpu-graph").indices
     assert recall(found, truth) >= 0.95 - 0.03
@@ -61,7 +61,7 @@ def test_the_inner_product_is_not_offered_a_rule(monkeypatch):
     index = siann.Index(x, "ip", recall=0.95, kind="graph", graph_builder="siann", graph_search="siann",
                         calibration_queries=q)
     assert index._ivf.graph.stop is None
-    assert "distance rule" not in graph_line(index) and "stopping a search" not in graph_line(index)
+    assert "Adaptive Beam Search" not in graph_line(index) and "stopping a search" not in graph_line(index)
     with pytest.raises(ValueError, match="not distances"):
         index._ivf.core("graph").set_graph_stop(1.1)
 
@@ -77,6 +77,6 @@ def test_the_plan_says_what_the_unused_rule_saved(used, baseline, words):
     index = Index.__new__(Index)
     index._stop_tried = (0.1, 0.95, used, baseline)
     g = SimpleNamespace(stop=None, ef=40)
-    assert words in index._stop_words(g)
+    assert f"Adaptive Beam Search {words}" in index._stop_words(g)
     assert "-0%" not in index._stop_words(g)
 

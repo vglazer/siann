@@ -718,11 +718,11 @@ class Index:
         return line + self._stop_words(g)
 
     def _stop_words(self, g) -> str:
-        """The plan's words for the CPU search's distance rule: kept, tried and not kept, or nothing."""
+        """The plan's words for the CPU search's Adaptive Beam Search: kept, tried and not kept, or nothing."""
         from ._graph import STOP_GAIN
         tried = getattr(self, "_stop_tried", None)
         if g.stop is not None:
-            words = f", stopping a search once its next candidate is beyond {g.stop:.4f} times the 10th found's score (the k-th for k above 10)"
+            words = f", Adaptive Beam Search: stopping a search once its next candidate is beyond {g.stop:.4f} times the 10th found's score (the k-th for k above 10)"
             if tried and tried[2] is not None:
                 words += f" ({1 - tried[2] / tried[3]:.0%} fewer distances than the width alone; ef {g.ef} a cap)"
             return words
@@ -730,7 +730,7 @@ class Index:
             saved = round(1 - tried[2] / tried[3], 2)               # rounded as printed, so that -0.4% reads as none
             what = (f"saved {saved:.0%} of the distances" if saved > 0 else "saved none of the distances"
                     if saved == 0 else f"computed {-saved:.0%} more distances")
-            return f"; a distance rule {what}, below {STOP_GAIN:.0%}: not used"
+            return f"; Adaptive Beam Search {what}, below {STOP_GAIN:.0%}: not used"
         return ""
 
     def _calibrate_graph(self, g, k1: int, dev: str):
@@ -753,7 +753,7 @@ class Index:
         return reached_gpu, reached_cpu
 
     def _distance_rule(self, g, k1: int, reached: float) -> float:
-        """The CPU search's distance rule (STOP_CAP, STOP_GAIN in siann._graph): gamma tuned on the calibration
+        """The CPU search's Adaptive Beam Search (STOP_CAP, STOP_GAIN in siann._graph): gamma tuned on the calibration
         sample to the smallest (bisection) that reaches the target, the width a cap of STOP_CAP times the calibrated
         one; kept (g.stop, g.ef the cap) where it saves at least STOP_GAIN of the distances per calibration query.
         Records what was tried (self._stop_tried) for the plan. Returns the recall reached."""

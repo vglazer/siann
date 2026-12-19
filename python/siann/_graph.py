@@ -23,7 +23,7 @@ MAX_EF = 1024            # the widest CPU search
 # the target and save at least FEW_ENTRIES_GAIN of the distances (on a graph that is one connected mass; on one of
 # separate clusters, fewer would leave most clusters without an entry vector)
 FEW_ENTRIES_GAIN = 0.1
-# The CPU search's distance rule (siann::graph::Stop): stop before a candidate more than (1 + gamma) times as far as
+# The CPU search's Adaptive Beam Search (siann::graph::Stop; Al-Jazzazi et al.): stop before a candidate more than (1 + gamma) times as far as
 # the k-th nearest found, the width then a cap of STOP_CAP times the calibrated one; kept only where it reaches the
 # target with at least STOP_GAIN fewer distances per calibration query than the width alone (its bookkeeping costs
 # time: on SIFT1M 11% fewer distances ran 5-12% slower, on GloVe 36% fewer 1.5 times faster, benchmarks/graph_stop.py)
@@ -138,7 +138,7 @@ class Graph:
         self.itopk = self.ef = None                    # the GPU's and the CPU's calibrated search widths
         from ._cpu import GRAPH_ENTRIES
         self.entries = GRAPH_ENTRIES                   # how many entry vectors the CPU's search starts from
-        self.stop = None                               # the CPU search's distance rule, its factor on scores (None: off)
+        self.stop = None                               # the CPU search's Adaptive Beam Search, its factor on scores (None: off)
         self.short: set[str] = set()                   # GPU searches whose widest falls short of the recall target
         # what the CPU's search reads: the rows as float32, or float16 copies (half the memory per distance); bytes
         # where the IVF stores bytes, whatever this says

@@ -278,7 +278,7 @@ of indexes timed alternately in one process), about 16 entry vectors search SIFT
 (single queries and batches of 100 and 9,000), its first 100,000 vectors 1.08-1.13 times and 10,000 1.16-1.17
 times, and Music-100 (inner product) 1.04-1.07 times; GloVe-100 keeps 256 (16 save too little), unchanged
 (`graph_entries.py --ab`, `graph_entries_ab.json`).
-Where it pays, the search also stops on distance (Distance Adaptive Beam Search): before it expands a candidate
+Where it pays, the search also stops on distance (Adaptive Beam Search, Al-Jazzazi et al.): before it expands a candidate
 more than (1 + gamma) times as far as the 10th nearest found so far (the k-th where a search asks for more than
 10), its width then a cap of 1.5 times the calibrated one. On the inner product, whose scores are not distances,
 it never does. Calibration tunes gamma on the calibration sample to the smallest that reaches the target and keeps

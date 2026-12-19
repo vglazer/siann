@@ -310,7 +310,7 @@ impl Index {
 
     /// Sets the graph search's stopping rule beside its width (`siann::graph::Stop`: its factor on scores; None:
     /// the width alone).
-    #[doc(hidden)] // the Python package's: a prototype of the distance rule, not part of the crate's API
+    #[doc(hidden)] // the Python package's: a prototype of Adaptive Beam Search's stop, not part of the crate's API
     pub fn set_graph_stop(&mut self, factor: Option<f32>) -> Result<(), Error> {
         let (g, _) = self
             .approx

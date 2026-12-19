@@ -1,4 +1,4 @@
-"""The CPU graph search's distance rule (Distance Adaptive Beam Search), timed against the fixed width at matched
+"""The CPU graph search's Adaptive Beam Search, timed against the fixed width at matched
 recall.
 
 The rule (`graph.rs`, `Stop`) stops a search before it expands a candidate more than (1 + gamma) times as far

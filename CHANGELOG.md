@@ -6,8 +6,9 @@ serving API) changes only with a new major version. Earlier releases are describ
 
 ## Unreleased
 
-- `index.plan` says the distance rule "saved none of the distances" where its saving rounds to zero (it said
-  "-0%"), and how many more it computed where it cost more.
+- `index.plan` names the graph search's stop on distance Adaptive Beam Search, its authors' name for it (it said
+  "a distance rule"), and says it "saved none of the distances" where its saving rounds to zero (it said "-0%"),
+  and how many more it computed where it cost more.
 
 ## 3.2.1
 

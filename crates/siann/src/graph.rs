@@ -205,7 +205,7 @@ thread_local! {
     static VISITED: RefCell<(u8, Vec<u8>)> = const { RefCell::new((0, Vec::new())) };
 }
 
-/// A stopping rule for the graph search beside its width (Distance Adaptive Beam Search): stop before expanding a
+/// A stopping rule for the graph search beside its width (Adaptive Beam Search, Al-Jazzazi et al.): stop before expanding a
 /// candidate whose score is more than `factor` times the [`STOP_K`]-th nearest found so far's (the k-th where a
 /// search asks for more). A rule on distances, stop
 /// beyond (1 + gamma) times the k-th's distance, is factor (1 + gamma)^2 on squared L2 (and so on cosine, searched
