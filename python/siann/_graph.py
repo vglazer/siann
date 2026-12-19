@@ -29,6 +29,10 @@ FEW_ENTRIES_GAIN = 0.1
 # time: on SIFT1M 11% fewer distances ran 5-12% slower, on GloVe 36% fewer 1.5 times faster, benchmarks/graph_stop.py)
 STOP_GAIN = 0.25
 STOP_CAP = 1.5
+# With tune, the rules calibration tuned are timed against the width alone instead (Index._time_stop): STOP_ROUNDS
+# rounds, interleaved, the calibration batch searched for at least STOP_SECONDS in each
+STOP_ROUNDS = 5
+STOP_SECONDS = 0.05
 STOP_METRICS = ("l2", "l1", "linf")              # the IVF's metrics with distances (cosine arrives as L2)
 # The CPU search's Patience in Proximity (Teofili and Lin; siann::graph::Graph::set_patience): stop after p expansions
 # in a row that left the 10 nearest found unchanged, counted per expansion (as good as per candidate visited or better
@@ -36,6 +40,33 @@ STOP_METRICS = ("l2", "l1", "linf")              # the IVF's metrics with distan
 # product's included; calibrated like Adaptive Beam Search, p the smallest up to PATIENCE_MAX that reaches the target
 PATIENCE_MAX = 4096
 STOP_CHOICES = ("auto", "none", "abs", "pip", "both")   # Index(stop=...): the rules calibration may choose among
+
+
+def check_stop(stop, metric: str):
+    """Index(stop=...) checked: one of STOP_CHOICES, or the rules' settings given ({"gamma": ..., "patience": ...},
+    either or both: Adaptive Beam Search's gamma, at least 0, and Patience in Proximity's p, at least 1), returned as
+    a new dict. Adaptive Beam Search needs distances: no gamma with the inner product."""
+    if isinstance(stop, str):
+        if stop not in STOP_CHOICES:
+            raise ValueError(f"stop must be one of {', '.join(STOP_CHOICES)} or the rules' settings, not {stop!r}")
+        return stop
+    if not isinstance(stop, dict) or not stop or set(stop) - {"gamma", "patience"}:
+        raise ValueError(f"stop must be one of {', '.join(STOP_CHOICES)} or a dict of the rules' settings "
+                         f"(\"gamma\", \"patience\", either or both), not {stop!r}")
+    given = {}
+    if "gamma" in stop:
+        gamma = stop["gamma"]
+        if isinstance(gamma, bool) or not isinstance(gamma, (int, float)) or not 0 <= gamma < float("inf"):
+            raise ValueError(f"stop's gamma must be a number of at least 0, not {gamma!r}")
+        if metric == "ip":
+            raise ValueError("stop's gamma sets Adaptive Beam Search, which needs distances: not with the inner product")
+        given["gamma"] = float(gamma)
+    if "patience" in stop:
+        p = stop["patience"]
+        if isinstance(p, bool) or not isinstance(p, (int, np.integer)) or p < 1:
+            raise ValueError(f"stop's patience must be a whole number of at least 1, not {p!r}")
+        given["patience"] = int(p)
+    return given
 METRICS = {"l2": "l2", "ip": "inner_product"}     # mlxvs's (and CAGRA's): cosine arrives as L2 on unit vectors
 ALL_METRICS = ("l1", "l2", "linf", "ip")         # siann's own builder and searches: any of siann's metrics
 BUILDERS = ("auto", "siann", "cuvs", "mlxvs")    # graph_builder=

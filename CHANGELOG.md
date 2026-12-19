@@ -12,6 +12,9 @@ serving API) changes only with a new major version. Earlier releases are describ
   both, each tuned to the recall target, and keeps the one of fewest distances where it saves at least 25% of them;
   the new `Index(stop=...)` (`"auto"`, the default, `"abs"`, `"pip"`, `"both"` or `"none"`) names a rule instead.
   The plan says what was tried and kept, and the saved index keeps it; files saved before load as they were.
+  `stop={"gamma": ..., "patience": ...}` (either key or both) keeps those settings as given, whatever recall they
+  reach (the plan states it). With `tune=True` or `index.tune()`, `"auto"` times each rule that reaches the target
+  against the width alone and keeps one only where it is measurably faster on this machine.
 - **Adaptive Beam Search no longer queues candidates beyond its bound** (they would stop the search when reached), as
   its authors recommend: the same results, distances and expansions, a smaller queue.
 - **Two more benchmark datasets:** NYTimes-256 (article vectors, cosine; its zero vectors left out) and GIST-960

@@ -295,7 +295,13 @@ search never stops on distance. With both, a search stops on whichever fires fir
 tunes each on the calibration sample to the smallest setting that reaches the target, gamma by bisection, p over
 expansions up to 4,096, and both together with p at twice its own, then keeps the one that computes fewest distances
 where it saves at least 25% of them; `stop="abs"`, `"pip"` or `"both"` keeps that rule wherever it reaches the target,
-and `stop="none"` none. The saved index keeps the choice, and the plan says what was tried and decided. The rules cost
+`stop="none"` none, and `stop={"gamma": ..., "patience": ...}` (either key or both) keeps the settings given, whatever
+recall they reach, the plan stating it. With `tune=True` or `index.tune()`, `"auto"` instead times each option that
+reaches the target against the width alone on the calibration queries (interleaved, five rounds) and keeps a rule
+only where it is measurably faster on this machine (the margin routing uses), since what the bookkeeping costs differs
+by machine and dimension. A rule is tuned on the calibration sample, like the width, so on other queries its recall
+varies about the target as the width's does, without a margin (a test checks it within sampling error). The saved
+index keeps the choice, and the plan says what was tried and decided. The rules cost
 bookkeeping beside each step, so smaller savings do not pay: at matched recall on a Mac
 (M3 Max, interleaved), SIFT1M by L2, L1 and L-infinity save 11-14% of the distances and search 0.92-1.11 times as
 fast, while GloVe-100 saves 36% and searches 1.50 times as fast, single queries and batches of 1,000 alike

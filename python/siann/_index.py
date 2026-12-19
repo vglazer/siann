@@ -373,9 +373,14 @@ class Index:
     nearest found, Patience in Proximity, which stops once the 10 nearest found have stayed the same for a number of
     expansions, and both together, each tuned on the calibration sample to reach the target, and keeps the one that
     computes fewest distances where it saves at least a quarter of them; otherwise neither), "abs", "pip" or "both"
-    (that rule, kept wherever it reaches the target), or "none". Adaptive Beam Search needs distances, so with the
-    inner product only Patience in Proximity is tried. A kept rule makes the width a cap of 1.5 times the calibrated
-    one; ``index.plan`` says what was tried and kept, and the saved index keeps it.
+    (that rule, kept wherever it reaches the target), "none", or the rules' settings, kept as given whatever recall
+    they reach (``{"gamma": 0.2}`` for Adaptive Beam Search, ``{"patience": 30}`` for Patience in Proximity, counted
+    in expansions, or both keys for both). Adaptive Beam Search needs distances, so with the inner product only
+    Patience in Proximity is tried (and a gamma is refused). A kept rule makes the width a cap of 1.5 times the
+    calibrated one. With ``tune`` (and ``index.tune()``), "auto" times each rule that reaches the target against the
+    width alone on this machine and keeps one only where it is measurably faster, rather than by the distances it
+    saves. ``index.plan`` says what was tried and kept, and the saved index keeps it. A rule is tuned on the
+    calibration sample, so on other queries its recall varies about the target as the width's does.
 
     ``xb`` may be empty, of shape (0, d), for an index grown by ``add``: added vectors are searched exactly,
     and with a recall target, the choice between an IVF and exact search is made at the first merge and
@@ -393,7 +398,7 @@ class Index:
                  backend: str = "auto", kind: str = "auto", nlist: int | None = None,
                  storage: str = "auto", calibration_queries: ArrayLike | None = None, graph_builder: str = "auto",
                  graph_search: str = "siann", require_recall: bool = True, graph_knn_scan: str = "auto",
-                 tune: bool = False, stop: str = "auto") -> None:
+                 tune: bool = False, stop: str | dict = "auto") -> None:
         gpu = backend
         if metric not in METRICS:
             raise ValueError(f"metric must be one of {', '.join(METRICS)}, not {metric!r}")
@@ -415,9 +420,8 @@ class Index:
         gpu = self._setup(_normalized(x, "xb") if metric == "cosine" else x, metric, recall, device, gpu, kind,
                           nlist, storage)
         self._set_plugins(graph_builder, graph_search)
-        from ._graph import STOP_CHOICES
-        if stop not in STOP_CHOICES:
-            raise ValueError(f"stop must be one of {', '.join(STOP_CHOICES)}, not {stop!r}")
+        from ._graph import check_stop
+        stop = check_stop(stop, metric)
         self._require_recall = bool(require_recall)
         self._knn_scan = graph_knn_scan
         self._tune = bool(tune)
@@ -727,6 +731,9 @@ class Index:
             gpu = "on the GPU, " + ", ".join(f"{g.search_label(s)} width {g.itopk} reaches recall@10 {r:.3f}"
                                              for s, r in reached_gpu.items()) + "; "
         rows = ", over float16 copies of the rows" if g.cpu_rows == "float16" and self._storage != "uint8" else ""
+        tried = getattr(self, "_stop_tried", None)
+        if tried and tried["choice"] == "given":                 # the rules' settings as given: what they reach
+            reached_cpu = tried["tried"]["given"]["recall"]
         line = (f"graph index: CAGRA ({DEGREE} links per vector), {made}; {gpu}on the CPU{rows}, ef {g.ef} reaches "
                 f"{reached_cpu:.3f} (target {self.recall}, on the same sample) from about {g.entries} entry vectors")
         return line + self._stop_words(g)
@@ -756,18 +763,28 @@ class Index:
             words = f", {rules}: stopping a search " + ", or ".join(parts)
             if tried and tried.get("kept"):
                 kept = tried["tried"][tried["kept"]]
-                words += f" ({1 - kept['work'] / tried['fixed_work']:.0%} fewer distances than the width alone; " \
-                         f"ef {g.ef} a cap)"
+                given = " as given (stop=)" if tried["choice"] == "given" else ""
+                speed = ""
+                if tried.get("timed"):
+                    speed = f", {tried['timed'][tried['kept']] / tried['timed']['none']:.2f} times its speed on " \
+                            "this machine"
+                words += f"{given} ({1 - kept['work'] / tried['fixed_work']:.0%} fewer distances than the width " \
+                         f"alone{speed}; ef {g.ef} a cap)"
             return words
         if not tried:
             return ""
-        results = [f"{names[k]} {saved_words(v['work'], tried['fixed_work'])}" if v is not None
+        timed = tried.get("timed") or {}
+
+        def speed_words(k: str) -> str:
+            return f", {timed[k] / timed['none']:.2f} times the width alone's speed" if k in timed else ""
+        results = [f"{names[k]} {saved_words(v['work'], tried['fixed_work'])}{speed_words(k)}" if v is not None
                    else f"{names[k]} did not reach the target within ef {tried['cap']}"
                    for k, v in tried["tried"].items()]
         if not results:
             return ""
         if tried["choice"] == "auto":
-            return f"; early termination tried, none used ({'; '.join(results)}; kept from {STOP_GAIN:.0%} saved)"
+            rule = "kept only where measurably faster on this machine" if timed else f"kept from {STOP_GAIN:.0%} saved"
+            return f"; early termination tried, none used ({'; '.join(results)}; {rule})"
         return f"; {names[tried['choice']]} (stop={tried['choice']!r}) not used: {'; '.join(results)}"
 
     def _calibrate_graph(self, g, k1: int, dev: str):
@@ -805,6 +822,9 @@ class Index:
         choice = self._stop_choice
         if choice == "none":
             return reached
+        given = choice if isinstance(choice, dict) else None
+        if given is not None:
+            choice = "given"
         distances = g.metric in STOP_METRICS or self._ivf.metric in STOP_METRICS
         if choice in ("abs", "both") and not distances:
             choice = "pip"                                  # the inner product: Patience in Proximity alone
@@ -857,6 +877,9 @@ class Index:
             return {"gamma": None, "patience": hi, "recall": r, "work": w}
 
         tried = {}
+        if given is not None:                       # the settings as given, kept whatever they reach
+            r, w = run(cap, given.get("gamma"), given.get("patience"))
+            tried["given"] = {"gamma": given.get("gamma"), "patience": given.get("patience"), "recall": r, "work": w}
         if distances and choice in ("auto", "abs", "both"):
             tried["abs"] = tune_gamma(None)
         if choice in ("auto", "pip", "both"):
@@ -870,14 +893,83 @@ class Index:
                 name = None
         else:
             name = choice if choice in reaching else None
-        self._stop_tried = {"choice": choice, "cap": cap, "fixed_work": fixed_work, "tried": tried, "kept": name}
+        tried = {k: None if v is None else {"gamma": v["gamma"], "patience": v["patience"],
+                                            "recall": float(v["recall"]), "work": float(v["work"])}
+                 for k, v in tried.items()}                                 # plain numbers: saved as JSON
+        self._stop_tried = {"choice": choice, "width": int(width), "width_recall": float(reached), "cap": int(cap),
+                            "square": bool(square), "fixed_work": float(fixed_work), "tried": tried, "kept": name}
+        if self._tune and choice == "auto" and reaching:
+            return self._time_stop(g, q, k1)
+        return self._apply_stop(g)
+
+    def _apply_stop(self, g) -> float:
+        """Sets the graph's CPU search to the option self._stop_tried keeps (the width alone where it keeps none);
+        returns its recall on the calibration sample. With settings given (stop={...}), the width's recall, for
+        the target's checks: the plan states what the settings reach."""
+        tried = self._stop_tried
+        name = tried["kept"]
         if name is None:
-            return reached
-        kept = reaching[name]
-        g.stop = None if kept["gamma"] is None else factor(kept["gamma"])
+            g.stop = g.patience = None
+            g.ef = tried["width"]
+            return tried["width_recall"]
+        kept = tried["tried"][name]
+        gamma = kept["gamma"]
+        g.stop = None if gamma is None else float((1 + gamma) ** 2 if tried["square"] else 1 + gamma)
         g.patience = kept["patience"]
-        g.ef = cap
-        return kept["recall"]
+        g.ef = tried["cap"]
+        return tried["width_recall"] if name == "given" else kept["recall"]
+
+    def _time_stop(self, g, q: np.ndarray, k1: int) -> float:
+        """With tune: each option calibration tuned that reaches the target (stop="auto" only), and the width alone,
+        timed on this machine on the queries ``q`` (interleaved, STOP_ROUNDS rounds, the whole batch each); a rule
+        kept only where it is measurably faster than the width alone (siann._timing.fastest), the fastest such.
+        Their bookkeeping costs time, and how much differs by machine and dimension, so the count of distances
+        saved (STOP_GAIN) is only the default's guess. Records the rates (queries per second) in
+        self._stop_tried["timed"]; returns the kept option's recall on the calibration sample."""
+        from ._graph import STOP_ROUNDS, STOP_SECONDS
+        from ._timing import block, fastest, interleaved
+        tried = self._stop_tried
+        names = ["none", *(k for k, v in tried["tried"].items() if v is not None)]
+        q = np.ascontiguousarray(q, dtype=np.float32)
+
+        def set_option(name: str):
+            tried["kept"] = None if name == "none" else name
+            self._apply_stop(g)
+
+        def run(name: str, r: int):
+            set_option(name)
+            return block(lambda i: g.search_cpu(q, k1), len(q), 1, STOP_SECONDS, 100)
+
+        try:
+            timed = interleaved([names], run, STOP_ROUNDS, warm=lambda name: (set_option(name), g.search_cpu(q, k1)))
+            best = fastest(timed, "none")
+        except BaseException:
+            set_option("none")
+            raise
+        tried["timed"] = {n: t.rate for n, t in timed.items()}
+        tried["kept"] = None if best == "none" else best
+        return self._apply_stop(g)
+
+    def _retime_stop(self, q: np.ndarray | None) -> None:
+        """tune() on a built graph index with stop="auto": its early-termination options timed again on this
+        machine (_time_stop), on ``q`` or the calibration sample, and the plan's graph line restated."""
+        import re
+        g = self._ivf.graph if self._ivf is not None else None
+        tried = getattr(self, "_stop_tried", None)
+        if g is None or not tried or tried["choice"] != "auto" or not any(tried["tried"].values()):
+            return
+        old = self._stop_words(g)
+        from ._ivf import CALIBRATION_K
+        reached = self._time_stop(g, self._cal_q if q is None else q, CALIBRATION_K)
+        new = self._stop_words(g)
+
+        def restated(line: str) -> str:
+            if not line.startswith("graph index: CAGRA") or not line.endswith(old):
+                return line
+            line = line[:len(line) - len(old)] if old else line
+            line = re.sub(r"ef \d+ reaches \d\.\d{3} \(target", f"ef {g.ef} reaches {reached:.3f} (target", line)
+            return line + new
+        self._build_reasons = tuple(restated(r) for r in self._build_reasons)
 
     def _fewer_entries(self, g, k1: int, dev: str, reached: float) -> float:
         """The CPU search calibrated again from fewer entry vectors (GRAPH_FEW_ENTRIES), kept where it reaches the
@@ -1212,7 +1304,9 @@ class Index:
         used), else the calibration sample: the CPU's choices (the threads and pieces a single query split over
         threads takes, and the batch size from which exact search goes through the BLAS; siann's defaults suit
         the machines they were measured on, an M3 Max and 4 Linux ARM CPUs), then routing, every path timed at
-        batch sizes from 1 to 4,096, each batch size routed to the fastest. An exact index measures the BLAS's
+        batch sizes from 1 to 4,096, each batch size routed to the fastest. With a graph and ``stop="auto"``, the
+        early-termination rules calibration tuned are timed against the width alone, and one kept only where it is
+        measurably faster (see ``stop``). An exact index measures the BLAS's
         batch size and, with a GPU, the batch size from which its searches run there. The index stays
         tuned: growth and ``calibrate`` measure again, and a saved index keeps what was measured, on any machine
         it is loaded on (tune there to measure that machine). Calibration (the search widths for the recall
@@ -1227,6 +1321,7 @@ class Index:
             return
         q = None if queries is None else self._calibration_sample(self._checked_queries(queries))[0]
         self._tune = True
+        self._retime_stop(q)
         routing = self._route(q)
         self._build_reasons = tuple(routing if r.startswith("routing") else r for r in self._build_reasons)
         self._refresh_plan()
@@ -1288,7 +1383,7 @@ class Index:
                              "rows": graph.cpu_rows, "reached_recall": self._graph_reached,
                              "reached_recalls": self._graph_reached_all,
                              "knn_scan": graph.knn_scan, "entries": graph.entries, "stop": graph.stop,
-                             "patience": graph.patience}
+                             "patience": graph.patience, "stop_tried": getattr(self, "_stop_tried", None)}
         bytes_ok = self._storage == "uint8"                 # every coordinate an integer 0-255: stored as bytes
         arrays = {"meta": np.frombuffer(json.dumps(meta).encode("utf-8"), dtype=np.uint8),
                   "x": self._x.astype(np.uint8) if bytes_ok else self._x}
@@ -1460,6 +1555,7 @@ class Index:
                 g.entries = meta["graph"].get("entries", g.entries)    # files from before the choice: the default
                 g.stop = meta["graph"].get("stop")                     # files from before the rule: off
                 g.patience = meta["graph"].get("patience")             # files from before patience: off
+                self._stop_tried = meta["graph"].get("stop_tried")      # what calibration tried, for the plan
                 self._ivf.graph = g
                 self._graph_reached = meta["graph"].get("reached_recall")
                 saved = meta["graph"].get("reached_recalls")      # "gpu-siann" or "gpu-mlxvs" before 3.0.0: "gpu"

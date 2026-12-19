@@ -133,3 +133,89 @@ def test_the_plan_says_what_the_unused_rules_saved(used, baseline, words):
     assert f"Adaptive Beam Search {words}" in words_out
     assert "Patience in Proximity did not reach the target within ef 60" in words_out
     assert "-0%" not in words_out
+
+
+@pytest.mark.parametrize("stop", ["abs", "pip"])
+def test_a_rule_reaches_the_target_on_other_queries_as_the_width_does(stop):
+    """Tuned on the calibration sample, a rule's recall on other queries stays about the target: within three
+    standard errors of both samples (no margin, as for the width)."""
+    rng = np.random.default_rng(11)
+    x = rng.standard_normal((4000, 24), dtype=np.float32)
+    q, other = rng.standard_normal((300, 24), dtype=np.float32), rng.standard_normal((3000, 24), dtype=np.float32)
+    index = build(x, q, "l2", stop=stop)
+    assert index._stop_tried["kept"] == stop
+    truth = index.search(other, 10, path="cpu-exact").indices
+    found = index.search(other, 10, path="cpu-graph").indices
+    each = np.array([len(set(a) & set(t)) / 10 for a, t in zip(found, truth, strict=True)])
+    error = np.sqrt(each.var() / len(q) + each.var() / len(other))
+    assert each.mean() >= 0.95 - 3 * error
+
+
+@pytest.mark.parametrize(("metric", "stop"), [("l2", {"gamma": 0.3}), ("l1", {"gamma": 0.25}),
+                                              ("ip", {"patience": 7}), ("cosine", {"gamma": 0.2, "patience": 40})])
+def test_settings_given_are_kept_as_given_and_saved(metric, stop, tmp_path):
+    x, q = data(8)
+    plain_width = build(x, q, metric, stop="none")._ivf.graph.ef
+    index = build(x, q, metric, stop=stop)
+    g = index._ivf.graph
+    square = metric in ("l2", "cosine")
+    assert g.stop == (None if "gamma" not in stop else (1 + stop["gamma"]) ** (2 if square else 1))
+    assert g.patience == stop.get("patience")
+    assert g.ef == min(siann._graph.MAX_EF, max(plain_width, int(np.ceil(siann._graph.STOP_CAP * plain_width))))
+    line = graph_line(index)
+    assert "as given (stop=)" in line
+    given = index._stop_tried["tried"]["given"]
+    assert f"ef {g.ef} reaches {given['recall']:.3f}" in line
+    path = tmp_path / "i.siann"
+    index.save(path)
+    loaded = siann.Index.load(path)
+    assert loaded._stop_choice == stop and graph_line(loaded) == line
+    assert loaded._ivf.graph.stop == g.stop and loaded._ivf.graph.patience == g.patience
+
+
+@pytest.mark.parametrize("bad", [{}, {"gama": 0.1}, {"gamma": -0.1}, {"gamma": float("inf")}, {"gamma": "0.1"},
+                                 {"patience": 0}, {"patience": 2.5}, {"patience": True}, ["abs"]])
+def test_bad_settings_are_refused(bad):
+    x, q = data(9)
+    with pytest.raises(ValueError, match="stop"):
+        build(x[:500], q[:50], "l2", stop=bad)
+
+
+def test_a_gamma_is_refused_with_the_inner_product():
+    x, q = data(9)
+    with pytest.raises(ValueError, match="needs distances"):
+        build(x[:500], q[:50], "ip", stop={"gamma": 0.1})
+
+
+@pytest.mark.parametrize("pick", ["none", "rule"])
+def test_tune_times_the_rules_against_the_width_and_keeps_the_faster(pick, monkeypatch, tmp_path):
+    """index.tune() times each option calibration tuned (stop="auto") against the width alone, and keeps what
+    timing picks (here siann._timing.fastest made to pick the width alone, or the first rule): the plan says so,
+    and the saved index keeps it."""
+    import siann._timing
+    x, q = data(6)
+    monkeypatch.setattr(siann._graph, "STOP_GAIN", -1.0)             # counted, a rule is kept
+    index = build(x, q, "l2")
+    tried = index._stop_tried
+    options = [k for k, v in tried["tried"].items() if v is not None]
+    assert tried["kept"] in options and "timed" not in tried
+    chosen = "none" if pick == "none" else options[0]
+    real = siann._timing.fastest                                        # routing's own choices left alone
+    monkeypatch.setattr(siann._timing, "fastest",
+                        lambda timed, default: chosen if set(timed) == {"none", *options} else real(timed, default))
+    index.tune()
+    tried = index._stop_tried
+    assert set(tried["timed"]) == {"none", *options} and all(r > 0 for r in tried["timed"].values())
+    g = index._ivf.graph
+    line = graph_line(index)
+    if pick == "none":
+        assert tried["kept"] is None and g.stop is None and g.patience is None and g.ef == tried["width"]
+        assert "none used" in line and "measurably faster on this machine" in line
+        assert f"ef {tried['width']} reaches {tried['width_recall']:.3f}" in line
+    else:
+        assert tried["kept"] == chosen and g.ef == tried["cap"]
+        assert "times its speed on this machine" in line
+        assert f"ef {tried['cap']} reaches {tried['tried'][chosen]['recall']:.3f}" in line
+    path = tmp_path / "i.siann"
+    index.save(path)
+    assert graph_line(siann.Index.load(path)) == line
