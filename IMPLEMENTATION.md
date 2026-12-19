@@ -278,10 +278,14 @@ of indexes timed alternately in one process), about 16 entry vectors search SIFT
 (single queries and batches of 100 and 9,000), its first 100,000 vectors 1.08-1.13 times and 10,000 1.16-1.17
 times, and Music-100 (inner product) 1.04-1.07 times; GloVe-100 keeps 256 (16 save too little), unchanged
 (`graph_entries.py --ab`, `graph_entries_ab.json`).
-Where it pays, the search also stops on distance (Adaptive Beam Search, Al-Jazzazi et al.): before it expands a candidate
-more than (1 + gamma) times as far as the 10th nearest found so far (the k-th where a search asks for more than
-10), its width then a cap of 1.5 times the calibrated one. On the inner product, whose scores are not distances,
-it never does. Calibration tunes gamma on the calibration sample to the smallest that reaches the target and keeps
+Where it pays, the search also stops on distance, by Adaptive Beam Search's condition (Al-Jazzazi et al.): before it
+expands a candidate more than (1 + gamma) times as far as the 10th nearest found so far (the k-th where a search asks
+for more than 10). Al-Jazzazi et al. drop the width and measure against the k-th nearest with gamma tuned for each
+k. siann keeps the width as a bound, a cap of 1.5 times the calibrated one, and stops on whichever condition comes
+first: without a bound, a search whose candidates lie at nearly the same distance runs long. It measures against
+the 10th so that one gamma, tuned at k = 10, serves every k: measured against the first, a search for one neighbor
+would stop almost at once. On the inner product, whose scores are not distances,
+the search never stops on distance. Calibration tunes gamma on the calibration sample to the smallest that reaches the target and keeps
 the rule where it saves at least 25% of the distances; the saved index keeps the choice, and the plan says what was
 decided. The rule costs bookkeeping beside each step, so smaller savings do not pay: at matched recall on a Mac
 (M3 Max, interleaved), SIFT1M by L2, L1 and L-infinity save 11-14% of the distances and search 0.92-1.11 times as
