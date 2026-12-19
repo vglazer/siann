@@ -281,6 +281,35 @@ for label, path in (("graph", "cpu-graph"), (f"IVF (nprobe {approx.nprobe})", "c
 Both land within a few thousandths of the target. They find different neighbors, each calibrated to the target
 on its own, so results can depend on the batch size's route; the plan says so.
 
+**Stopping each search when it is done.** One width serves every query, and it is set by the hardest; easier
+queries need far less. A graph search can also stop on its own evidence: *Adaptive Beam Search* stops once the
+next candidate lies well beyond the 10th nearest found, *Patience in Proximity* once the 10 nearest found have
+stayed the same for a number of expansions. By default (`stop="auto"`) calibration tries both, and both together,
+and keeps the one of fewest distances where it saves at least a quarter of them; `stop=` names one instead. Each
+reaches the target; the distances a query computes (`index.graph_stats`) show what each saves on this data:
+"""),
+    code("""
+def rule_words(ix):                     # what the plan says about early termination
+    line = next(line for line in str(ix.plan).splitlines() if "graph index" in line)
+    for start in ("early termination tried", "Adaptive Beam Search", "Patience in Proximity"):
+        if start in line:
+            return line[line.index(start):].split(" (")[0]
+    return "the width alone"
+
+
+for stop in ("none", "abs", "pip", "both", "auto"):
+    ix = siann.Index(xb, "l2", recall=0.95, calibration_queries=xq[:1000], kind="graph", stop=stop,
+                     graph_knn_scan="cpu")   # a named scan: the same graph every time, so only the rule differs
+    print(f"stop={stop!r}: recall@10 {recall(ix.search(rest, 10, path='cpu-graph').indices, rest_truth):.3f}, "
+          f"{ix.graph_stats(rest[:2000], 10).distances.mean():,.0f} distances per query; {rule_words(ix)}")
+"""),
+    md("""
+On this data each search is short, so there is little to save, and `stop="auto"` keeps neither. The rules pay where
+queries differ most in how much search they need: on GloVe word vectors, Adaptive Beam Search computes 36% fewer
+distances at the same recall and searches 1.5 times as fast ([Implementation]({GH}IMPLEMENTATION.md)).
+"""),
+    md("""
+
 **Where a graph fails.** On tight clusters far apart, each cluster links only to itself, and a search reaches
 only the clusters it starts in. siann measures that when it builds the graph and declines it, the plan saying
 why. To keep it anyway, to study it or to search it at whatever recall it reaches, pass

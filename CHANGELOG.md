@@ -6,6 +6,14 @@ serving API) changes only with a new major version. Earlier releases are describ
 
 ## Unreleased
 
+- **Patience in Proximity in the CPU graph search, beside Adaptive Beam Search.** A search can stop after p
+  expansions in a row that left the 10 nearest found unchanged (Teofili and Lin's rule, counted per expansion); it needs
+  no distance, so the inner product can have it too. Calibration tries Adaptive Beam Search, Patience in Proximity and
+  both, each tuned to the recall target, and keeps the one of fewest distances where it saves at least 25% of them;
+  the new `Index(stop=...)` (`"auto"`, the default, `"abs"`, `"pip"`, `"both"` or `"none"`) names a rule instead.
+  The plan says what was tried and kept, and the saved index keeps it; files saved before load as they were.
+- **Adaptive Beam Search no longer queues candidates beyond its bound** (they would stop the search when reached), as
+  its authors recommend: the same results, distances and expansions, a smaller queue.
 - **Two more benchmark datasets:** NYTimes-256 (article vectors, cosine; its zero vectors left out) and GIST-960
   (image descriptors, L2; 2,000 base vectors held out as queries, its file having only 1,000), in
   `benchmarks/datasets.py` and DATASETS.md, and in `mac_faiss.py`'s comparison.

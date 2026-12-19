@@ -389,6 +389,104 @@ fn the_distance_rule_only_stops_a_search_earlier() {
     }
 }
 
+/// A graph of each vector's `deg` nearest (itself left out), and queries, for the stopping-rule tests.
+fn rule_graph(kind: Kind, seed: u64) -> (Graph, Vec<f32>) {
+    let (n, d, deg) = (1500, 8, 24);
+    let x = data(n, d, seed);
+    let q = data(60, d, seed + 1);
+    let nn = Flat::new(&x, d, kind)
+        .search(&x, deg + 1, 32, true)
+        .unwrap();
+    let links: Vec<i64> = nn
+        .chunks(deg + 1)
+        .flat_map(|r| r[1..].iter().map(|&i| i as i64))
+        .collect();
+    let g = Graph::new(
+        &x,
+        d,
+        kind,
+        Rows::F32(x.clone().into()),
+        &links,
+        deg,
+        ENTRIES,
+    )
+    .unwrap();
+    (g, q)
+}
+
+#[test]
+fn leaving_out_candidates_beyond_the_rules_bound_changes_nothing() {
+    // a candidate already beyond the distance rule's bound would stop the search when reached, so leaving it out
+    // of the queue must leave every result, distance count and expansion count exactly as they were
+    for kind in [Kind::L2, Kind::L1, Kind::Linf] {
+        let (mut g, q) = rule_graph(kind, 31);
+        for factor in [1.0, 1.02, 1.1, 1.5] {
+            for patience in [None, Some(3)] {
+                g.set_stop(Some(Stop { factor })).unwrap();
+                g.set_patience(patience).unwrap();
+                g.set_prune(false);
+                let full = g.search_stats(&q, 10, 64, true).unwrap();
+                g.set_prune(true);
+                let pruned = g.search_stats(&q, 10, 64, true).unwrap();
+                assert_eq!(pruned.nearest, full.nearest);
+                assert_eq!(pruned.distances, full.distances);
+                assert_eq!(pruned.hops, full.hops);
+            }
+        }
+    }
+}
+
+#[test]
+fn patience_only_stops_a_search_earlier() {
+    // with Patience in Proximity, a search takes the plain search's steps until it stops: never more distances at
+    // the same width, the same search where it never fires, fewer distances overall where it does; any score,
+    // the inner product's included; a patience of 0 is refused; with the distance rule too, never more than either
+    for kind in [Kind::L2, Kind::L1, Kind::Linf, Kind::Ip] {
+        let (mut g, q) = rule_graph(kind, 41);
+        let plain = g.search_stats(&q, 10, 64, false).unwrap();
+        assert!(g.set_patience(Some(0)).is_err());
+        g.set_patience(Some(1_000_000)).unwrap();
+        let never = g.search_stats(&q, 10, 64, false).unwrap();
+        assert_eq!(never.nearest, plain.nearest);
+        assert_eq!(never.distances, plain.distances);
+        g.set_patience(Some(2)).unwrap();
+        assert_eq!(g.patience(), Some(2));
+        let patient = g.search_stats(&q, 10, 64, false).unwrap();
+        assert!(
+            patient
+                .distances
+                .iter()
+                .zip(&plain.distances)
+                .all(|(a, b)| a <= b)
+        );
+        assert!(patient.distances.iter().sum::<u32>() < plain.distances.iter().sum::<u32>());
+        if !matches!(kind, Kind::Ip) {
+            g.set_stop(Some(Stop { factor: 1.02 })).unwrap();
+            let both = g.search_stats(&q, 10, 64, false).unwrap();
+            g.set_patience(None).unwrap();
+            let rule = g.search_stats(&q, 10, 64, false).unwrap();
+            assert!(
+                both.distances
+                    .iter()
+                    .zip(&rule.distances)
+                    .all(|(a, b)| a <= b)
+            );
+            assert!(
+                both.distances
+                    .iter()
+                    .zip(&patient.distances)
+                    .all(|(a, b)| a <= b)
+            );
+            g.set_stop(None).unwrap();
+        }
+        g.set_patience(None).unwrap();
+        assert_eq!(
+            g.search_stats(&q, 10, 64, false).unwrap().nearest,
+            plain.nearest
+        );
+    }
+}
+
 #[test]
 fn an_optimized_graph_keeps_its_rows_valid_and_finds_the_neighbors() {
     // a 32-nearest graph pruned to 16 links: no vector linked to itself or twice, every vector reachable (linked

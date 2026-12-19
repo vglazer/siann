@@ -30,6 +30,12 @@ FEW_ENTRIES_GAIN = 0.1
 STOP_GAIN = 0.25
 STOP_CAP = 1.5
 STOP_METRICS = ("l2", "l1", "linf")              # the IVF's metrics with distances (cosine arrives as L2)
+# The CPU search's Patience in Proximity (Teofili and Lin; siann::graph::Graph::set_patience): stop after p expansions
+# in a row that left the 10 nearest found unchanged, counted per expansion (as good as per candidate visited or better
+# on the CAGRA study's graphs: GloVe 0.825 of the fixed width's distances against 0.969); any score, the inner
+# product's included; calibrated like Adaptive Beam Search, p the smallest up to PATIENCE_MAX that reaches the target
+PATIENCE_MAX = 4096
+STOP_CHOICES = ("auto", "none", "abs", "pip", "both")   # Index(stop=...): the rules calibration may choose among
 METRICS = {"l2": "l2", "ip": "inner_product"}     # mlxvs's (and CAGRA's): cosine arrives as L2 on unit vectors
 ALL_METRICS = ("l1", "l2", "linf", "ip")         # siann's own builder and searches: any of siann's metrics
 BUILDERS = ("auto", "siann", "cuvs", "mlxvs")    # graph_builder=
@@ -139,6 +145,7 @@ class Graph:
         from ._cpu import GRAPH_ENTRIES
         self.entries = GRAPH_ENTRIES                   # how many entry vectors the CPU's search starts from
         self.stop = None                               # the CPU search's Adaptive Beam Search, its factor on scores (None: off)
+        self.patience = None                           # the CPU search's Patience in Proximity, in expansions (None: off)
         self.short: set[str] = set()                   # GPU searches whose widest falls short of the recall target
         # what the CPU's search reads: the rows as float32, or float16 copies (half the memory per distance); bytes
         # where the IVF stores bytes, whatever this says
@@ -342,6 +349,6 @@ class Graph:
                   searcher=self.searcher)
         g.builder, g.build_seconds, g.knn_scan = self.builder, self.build_seconds, self.knn_scan
         g.extends, g.extend_seconds = self.extends + 1, time.perf_counter() - t
-        g.itopk, g.ef, g.entries, g.stop = self.itopk, self.ef, self.entries, self.stop
+        g.itopk, g.ef, g.entries, g.stop, g.patience = self.itopk, self.ef, self.entries, self.stop, self.patience
         return g
 

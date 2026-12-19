@@ -1,8 +1,9 @@
-"""The CPU graph search's Adaptive Beam Search, as calibration chooses it: kept where it saves at least STOP_GAIN of the
-distances (here the threshold is moved, since small random data saves little), the width then a cap of STOP_CAP
-times the calibrated one; the plan says what was decided; a kept rule still reaches the target, and an index
-saved with it loads with it and finds the same neighbors. The inner product, whose scores are not distances, is
-never offered it."""
+"""The CPU graph search's early termination, as calibration chooses it: Adaptive Beam Search, Patience in Proximity
+or both, kept with stop="auto" where they save at least STOP_GAIN of the distances (here the threshold is moved,
+since small random data saves little) and wherever they reach the target when named, the width then a cap of
+STOP_CAP times the calibrated one; the plan says what was decided; a kept rule still reaches the target, and an
+index saved with it loads with it and finds the same neighbors. The inner product, whose scores are not distances,
+is never offered Adaptive Beam Search, but may get Patience in Proximity."""
 import siann
 import siann._graph
 
@@ -23,45 +24,94 @@ def graph_line(index: siann.Index) -> str:
     return next(line for line in str(index.plan).splitlines() if "graph index" in line)
 
 
-@pytest.mark.parametrize("metric", ["l2", "l1", "linf", "cosine"])
-def test_a_rule_that_saves_enough_is_kept_and_saved(metric, monkeypatch, tmp_path):
-    x, q = data(1)
-    monkeypatch.setattr(siann._graph, "STOP_GAIN", 1.0)              # the width alone: no rule saves everything
-    plain_width = siann.Index(x, metric, recall=0.95, kind="graph", graph_builder="siann", graph_search="siann",
-                              calibration_queries=q)._ivf.graph.ef
-    monkeypatch.setattr(siann._graph, "STOP_GAIN", 0.0)              # any saving at all keeps it
-    index = siann.Index(x, metric, recall=0.95, kind="graph", graph_builder="siann", graph_search="siann",
-                        calibration_queries=q)
+def build(x, q, metric="l2", stop="auto"):
+    return siann.Index(x, metric, recall=0.95, kind="graph", graph_builder="siann", graph_search="siann",
+                       calibration_queries=q, stop=stop)
+
+
+def check_kept_and_saved(index, q, tmp_path):
     g = index._ivf.graph
-    assert g.stop is not None and g.stop >= 1.0
-    assert g.ef == min(siann._graph.MAX_EF, max(plain_width, int(np.ceil(siann._graph.STOP_CAP * plain_width))))
-    assert "Adaptive Beam Search: stopping a search once its next candidate is beyond" in graph_line(index)
     truth = index.search(q, 10, path="cpu-exact").indices
     found = index.search(q, 10, path="cpu-graph").indices
     assert recall(found, truth) >= 0.95 - 0.03
     path = tmp_path / "i.siann"
     index.save(path)
     loaded = siann.Index.load(path)
-    assert loaded._ivf.graph.stop == g.stop
+    assert loaded._ivf.graph.stop == g.stop and loaded._ivf.graph.patience == g.patience
+    assert loaded._stop_choice == index._stop_choice
     assert np.array_equal(loaded.search(q, 10, path="cpu-graph").indices, found)
+
+
+@pytest.mark.parametrize("metric", ["l2", "l1", "linf", "cosine"])
+def test_adaptive_beam_search_named_is_kept_and_saved(metric, monkeypatch, tmp_path):
+    x, q = data(1)
+    monkeypatch.setattr(siann._graph, "STOP_GAIN", 1.0)              # the width alone: no rule saves everything
+    plain_width = build(x, q, metric)._ivf.graph.ef
+    index = build(x, q, metric, stop="abs")
+    g = index._ivf.graph
+    assert g.stop is not None and g.stop >= 1.0 and g.patience is None
+    assert g.ef == min(siann._graph.MAX_EF, max(plain_width, int(np.ceil(siann._graph.STOP_CAP * plain_width))))
+    assert "Adaptive Beam Search: stopping a search once its next candidate is beyond" in graph_line(index)
+    check_kept_and_saved(index, q, tmp_path)
+
+
+@pytest.mark.parametrize("metric", ["l2", "cosine", "ip"])
+def test_patience_named_is_kept_and_saved(metric, tmp_path):
+    x, q = data(4)
+    index = build(x, q, metric, stop="pip")
+    g = index._ivf.graph
+    assert g.stop is None and g.patience is not None and 1 <= g.patience <= siann._graph.PATIENCE_MAX
+    assert "Patience in Proximity: stopping a search after" in graph_line(index)
+    check_kept_and_saved(index, q, tmp_path)
+
+
+def test_both_named_are_kept_together_and_saved(tmp_path):
+    x, q = data(5)
+    index = build(x, q, "l2", stop="both")
+    g = index._ivf.graph
+    if g.stop is None:                                                  # could not reach the target together
+        assert "not used" in graph_line(index)
+        return
+    assert g.patience is not None
+    assert "Adaptive Beam Search and Patience in Proximity: stopping a search" in graph_line(index)
+    check_kept_and_saved(index, q, tmp_path)
+
+
+def test_auto_keeps_the_cheapest_rule_that_saves_enough(monkeypatch):
+    x, q = data(6)
+    monkeypatch.setattr(siann._graph, "STOP_GAIN", -1.0)             # any rule that reaches the target is kept
+    index = build(x, q, "l2")                                           # (small random data saves little)
+    g = index._ivf.graph
+    assert g.stop is not None or g.patience is not None
+    tried = index._stop_tried
+    kept = tried["tried"][tried["kept"]]
+    assert kept["work"] == min(v["work"] for v in tried["tried"].values() if v is not None)
 
 
 def test_a_rule_that_saves_too_little_is_not_used(monkeypatch):
     monkeypatch.setattr(siann._graph, "STOP_GAIN", 1.0)              # no rule saves every distance
     x, q = data(2)
-    index = siann.Index(x, "l2", recall=0.95, kind="graph", graph_builder="siann", graph_search="siann",
-                        calibration_queries=q)
-    assert index._ivf.graph.stop is None
-    assert "not used" in graph_line(index)
+    index = build(x, q, "l2")
+    assert index._ivf.graph.stop is None and index._ivf.graph.patience is None
+    assert "early termination tried, none used" in graph_line(index)
 
 
-def test_the_inner_product_is_not_offered_a_rule(monkeypatch):
+def test_stop_none_tries_nothing_and_a_bad_choice_is_refused():
+    x, q = data(7)
+    index = build(x, q, "l2", stop="none")
+    assert index._ivf.graph.stop is None and index._ivf.graph.patience is None
+    assert "stopping a search" not in graph_line(index) and "early termination" not in graph_line(index)
+    with pytest.raises(ValueError, match="stop must be one of"):
+        build(x, q, "l2", stop="sometimes")
+
+
+def test_the_inner_product_is_not_offered_adaptive_beam_search(monkeypatch):
     monkeypatch.setattr(siann._graph, "STOP_GAIN", 0.0)
     x, q = data(3)
-    index = siann.Index(x, "ip", recall=0.95, kind="graph", graph_builder="siann", graph_search="siann",
-                        calibration_queries=q)
-    assert index._ivf.graph.stop is None
-    assert "Adaptive Beam Search" not in graph_line(index) and "stopping a search" not in graph_line(index)
+    for stop in ("auto", "abs"):                                        # named, it falls back to patience
+        index = build(x, q, "ip", stop=stop)
+        assert index._ivf.graph.stop is None
+        assert "Adaptive Beam Search" not in graph_line(index)
     with pytest.raises(ValueError, match="not distances"):
         index._ivf.core("graph").set_graph_stop(1.1)
 
@@ -69,14 +119,17 @@ def test_the_inner_product_is_not_offered_a_rule(monkeypatch):
 @pytest.mark.parametrize(("used", "baseline", "words"), [
     (700, 1000, "saved 30% of the distances"), (1002, 1000, "saved none of the distances"),
     (1050, 1000, "computed 5% more distances")])
-def test_the_plan_says_what_the_unused_rule_saved(used, baseline, words):
-    """Not kept: the plan says what the rule saved, none where that rounds to zero (not "-0%"), or what it cost."""
+def test_the_plan_says_what_the_unused_rules_saved(used, baseline, words):
+    """Not kept: the plan says what each rule saved, none where that rounds to zero (not "-0%"), or what it cost."""
     from types import SimpleNamespace
 
     from siann._index import Index
     index = Index.__new__(Index)
-    index._stop_tried = (0.1, 0.95, used, baseline)
-    g = SimpleNamespace(stop=None, ef=40)
-    assert f"Adaptive Beam Search {words}" in index._stop_words(g)
-    assert "-0%" not in index._stop_words(g)
-
+    index._stop_tried = {"choice": "auto", "cap": 60, "fixed_work": baseline, "kept": None,
+                         "tried": {"abs": {"gamma": 0.1, "patience": None, "recall": 0.95, "work": used},
+                                   "pip": None}}
+    g = SimpleNamespace(stop=None, patience=None, ef=40)
+    words_out = index._stop_words(g)
+    assert f"Adaptive Beam Search {words}" in words_out
+    assert "Patience in Proximity did not reach the target within ef 60" in words_out
+    assert "-0%" not in words_out

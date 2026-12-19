@@ -284,10 +284,19 @@ for more than 10). Al-Jazzazi et al. drop the width and measure against the k-th
 k. siann keeps the width as a bound, a cap of 1.5 times the calibrated one, and stops on whichever condition comes
 first: without a bound, a search whose candidates lie at nearly the same distance runs long. It measures against
 the 10th so that one gamma, tuned at k = 10, serves every k: measured against the first, a search for one neighbor
-would stop almost at once. On the inner product, whose scores are not distances,
-the search never stops on distance. Calibration tunes gamma on the calibration sample to the smallest that reaches the target and keeps
-the rule where it saves at least 25% of the distances; the saved index keeps the choice, and the plan says what was
-decided. The rule costs bookkeeping beside each step, so smaller savings do not pay: at matched recall on a Mac
+would stop almost at once. A candidate found already beyond that bound is never queued for expansion (it would
+stop the search when reached, and the bound only falls), as Al-Jazzazi et al. recommend: the queue stays smaller and
+nothing else changes, which a test checks result for result. The search can also stop by **Patience in Proximity**
+(Teofili and Lin): after p expansions in a row that left the 10 nearest found unchanged. Its authors count candidates
+visited rather than expansions; at k = 10 one visit replaces at most one of the 10, and counted per expansion it did
+as well or better on the CAGRA study's graphs, at one check per expansion. It needs no distance, so it applies to the
+inner product too, where Adaptive Beam Search does not: on the inner product, whose scores are not distances, the
+search never stops on distance. With both, a search stops on whichever fires first. Calibration (`stop="auto"`)
+tunes each on the calibration sample to the smallest setting that reaches the target, gamma by bisection, p over
+expansions up to 4,096, and both together with p at twice its own, then keeps the one that computes fewest distances
+where it saves at least 25% of them; `stop="abs"`, `"pip"` or `"both"` keeps that rule wherever it reaches the target,
+and `stop="none"` none. The saved index keeps the choice, and the plan says what was tried and decided. The rules cost
+bookkeeping beside each step, so smaller savings do not pay: at matched recall on a Mac
 (M3 Max, interleaved), SIFT1M by L2, L1 and L-infinity save 11-14% of the distances and search 0.92-1.11 times as
 fast, while GloVe-100 saves 36% and searches 1.50 times as fast, single queries and batches of 1,000 alike
 (`graph_stop.py`, `graph_stop.json`, `graph_stop_sift_l1_linf.json`). From 256 dimensions it reads float16 copies of the rows, converted by the processor's own

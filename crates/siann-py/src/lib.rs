@@ -607,6 +607,15 @@ impl Core {
         self.get_mut()?.set_graph_stop(factor).map_err(core_error)
     }
 
+    /// The graph search's Patience in Proximity beside its width (siann::Index::set_graph_patience): stop after
+    /// `patience` expansions in a row that left the nearest found unchanged; None: off.
+    #[pyo3(signature = (patience = None))]
+    fn set_graph_patience(&self, patience: Option<u32>) -> PyResult<()> {
+        self.get_mut()?
+            .set_graph_patience(patience)
+            .map_err(core_error)
+    }
+
     /// The candidate rows (nq, k) int64 of one CPU path (siann::Index::rows); `coarse` "auto", "blas" or "rust".
     #[pyo3(signature = (xq, k, path, width = 0, coarse = "auto"))]
     fn rows<'py>(

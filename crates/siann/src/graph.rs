@@ -233,6 +233,13 @@ pub struct Graph {
     entries: Vec<u32>,
     /// The stopping rule every search applies beside its width, if any.
     stop: Option<Stop>,
+    /// Patience in Proximity beside the width, if any: stop after this many expansions in a row that left the
+    /// [`STOP_K`] nearest found (the k-th where a search asks for more) unchanged.
+    patience: Option<u32>,
+    /// Whether a found candidate already beyond the stopping rule's bound is left out of the queue of candidates to
+    /// expand (it would stop the search when reached, so leaving it out changes nothing but the queue's size; off
+    /// only in a test that checks exactly that).
+    prune: bool,
 }
 
 impl Graph {
@@ -310,6 +317,8 @@ impl Graph {
                 .collect(),
             entries,
             stop: None,
+            patience: None,
+            prune: true,
         })
     }
 
@@ -332,6 +341,27 @@ impl Graph {
     /// The stopping rule every search applies beside its width, if any.
     pub fn stop(&self) -> Option<Stop> {
         self.stop
+    }
+
+    /// Sets Patience in Proximity beside the width (Teofili and Lin; counted in expansions): stop after `p`
+    /// expansions in a row that left the [`STOP_K`] nearest found unchanged (None: off). Any score, the inner
+    /// product's included.
+    pub fn set_patience(&mut self, patience: Option<u32>) -> Result<()> {
+        if patience == Some(0) {
+            return Err("patience must be at least 1 expansion".into());
+        }
+        self.patience = patience;
+        Ok(())
+    }
+
+    /// Patience in Proximity beside the width, if any (expansions).
+    pub fn patience(&self) -> Option<u32> {
+        self.patience
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_prune(&mut self, prune: bool) {
+        self.prune = prune;
     }
 
     /// The indices of each query's k nearest found, flattened, nearest first (u32::MAX where fewer were found),
@@ -515,19 +545,26 @@ impl Graph {
             let mut todo: BinaryHeap<std::cmp::Reverse<Near>> = BinaryHeap::new();
             let (mut ids, mut dists) = ([0u32; MAX_DEGREE], [0.0f32; MAX_DEGREE]);
             let mut best: BinaryHeap<Near> = BinaryHeap::with_capacity(ef + 1);
-            // the max(k, STOP_K) nearest found, farthest on top: kept only for the stopping rule
+            // the max(k, STOP_K) nearest found, farthest on top: kept only for the stopping rules
             let stop = self.stop;
+            let patience = self.patience;
+            let rules = stop.is_some() || patience.is_some();
             let kr = k.max(STOP_K);
             let mut topk: BinaryHeap<Near> =
-                BinaryHeap::with_capacity(if stop.is_some() { kr + 1 } else { 0 });
-            let keep = |topk: &mut BinaryHeap<Near>, c: Near| {
-                if stop.is_some() && (topk.len() < kr || c < *topk.peek().unwrap()) {
+                BinaryHeap::with_capacity(if rules { kr + 1 } else { 0 });
+            // true if c entered the kr nearest found
+            let keep = |topk: &mut BinaryHeap<Near>, c: Near| -> bool {
+                if rules && (topk.len() < kr || c < *topk.peek().unwrap()) {
                     topk.push(c);
                     if topk.len() > kr {
                         topk.pop();
                     }
+                    return true;
                 }
+                false
             };
+            // Patience in Proximity: expansions in a row that left the kr nearest found unchanged
+            let mut unchanged: u32 = 0;
             let entry_dists: Vec<f32> = if q8.is_none() {
                 let row = |i: u32| &rows[i as usize * d..(i as usize + 1) * d];
                 self.entries
@@ -562,6 +599,11 @@ impl Graph {
             }
             while let Some(std::cmp::Reverse(c)) = todo.pop() {
                 if best.len() >= ef && c > *best.peek().unwrap() {
+                    break;
+                }
+                if let Some(p) = patience
+                    && unchanged >= p
+                {
                     break;
                 }
                 if let (Some(s), Some(kth)) = (stop, topk.peek().filter(|_| topk.len() >= kr))
@@ -628,20 +670,29 @@ impl Graph {
                 if STATS {
                     counts.distances += m as u32;
                 }
+                let mut moved = false;
                 for (&nb, &dv) in ids[..m].iter().zip(&dists[..m]) {
                     let cand = Near(dv, nb);
                     if best.len() < ef || cand < *best.peek().unwrap() {
-                        todo.push(std::cmp::Reverse(cand));
+                        // a candidate beyond the stopping rule's bound would stop the search when reached
+                        // (the bound only falls), so it need not wait in the queue (Al-Jazzazi et al.)
+                        let beyond = self.prune
+                            && matches!((stop, topk.peek().filter(|_| topk.len() >= kr)),
+                                (Some(s), Some(kth)) if kth.0 > 0.0 && cand.0 > s.factor * kth.0);
+                        if !beyond {
+                            todo.push(std::cmp::Reverse(cand));
+                        }
                         if STATS {
                             counts.reached.push((nb, counts.hops));
                         }
                         best.push(cand);
-                        keep(&mut topk, cand);
+                        moved |= keep(&mut topk, cand);
                         if best.len() > ef {
                             best.pop();
                         }
                     }
                 }
+                unchanged = if moved { 0 } else { unchanged + 1 };
             }
             let found = best.into_sorted_vec();
             for (o, c) in out.iter_mut().zip(found.iter().take(k)) {

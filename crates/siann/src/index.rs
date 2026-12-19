@@ -321,6 +321,19 @@ impl Index {
         Ok(())
     }
 
+    /// Sets the graph search's Patience in Proximity beside its width (`siann::graph::Graph::set_patience`:
+    /// expansions in a row that left the nearest found unchanged; None: off).
+    #[doc(hidden)] // the Python package's, as set_graph_stop
+    pub fn set_graph_patience(&mut self, patience: Option<u32>) -> Result<(), Error> {
+        let (g, _) = self
+            .approx
+            .as_mut()
+            .and_then(|a| a.graph.as_mut())
+            .ok_or("the index has no graph")?;
+        g.set_patience(patience)?;
+        Ok(())
+    }
+
     /// The CPU's choices of how to search this index: the threads and pieces a split single query takes (`None`
     /// without an IVF), and the batch size exact search goes through the BLAS from.
     pub fn cpu_choices(&self) -> (Option<(usize, usize)>, usize) {
