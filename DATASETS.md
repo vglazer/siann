@@ -5,9 +5,10 @@
 siann is measured on two standard real datasets from
 [ann-benchmarks](https://github.com/erikbern/ann-benchmarks), the usual benchmark suite for
 approximate nearest-neighbor search, on Music-100, the standard benchmark for maximum inner product
-search, on DBpedia OpenAI embeddings, modern 1,536-dimensional text embeddings, and on random Gaussian
-vectors. `benchmarks/datasets.py` loads the real ones from `data/` (not
-committed): the ann-benchmarks HDF5 files (`sift-128-euclidean.hdf5`, `glove-100-angular.hdf5`) as
+search, on DBpedia OpenAI embeddings, modern 1,536-dimensional text embeddings, on two further
+ann-benchmarks datasets, NYTimes article vectors and GIST image descriptors, and on random Gaussian vectors. `benchmarks/datasets.py` loads the real ones from `data/` (not
+committed): the ann-benchmarks HDF5 files (`sift-128-euclidean.hdf5`, `glove-100-angular.hdf5`,
+`nytimes-256-angular.hdf5`, `gist-960-euclidean.hdf5`) as
 published on the ann-benchmarks site, and Music-100's raw files in `data/music-100/`. The figures below
 come from `benchmarks/dataset_stats.py`.
 
@@ -17,6 +18,8 @@ come from `benchmarks/dataset_stats.py`.
 | GloVe-100 | 1,183,514 | 10,000 | 100 | cosine | real numbers, -6.5 to 6.0 |
 | Music-100 | 1,000,000 | 10,000 | 100 | inner product | real numbers, -0.70 to 0.75 |
 | DBpedia OpenAI | 990,000 | 10,000 | 1,536 | cosine | real numbers, -0.69 to 0.29, unit length |
+| NYTimes-256 | 289,761 | 9,991 | 256 | cosine | real numbers, -0.35 to 0.33 after normalizing |
+| GIST-960 | 998,000 | 2,000 (held out) | 960 | L2 | real numbers, 0 to 1.48 |
 | Gaussian | 1,000,000 by default | 1,000 by default | 128 by default | L2, L1 | standard normal |
 
 The HDF5 files (and Music-100's) also come with each query's true nearest neighbors in the dataset's
@@ -107,6 +110,31 @@ cosine, typical of the vectors retrieval systems search. The source is the Huggi
   dominated by its matrix multiply.
 - **Measured on all of it** in these docs ([Approximate search on a
   Mac](BENCHMARKS.md#approximate-search-on-a-mac)), and on a 100,000-vector subset for some design choices.
+
+## NYTimes-256 (`nytimes`)
+
+Vectors of New York Times articles, 256 dimensions, compared by cosine (ann-benchmarks'
+`nytimes-256-angular`): text data far smaller than DBpedia's in dimension, and much harder to search.
+
+- **Zero vectors left out:** 239 base vectors and 9 test queries are all zeros, for which cosine is undefined;
+  `benchmarks/datasets.py` drops them, leaving 289,761 base vectors and 9,991 queries.
+- **Normalized on loading,** as GloVe is. The raw lengths are nearly equal already (0.81 to 1.20), so cosine and
+  inner product would rank almost alike.
+- **Hard for a graph:** like GloVe, its queries' nearest neighbors stand out little from the rest, and the width a
+  search needs varies a lot from query to query.
+
+## GIST-960 (`gist`)
+
+GIST descriptors of whole images, 960 dimensions, compared by L2 (ann-benchmarks' `gist-960-euclidean`): the
+highest-dimensional of the classic benchmarks, with a million base vectors.
+
+- **Queries held out from the base:** the file comes with only 1,000 test queries, too few to calibrate on and still
+  measure on others, so `benchmarks/datasets.py` holds out 2,000 base vectors (drawn with NumPy's generator, seed 1)
+  as the queries and keeps the other 998,000 as the base. The held-out vectors are drawn like the base, as
+  calibration assumes.
+- **Non-negative coordinates** (0 to 1.48), not integers; lengths vary (median 2.5, at most 7.9), and 10 base
+  vectors are all zeros, harmless under L2.
+- **960 dimensions,** a multiple of the kernels' 16-dimension tiles; the base takes 3.8 GB as float32.
 
 ## Gaussian vectors
 

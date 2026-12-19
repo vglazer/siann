@@ -36,7 +36,8 @@ K = 10
 WIDEST = 1024                      # the largest efSearch tried
 CACHE = Path(__file__).resolve().parent.parent / "data" / "bench_cache"   # builds kept between runs (--cache)
 SINGLE = 2_000                     # distinct queries timed at batch 1 (the rest of the test set at larger batches)
-METRIC = {"sift": "l2", "glove": "l2", "music100": "ip", "dbpedia": "l2"}   # GloVe and DBpedia served normalized
+METRIC = {"sift": "l2", "glove": "l2", "music100": "ip", "dbpedia": "l2", "nytimes": "l2",
+          "gist": "l2"}   # GloVe, DBpedia and NYTimes served normalized
 # the paths timed at each batch size: (path, label); "all" is every test query in one call
 PATHS = {
     1: [("cpu-graph", "graph, CPU"), ("gpu-graph", "graph, GPU"), ("cpu-split", "IVF, CPU, split over threads"),

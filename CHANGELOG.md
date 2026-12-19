@@ -6,6 +6,9 @@ serving API) changes only with a new major version. Earlier releases are describ
 
 ## Unreleased
 
+- **Two more benchmark datasets:** NYTimes-256 (article vectors, cosine; its zero vectors left out) and GIST-960
+  (image descriptors, L2; 2,000 base vectors held out as queries, its file having only 1,000), in
+  `benchmarks/datasets.py` and DATASETS.md, and in `mac_faiss.py`'s comparison.
 - `index.plan` names the graph search's stop on distance Adaptive Beam Search, its authors' name for it (it said
   "a distance rule"), and says it "saved none of the distances" where its saving rounds to zero (it said "-0%"),
   and how many more it computed where it cost more.
