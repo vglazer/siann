@@ -33,8 +33,8 @@ and the device, and its auto-tuning explores one index's parameters on one devic
 
 The choice is worth making only if every option is fast. Written with a framework's built-in operations, every
 GPU backend is slower than FAISS on the CPU ([BACKENDS](BACKENDS.md#summary)), so siann runs its own code: Metal
-kernels on Apple's GPU, Triton kernels on NVIDIA's, and on the CPU Rust laid out for the vector instructions,
-with a BLAS for matrix multiplies ([The kernels](#the-kernels)).
+kernels on Apple's GPU, Triton kernels on NVIDIA's, a Pallas kernel for exact search on Google's TPUs, and on the
+CPU Rust laid out for the vector instructions, with a BLAS for matrix multiplies ([The kernels](#the-kernels)).
 
 ## How siann chooses
 
@@ -326,10 +326,11 @@ so.
 
 ## The kernels
 
-### On the GPU
+### On GPUs and TPUs
 
 siann's Apple GPU kernels are Metal source, written once and compiled by either backend, MLX or PyTorch's MPS
-backend. On an NVIDIA GPU, siann's kernels are Triton, through PyTorch.
+backend. On an NVIDIA GPU, siann's kernels are Triton, through PyTorch. On a TPU, its one kernel is written in Pallas,
+JAX's kernel language, and called from PyTorch through TorchTPU.
 
 **The two-stage top-k, the largest single gain.** The frameworks' own selection takes eight times as long as the
 distances it selects from. siann selects in two stages: 512 threads per query each scan a strided share of the
@@ -363,6 +364,12 @@ flowchart LR
   query's probed lists, padded to the longest, into one tensor before computing a distance (`nvidia_all_t4_3.2.0.txt`).
   Where L2's time goes, and why the selection is siann's rather than `torch.topk`, is in
   [BACKENDS](BACKENDS.md#pytorch-cuda).
+- **On a TPU:** exact search by L2, cosine and inner product as one Pallas kernel, for k up to 128. It computes each
+  tile of scores on the TPU's matrix unit at full float32 precision and keeps each query's best k as it goes, so no
+  distance matrix reaches memory; batches are padded to 128, 1,024 or 4,096 queries, so that a new batch size does
+  not compile the kernel again. L1, L-infinity, larger k, the IVF and graphs stay on the CPU: a TPU is built for
+  dense matrix products, not the scattered reads of an IVF scan or a graph search
+  ([BACKENDS](BACKENDS.md#pytorch-tpu)).
 
 ### On the CPU
 

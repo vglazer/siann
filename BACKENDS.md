@@ -43,11 +43,11 @@ and reads the rest, such as the batch size, from a small buffer at run time (`be
 - **The fastest matrix multiply of the three:** 6.7 ms for 256 x 1M x 128, against PyTorch's 14.2 ms;
   fused with the norms through `mx.addmm`, 6.9 ms. This is why MLX leads on L2.
 - **Evaluate each tile:** MLX evaluates lazily, so a search evaluated only at the end keeps every tile's
-  distance matrix alive ([IMPLEMENTATION](IMPLEMENTATION.md#on-the-gpu)).
+  distance matrix alive ([IMPLEMENTATION](IMPLEMENTATION.md#on-gpus-and-tpus)).
 - **`argpartition` suits choosing a few dozen of a few thousand per row:** 0.30 ms for 100 rows of
   4,000 at k = 64, against 1.0 ms for siann's two-stage selection kernel, whose running top-k per thread
   does not fit in registers at that k. For the top 10 of a million, siann's kernel is the one to use
-  ([IMPLEMENTATION](IMPLEMENTATION.md#on-the-gpu)).
+  ([IMPLEMENTATION](IMPLEMENTATION.md#on-gpus-and-tpus)).
 - **`mx.compile`** (whole-function compilation) speeds up built-in L1 from 7.2 to 4.4 s, and does
   nothing for L2.
 - **Its CPU backend is not competitive:** 15 times slower than FAISS.
