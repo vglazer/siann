@@ -176,6 +176,9 @@ fastest in bold, and siann's against FAISS's on the same device (`mac_exact_*.tx
   seven interleaved rounds: 1.00x at 1, 100 and 10,000 queries; `tune_check.py`, `tune_check_sift-l1.txt`).
 - **L1 and L-infinity** have no fast path in FAISS (no matrix-multiply form, no Metal kernel): siann's CPU leads
   FAISS's 1.9-11.4 times, and FAISS has no GPU path to compare siann's with. FAISS's L-infinity is three times its own L1's time.
+  Against FAISS's fastest, its CPU, siann's GPU runs L1 13-17 times as fast in batches of 100 and 10,000 (9,081
+  against 680 and 11,279 against 682 queries per second) and L-infinity 30-36 times (32,487 against 1,096 and 44,101
+  against 1,225).
 
 ## On NVIDIA GPUs
 

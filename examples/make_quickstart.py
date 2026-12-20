@@ -379,6 +379,47 @@ else:
     print("as a siann index:", next(ln.strip() for ln in str(imported.plan).splitlines() if "graph index" in ln))
 """),
 
+    md(f"""
+siann also searches **HNSW graphs FAISS built** (`siann.Index.from_hnsw`, from a `faiss.IndexHNSWFlat` or its file):
+each query descends HNSW's upper layers as HNSW does, then siann's search runs on layer 0, with the
+early-termination rules FAISS's search does not have. At the same width it finds what FAISS's own search finds.
+FAISS is needed to read the graph (`pip install faiss-cpu`). Here FAISS builds and searches in a process of its own:
+on macOS its OpenMP runtime and PyTorch's cannot both start in one process, and this notebook uses PyTorch later;
+reading the file starts neither ([PLUGINS]({GH}PLUGINS.md#hnsw-graphs-faiss-built)).
+"""),
+    code("""
+import importlib.util
+import subprocess
+import sys
+import tempfile
+
+FAISS_SIDE = '''
+import sys, numpy as np, faiss
+folder = sys.argv[1]
+sub, queries = np.load(folder + "/sub.npy"), np.load(folder + "/queries.npy")
+hnsw = faiss.IndexHNSWFlat(sub.shape[1], 16)             # FAISS builds the graph
+hnsw.add(sub)
+faiss.write_index(hnsw, folder + "/hnsw.faiss")
+hnsw.hnsw.efSearch = 32                                  # and searches it, 32 wide
+np.save(folder + "/faiss_ids.npy", hnsw.search(queries, 10)[1])
+'''
+if importlib.util.find_spec("faiss") is None:
+    print("this cell needs FAISS: pip install faiss-cpu")
+else:
+    folder = tempfile.mkdtemp()
+    sub = xb[:50_000]
+    np.save(f"{folder}/sub.npy", sub)
+    np.save(f"{folder}/queries.npy", rest)
+    subprocess.run([sys.executable, "-c", FAISS_SIDE, folder], check=True)
+    from_faiss = siann.Index.from_hnsw(f"{folder}/hnsw.faiss", "l2", recall=0.95, calibration_queries=xq[:1000])
+    print(next(ln.strip() for ln in str(from_faiss.plan).splitlines() if "graph index" in ln))
+    stats = from_faiss.graph_stats(rest, 10, ef=32)          # siann's search, 32 wide
+    same = np.mean([np.array_equal(a, b) for a, b in zip(stats.indices, np.load(f"{folder}/faiss_ids.npy"))])
+    sub_truth = siann.Index(sub, "l2").search(rest, 10).indices
+    print(f"width 32: siann's results equal FAISS's for {same:.1%} of the queries "
+          f"(recall@10 {recall(stats.indices, sub_truth):.3f}, {stats.distances.mean():,.0f} distances per query)")
+"""),
+
     # 5. Where searches run
     md("""
 ## 5. Where searches run: the CPU or the GPU, by batch size

@@ -9,31 +9,10 @@
 
 *One query's 25 nearest points by Euclidean (L2), Manhattan (L1) and Chebyshev (L-infinity) distance.*
 
-**Fast nearest-neighbor search for dense vectors, on the CPU (Linux, macOS and Windows) and on Apple and NVIDIA
-GPUs. siann calibrates to your data, chooses how to search, says why, and measures your machine when you ask; one
-index file goes from the first experiment to a Rust service.**
-
-- **Fast.** Usually faster than FAISS on the same hardware: exact search on a Mac's CPU in every case, approximate
-  search in batches up to 36 times as fast on a Mac's GPU and 3 times on an NVIDIA T4, and up to 36 times by
-  L-infinity, for which FAISS has no fast path. [How it compares](#how-it-compares) sums it up;
-  [BENCHMARKS](BENCHMARKS.md) has every case, including those where FAISS is faster.
-- **The same everywhere.** Exact search, an IVF and CAGRA graphs (a graph index designed for GPUs), by L2, cosine,
-  inner product, L1 and L-infinity on every device (FAISS has no GPU search for L1 and L-infinity), all in siann's
-  own code: Rust on the CPU, Metal on Apple's GPU, Triton on NVIDIA's, and Pallas for exact search
-  on Google's TPUs ([BACKENDS](BACKENDS.md#pytorch-tpu)). Every device finds the same neighbors, up to
-  near-ties, and an index saved on one machine loads on another, in Python or in a Rust service.
-- **A like-for-like benchmark across hardware.** The same index, at the same recall, searched by the same
-  algorithms on every device: a difference in speed is the hardware's.
-- **A test-bed for research on CAGRA graphs.** Build a CAGRA graph once, with siann or with NVIDIA's
-  [cuVS](https://github.com/rapidsai/cuvs), and study it on any machine, without the GPU: `siann.read_cagra` reads
-  cuVS's graph as built, `siann.Index.from_cagra` makes a siann index of it, `index.graph_stats` counts each
-  search's work, and siann's own graph of the same vectors is one build away, to compare with
-  ([PLUGINS](PLUGINS.md#graphs-built-elsewhere)).
-- **It chooses, explains, and lets you override.** Give a recall target and siann calibrates how deep to search;
-  `index.plan` says what it chose and why ([What siann chooses for you](#what-siann-chooses-for-you)).
-- **Few dependencies.** NumPy, plus MLX on Apple silicon or PyTorch for NVIDIA GPUs: no FAISS, no CUDA toolkit, no
-  compiler. The CPU engine is Rust inside the wheels, its BLAS built in; the Rust crate needs only rayon and
-  serde_json.
+**Nearest-neighbor search, and a platform for studying graph search, on any hardware.** siann builds CAGRA graphs,
+imports the HNSW graphs FAISS builds and the CAGRA graphs cuVS builds, and searches any of them with one engine whose
+searches stop once their answer has settled, which neither FAISS nor cuVS can do. It runs on CPUs, Apple and NVIDIA
+GPUs, and Google's TPUs (exact search), and one index file goes from the first experiment to a Rust service.
 
 **Scope.** siann searches dense vectors in memory on one machine, up to tens of millions of vectors. It has no
 compressed indexes and no filtering by metadata; for collections far larger than memory, or filtered search, FAISS
@@ -45,9 +24,12 @@ Start with the [quickstart notebook](https://github.com/vglazer/siann/blob/main/
 
 One index file and one engine go from the first experiment to the servers:
 
-1. **Build** it on a GPU (a graph over a million vectors in 11-17 seconds on a Mac's GPU), or import a graph cuVS
-   built ([PLUGINS](PLUGINS.md#cuvs)).
-2. **Study** it in Python: `index.plan` explains each choice, `index.calibrate(queries)` retargets it as real queries
+1. **Build** it on a GPU (a graph over a million vectors in 11-17 seconds on a Mac's GPU), or import one: a CAGRA
+   graph NVIDIA's [cuVS](https://github.com/rapidsai/cuvs) built (`Index.from_cagra`), or an HNSW graph FAISS built
+   (`Index.from_hnsw`), searched as HNSW searches it, with the same results as FAISS's own search at the same width
+   ([PLUGINS](PLUGINS.md)).
+2. **Study** it in Python: `index.plan` explains each choice, `index.graph_stats` counts each search's work,
+   `siann.read_cagra` reads cuVS's graph as built, `index.calibrate(queries)` retargets the index as real queries
    arrive, `index.add()` grows it without a rebuild. An index can start empty, keep your own ids, and be searched
    from several threads while it grows.
 3. **Tune** it on a machine like the servers with `index.tune()`; `save` keeps the result.
@@ -56,8 +38,12 @@ One index file and one engine go from the first experiment to the servers:
 
 ## What siann chooses for you
 
-- **How deep to search:** calibrated to your recall target on a sample of your queries, each graph search stopping
-  early where that pays, 1.5 times as fast on GloVe ([TUNING](TUNING.md)).
+- **How deep to search:** calibrated to your recall target on a sample of your queries.
+- **When a graph search stops:** at the calibrated width, or earlier by one of two published rules, Adaptive Beam
+  Search (Al-Jazzazi et al.: once the next candidate lies well beyond the nearest found) or Patience in Proximity
+  (Teofili and Lin: once the nearest found stop changing), kept where it pays. On GloVe-100 Adaptive Beam Search
+  computes 36% fewer distances and searches 1.5 times as fast; on easy data neither is kept. `stop=` chooses a
+  rule or fixes its settings ([TUNING](TUNING.md)).
 - **Which method and device for each batch size:** by default the graph on the CPU for single queries and small
   batches, the GPU for large ones; `index.tune()` measures your machine instead ([TUNING](TUNING.md#how-to-tune)).
 - **When to adapt as the index grows:** it recalibrates as vectors are added and switches methods once another is
@@ -65,23 +51,34 @@ One index file and one engine go from the first experiment to the servers:
 
 Every choice can be overridden; [IMPLEMENTATION](IMPLEMENTATION.md) explains each one.
 
-## How it compares
+## Flexible, and still fast
 
-[FAISS](https://github.com/facebookresearch/faiss) (Meta), the standard for similarity search, is the benchmark to
-beat. Each figure is siann's queries per second divided by FAISS's on the same device, above 1 where siann is
-faster: exact search returning the same neighbors, approximate search at the same recall.
+Every search runs on siann's own kernels: Rust on the CPU, [Metal](https://developer.apple.com/metal/) on Apple's
+GPU, [Triton](https://triton-lang.org) on NVIDIA's, and [Pallas](https://docs.jax.dev/en/latest/pallas/) on Google's
+TPUs (exact search). The Metal kernels, written once, compile in MLX or in PyTorch's MPS backend and run at the same
+speed in both, and `backend="torch"` reaches all three accelerators with siann's kernels ([BACKENDS](BACKENDS.md)).
+Exact search, an IVF and graphs, by L2, cosine, inner product, L1 and L-infinity, find the same neighbors on every
+device, up to near-ties. The kernels are where the speed comes from: with only the frameworks' built-in operations,
+every GPU backend ran slower than FAISS on a CPU.
+
+None of this flexibility costs speed. Against [FAISS](https://github.com/facebookresearch/faiss) (Meta), the
+standard for similarity search, each figure is siann's queries per second divided by FAISS's, above 1 where siann is
+faster: exact search returning the same neighbors, approximate search at the same recall. L1 and L-infinity, which
+most libraries treat as an afterthought, run up to 36 times as fast.
 
 | Hardware | Search | siann against FAISS |
 | --- | --- | --- |
-| Linux CPUs (4) | Exact, L-infinity and L1 | **14-36x** and **1.5-5.0x** |
 | Apple M3 Max, CPU | Exact, every metric | **1.05-11.4x**, faster in every case |
-| Apple M3 Max, GPU | Exact, batches of 100 and up | **2.6-6.0x** |
-| Apple M3 Max, CPU | Approximate, against FAISS's HNSW | **1.0-4.3x** at recall 0.95 |
-| Apple M3 Max, GPU | Approximate, batches, against FAISS's GPU IVF | **2.4-36x** |
+| Apple M3 Max, CPU | Approximate, against FAISS's HNSW, recall 0.95 | **1.0-4.3x** |
+| Apple M3 Max, GPU | Approximate, batches, against FAISS's GPU IVF (it has no GPU graph search) | **2.4-36x** |
+| Apple M3 Max, GPU | Exact, L1 and L-infinity, batches, against FAISS's CPU (it has no GPU path for them) | **13-17x** and **30-36x** |
+| Linux CPUs (4) | Graph, against FAISS's HNSW | 0.95-1.49x |
+| Linux CPUs (4) | Exact, L1 and L-infinity | **1.5-5.0x** and **14-36x** |
 | NVIDIA T4 | Approximate, batches, against FAISS's GPU IVF | **1.3-3.1x** |
 | NVIDIA T4 | Exact, L1 and L-infinity | **1.1-1.4x** |
-| Linux CPUs (4) | Graph, against FAISS's HNSW | 0.95-1.49x |
 
+cuVS does not run on a Mac, and neither FAISS nor cuVS on a TPU, where siann's exact search runs at 1.5-2.5 times
+PyTorch's own and fits batches PyTorch's cannot ([BACKENDS](BACKENDS.md#pytorch-tpu)).
 [BENCHMARKS](BENCHMARKS.md) has every case, including those where FAISS is faster (single queries on a GPU, exact
 L2 on NVIDIA), and the scripts that reproduce them.
 
@@ -96,7 +93,8 @@ Python 3.12 or later. siann runs on the CPU on Linux, macOS and Windows, and on 
 it also searches on NVIDIA GPUs. Wheels cover Linux (x86-64 and ARM), macOS (Apple silicon) and Windows (x86-64);
 the x86-64 ones need AVX2 (Intel from 2013, AMD from 2015), and `pip install --no-binary siann siann` builds from
 source elsewhere, with a [Rust](https://rustup.rs) toolchain. On a Google Cloud TPU VM, `pip install "siann[tpu]"`
-adds the TPU backend ([BACKENDS](BACKENDS.md#pytorch-tpu)).
+adds the TPU backend ([BACKENDS](BACKENDS.md#pytorch-tpu)). Nothing else is needed: no FAISS (except to read its
+graphs), no CUDA toolkit, no compiler; the CPU engine is Rust inside the wheels, its BLAS built in.
 
 ## Python
 
@@ -116,6 +114,9 @@ approx = siann.Index(xb, metric="cosine", recall=0.95, calibration_queries=xq)  
 ids = approx.add(xq)                         # add vectors; searches return their ids
 approx.remove(ids[:10])                      # remove them by id
 approx.save("approx.siann")                  # siann.Index.load("approx.siann"), on another machine too
+
+graph = siann.Index(xb, "cosine", recall=0.95, kind="graph", stop="auto")   # stops early where that pays
+hnsw = siann.Index.from_hnsw("hnsw.faiss", "cosine", recall=0.95)           # an HNSW graph FAISS built
 ```
 
 Scores are each metric's natural value: the distance for L2 (not squared), L1 and L-infinity, the similarity for
@@ -128,7 +129,7 @@ reference](https://siann.readthedocs.io); its modules are internal.
 ## Rust
 
 Serve a saved index from a Rust service with the [`siann`](https://crates.io/crates/siann) crate, which needs
-Rust 1.88 or later. Add it with `cargo add siann`; its API is documented on [docs.rs](https://docs.rs/siann). It
+Rust 1.88 or later and depends only on rayon and serde_json. Add it with `cargo add siann`; its API is documented on [docs.rs](https://docs.rs/siann). It
 loads the file `index.save` wrote and searches it on the CPU, each batch on the path the index routes its size to,
 at the calibrated widths: the same engine the Python package runs on the CPU, so the same neighbors and scores.
 Building stays in Python, on whatever hardware builds fastest.
@@ -151,8 +152,8 @@ println!("{:?} {:?}", &found.ids[..10], &found.scores[..10]);
 | [TUNING](TUNING.md) | What siann measures, on what, and how to measure it on your own queries, data and hardware |
 | [BENCHMARKS](BENCHMARKS.md) | siann against FAISS: the measurements and the scripts that reproduce them |
 | [BACKENDS](BACKENDS.md) | MLX and PyTorch, the frameworks `backend=` chooses for GPU work (on Apple's GPU and NVIDIA's): what each offers, and their pitfalls |
-| [PLUGINS](PLUGINS.md) | Optional libraries siann can build and search its graphs with, and how their graphs travel |
-| [DATASETS](DATASETS.md) | SIFT1M, GloVe-100, Music-100, DBpedia OpenAI and Gaussian vectors |
+| [PLUGINS](PLUGINS.md) | Optional libraries siann can build and search its graphs with, graphs cuVS and FAISS built, and how they travel |
+| [DATASETS](DATASETS.md) | SIFT1M, GloVe-100, Music-100, DBpedia OpenAI, NYTimes-256, GIST-960 and Gaussian vectors |
 | [CHANGELOG](CHANGELOG.md) | What each release changed |
 | [DEVELOPMENT](DEVELOPMENT.md) | Building, testing and releasing |
 | [API reference](https://siann.readthedocs.io/en/latest/API/) | Every public class, method and function |
