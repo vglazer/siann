@@ -108,6 +108,16 @@ from PyPI into a fresh environment on macOS and on Linux, and from outside the r
 To rehearse, run the workflow by hand (Actions, Release, Run workflow): it does the same, but publishes to
 TestPyPI, with the version `VERSION.devN`, N the run number, since an index accepts each version only once.
 
+## Uniform treatment
+
+siann treats platforms, backends and plug-ins alike: the same methods, defaults and results on every platform,
+every backend running siann's own kernels the same way, and every plug-in's saved graphs read by siann itself,
+without the plug-in installed (cuVS's and mlxvs's files). A difference is made only where a platform requires it,
+and is stated where it applies. Today's: macOS's wheels call Accelerate for the BLAS, the others a bundled OpenBLAS;
+a TPU runs exact search alone; a plug-in's own build and search run only where the plug-in does; Apple's GPU graph
+search takes 32 links per vector; an HNSW graph imported from FAISS is searched on the CPU only; and
+`Index.from_hnsw` reads a FAISS index through FAISS's Python package.
+
 ## Code layout
 
 ```mermaid
