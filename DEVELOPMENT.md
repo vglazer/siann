@@ -95,10 +95,15 @@ siann` raises an ImportError saying so (`siann._build`, checked before the Rust 
 `pip install --no-binary siann siann` builds siann for that machine from the source distribution.
 
 and a source distribution, and smoke-tests each (`scripts/smoke_test.py`: exact search by every metric
-against NumPy, an IVF and a graph reaching their recall targets, a save and load) on its own platform on Python 3.12
+against NumPy, an IVF and a graph reaching their recall targets, the graph search's early termination, a save and
+load) on its own platform on Python 3.12
 and 3.14. The wheels are abi3, built against Python's stable interface, so one wheel per platform serves
 every Python from 3.12 on. The workflow then publishes to PyPI through trusted publishing: PyPI accepts
 packages from this workflow without a stored token.
+
+After it publishes, check the published package, not only the wheels the workflow built: install `siann==VERSION`
+from PyPI into a fresh environment on macOS and on Linux, and from outside the repository's `python/` folder run
+`SIANN_EXPECT_BLAS=1 python scripts/smoke_test.py`; and check that crates.io lists the version.
 
 To rehearse, run the workflow by hand (Actions, Release, Run workflow): it does the same, but publishes to
 TestPyPI, with the version `VERSION.devN`, N the run number, since an index accepts each version only once.

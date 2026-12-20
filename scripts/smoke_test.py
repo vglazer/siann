@@ -1,6 +1,6 @@
 """Checks an installed siann (a built wheel) on the CPU: exact search by every metric against NumPy, an
-IVF reaching its recall target, a graph built by siann's own builder reaching it too, and a save and load that
-return the same neighbors; with SIANN_EXPECT_BLAS=1, that siann's Rust code calls a BLAS. The release workflow
+IVF reaching its recall target, a graph built by siann's own builder reaching it too, its early termination (what
+calibration kept, and a rule set for one search), and a save and load that return the same neighbors; with SIANN_EXPECT_BLAS=1, that siann's Rust code calls a BLAS. The release workflow
 runs it on each wheel, on the wheel's own platform; run it from anywhere but the repository's python/
 folder, so that the installed package is the one imported.
 
@@ -66,9 +66,17 @@ def main() -> None:
         graph.save(path)
         assert (siann.Index.load(path, device="cpu").search(qg[100:], 10).indices == got).all()
 
+    # the graph search's early termination: what calibration kept, and a rule set for one search
+    kept = graph.stop
+    assert kept["rule"] in ("none", "abs", "pip", "both") and kept["ef"] >= 10, kept
+    alone = graph.graph_stats(qg[100:], 10, stop="none")
+    assert (graph.search(qg[100:], 10, path="cpu-graph", stop="none").indices == alone.indices).all()
+    eager = graph.graph_stats(qg[100:], 10, stop={"patience": 2})
+    assert eager.distances.sum() <= alone.distances.sum()
+
     print(f"siann {siann.__version__}: exact search by {', '.join(siann.METRICS)}, IVF recall {recall:.3f}, "
-          f"graph recall {graph_recall:.3f} (built by {graph._ivf.graph.builder}), save and load: ok "
-          f"(GPU {'found' if siann.gpu_available() else 'not found'})")
+          f"graph recall {graph_recall:.3f} (built by {graph._ivf.graph.builder}), early termination ({kept['rule']} "
+          f"kept; per search: ok), save and load: ok (GPU {'found' if siann.gpu_available() else 'not found'})")
 
 
 if __name__ == "__main__":
