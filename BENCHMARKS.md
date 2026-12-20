@@ -4,7 +4,7 @@
 
 siann against [FAISS](https://github.com/facebookresearch/faiss) (Meta's similarity-search library), the
 strongest option for each case, on a Mac, on an NVIDIA GPU and on Linux CPUs: exact search returning FAISS's
-neighbors, approximate search at matched recall. The [README](README.md#how-it-compares) sums the results up;
+neighbors, approximate search at matched recall. The [README](README.md#flexible-and-still-fast) sums the results up;
 this page has the measurements behind them, each with the script that reproduces it (in
 [benchmarks/](benchmarks/), raw output in [benchmarks/results/](benchmarks/results/)).
 [IMPLEMENTATION](IMPLEMENTATION.md) explains where the speed comes from; siann's own measurements, such as how
@@ -15,11 +15,16 @@ well calibration holds or how fast a graph grows, are with the features they des
 
 Every ratio compares the same device: siann's CPU against FAISS's CPU, siann's GPU against FAISS's GPU.
 
-- **Approximate search on a Mac:** siann's CPU leads FAISS's HNSW in 21 of 24 cases, 1.1-4.3 times, and is level on
-  one (DBpedia's single queries at 0.95); FAISS leads GloVe's batches at 0.99, where siann's recall is higher
-  (0.57-0.62 times). On the GPU, siann leads FAISS's GPU IVF from batches of 100, 2.4-36 times, and trails it on
+- **Graph search on a Mac's CPU, one factor at a time** (FAISS's HNSW tuned): end to end, siann as it runs by
+  default is 1.1-1.7 times FAISS's fastest configuration; on FAISS's own HNSW graph, siann's search is 0.97-1.5
+  times FAISS's on the same storage, 1.2-2.3 times with Adaptive Beam Search, and 1.9-5.4 times as siann runs by
+  default; under one engine, siann's CAGRA graph is level with FAISS's best HNSW graph on SIFT and GloVe at matched
+  degree and slower on NYTimes ([Graph search on a Mac's CPU](#graph-search-on-a-macs-cpu-one-factor-at-a-time)).
+- **Approximate search on a Mac, each library's fastest path** (FAISS's HNSW in its default build): siann's CPU leads
+  FAISS's HNSW in 21 of 24 cases, 1.1-4.3 times, and is level on one (DBpedia's single queries at 0.95); FAISS
+  leads GloVe's batches at 0.99, where siann's recall is higher (0.57-0.62 times). On the GPU, siann leads FAISS's GPU IVF from batches of 100, 2.4-36 times, and trails it on
   single queries (0.30-0.76 times; siann routes those to its CPU)
-  ([Approximate search on a Mac](#approximate-search-on-a-mac)).
+  ([Approximate search on a Mac](#approximate-search-on-a-mac-each-librarys-fastest-path)).
 - **Exact search on a Mac:** on the CPU siann leads in all 15 cases, 1.05-11.4 times; on the GPU (L2, cosine and
   inner product: FAISS has none for L1 and L-infinity) it leads from 100 queries, 2.6-6.0 times, and on single
   inner-product queries (1.97 times), while FAISS's GPU leads on single L2 and cosine queries (0.68 and 0.75 times) ([Exact search on a Mac](#exact-search-on-a-mac)).
@@ -59,7 +64,10 @@ Every comparison uses FAISS's strongest option for the case, set up as it is fas
 
 - **On the CPU:** its flat index for exact search; for approximate search HNSW (M 32), its strongest CPU method,
   plain and compressed (bytes, `QT_8bit_direct`, on SIFT; float16 elsewhere), whichever is faster, at the smallest
-  efSearch reaching siann's recall. Compression speeds its HNSW up 1.6-2.3 times on SIFT.
+  efSearch reaching siann's recall. Compression speeds its HNSW up 1.6-2.3 times on SIFT. Its graph is built with
+  FAISS's default efConstruction, 40, except in the comparison one factor at a time, which tries M 16 and 32 and
+  efConstruction 40 and 200: M 32 with efConstruction 200 was fastest on every dataset, and efConstruction 40 could
+  not reach recall 0.95 on NYTimes-256 at all.
 - **Settings it needs:** `faiss.cvar.distance_compute_blas_threshold = 20` for exact L2 below 128 dimensions
   (FAISS 1.16's default skips BLAS below 128,000 queries and runs 4-7 times slower), and dimensions padded to a
   multiple of 8 for its compressed indexes (at GloVe's 100, float16 search is 6.5 times slower than at 104).
@@ -75,7 +83,33 @@ Every comparison uses FAISS's strongest option for the case, set up as it is fas
 
 ## On a Mac
 
-### Approximate search on a Mac
+### Graph search on a Mac's CPU, one factor at a time
+
+*Reproduce with `faiss_factored.py`, `faiss_hnsw_rules.py --cases hnswbest-sift hnswbest-glove hnswbest-nytimes` and
+`graph_degree.py`.*
+
+Each row varies one thing and holds the rest equal, all candidates of a dataset timed in the same interleaved rounds
+(seven, the median), recall 0.95 on 9,000 held-out queries, an Apple M3 Max, siann 3.3 (unreleased), FAISS 1.16.
+FAISS's HNSW is built with M 16 and 32, efConstruction 40 and 200, float32 and compressed, its fastest built three
+times (`faiss_factored_*.json`, `faiss_hnsw_rules_best.json`, `graph_degree_*.json`). Single queries / batches of
+1,000:
+
+| Row: varies (held equal) | SIFT1M | GloVe-100 | NYTimes-256 |
+| --- | ---: | ---: | ---: |
+| End to end: siann as by default / FAISS's fastest (data, recall) | **1.28 / 1.12** | **1.70 / 1.62** | **1.36 / 1.52** |
+| Engine: siann / FAISS on FAISS's graph (graph, float32 rows, width) | **1.13 / 1.13** | **1.50 / 1.34** | 0.97 / **1.06** |
+| siann with Adaptive Beam Search / FAISS on FAISS's graph (graph, float32 rows, recall) | **1.18 / 1.19** | **2.22 / 2.00** | **2.16 / 2.30** |
+| siann as by default / FAISS on FAISS's graph (graph, recall) | **2.25 / 2.41** | **2.20 / 1.95** | **3.35 / 5.36** |
+| Graph: siann's CAGRA, 32 links / FAISS's best HNSW (siann's engine, storage, recall) | **1.12 / 1.03** | 0.77 / 0.82 | 0.49 / 0.51 |
+| Graph: siann's CAGRA, 64 links / FAISS's best HNSW (the same) | **1.08 / 1.05** | 0.97 / 0.97 | 0.64 / 0.65 |
+| Compression: siann's rows / float32 (siann's engine, graph, width) | **1.80 / 1.88** (bytes) | (float32) | **1.24 / 1.83** (float16) |
+
+FAISS's fastest was M 32, efConstruction 200 on all three, compressed on SIFT1M and NYTimes-256. On FAISS's graph
+siann's search returns FAISS's results at the same width, up to ties and rounding. HNSW's lead on NYTimes-256 lies
+in its bottom layer, not its hierarchy (`graph_entry.py`: entered from spread vectors, the bottom layer needs the
+same width as with the descent).
+
+### Approximate search on a Mac, each library's fastest path
 
 *Reproduce with `mac_faiss.py --dataset sift|music100|glove` and `mac_faiss.py --dataset dbpedia --no-faiss-gpu`.*
 

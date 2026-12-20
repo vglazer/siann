@@ -326,7 +326,7 @@ Changes of API, which make this release 3.0.0:
   separate clusters, and GloVe-100, keep 256. Files saved before start from 256, as they did.
 - **Approximate search on a Mac measured again against FAISS's HNSW** with this release: siann now leads in all 24
   cases (4 datasets, 2 recall targets, 3 batch sizes), 1.1-7.3 times, at the same or higher recall
-  ([BENCHMARKS](BENCHMARKS.md#approximate-search-on-a-mac)); exact search was not measured again.
+  ([BENCHMARKS](BENCHMARKS.md#approximate-search-on-a-mac-each-librarys-fastest-path)); exact search was not measured again.
 
 ## 2.2.0
 

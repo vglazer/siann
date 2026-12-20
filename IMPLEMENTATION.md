@@ -495,11 +495,16 @@ thread keeps across calls, of up to 1 MB, rather than one allocated for every bl
   queries siann's GPU leads 2.3 times ([Exact search on a Mac](BENCHMARKS.md#exact-search-on-a-mac)).
 - **Its CPU flat index for inner product in batches of 10,000 on a Mac** (0.79 times) ([Exact search on a
   Mac](BENCHMARKS.md#exact-search-on-a-mac)).
+- **Its best-tuned HNSW graph on GloVe-100 and NYTimes-256** (M 32, efConstruction 200), as a graph: searched by
+  siann's own engine, it needs less work than siann's CAGRA graph (siann's CAGRA graph 0.77-0.82 and 0.49-0.51
+  times as fast, 0.97 and 0.64-0.65 times at a matched 64 links). On such data, FAISS's graph served by siann
+  (`Index.from_hnsw`) is the faster choice ([Graph search on a Mac's
+  CPU](BENCHMARKS.md#graph-search-on-a-macs-cpu-one-factor-at-a-time)).
 - **Its HNSW on a Mac's CPU for GloVe's batches at recall 0.99,** where siann's IVF reaches recall 0.989 and FAISS's
-  HNSW at most 0.959 (0.57-0.62 times) ([Approximate search on a Mac](BENCHMARKS.md#approximate-search-on-a-mac)).
+  HNSW at most 0.959 (0.57-0.62 times) ([Approximate search on a Mac](BENCHMARKS.md#approximate-search-on-a-mac-each-librarys-fastest-path)).
 - **Its GPU IVF for single queries on a Mac** (siann's GPU 0.30-0.76 times): a GPU call's fixed cost falls on one
   query; siann routes single queries to its CPU, and from 100 queries siann's GPU leads 2.4-36 times ([Approximate
-  search on a Mac](BENCHMARKS.md#approximate-search-on-a-mac)).
+  search on a Mac](BENCHMARKS.md#approximate-search-on-a-mac-each-librarys-fastest-path)).
 - **On 4-CPU Linux machines,** on synthetic data: its HNSW leads siann's IVF at every batch size measured,
   and its IVF leads siann's in batches of 10 and 100 on ARM ([On Linux](BENCHMARKS.md#on-linux)); siann's graph there is in [The graph on
   Linux CPUs](BENCHMARKS.md#the-graph-on-linux-cpus).

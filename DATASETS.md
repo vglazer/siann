@@ -109,7 +109,7 @@ cosine, typical of the vectors retrieval systems search. The source is the Huggi
 - **1,536 dimensions,** twelve times SIFT's: the base takes 6.1 GB as float32, and exact search is
   dominated by its matrix multiply.
 - **Measured on all of it** in these docs ([Approximate search on a
-  Mac](BENCHMARKS.md#approximate-search-on-a-mac)), and on a 100,000-vector subset for some design choices.
+  Mac](BENCHMARKS.md#approximate-search-on-a-mac-each-librarys-fastest-path)), and on a 100,000-vector subset for some design choices.
 
 ## NYTimes-256 (`nytimes`)
 
