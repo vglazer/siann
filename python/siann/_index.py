@@ -47,9 +47,10 @@ class SearchResult:
 class GraphStats:
     """A graph search with its work counted (``Index.graph_stats``): each query's k best neighbors, best first,
     ``indices`` and ``scores`` as ``SearchResult`` has them; per query, ``hops`` (the vectors the search expanded,
-    each its links followed once) and ``distances`` (the distances it computed, its entry vectors' included: each
-    vector's at most once); per neighbor ``found_at``, the hop at which the search first reached it (0 for one
-    of its entry vectors, -1 where ``indices`` is); ``ef``, the width the search ran at; and where asked for
+    each its links followed once) and ``distances`` (the distances it computed, its entry vectors' included, and
+    on an HNSW graph (``Index.from_hnsw``) its descent of the upper layers': each vector's at most once on layer
+    0); per neighbor ``found_at``, the hop at which the search first reached it (0 for one of its entry vectors,
+    or on an HNSW graph where the descent ended, -1 where ``indices`` is); ``ef``, the width the search ran at; and where asked for
     (``graph_stats(..., expanded=True)``), ``expanded``, the ids of the vectors each query expanded in the order it
     did, one query's after another's (``expanded_by(i)`` gives query i's ``hops[i]``), else None. A neighbor found
     at hop h > 0 is linked from ``expanded_by(i)[h - 1]``. The vectors the search saw (computed the distance of) are
@@ -57,8 +58,9 @@ class GraphStats:
     neighbor it saw is never dropped (fewer than k vectors are nearer), so a neighbor it missed is one it never saw,
     and the links from what it saw to that neighbor say how near it came.
 
-    The search stops only once every vector among its ``ef`` best has been expanded, so it makes at least ``ef``
-    hops wherever it finds that many vectors: ``hops - ef`` are the vectors it expanded and then dropped for
+    Without an early-termination rule (``stop`` in ``siann.Index``), the search stops only once every vector among
+    its ``ef`` best has been expanded, so it makes at least ``ef`` hops wherever it finds that many vectors (a rule
+    can stop it sooner, and ``graph_stats`` counts the search with the rule the index keeps): ``hops - ef`` are the vectors it expanded and then dropped for
     nearer ones, what the graph adds to the width. To compare graphs, ``distances`` and ``found_at`` say more
     than ``hops``, which mostly repeats the width."""
     indices: np.ndarray
@@ -351,7 +353,9 @@ class Index:
     on an NVIDIA GPU) and "mlxvs" (on MLX) are the plug-ins, for L2, cosine and inner product, refused where they
     cannot run. ``graph_builder="auto"``, the default, builds with the GPU backend's plug-in where it is
     installed, for its faster builds, else with siann's; ``graph_search`` is siann's search unless it names the
-    plug-in's, which is then calibrated to the target and routed as siann's would be.
+    plug-in's, which is then calibrated to the target and routed as siann's would be. Graphs built elsewhere
+    become indexes through ``Index.from_cagra`` (cuVS's or mlxvs's CAGRA graphs) and ``Index.from_hnsw`` (FAISS's
+    HNSW graphs).
 
     ``graph_knn_scan`` chooses how siann's builder finds each vector's nearest: "auto" (siann's default: the GPU's
     scan on NVIDIA and, from 768 dimensions, on an Apple GPU through MLX; else the CPU's through BLAS for L2, cosine

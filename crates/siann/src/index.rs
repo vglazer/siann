@@ -387,7 +387,8 @@ impl Index {
 
     /// Reads an index file that the siann Python package wrote (`index.save(path)`, format version 3 or
     /// earlier). Added vectors are merged and removed ones dropped when Python saves, so the file is searched
-    /// as it is.
+    /// as it is: its graph at the calibrated width, with the early-termination rules calibration kept, and an HNSW
+    /// graph (imported from FAISS) with its upper layers, each search starting where their descent ends.
     pub fn load(path: impl AsRef<Path>) -> Result<Index, Error> {
         let mut z = Npz::open(path.as_ref())?;
         let meta: Value = serde_json::from_str(&z.array("meta")?.text("meta")?)

@@ -1,7 +1,8 @@
 //! Serving indexes that the [siann](https://pypi.org/project/siann/) Python package built: load the file
 //! `index.save(path)` wrote, and search it on the CPU from Rust, with the same neighbors, in the same order, as
 //! the Python package's search on the CPU. Build and calibrate where building is fast (a GPU, through siann's
-//! own builder, NVIDIA's cuVS or mlxvs); serve the saved index from a Rust service on any machine.
+//! own builder, NVIDIA's cuVS or mlxvs, or by importing a graph cuVS or FAISS built); serve the saved index from a
+//! Rust service on any machine.
 //!
 //! ```no_run
 //! let index = siann::Index::load("approx.siann")?;
@@ -11,9 +12,10 @@
 //! # Ok::<(), siann::Error>(())
 //! ```
 //!
-//! Exact search, the IVF and CAGRA graphs, for L2, cosine, inner product, L1 and L-infinity; each batch takes
-//! the CPU path the file's routes give for its size (siann's defaults, or those `index.tune()` measured), at the
-//! calibrated widths, unless
+//! Exact search, the IVF and graphs (CAGRA graphs, or HNSW graphs FAISS built, each query descending HNSW's upper
+//! layers first), for L2, cosine, inner product, L1 and L-infinity; each batch takes the CPU path the file's
+//! routes give for its size (siann's defaults, or those `index.tune()` measured), at the calibrated widths and
+//! with the early-termination rules calibration kept (Adaptive Beam Search, Patience in Proximity), unless
 //! [`Index::search_with`] names one. Scores are each metric's natural value (the distance for L2, L1 and
 //! L-infinity; the similarity for cosine and inner product). The same code is the Python package's CPU engine;
 //! its other modules are internal.
