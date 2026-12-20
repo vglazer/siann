@@ -138,8 +138,16 @@ index = siann.Index.from_hnsw("graph.faiss", "l2", recall=0.95, calibration_quer
 
 - **Searched as HNSW searches:** each query descends the upper layers greedily from HNSW's entry point, then siann's
   search runs on layer 0 from where the descent ends, over layer 0's links as built (2M per vector, none pruned).
-  At the same width it finds exactly what FAISS's own search finds (tested). FAISS builds; siann never calls its
-  search.
+  At the same width it finds what FAISS's own search finds, up to ties and rounding (tested), and faster: on the
+  same storage 0.97-1.5 times FAISS's speed, and with Adaptive Beam Search 1.2-2.3 times at the same recall; as siann
+  runs by default (its compressed rows and the rule its calibration keeps), 1.9-5.4 times on FAISS's best-tuned
+  graphs of SIFT1M, GloVe-100 and NYTimes-256 (`benchmarks/faiss_factored.py`, `faiss_hnsw_rules.py`, an M3 Max). FAISS builds; siann never calls its search.
+- **siann reads compressed rows by itself** (bytes where every coordinate is a whole number 0-255, float16 copies from
+  256 dimensions), which searched FAISS's graphs of SIFT1M and NYTimes-256 1.2-1.9 times as fast as float32 rows.
+- **Build the graph well:** efConstruction 200 rather than FAISS's default 40, which on NYTimes-256 could not reach
+  recall 0.95 at any width (nor on GloVe-100 at M 16); M 32 was FAISS's fastest on all three datasets measured.
+  HNSW's upper layers matter little to siann's search: the bottom layer alone, entered from spread vectors, needed
+  the same width at the same recall.
 - **FAISS is needed to read the graph** (`pip install faiss-cpu`); the saved siann index is not FAISS's, and loads,
   and is served from Rust, without it. A FAISS index that stores its vectors compressed is refused.
 - **The metric** must suit the graph: `"l2"` from an L2 graph, `"ip"` from an inner-product one, `"cosine"` from

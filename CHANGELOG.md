@@ -23,9 +23,11 @@ serving API) changes only with a new major version. Earlier releases are describ
 
 - **Patience in Proximity in the CPU graph search, beside Adaptive Beam Search.** A search can stop after p
   expansions in a row that left the 10 nearest found unchanged (Teofili and Lin's rule, counted per expansion); it needs
-  no distance, so the inner product can have it too. Calibration tries Adaptive Beam Search, Patience in Proximity and
-  both, each tuned to the recall target, and keeps the one of fewest distances where it saves at least 25% of them;
-  the new `Index(stop=...)` (`"auto"`, the default, `"abs"`, `"pip"`, `"both"` or `"none"`) names a rule instead.
+  no distance, so the inner product can have it too. Calibration tries Adaptive Beam Search and Patience in Proximity,
+  each tuned to the recall target, and keeps the one of fewest distances where it saves at least 10% of them, or 25%
+  where the search reads bytes, whose distances are cheap (Adaptive Beam Search was kept from 25% on every graph
+  before); the new `Index(stop=...)` (`"auto"`, the default, `"abs"`, `"pip"`, `"both"` for the two together, or
+  `"none"`) names a rule instead.
   The plan says what was tried and kept, and the saved index keeps it; files saved before load as they were.
   `stop={"gamma": ..., "patience": ...}` (either key or both) keeps those settings as given, whatever recall they
   reach (the plan states it). With `tune=True` or `index.tune()`, `"auto"` times each rule that reaches the target

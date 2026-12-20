@@ -17,7 +17,7 @@ search, where the same sample of queries calibrates the index and times its rout
 
 | Decision | Measured on, by default | To improve it |
 | --- | --- | --- |
-| nprobe and the graph's search widths, for a recall target (on the CPU, also which early-termination rule, if any: Adaptive Beam Search, Patience in Proximity or both, where it saves at least 25% of the distances; `stop=` chooses or gives the settings) | 1,000 of the index's own vectors, when it is built | pass `calibration_queries=`, a sample of your queries, or later `index.calibrate(queries)`; `tune=True` or `index.tune()` keeps a rule only where it is timed faster on your machine |
+| nprobe and the graph's search widths, for a recall target (on the CPU, also which early-termination rule, if any: Adaptive Beam Search or Patience in Proximity, where it saves at least 10% of the distances, 25% where the search reads bytes; `stop=` chooses or gives the settings) | 1,000 of the index's own vectors, when it is built | pass `calibration_queries=`, a sample of your queries, or later `index.calibrate(queries)`; `tune=True` or `index.tune()` keeps a rule only where it is timed faster on your machine |
 | Exact search, the IVF or the graph, CPU or GPU, which scan, by batch size | siann's defaults, the same on every build (no timing) | `tune=True` or `index.tune()` to time every path at 1 to 4,096 queries per batch on your machine; `kind="exact"`, `"ivf"` or `"graph"` to choose the method; `path=` for one search |
 | How the CPU searches: a split single query's threads and pieces, the batch size exact search goes through the BLAS from | siann's defaults, chosen across an M3 Max, 4 Linux ARM CPUs and GitHub's x86-64 and ARM runners | `tune=True` or `index.tune()` |
 | Exact search: CPU or GPU | siann's default threshold for the metric, from an Apple M3 Max and about a million vectors | `index.tune()` on your data and machine |
@@ -30,7 +30,9 @@ nothing more. `index.plan` reports each choice, and what it was measured on.
 ## Calibration: meeting the recall target on your queries
 
 `siann.Index(xb, metric, recall=0.95)` finds the nprobe that reaches the target on a sample of 1,000
-queries. Without `calibration_queries=`, the sample is the index's own vectors (each one's own match left
+queries. Recall@10 is counted as ANN-Benchmarks counts it: the share of the 10 returned that are at least as near as
+the true 10th, so a vector tied with the true 10th counts as found. On data with exact duplicates, such as
+NYTimes-256, recall counted instead by the true 10's ids reads a little lower than the target siann reached. Without `calibration_queries=`, the sample is the index's own vectors (each one's own match left
 out), and the target holds for queries like them. Real queries often differ, in either direction, and then
 calibrating on them pays (a million vectors, target 0.95, recall measured on 9,000 other queries;
 `benchmarks/index_recall.py`):

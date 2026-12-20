@@ -1,5 +1,6 @@
 """The CPU graph search's early termination, as calibration chooses it: Adaptive Beam Search, Patience in Proximity
-or both, kept with stop="auto" where they save at least STOP_GAIN of the distances (here the threshold is moved,
+or both (named; "auto" tries each alone), kept with stop="auto" where they save at least STOP_GAIN of the distances
+(STOP_GAIN where the search reads bytes, STOP_GAIN_FLOAT where it reads float rows; here the threshold is moved,
 since small random data saves little) and wherever they reach the target when named, the width then a cap of
 STOP_CAP times the calibrated one; the plan says what was decided; a kept rule still reaches the target, and an
 index saved with it loads with it and finds the same neighbors. The inner product, whose scores are not distances,
@@ -9,6 +10,12 @@ import siann._graph
 
 import numpy as np
 import pytest
+
+
+def set_gain(monkeypatch, gain: float) -> None:
+    """The share of distances a rule must save to be kept untuned, whatever the search reads."""
+    monkeypatch.setattr(siann._graph, "STOP_GAIN", gain)
+    monkeypatch.setattr(siann._graph, "STOP_GAIN_FLOAT", gain)
 
 
 def data(seed: int):
@@ -45,7 +52,7 @@ def check_kept_and_saved(index, q, tmp_path):
 @pytest.mark.parametrize("metric", ["l2", "l1", "linf", "cosine"])
 def test_adaptive_beam_search_named_is_kept_and_saved(metric, monkeypatch, tmp_path):
     x, q = data(1)
-    monkeypatch.setattr(siann._graph, "STOP_GAIN", 1.0)              # the width alone: no rule saves everything
+    set_gain(monkeypatch, 1.0)              # the width alone: no rule saves everything
     plain_width = build(x, q, metric)._ivf.graph.ef
     index = build(x, q, metric, stop="abs")
     g = index._ivf.graph
@@ -79,7 +86,7 @@ def test_both_named_are_kept_together_and_saved(tmp_path):
 
 def test_auto_keeps_the_cheapest_rule_that_saves_enough(monkeypatch):
     x, q = data(6)
-    monkeypatch.setattr(siann._graph, "STOP_GAIN", -1.0)             # any rule that reaches the target is kept
+    set_gain(monkeypatch, -1.0)             # any rule that reaches the target is kept
     index = build(x, q, "l2")                                           # (small random data saves little)
     g = index._ivf.graph
     assert g.stop is not None or g.patience is not None
@@ -89,7 +96,7 @@ def test_auto_keeps_the_cheapest_rule_that_saves_enough(monkeypatch):
 
 
 def test_a_rule_that_saves_too_little_is_not_used(monkeypatch):
-    monkeypatch.setattr(siann._graph, "STOP_GAIN", 1.0)              # no rule saves every distance
+    set_gain(monkeypatch, 1.0)              # no rule saves every distance
     x, q = data(2)
     index = build(x, q, "l2")
     assert index._ivf.graph.stop is None and index._ivf.graph.patience is None
@@ -106,7 +113,7 @@ def test_stop_none_tries_nothing_and_a_bad_choice_is_refused():
 
 
 def test_the_inner_product_is_not_offered_adaptive_beam_search(monkeypatch):
-    monkeypatch.setattr(siann._graph, "STOP_GAIN", 0.0)
+    set_gain(monkeypatch, 0.0)
     x, q = data(3)
     for stop in ("auto", "abs"):                                        # named, it falls back to patience
         index = build(x, q, "ip", stop=stop)
@@ -194,7 +201,7 @@ def test_tune_times_the_rules_against_the_width_and_keeps_the_faster(pick, monke
     and the saved index keeps it."""
     import siann._timing
     x, q = data(6)
-    monkeypatch.setattr(siann._graph, "STOP_GAIN", -1.0)             # counted, a rule is kept
+    set_gain(monkeypatch, -1.0)             # counted, a rule is kept
     index = build(x, q, "l2")
     tried = index._stop_tried
     options = [k for k, v in tried["tried"].items() if v is not None]
@@ -285,3 +292,22 @@ def test_a_search_s_rule_is_checked():
 
 def test_internal_names_stay_private():
     assert not hasattr(siann.Index, "GRAPH_LINES")
+
+
+def test_auto_tries_each_rule_alone_and_keeps_by_what_the_search_reads():
+    """stop="auto" tries Adaptive Beam Search and Patience in Proximity, never both together (it never saved more), and
+    keeps a rule from STOP_GAIN fewer distances where the search reads bytes, STOP_GAIN_FLOAT where it reads float
+    rows; the threshold used is recorded, and the plan says it."""
+    assert siann._graph.stop_gain("bytes") == siann._graph.STOP_GAIN
+    assert siann._graph.stop_gain("float32") == siann._graph.stop_gain("float16") == siann._graph.STOP_GAIN_FLOAT
+    assert siann._graph.STOP_GAIN_FLOAT < siann._graph.STOP_GAIN
+    x, q = data(16)
+    floats = build(x, q, "l2")
+    assert set(floats._stop_tried["tried"]) <= {"abs", "pip"}
+    assert floats._stop_tried["gain"] == siann._graph.STOP_GAIN_FLOAT
+    ints = np.clip(np.rint((x + 3) * 40), 0, 255).astype(np.float32)       # whole numbers 0-255: stored as bytes
+    qi = np.clip(np.rint((q + 3) * 40), 0, 255).astype(np.float32)
+    byte_index = build(ints, qi, "l2")
+    assert byte_index._storage == "uint8" and byte_index._stop_tried["gain"] == siann._graph.STOP_GAIN
+    if byte_index._stop_tried["kept"] is None:
+        assert f"kept from {siann._graph.STOP_GAIN:.0%} saved" in graph_line(byte_index)

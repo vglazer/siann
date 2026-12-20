@@ -374,10 +374,11 @@ class Index:
 
     ``stop``: with a graph, how its CPU search may end before the width says (early termination): "auto" (the
     default: calibration tries Adaptive Beam Search, which stops once the next candidate lies well beyond the 10th
-    nearest found, Patience in Proximity, which stops once the 10 nearest found have stayed the same for a number of
-    expansions, and both together, each tuned on the calibration sample to reach the target, and keeps the one that
-    computes fewest distances where it saves at least a quarter of them; otherwise neither), "abs", "pip" or "both"
-    (that rule, kept wherever it reaches the target), "none", or the rules' settings, kept as given whatever recall
+    nearest found, and Patience in Proximity, which stops once the 10 nearest found have stayed the same for a number
+    of expansions, each tuned on the calibration sample to reach the target, and keeps the one that computes fewest
+    distances where it saves at least a tenth of them, a quarter where the search reads bytes, whose distances are
+    cheap; otherwise neither), "abs", "pip" or "both" (that rule, or both together, kept wherever it reaches the
+    target), "none", or the rules' settings, kept as given whatever recall
     they reach (``{"gamma": 0.2}`` for Adaptive Beam Search, ``{"patience": 30}`` for Patience in Proximity, counted
     in expansions, or both keys for both). Adaptive Beam Search needs distances, so with the inner product only
     Patience in Proximity is tried (and a gamma is refused). A kept rule makes the width a cap of 1.5 times the
@@ -818,7 +819,8 @@ class Index:
         if not results:
             return ""
         if tried["choice"] == "auto":
-            rule = "kept only where measurably faster on this machine" if timed else f"kept from {STOP_GAIN:.0%} saved"
+            gain = tried.get("gain", STOP_GAIN)              # files from before the threshold by rows: 25%
+            rule = "kept only where measurably faster on this machine" if timed else f"kept from {gain:.0%} saved"
             return f"; early termination tried, none used ({'; '.join(results)}; {rule})"
         return f"; {names[tried['choice']]} (stop={tried['choice']!r}) not used: {'; '.join(results)}"
 
@@ -844,15 +846,17 @@ class Index:
 
     def _stopping_rules(self, g, k1: int, reached: float) -> float:
         """The CPU search's early-termination rules, calibrated on the calibration sample (STOP_CAP, STOP_GAIN,
-        PATIENCE_MAX in siann._graph): the width becomes a cap of STOP_CAP times the calibrated one, and each rule
-        the ``stop`` choice allows is tuned to the smallest setting that reaches the target: Adaptive Beam Search's
-        gamma (bisection; not for the inner product, whose scores are not distances), Patience in Proximity's p
-        (bisection over expansions), and both together (gamma tuned with p at twice its own). With stop="auto" the
-        option of fewest distances per calibration query is kept where it saves at least STOP_GAIN of them; a named
-        rule is kept wherever it reaches the target. Records what was tried (self._stop_tried) for the plan. Returns
+        STOP_GAIN_FLOAT, PATIENCE_MAX in siann._graph): the width becomes a cap of STOP_CAP times the calibrated one,
+        and each rule the ``stop`` choice allows is tuned to the smallest setting that reaches the target: Adaptive
+        Beam Search's gamma (bisection; not for the inner product, whose scores are not distances), Patience in
+        Proximity's p (bisection over expansions), and with stop="both" both together (gamma tuned with p at twice
+        its own). With stop="auto" (Adaptive Beam Search and Patience in Proximity tried, each alone: together they
+        never saved more) the option of fewest distances per calibration query is kept where it saves at least
+        stop_gain(rows) of them (more where the search reads bytes, whose distances are cheap); a named rule is kept
+        wherever it reaches the target. Records what was tried (self._stop_tried) for the plan. Returns
         the recall reached."""
         from ._cpu import without_own
-        from ._graph import MAX_EF, PATIENCE_MAX, STOP_CAP, STOP_GAIN, STOP_METRICS
+        from ._graph import MAX_EF, PATIENCE_MAX, STOP_CAP, STOP_METRICS, stop_gain
         from ._ivf import CALIBRATION_K, recall_of
         self._stop_tried = None
         choice = self._stop_choice
@@ -920,12 +924,14 @@ class Index:
             tried["abs"] = tune_gamma(None)
         if choice in ("auto", "pip", "both"):
             tried["pip"] = tune_patience()
-        if distances and choice in ("auto", "both") and tried.get("pip") and (choice == "both" or tried.get("abs")):
+        if distances and choice == "both" and tried.get("pip"):         # named only: together never paid more
             tried["both"] = tune_gamma(min(PATIENCE_MAX, 2 * tried["pip"]["patience"]))
         reaching = {k: v for k, v in tried.items() if v is not None}
+        rows = "bytes" if self._storage == "uint8" else g.cpu_rows
+        gain = stop_gain(rows)
         if choice == "auto":
             name = min(reaching, key=lambda k: reaching[k]["work"]) if reaching else None
-            if name is not None and reaching[name]["work"] > (1 - STOP_GAIN) * fixed_work:
+            if name is not None and reaching[name]["work"] > (1 - gain) * fixed_work:
                 name = None
         else:
             name = choice if choice in reaching else None
@@ -933,7 +939,7 @@ class Index:
                                             "recall": float(v["recall"]), "work": float(v["work"])}
                  for k, v in tried.items()}                                 # plain numbers: saved as JSON
         self._stop_tried = {"choice": choice, "width": int(width), "width_recall": float(reached), "cap": int(cap),
-                            "square": bool(square), "fixed_work": float(fixed_work), "tried": tried, "kept": name}
+                            "square": bool(square), "fixed_work": float(fixed_work), "tried": tried, "kept": name, "gain": gain}
         if self._tune and choice == "auto" and reaching:
             return self._time_stop(g, q, k1)
         return self._apply_stop(g)

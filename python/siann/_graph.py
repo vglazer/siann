@@ -24,10 +24,20 @@ MAX_EF = 1024            # the widest CPU search
 # separate clusters, fewer would leave most clusters without an entry vector)
 FEW_ENTRIES_GAIN = 0.1
 # The CPU search's Adaptive Beam Search (siann::graph::Stop; Al-Jazzazi et al.): stop before a candidate more than (1 + gamma) times as far as
-# the k-th nearest found, the width then a cap of STOP_CAP times the calibrated one; kept only where it reaches the
-# target with at least STOP_GAIN fewer distances per calibration query than the width alone (its bookkeeping costs
-# time: on SIFT1M 14% fewer distances ran 1.01 times as fast, on GloVe 36% fewer 1.53 times, benchmarks/graph_rules.py)
+# the k-th nearest found, the width then a cap of STOP_CAP times the calibrated one; with stop="auto" (untuned) kept
+# only where it reaches the target with at least STOP_GAIN fewer distances per calibration query than the width alone
+# where the search reads bytes, STOP_GAIN_FLOAT where it reads float16 or float32 rows. Its bookkeeping costs about
+# the same per step whatever a distance costs, so cheap distances need the larger saving: 13% fewer ran 1.00-1.02
+# times as fast on SIFT1M's bytes, 1.05-1.08 times on its float32 rows, 1.11-1.17 times on GIST-960's
+# (benchmarks/stop_gain.py)
 STOP_GAIN = 0.25
+STOP_GAIN_FLOAT = 0.10
+
+
+def stop_gain(rows: str) -> float:
+    """The share of distances a rule must save to be kept untuned, by what the CPU search reads ("bytes", "float16"
+    or "float32")."""
+    return STOP_GAIN if rows == "bytes" else STOP_GAIN_FLOAT
 STOP_CAP = 1.5
 # With tune, the rules calibration tuned are timed against the width alone instead (Index._time_stop): STOP_ROUNDS
 # rounds, interleaved, the calibration batch searched for at least STOP_SECONDS in each

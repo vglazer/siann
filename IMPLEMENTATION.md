@@ -292,9 +292,13 @@ visited rather than expansions; at k = 10 one visit replaces at most one of the 
 as well or better on the CAGRA study's graphs, at one check per expansion. It needs no distance, so it applies to the
 inner product too, where Adaptive Beam Search does not: on the inner product, whose scores are not distances, the
 search never stops on distance. With both, a search stops on whichever fires first. Calibration (`stop="auto"`)
-tunes each on the calibration sample to the smallest setting that reaches the target, gamma by bisection, p over
-expansions up to 4,096, and both together with p at twice its own, then keeps the one that computes fewest distances
-where it saves at least 25% of them; `stop="abs"`, `"pip"` or `"both"` keeps that rule wherever it reaches the target,
+tunes each alone on the calibration sample to the smallest setting that reaches the target, gamma by bisection, p
+over expansions up to 4,096 (together they never saved more than Adaptive Beam Search alone, so "auto" does not try
+them together), then keeps the one that computes fewest distances where it saves at least 10% of them, or 25% where
+the search reads bytes: the rules' bookkeeping costs about the same per step whatever a distance costs, so cheap
+distances need the larger saving (13% fewer distances ran 1.00-1.02 times as fast on SIFT1M's bytes, 1.05-1.08 times
+on its float32 rows and 1.11-1.17 times on GIST-960's, `stop_gain.py`, `stop_gain.json`); `stop="abs"`, `"pip"` or
+`"both"` (both together, p at twice its own) keeps that rule wherever it reaches the target,
 `stop="none"` none, and `stop={"gamma": ..., "patience": ...}` (either key or both) keeps the settings given, whatever
 recall they reach, the plan stating it. With `tune=True` or `index.tune()`, `"auto"` instead times each option that
 reaches the target against the width alone on the calibration queries (interleaved, five rounds) and keeps a rule
@@ -329,8 +333,10 @@ HNSW's lead on NYTimes-256 is its bottom layer's construction, not its hierarchy
 the bottom layer entered from 16 or 256 spread entry vectors needs the same width and distances at the same recall
 as with the descent (NYTimes-256: width 234-235 and about 8,000 distances against CAGRA's 416 and 11,893; GloVe-100
 alike, the two graphs close), and searches as fast (`graph_entry.py`, `graph_entry_*.json`). Reading compressed rows, siann searches its CAGRA graph 1.80-1.88 times as fast as reading float32 on
-SIFT1M (bytes) and 1.24-1.83 times on NYTimes-256 (float16). End to end, siann as it runs by default is 1.12-1.70
-times FAISS's fastest configuration, M 32 and efConstruction 200 on all three (compressed on SIFT1M and NYTimes-256),
+SIFT1M (bytes) and 1.24-1.83 times on NYTimes-256 (float16). Served by siann as it runs by default (its storage, the rule its calibration keeps),
+FAISS's own best-tuned graphs search 1.95-2.41 times as fast as FAISS's search of them on SIFT1M and GloVe-100 and
+3.35-5.36 times on NYTimes-256 at matched recall (`faiss_hnsw_rules.py`, `faiss_hnsw_rules_best.json`). End to end,
+siann as it runs by default is 1.12-1.70 times FAISS's fastest configuration, M 32 and efConstruction 200 on all three (compressed on SIFT1M and NYTimes-256),
 over three FAISS builds. From 256 dimensions it reads float16 copies of the rows, converted by the processor's own
 instruction inside the distance loop (`fcvtl` on ARM, F16C on x86-64) with the arithmetic in the same order, so
 the distances equal those of the rows widened; the finish scores results from the float32 vectors. On DBpedia

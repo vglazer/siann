@@ -1,0 +1,188 @@
+{
+  "siann": "3.2.1",
+  "machine": "macOS-15.6.1-arm64-arm-64bit",
+  "graphs": {
+    "SIFT1M, bytes": {
+      "dataset": "sift",
+      "dimensions": 128,
+      "rows": "bytes",
+      "gamma": 0.0606689453125,
+      "cap": 65,
+      "rule_recall": 0.9560666666666667,
+      "width_matching": 44,
+      "distances_rule": 984.2436666666666,
+      "distances_width": 1125.0703333333333,
+      "distances_saved": 0.12517143372666184,
+      "hops_rule": 40.638666666666666,
+      "hops_width": 49.04877777777778,
+      "speedup": {
+        "1": {
+          "median": 1.0167512448016407,
+          "width": 21423.533900427545,
+          "rule": 21782.404761309856
+        },
+        "1000": {
+          "median": 1.0033038363572095,
+          "width": 256602.18221653876,
+          "rule": 257449.95383548504
+        }
+      }
+    },
+    "SIFT1M, float32": {
+      "dataset": "sift",
+      "dimensions": 128,
+      "rows": "float32",
+      "gamma": 0.0606689453125,
+      "cap": 65,
+      "rule_recall": 0.9560666666666667,
+      "width_matching": 44,
+      "distances_rule": 984.2436666666666,
+      "distances_width": 1125.0703333333333,
+      "distances_saved": 0.12517143372666184,
+      "hops_rule": 40.638666666666666,
+      "hops_width": 49.04877777777778,
+      "speedup": {
+        "1": {
+          "median": 1.0452608188391617,
+          "width": 12876.020009397518,
+          "rule": 13458.79921841228
+        },
+        "1000": {
+          "median": 1.0761977374690326,
+          "width": 139397.9021543258,
+          "rule": 150019.706906415
+        }
+      }
+    },
+    "NYTimes-256, float16": {
+      "dataset": "nytimes",
+      "dimensions": 256,
+      "rows": "float16",
+      "gamma": 0.093963623046875,
+      "cap": 1024,
+      "rule_recall": 0.950239128016906,
+      "width_matching": 882,
+      "distances_rule": 7201.82627071516,
+      "distances_width": 13144.680124569013,
+      "distances_saved": 0.45211095268464796,
+      "hops_rule": 411.3464575686798,
+      "hops_width": 890.61995328662,
+      "speedup": {
+        "1": {
+          "median": 1.7976933394469006,
+          "width": 841.178293020673,
+          "rule": 1512.1806146505771
+        },
+        "1000": {
+          "median": 1.7589791589124621,
+          "width": 9587.513245532227,
+          "rule": 16864.235984688366
+        }
+      }
+    },
+    "NYTimes-256, float32": {
+      "dataset": "nytimes",
+      "dimensions": 256,
+      "rows": "float32",
+      "gamma": 0.093963623046875,
+      "cap": 1024,
+      "rule_recall": 0.9503503503503504,
+      "width_matching": 882,
+      "distances_rule": 7367.040929818708,
+      "distances_width": 13144.566232899566,
+      "distances_saved": 0.4395371593640174,
+      "hops_rule": 421.6435324213102,
+      "hops_width": 890.6066066066066,
+      "speedup": {
+        "1": {
+          "median": 1.7570733051451044,
+          "width": 689.4785104827879,
+          "rule": 1211.4642852405157
+        },
+        "1000": {
+          "median": 1.7808090011005546,
+          "width": 5282.328324109157,
+          "rule": 9406.817826341994
+        }
+      }
+    },
+    "GIST-960, float16": {
+      "dataset": "gist",
+      "dimensions": 960,
+      "rows": "float16",
+      "gamma": 0.0665740966796875,
+      "cap": 344,
+      "rule_recall": 0.9447000000000001,
+      "width_matching": 225,
+      "distances_rule": 4456.975,
+      "distances_width": 5156.469,
+      "distances_saved": 0.13565368084245244,
+      "hops_rule": 182.646,
+      "hops_width": 227.475,
+      "speedup": {
+        "1": {
+          "median": 1.1070044901121643,
+          "width": 1123.228458046279,
+          "rule": 1243.4189464789936
+        },
+        "1000": {
+          "median": 1.1675270625701006,
+          "width": 4498.692862889096,
+          "rule": 5252.345663613984
+        }
+      }
+    },
+    "GIST-960, float32": {
+      "dataset": "gist",
+      "dimensions": 960,
+      "rows": "float32",
+      "gamma": 0.0665740966796875,
+      "cap": 344,
+      "rule_recall": 0.9449000000000001,
+      "width_matching": 225,
+      "distances_rule": 4460.218,
+      "distances_width": 5157.014,
+      "distances_saved": 0.1351161738168638,
+      "hops_rule": 182.973,
+      "hops_width": 227.495,
+      "speedup": {
+        "1": {
+          "median": 1.1429498926549453,
+          "width": 1012.8904384690705,
+          "rule": 1157.6830179194446
+        },
+        "1000": {
+          "median": 1.1652483464567862,
+          "width": 3279.523641982672,
+          "rule": 3821.459500986246
+        }
+      }
+    },
+    "GloVe-100, float32": {
+      "dataset": "glove",
+      "dimensions": 100,
+      "rows": "float32",
+      "gamma": 0.1004486083984375,
+      "cap": 1023,
+      "rule_recall": 0.9478111111111113,
+      "width_matching": 660,
+      "distances_rule": 7901.849,
+      "distances_width": 12061.912666666667,
+      "distances_saved": 0.3448925374964026,
+      "hops_rule": 353.49355555555553,
+      "hops_width": 667.4477777777778,
+      "speedup": {
+        "1": {
+          "median": 1.4769375567137852,
+          "width": 1273.5640336088725,
+          "rule": 1880.9745521168413
+        },
+        "1000": {
+          "median": 1.4959389762097532,
+          "width": 12897.69925605354,
+          "rule": 19294.17102056203
+        }
+      }
+    }
+  }
+}

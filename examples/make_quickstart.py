@@ -284,8 +284,9 @@ on its own, so results can depend on the batch size's route; the plan says so.
 **Stopping each search when it is done.** One width serves every query, and it is set by the hardest; easier
 queries need far less. A graph search can also stop on its own evidence: *Adaptive Beam Search* stops once the
 next candidate lies well beyond the 10th nearest found, *Patience in Proximity* once the 10 nearest found have
-stayed the same for a number of expansions. By default (`stop="auto"`) calibration tries both, and both together,
-and keeps the one of fewest distances where it saves at least a quarter of them; `stop=` names one instead. Each
+stayed the same for a number of expansions. By default (`stop="auto"`) calibration tries each and keeps the one of
+fewest distances where it saves at least a tenth of them (a quarter where the search reads bytes, whose distances are
+cheap); `stop=` names one, or both together (`"both"`), instead. Each
 reaches the target; the distances a query computes (`index.graph_stats`) show what each saves on this data:
 """),
     code("""

@@ -12,7 +12,8 @@
 **Nearest-neighbor search, and a platform for studying graph search, on any hardware.** siann builds CAGRA graphs,
 or takes HNSW graphs from FAISS and CAGRA graphs from cuVS, and searches them with one engine, so graphs and search
 methods can be compared apart; its searches stop once their answer has settled, which neither FAISS nor cuVS can do.
-CPUs, Apple and NVIDIA GPUs, Google's TPUs.
+An HNSW graph you built with FAISS, served by siann, searches 1.9-5.4 times as fast as through FAISS at the same
+recall. CPUs, Apple and NVIDIA GPUs, Google's TPUs.
 
 Start with the [quickstart notebook](https://github.com/vglazer/siann/blob/main/examples/quickstart.ipynb).
 
@@ -50,7 +51,7 @@ which most libraries treat as an afterthought, run up to 36 times as fast:
 | --- | --- | --- |
 | Apple M3 Max, CPU | Exact, every metric | **1.05-11.4x**, faster in every case |
 | Apple M3 Max, CPU | Graph search, recall 0.95, against FAISS's HNSW built and stored at its fastest | **1.1-1.7x** |
-| Apple M3 Max, CPU | Search of FAISS's own HNSW graph, same storage, with Adaptive Beam Search, matched recall | **1.2-2.3x** (1.0-1.5x without it) |
+| Apple M3 Max, CPU | Search of FAISS's own HNSW graph (`IndexHNSWFlat`), matched recall: siann's defaults; both reading float32 | **1.9-5.4x**; 1.2-2.3x |
 | Apple M3 Max, GPU | Approximate, batches, against FAISS's GPU IVF (it has no GPU graph search) | **2.4-36x** |
 | Apple M3 Max, GPU | Exact, L1 and L-infinity, batches, against FAISS's CPU (it has no GPU path for them) | **13-17x** and **30-36x** |
 | Linux CPUs (4) | Graph, against FAISS's HNSW in its default build (efConstruction 40) | 0.95-1.49x |

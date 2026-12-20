@@ -40,19 +40,23 @@ from timing import interleaved
 
 K = 10
 TARGET = 0.95
-# case: (dataset, metric, graph: "siann", or an HNSW graph FAISS built: "hnsw" (M 16) or "hnsw32" (M 32))
+# case: (dataset, metric, graph: "siann", or an HNSW graph FAISS built: "hnsw" (M 16), "hnsw32" (M 32,
+# efConstruction 40) or "hnswbest" (M 32, efConstruction 200))
 CASES = {"sift": ("sift", "l2", "siann"), "glove": ("glove", "cosine", "siann"),
          "nytimes": ("nytimes", "cosine", "siann"), "gist": ("gist", "l2", "siann"),
          "hnsw-sift": ("sift", "l2", "hnsw"), "hnsw-glove": ("glove", "cosine", "hnsw"),
          "hnsw-nytimes": ("nytimes", "cosine", "hnsw"),
          "hnsw32-sift": ("sift", "l2", "hnsw32"), "hnsw32-glove": ("glove", "cosine", "hnsw32"),
-         "hnsw32-nytimes": ("nytimes", "cosine", "hnsw32")}
+         "hnsw32-nytimes": ("nytimes", "cosine", "hnsw32"),
+         "hnswbest-sift": ("sift", "l2", "hnswbest"), "hnswbest-glove": ("glove", "cosine", "hnswbest"),
+         "hnswbest-nytimes": ("nytimes", "cosine", "hnswbest")}
 OPTIONS = ("abs", "pip", "both")
 NAMES = {"abs": "Adaptive Beam Search", "pip": "Patience in Proximity", "both": "both"}
 RESULTS = Path(__file__).resolve().parent / "results"
 SINGLE, BATCH = 300, 1000
 # FAISS's HNSW builds: (M, efConstruction); M 32 with efConstruction 40 as mac_faiss.py builds FAISS's own graphs
-HNSW_BUILDS = {"hnsw": (16, 200), "hnsw32": (32, 40)}
+HNSW_BUILDS = {"hnsw": (16, 200), "hnsw32": (32, 40), "hnswbest": (32, 200)}   # hnswbest: FAISS's fastest
+                                                                                 # (faiss_factored.py)
 
 # FAISS builds the HNSW graph in a process of its own: on macOS its OpenMP runtime and PyTorch's cannot both start
 # in one process (siann's PyTorch backend may start PyTorch's); reading the file starts neither

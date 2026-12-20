@@ -68,7 +68,8 @@ def test_the_expanded_vectors_are_the_search_s(ids):
 def test_a_wider_search_does_more_work():
     x, q = clustered(5000, 16, 3), clustered(200, 16, 4)
     index = graph_index(x, "l2")
-    narrow, wide = index.graph_stats(q, 10, ef=10), index.graph_stats(q, 10, ef=200)
+    # without a rule: a kept one could stop both searches as soon (the width is what is tested here)
+    narrow, wide = index.graph_stats(q, 10, ef=10, stop="none"), index.graph_stats(q, 10, ef=200, stop="none")
     assert wide.hops.mean() > narrow.hops.mean() and wide.distances.mean() > narrow.distances.mean()
 
 
