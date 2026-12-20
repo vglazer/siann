@@ -78,7 +78,9 @@ it also searches on NVIDIA GPUs. Wheels cover Linux (x86-64 and ARM), macOS (App
 the x86-64 ones need AVX2 (Intel from 2013, AMD from 2015), and `pip install --no-binary siann siann` builds from
 source elsewhere, with a [Rust](https://rustup.rs) toolchain. On a Google Cloud TPU VM, `pip install "siann[tpu]"`
 adds the TPU backend ([BACKENDS](BACKENDS.md#pytorch-tpu)). Nothing else is needed: no FAISS (except to read its
-graphs), no CUDA toolkit, no compiler; the CPU engine is Rust inside the wheels, its BLAS built in.
+graphs), no CUDA toolkit, no compiler, and no OpenMP: siann's threads are its own, so it shares a process with
+PyTorch, FAISS or anything else that uses OpenMP without the runtime clashes those cause each other. The CPU engine
+is Rust inside the wheels, its BLAS built in.
 
 ## Python
 

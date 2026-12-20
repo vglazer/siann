@@ -94,6 +94,12 @@ snapshot of the index; changes replace the arrays they change rather than writin
 snapshot never mixes two states. Searches run in parallel, changes one at a time, and a search that began before
 a change returns results from before it.
 
+siann's threads are its own: its Rust engine runs on Rust's rayon pools, and the BLAS it calls is single-threaded
+inside its wheels (a static OpenBLAS on Linux and Windows, Accelerate on macOS), so it links no OpenMP runtime. It can
+therefore share a process with libraries that do, PyTorch and FAISS among them, which cannot share one with each
+other on macOS: each loads its own OpenMP runtime, and the second aborts. (siann's PyTorch backend brings PyTorch's
+runtime with PyTorch, used alone.)
+
 ### Memory
 
 On Apple silicon the GPU's memory is the machine's, so a GPU search that outgrows it does not fail: the system
