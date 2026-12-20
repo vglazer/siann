@@ -122,9 +122,12 @@ dimensions. A file the Rust crate loads gives it its own copy.
 `index.save(path)` writes one NumPy `.npz` file, read back with pickling disabled: the vectors, the IVF's
 centroids and lists, the graph's links (an HNSW graph's upper layers too), the calibration sample, and a JSON
 header with the settings, the routes and the plan. A loaded index is as it was saved, on any machine: the data's
-decisions (the lists, nprobe, the graph, its widths and early-termination rules, the choice of method), so it returns the same neighbors anywhere, and the machine's (the routes,
-exact search's GPU threshold and the CPU's choices: a split query's threads and pieces, the BLAS's batch size), which decide only
-how each search runs. The plan names the machine they were measured on; where it is not this one, `index.tune()`
+decisions (the lists, nprobe, the graph, its widths and early-termination rules, the choice of method), so each path
+returns the same neighbors anywhere, and the machine's (the routes, exact search's GPU threshold and the CPU's
+choices: a split query's threads and pieces, the BLAS's batch size), which decide which path a search takes and how
+fast it runs: for exact search, never what it finds; for approximate search, a GPU's path (its own graph search, its
+float16 lists) can return other neighbors than the CPU's, at the same recall target. Where there is a GPU or TPU, the
+default routes use it. The plan names the machine they were measured on; where it is not this one, `index.tune()`
 measures this one. The Rust crate reads the same file, and takes its routes, choices, rules and layers as saved.
 
 ### Changing an index

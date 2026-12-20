@@ -1559,8 +1559,9 @@ class Index:
 ) -> Index:
         """An index saved by ``index.save(path)``, as it was saved, on any machine: what depends on the data (its
         lists, graph, calibrated widths, its choice between the IVF and exact search) and what depends on the
-        machine (its routes and the CPU's choices, which decide only how each search runs, not what
-        it finds) alike. The plan says on which machine they were decided; where it is not this one,
+        machine (its routes and the CPU's choices, which decide which path a search takes and how fast it runs:
+        never what exact search finds, though a GPU's approximate path can return other neighbors than the CPU's at
+        the same recall target) alike. The plan says on which machine they were decided; where it is not this one,
         ``index.tune()`` measures this machine."""
         gpu = backend
         from ._ivf import IVF
