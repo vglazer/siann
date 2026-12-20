@@ -146,9 +146,10 @@ flowchart TB
 | --- | --- |
 | `python/siann/_index.py` | `siann.Index`: building, searching, the plan, exact routing |
 | `python/siann/_ivf.py` | The IVF behind `Index(recall=)`: calibration, the timed choice against exact search, measured routing |
-| `python/siann/_graph.py`, `_graph_build.py` | The graph index: built by siann's own builder or a plug-in (cuVS, mlxvs), or imported (`Index.from_cagra`, pruned to 32 links); grown at each merge by siann's extend; searched on the CPU, and on the GPU by siann's own search or the plug-in's |
+| `python/siann/_graph.py`, `_graph_build.py` | The graph index: built by siann's own builder or a plug-in (cuVS, mlxvs), or imported (`Index.from_cagra`, pruned to 32 links; `Index.from_hnsw`, layer 0 as built with HNSW's upper layers); grown at each merge by siann's extend; searched on the CPU, and on the GPU by siann's own search or the plug-in's |
 | `crates/siann/src/index.rs`, `npz.rs` | The crate's serving API: an index file read (its zip of NumPy arrays and JSON metadata) and searched on the CPU by the same paths the Python package calls |
 | `python/siann/_cuvs.py` | cuVS as a plug-in: its CAGRA build and search, and its CAGRA file format, read and written |
+| `python/siann/_faiss.py` | FAISS's HNSW graphs (`IndexHNSWFlat`), read for `Index.from_hnsw`: the vectors, layer 0's links and the upper layers |
 | `python/siann/_mlxvs.py` | mlxvs's saved CAGRA graphs (safetensors), read with NumPy alone, for `Index.from_cagra` |
 | `python/siann/graph_metal.py` | Graph search on Apple's GPU: siann's Metal beam search (in `_metal.py`), on MLX and PyTorch MPS |
 | `python/siann/_cpu_choices.py` | the machine's choices `index.tune()` measures, and their defaults: exact search's GPU threshold, a split query's threads and pieces, the BLAS's batch size |

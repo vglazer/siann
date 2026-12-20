@@ -125,3 +125,28 @@ mlxvs runs NVIDIA cuVS's methods on MLX, on Apple silicon. On an M3 Max:
   mlxvs graph of SIFT's first 200,000 to 300,000 by ten merges, siann's extend gives a graph that searches 1.2-1.4
   times as fast at recall 0.95 as mlxvs's own extend (width 40 against 48), and 1.1-1.2 times at 0.99, in the same
   0.4 s per merge (`benchmarks/graph_extend.py --mlxvs`, `graph_extend_mlxvs.txt`).
+
+## HNSW graphs FAISS built
+
+An HNSW graph [FAISS](https://github.com/facebookresearch/faiss) built (`faiss.IndexHNSWFlat`, by L2 or inner
+product) becomes a siann index too, searched by siann's engine with its early-termination rules, which FAISS's own
+HNSW search does not have (it stops by the width alone):
+
+```python
+index = siann.Index.from_hnsw("graph.faiss", "l2", recall=0.95, calibration_queries=xq)   # or the FAISS index
+```
+
+- **Searched as HNSW searches:** each query descends the upper layers greedily from HNSW's entry point, then siann's
+  search runs on layer 0 from where the descent ends, over layer 0's links as built (2M per vector, none pruned).
+  At the same width it finds exactly what FAISS's own search finds (tested). FAISS builds; siann never calls its
+  search.
+- **FAISS is needed to read the graph** (`pip install faiss-cpu`); the saved siann index is not FAISS's, and loads,
+  and is served from Rust, without it. A FAISS index that stores its vectors compressed is refused.
+- **The metric** must suit the graph: `"l2"` from an L2 graph, `"ip"` from an inner-product one, `"cosine"` from
+  either (sensible where its vectors were normalized when it was built).
+- **On the CPU only:** the descent runs on the CPU, so the GPU does not search such a graph (it still runs exact
+  search and the IVF). Added vectors join layer 0 by siann's extend; a rebuild (after removals, or a re-clustering)
+  replaces the graph by a CAGRA graph siann builds.
+- **On macOS,** FAISS's OpenMP runtime and PyTorch's cannot both start in one process: build the FAISS index in a
+  process that has not run PyTorch (or siann's PyTorch backend), and pass siann the file. Reading it starts neither.
+

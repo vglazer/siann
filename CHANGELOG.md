@@ -6,6 +6,15 @@ serving API) changes only with a new major version. Earlier releases are describ
 
 ## Unreleased
 
+- **HNSW graphs FAISS built, searched by siann: `siann.Index.from_hnsw(index_or_file, metric, recall)`.** A
+  `faiss.IndexHNSWFlat` (L2 or inner product) becomes a graph index: each query descends HNSW's upper layers greedily,
+  as HNSW does, and siann's search runs on layer 0 from there, over its links as built (2M per vector), calibrated to
+  the target, with the early-termination rules FAISS's search does not have. At the same width it finds exactly what
+  FAISS's search finds. Saved and loaded with its upper layers, served from Rust, grown by `add()`; CPU only (the GPU
+  does not search it). FAISS is needed only to read the graph.
+- **The Rust crate's `Index::load` applies the saved early-termination rules** (a saved index's Adaptive Beam Search
+  and Patience in Proximity); before, a Rust service searched such an index by its width alone.
+
 - **Patience in Proximity in the CPU graph search, beside Adaptive Beam Search.** A search can stop after p
   expansions in a row that left the 10 nearest found unchanged (Teofili and Lin's rule, counted per expansion); it needs
   no distance, so the inner product can have it too. Calibration tries Adaptive Beam Search, Patience in Proximity and

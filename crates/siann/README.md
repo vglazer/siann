@@ -5,8 +5,8 @@ load the file `index.save(path)` wrote, and search it on the CPU from a Rust ser
 Python package itself runs on the CPU, so a Rust service finds the same neighbors, in the same order and with the
 same scores. Build and calibrate where
 building is fast (on a GPU, through siann's own builder, NVIDIA's cuVS or mlxvs on the Mac, or from a graph
-cuVS or mlxvs saved, imported by the Python package's `siann.Index.from_cagra`); serve the saved index on any
-machine.
+cuVS or mlxvs saved, imported by the Python package's `siann.Index.from_cagra`, or an HNSW graph FAISS built,
+by `siann.Index.from_hnsw`); serve the saved index on any machine.
 
 ```rust
 let index = siann::Index::load("approx.siann")?;

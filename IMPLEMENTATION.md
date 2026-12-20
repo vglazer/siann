@@ -233,7 +233,7 @@ data whose coordinates are integers from 0 to 255 (lossless).
 
 A graph index links each vector to some of its near neighbors and searches by walking the links, keeping the best
 candidates found, so a query touches far fewer vectors than an IVF scans. siann's graphs are CAGRA graphs: one
-level, 32 links per vector.
+level, 32 links per vector. It also searches HNSW graphs FAISS built (below).
 
 **Building.** siann's builder runs wherever siann does, on the CPU or a GPU, for every metric: each vector's 64 nearest, found roughly by the
 index's own IVF, then CAGRA's pruning in Rust, which keeps the 32 links with the fewest detours (other links that
@@ -342,6 +342,18 @@ search starts from as many vectors as its width, the CPU's from 256, so on such 
 though below the target it is not used). The graph and the IVF find different
 neighbors, each calibrated to the target on its own, so results can depend on the batch size's route; the plan says
 so.
+
+**HNSW graphs FAISS built** (`Index.from_hnsw`, a `faiss.IndexHNSWFlat` or its file) are searched as HNSW searches
+them: each query descends the upper layers greedily from HNSW's entry point (on each layer, moving to the nearest
+neighbor while one is nearer, as FAISS's `greedy_update_nearest`), and siann's best-first search runs on layer 0
+from where the descent ends, over layer 0's links as FAISS built them (2M per vector, -1 in empty slots, nothing
+pruned), its width calibrated and the early-termination rules tried as for a CAGRA graph. On the same graph at the
+same width it returns exactly what FAISS's own search returns, computing one distance more per query (the entry
+point's, which FAISS's statistics leave out; a test checks both, by L2 and inner product). The upper layers are
+saved beside layer 0 and loaded by the Rust crate. The descent runs on the CPU, so the GPU does not search such a
+graph; added vectors join layer 0 by siann's extend, and a rebuild (after removals, or a re-clustering) replaces the
+graph by a CAGRA graph siann builds. siann reads the graph through FAISS's Python package, and only reads it: an
+index FAISS stores compressed (`IndexHNSWSQ`, `IndexHNSWPQ`) is refused.
 
 ## The kernels
 

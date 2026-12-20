@@ -600,6 +600,29 @@ impl Core {
         })
     }
 
+    /// HNSW's upper layers above the graph (siann::Index::set_graph_layers): `levels` each node's top layer
+    /// (empty: none), `widths` links per node on each layer from 1, `links` the nodes' upper lists in turn.
+    fn set_graph_layers(
+        &self,
+        py: Python<'_>,
+        entry: usize,
+        levels: PyReadonlyArray1<'_, u32>,
+        widths: Vec<usize>,
+        links: PyReadonlyArray1<'_, i64>,
+    ) -> PyResult<()> {
+        let levels = levels
+            .as_slice()
+            .map_err(|_| PyValueError::new_err("levels must be contiguous"))?;
+        let links = links
+            .as_slice()
+            .map_err(|_| PyValueError::new_err("links must be contiguous"))?;
+        py.detach(|| {
+            self.get_mut()?
+                .set_graph_layers(entry, levels, &widths, links)
+                .map_err(core_error)
+        })
+    }
+
     /// The graph search's stopping rule beside its width (siann::Index::set_graph_stop): stop before a candidate
     /// whose score is more than `factor` times the k-th nearest found's; None: the width alone.
     #[pyo3(signature = (factor = None))]

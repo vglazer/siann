@@ -734,8 +734,15 @@ class Index:
         tried = getattr(self, "_stop_tried", None)
         if tried and tried["choice"] == "given":                 # the rules' settings as given: what they reach
             reached_cpu = tried["tried"]["given"]["recall"]
-        line = (f"graph index: CAGRA ({DEGREE} links per vector), {made}; {gpu}on the CPU{rows}, ef {g.ef} reaches "
-                f"{reached_cpu:.3f} (target {self.recall}, on the same sample) from about {g.entries} entry vectors")
+        if g.layers is None:
+            what, start = f"CAGRA ({DEGREE} links per vector)", f"from about {g.entries} entry vectors"
+        else:
+            layers = len(g.layers["widths"])
+            what = f"HNSW ({g.links().shape[1]} links per vector on layer 0, searched by siann)"
+            start = (f"from where HNSW's greedy descent of its {layers} upper layer{'s' if layers != 1 else ''} ends "
+                     "(the GPU does not search it)")
+        line = (f"graph index: {what}, {made}; {gpu}on the CPU{rows}, ef {g.ef} reaches "
+                f"{reached_cpu:.3f} (target {self.recall}, on the same sample) {start}")
         return line + self._stop_words(g)
 
     def _stop_words(self, g) -> str:
@@ -802,7 +809,8 @@ class Index:
                                                   graph="cpu")
         g.stop = g.patience = None
         if reached_cpu >= self.recall:
-            reached_cpu = self._fewer_entries(g, k1, dev, reached_cpu)
+            if g.layers is None:                     # HNSW's descent picks each search's one entry
+                reached_cpu = self._fewer_entries(g, k1, dev, reached_cpu)
             reached_cpu = self._stopping_rules(g, k1, reached_cpu)
         return reached_gpu, reached_cpu
 
@@ -964,7 +972,7 @@ class Index:
         new = self._stop_words(g)
 
         def restated(line: str) -> str:
-            if not line.startswith("graph index: CAGRA") or not line.endswith(old):
+            if not line.startswith("graph index: ") or not line.endswith(old):
                 return line
             line = line[:len(line) - len(old)] if old else line
             line = re.sub(r"ef \d+ reaches \d\.\d{3} \(target", f"ef {g.ef} reaches {reached:.3f} (target", line)
@@ -1003,11 +1011,14 @@ class Index:
                 raise RuntimeError(f"kind='graph', but {reason.removeprefix('no graph index: ')}")
             return [reason] if self._ivf.metric in ("l2", "ip") else []
         imported, self._imported = getattr(self, "_imported", None), None     # from_cagra's links, used once
+        if imported is not None and imported.get("layers") is not None:
+            on_gpu = None                            # HNSW's descent: the CPU's search alone
         g = Graph(self._x, self._ivf.metric, self._storage, ivf=self._ivf, gpu=on_gpu, rows=self._graph_rows(),
                   builder=self._graph_builder, searcher=self._graph_search, knn_scan=self._scan_arg(),
                   links=None if imported is None else imported["links"])
         if imported is not None:
             g.builder, g.build_seconds = imported["builder"], imported["seconds"]
+            g.layers = imported.get("layers")
         g.cpu_rows = _graph_rows_choice(self._x, self._storage)
         self._ivf.graph = g
         keep_short = kind == "graph" and not self._require_recall     # kept at its widest search if it falls short
@@ -1022,7 +1033,7 @@ class Index:
         return lines
 
     # The plan's lines on the graph, which _settle_graph writes: replaced together when a merge recalibrates it.
-    GRAPH_LINES = ("graph index: CAGRA", "a graph index kept below the target", "the graph's GPU search left out",
+    GRAPH_LINES = ("graph index: CAGRA", "graph index: HNSW", "a graph index kept below the target", "the graph's GPU search left out",
                    "the graph's GPU search width calibrated here")
 
     def _settle_graph(self, g, k1: int, dev: str, made: str | None = None, kept: bool = False):
@@ -1375,15 +1386,17 @@ class Index:
                 "tested_n": self._tested_n, "cpu_choices": dict(self._cpu_choices)}
         graph = self._ivf.graph if self._ivf is not None else None
         if graph is not None:
-            from ._graph import DEGREE, mlxvs_version
-            meta["graph"] = {"itopk": graph.itopk, "ef": graph.ef, "degree": DEGREE,
+            from ._graph import mlxvs_version
+            meta["graph"] = {"itopk": graph.itopk, "ef": graph.ef, "degree": int(graph.links().shape[1]),
                              "builder": graph.builder or f"mlxvs {mlxvs_version()}", "plugin": graph.plugin,
                              "gpu_search": graph.gpu_search if graph.itopk is not None else None,
                              "short": sorted(graph.short),
                              "rows": graph.cpu_rows, "reached_recall": self._graph_reached,
                              "reached_recalls": self._graph_reached_all,
                              "knn_scan": graph.knn_scan, "entries": graph.entries, "stop": graph.stop,
-                             "patience": graph.patience, "stop_tried": getattr(self, "_stop_tried", None)}
+                             "patience": graph.patience, "stop_tried": getattr(self, "_stop_tried", None),
+                             "hnsw": None if graph.layers is None else {"entry": int(graph.layers["entry"]),
+                                                                        "widths": list(graph.layers["widths"])}}
         bytes_ok = self._storage == "uint8"                 # every coordinate an integer 0-255: stored as bytes
         arrays = {"meta": np.frombuffer(json.dumps(meta).encode("utf-8"), dtype=np.uint8),
                   "x": self._x.astype(np.uint8) if bytes_ok else self._x}
@@ -1397,6 +1410,9 @@ class Index:
                 arrays["calibration_ids"] = self._cal_ids.astype(np.int64)
             if graph is not None:
                 arrays["graph"] = graph.links()
+                if graph.layers is not None:                  # HNSW's upper layers
+                    arrays["hnsw_levels"] = graph.layers["levels"].astype(np.int64)
+                    arrays["hnsw_links"] = graph.layers["links"].astype(np.int64)
         elif self._cal_given is not None:
             arrays["calibration_queries"] = self._cal_given
         # written by Rust (siann::npz::write), as np.savez would write it, so that the format has one definition
@@ -1464,6 +1480,43 @@ class Index:
                        storage=storage, calibration_queries=calibration_queries, graph_builder="siann",
                        graph_search=graph_search)
         return index
+
+    @classmethod
+    def from_hnsw(cls, index, metric: str, recall: float, *, device: str = "auto", backend: str = "auto",
+                  storage: str = "auto", calibration_queries: ArrayLike | None = None, stop: str | dict = "auto",
+                  ) -> Index:
+        """An index over an HNSW graph FAISS built: a ``faiss.IndexHNSWFlat``, or a file ``faiss.write_index``
+        wrote, by L2 or inner product (FAISS needed: ``pip install faiss-cpu``).
+
+        siann searches the graph as HNSW does: each query descends the upper layers greedily from HNSW's entry
+        point, and siann's best-first search runs on layer 0 from where the descent ends, with layer 0's links as
+        FAISS built them (2M per vector, nothing pruned). Its width is calibrated to ``recall`` on
+        ``calibration_queries`` (or the vectors themselves), the early-termination rules tried as ``stop`` says, as
+        for any graph index; siann's IVF is built beside it. FAISS's own search is not used. The GPU does not search
+        it (the descent runs on the CPU). Saved, loaded and served from Rust as any index; vectors added later are
+        linked into layer 0 by siann's extend, and a rebuild (after removals, or a re-clustering) replaces it by a
+        CAGRA graph siann builds. ``metric`` must suit the graph: "l2" from an L2 graph, "ip" from an
+        inner-product one, "cosine" from either (the vectors normalized: sensible where they were built so)."""
+        from ._faiss import faiss_version, read_hnsw
+        if metric not in METRICS:
+            raise ValueError(f"metric must be one of {', '.join(METRICS)}, not {metric!r}")
+        t = time.perf_counter()
+        h = read_hnsw(index)
+        serves = {"l2": ("l2", "cosine"), "ip": ("ip", "cosine")}[h["metric"]]
+        if metric not in serves:
+            raise ValueError(f"{h['name']} holds {GRAPH_METRIC[h['metric']]}: it serves "
+                             f"{' or '.join(repr(m) for m in serves)}, not {metric!r}")
+        seconds = time.perf_counter() - t
+        layers = len(h["layers"]["widths"])
+        made = (f"imported from {h['name']} (FAISS {faiss_version()}'s HNSW, {GRAPH_METRIC[h['metric']]}, M "
+                f"{h['m']}, {layers} upper layer{'s' if layers != 1 else ''}) in {seconds:.1f} s")
+        out = cls.__new__(cls)
+        out._imported = {"links": h["links"], "seconds": seconds, "layers": h["layers"], "made": made,
+                         "builder": f"FAISS {faiss_version()} (HNSW, {GRAPH_METRIC[h['metric']]}, imported from "
+                                    f"{h['name']})"}
+        out.__init__(h["x"], metric, recall, device=device, backend=backend, kind="graph", storage=storage,
+                     calibration_queries=calibration_queries, graph_builder="siann", stop=stop)
+        return out
 
     @classmethod
     def load(cls, path: str | os.PathLike[str], *, device: str = "auto", backend: str = "auto",
@@ -1539,9 +1592,16 @@ class Index:
             if meta.get("graph"):
                 from ._graph import Graph
                 on_gpu = self._gpu if gpu and self._approx_gpu() else None
+                hnsw = meta["graph"].get("hnsw")
+                if hnsw:
+                    on_gpu = None                      # HNSW's descent: the CPU's search alone
                 g = Graph(self._x, meta["ivf_metric"], self._storage, links=data["graph"], gpu=on_gpu,
                           rows=self._graph_rows(), builder=self._graph_builder, searcher=self._graph_search)
                 g.short = set(meta["graph"].get("short", ()))
+                if hnsw:
+                    g.layers = {"entry": int(hnsw["entry"]), "widths": [int(w) for w in hnsw["widths"]],
+                                "levels": np.ascontiguousarray(data["hnsw_levels"], dtype=np.uint32),
+                                "links": np.ascontiguousarray(data["hnsw_links"], dtype=np.int64)}
                 g.cpu_rows = meta["graph"].get("rows", "float32")
                 saved_by = {"triton": "siann", None: None}.get(meta["graph"].get("gpu_search"),
                                                               meta["graph"].get("gpu_search"))
@@ -2039,7 +2099,8 @@ class Index:
                           rows=self._graph_rows(), builder=self._graph_builder, searcher=self._graph_search,
                           knn_scan=self._scan_arg())
             else:                                                       # new rows linked in by siann's extend
-                g = old_graph.grown(self._x, self._storage, on_gpu, self._graph_rows())
+                g = old_graph.grown(self._x, self._storage, None if old_graph.layers is not None else on_gpu,
+                                    self._graph_rows())
             g.cpu_rows = _graph_rows_choice(self._x, self._storage)
             self._ivf.graph = g
             # as at the build; a graph whose CPU search now falls short is kept (an add neither raises nor drops

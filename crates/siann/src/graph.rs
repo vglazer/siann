@@ -221,6 +221,104 @@ pub struct Stop {
 /// 0.97 on GloVe-100, the rule tuned at 10).
 pub const STOP_K: usize = 10;
 
+/// HNSW's upper layers (Malkov and Yashunin), above the graph's own links (its layer 0): a search descends them
+/// greedily from `entry`, as HNSW does, and starts its best-first search on layer 0 from where the descent ends,
+/// instead of from the spread entry vectors.
+pub struct Layers {
+    entry: u32,
+    /// Each layer's links per node, layer 1 first.
+    widths: Vec<usize>,
+    /// Where each node's lists start in `links` (n + 1 offsets): its lists for layers 1 to its own top, in turn.
+    start: Vec<usize>,
+    links: Vec<u32>,
+}
+
+impl Layers {
+    /// For a graph over `n` vectors: `levels`, each node's top layer (0 for a node on layer 0 alone); `widths`,
+    /// links per node on each layer from 1 up; `links`, for every node with a top layer above 0, in node order,
+    /// its lists for layers 1 to its top, `widths[l - 1]` each (-1 for an empty slot); `entry`, where every
+    /// descent starts, a node on the top layer.
+    pub fn new(
+        n: usize,
+        entry: usize,
+        levels: &[u32],
+        widths: &[usize],
+        links: &[i64],
+    ) -> Result<Self> {
+        if levels.len() != n {
+            return Err("levels must give every node's top layer".into());
+        }
+        let top = levels.iter().copied().max().unwrap_or(0) as usize;
+        if top > widths.len() || widths.iter().any(|&w| w == 0 || w > MAX_DEGREE) {
+            return Err(format!(
+                "widths must give every layer above 0 its links per node, from 1 to {MAX_DEGREE}"
+            ));
+        }
+        if entry >= n || levels[entry] as usize != top {
+            return Err("the entry must be a node on the top layer".into());
+        }
+        let mut start = Vec::with_capacity(n + 1);
+        let mut at = 0usize;
+        for &l in levels {
+            start.push(at);
+            at += widths[..l as usize].iter().sum::<usize>();
+        }
+        start.push(at);
+        if links.len() != at {
+            return Err(format!(
+                "the upper layers' links must number {at} (each node's lists for its layers above 0), not {}",
+                links.len()
+            ));
+        }
+        if links.iter().any(|&l| l < -1 || l >= n as i64) {
+            return Err("each upper-layer link must be -1 or a row of x".into());
+        }
+        Ok(Layers {
+            entry: entry as u32,
+            widths: widths[..top].to_vec(),
+            start,
+            links: links
+                .iter()
+                .map(|&l| if l < 0 { u32::MAX } else { l as u32 })
+                .collect(),
+        })
+    }
+
+    /// Node `i`'s links on layer `l` (from 1; the node must reach it).
+    fn on(&self, i: u32, l: usize) -> &[u32] {
+        let begin = self.start[i as usize] + self.widths[..l - 1].iter().sum::<usize>();
+        let end = (begin + self.widths[l - 1]).min(self.start[i as usize + 1]);
+        &self.links[begin.min(end)..end]
+    }
+
+    /// Where HNSW's greedy descent ends: from the entry, on each layer from the top down to 1, moving to the
+    /// nearest neighbor while one is strictly nearer (FAISS's greedy_update_nearest). Returns the node and its
+    /// distance, counting the distances in `distances`.
+    fn descend(&self, dist: impl Fn(u32) -> f32, distances: &mut u32) -> Near {
+        let mut near = Near(dist(self.entry), self.entry);
+        *distances += 1;
+        for l in (1..=self.widths.len()).rev() {
+            loop {
+                let from = near.1;
+                for &nb in self.on(from, l) {
+                    if nb == u32::MAX {
+                        break;
+                    }
+                    let dv = dist(nb);
+                    *distances += 1;
+                    if dv < near.0 {
+                        near = Near(dv, nb);
+                    }
+                }
+                if near.1 == from {
+                    break;
+                }
+            }
+        }
+        near
+    }
+}
+
 /// A graph over n vectors of d dimensions: `links` holds each vector's `degree` neighbors in turn.
 pub struct Graph {
     pub d: usize,
@@ -231,6 +329,8 @@ pub struct Graph {
     links: Vec<u32>,
     /// Where every search starts: the vector nearest the mean, and others spread evenly through the rows.
     entries: Vec<u32>,
+    /// HNSW's upper layers, if any: then every search starts where its descent of them ends, not at `entries`.
+    layers: Option<Layers>,
     /// The stopping rule every search applies beside its width, if any.
     stop: Option<Stop>,
     /// Patience in Proximity beside the width, if any: stop after this many expansions in a row that left the
@@ -316,10 +416,27 @@ impl Graph {
                 .map(|&l| if l < 0 { u32::MAX } else { l as u32 })
                 .collect(),
             entries,
+            layers: None,
             stop: None,
             patience: None,
             prune: true,
         })
+    }
+
+    /// Sets HNSW's upper layers above the graph (None: none, the search starting from the entry vectors).
+    pub fn set_layers(&mut self, layers: Option<Layers>) -> Result<()> {
+        if let Some(l) = &layers
+            && l.start.len() != self.n + 1
+        {
+            return Err("the upper layers must be over the graph's nodes".into());
+        }
+        self.layers = layers;
+        Ok(())
+    }
+
+    /// HNSW's upper layers above the graph, if any.
+    pub fn layers(&self) -> Option<&Layers> {
+        self.layers.as_ref()
     }
 
     /// Sets the stopping rule every search applies beside its width (None: the width alone).
@@ -565,9 +682,22 @@ impl Graph {
             };
             // Patience in Proximity: expansions in a row that left the kr nearest found unchanged
             let mut unchanged: u32 = 0;
+            // HNSW's upper layers: one entry, where the descent ends (its distances counted as work)
+            let mut descended = [0u32; 1];
+            let mut descent = 0u32;
+            let starts: &[u32] = match &self.layers {
+                Some(l) => {
+                    descended[0] = l.descend(dist, &mut descent).1;
+                    &descended
+                }
+                None => &self.entries,
+            };
+            if STATS {
+                counts.distances += descent;
+            }
             let entry_dists: Vec<f32> = if q8.is_none() {
                 let row = |i: u32| &rows[i as usize * d..(i as usize + 1) * d];
-                self.entries
+                starts
                     .chunks(GROUP)
                     .flat_map(|g| {
                         let pick = |j: usize| row(g[j.min(g.len() - 1)]);
@@ -577,12 +707,12 @@ impl Graph {
                     })
                     .collect()
             } else {
-                self.entries.iter().map(|&e| dist(e)).collect()
+                starts.iter().map(|&e| dist(e)).collect()
             };
             if STATS {
-                counts.distances += self.entries.len() as u32;
+                counts.distances += starts.len() as u32 - u32::from(self.layers.is_some());
             }
-            for (&e, &de) in self.entries.iter().zip(&entry_dists) {
+            for (&e, &de) in starts.iter().zip(&entry_dists) {
                 let start = Near(de, e);
                 seen[e as usize] = epoch;
                 if best.len() < ef || start < *best.peek().unwrap() {

@@ -4,7 +4,7 @@
 
 use super::elem::widen_half;
 use super::flat::Flat;
-use super::graph::{ENTRIES, FEW_ENTRIES, Graph, Rows, Stop};
+use super::graph::{ENTRIES, FEW_ENTRIES, Graph, Layers, Rows, Stop};
 use super::ivf::{Ivf, Stored};
 use super::kernels::TopK;
 use super::metric::{Kind, score};
@@ -707,4 +707,50 @@ fn products_split_over_threads_match_one_call() {
     }
     let mut out = vec![0.0f32; 4];
     assert!(super::blas::products_split(&data(2, d, 5), &b, d, &mut out, 2).is_err());
+}
+
+#[test]
+fn hnsw_layers_start_each_search_where_the_descent_ends() {
+    // one upper layer over every 10th node, each linked to its 6 nearest such nodes: a search starts from one
+    // node, where the descent ends, so it computes far fewer distances than from the entry vectors, and finds
+    // much the same; the layers are checked as given
+    let (mut g, q) = rule_graph(Kind::L2, 41);
+    let (n, d) = (1500, 8);
+    let x = data(n, d, 41);
+    let up: Vec<usize> = (0..n).step_by(10).collect();
+    let dist =
+        |a: usize, b: usize| -> f32 { (0..d).map(|j| (x[a * d + j] - x[b * d + j]).powi(2)).sum() };
+    let mut links = Vec::new();
+    for &i in &up {
+        let mut near: Vec<usize> = up.iter().copied().filter(|&j| j != i).collect();
+        near.sort_by(|&a, &b| dist(i, a).total_cmp(&dist(i, b)));
+        links.extend(near[..6].iter().map(|&j| j as i64));
+    }
+    let levels: Vec<u32> = (0..n).map(|i| u32::from(i % 10 == 0)).collect();
+    let plain = g.search_stats(&q, 10, 32, false).unwrap();
+    g.set_layers(Some(Layers::new(n, 0, &levels, &[6], &links).unwrap()))
+        .unwrap();
+    let layered = g.search_stats(&q, 10, 32, false).unwrap();
+    let total = |s: &super::graph::Stats| s.distances.iter().map(|&v| u64::from(v)).sum::<u64>();
+    assert!(total(&layered) < total(&plain));
+    let same = plain
+        .nearest
+        .chunks(10)
+        .zip(layered.nearest.chunks(10))
+        .map(|(a, b)| a.iter().filter(|v| b.contains(v)).count())
+        .sum::<usize>();
+    assert!(same as f64 >= 0.8 * plain.nearest.len() as f64);
+    assert!(Layers::new(n, 1, &levels, &[6], &links).is_err()); // the entry not on the top layer
+    assert!(Layers::new(n, 0, &levels, &[6], &links[1..]).is_err()); // links short
+    assert!(Layers::new(n, 0, &levels[1..], &[6], &links).is_err()); // levels short
+    assert!(Layers::new(n, 0, &levels, &[], &links).is_err()); // no width for layer 1
+    let mut bad = links.clone();
+    bad[0] = n as i64;
+    assert!(Layers::new(n, 0, &levels, &[6], &bad).is_err()); // a link past the rows
+    assert!(
+        g.set_layers(Some(
+            Layers::new(n - 1, 9, &levels[1..], &[6], &links[6..]).unwrap()
+        ))
+        .is_err()
+    );
 }

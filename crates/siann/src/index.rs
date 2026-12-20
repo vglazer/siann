@@ -308,6 +308,31 @@ impl Index {
         Ok(())
     }
 
+    /// Sets HNSW's upper layers above the graph (`siann::graph::Layers::new`'s arguments; `levels` empty: none):
+    /// every search then starts where HNSW's greedy descent of them ends.
+    #[doc(hidden)] // the Python package's: graphs imported from FAISS's HNSW
+    pub fn set_graph_layers(
+        &mut self,
+        entry: usize,
+        levels: &[u32],
+        widths: &[usize],
+        links: &[i64],
+    ) -> Result<(), Error> {
+        let n = self.n;
+        let (g, _) = self
+            .approx
+            .as_mut()
+            .and_then(|a| a.graph.as_mut())
+            .ok_or("the index has no graph")?;
+        let layers = if levels.is_empty() {
+            None
+        } else {
+            Some(crate::graph::Layers::new(n, entry, levels, widths, links)?)
+        };
+        g.set_layers(layers)?;
+        Ok(())
+    }
+
     /// Sets the graph search's stopping rule beside its width (`siann::graph::Stop`: its factor on scores; None:
     /// the width alone).
     #[doc(hidden)] // the Python package's: a prototype of Adaptive Beam Search's stop, not part of the crate's API
@@ -420,6 +445,42 @@ impl Index {
                     .and_then(Value::as_u64)
                     .map_or(ENTRIES, |e| e as usize);
                 index.set_graph(&links, degree, ef, half, entries)?;
+                // the search's early termination, as calibration kept it
+                if let Some(f) = g.get("stop").and_then(Value::as_f64) {
+                    index.set_graph_stop(Some(f as f32))?;
+                }
+                if let Some(p) = g.get("patience").and_then(Value::as_u64) {
+                    index.set_graph_patience(Some(p as u32))?;
+                }
+                // HNSW's upper layers, for a graph imported from FAISS
+                if let (Some(h), true) =
+                    (g.get("hnsw").filter(|h| !h.is_null()), z.has("hnsw_levels"))
+                {
+                    let entry = h
+                        .get("entry")
+                        .and_then(Value::as_u64)
+                        .ok_or("the HNSW layers have no entry")?
+                        as usize;
+                    let widths: Vec<usize> = h
+                        .get("widths")
+                        .and_then(Value::as_array)
+                        .ok_or("the HNSW layers have no widths")?
+                        .iter()
+                        .map(|w| {
+                            w.as_u64()
+                                .map(|w| w as usize)
+                                .ok_or("a width is not a number")
+                        })
+                        .collect::<Result<_, _>>()?;
+                    let levels: Vec<u32> = z
+                        .array("hnsw_levels")?
+                        .i64s("hnsw_levels")?
+                        .iter()
+                        .map(|&l| l as u32)
+                        .collect();
+                    let links = z.array("hnsw_links")?.i64s("hnsw_links")?;
+                    index.set_graph_layers(entry, &levels, &widths, &links)?;
+                }
             }
             index.set_routes(meta.get("routes").unwrap_or(&Value::Null));
         }

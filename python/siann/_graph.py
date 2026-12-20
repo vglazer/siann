@@ -177,6 +177,10 @@ class Graph:
         self.entries = GRAPH_ENTRIES                   # how many entry vectors the CPU's search starts from
         self.stop = None                               # the CPU search's Adaptive Beam Search, its factor on scores (None: off)
         self.patience = None                           # the CPU search's Patience in Proximity, in expansions (None: off)
+        # HNSW's upper layers, for a graph imported from FAISS (Index.from_hnsw; None for a CAGRA graph): "entry",
+        # "levels" (each node's top layer, uint32), "widths" (links per node on layers 1 up), "links" (int64, every
+        # node's upper lists in turn); the CPU search starts where HNSW's greedy descent of them ends
+        self.layers = None
         self.short: set[str] = set()                   # GPU searches whose widest falls short of the recall target
         # what the CPU's search reads: the rows as float32, or float16 copies (half the memory per distance); bytes
         # where the IVF stores bytes, whatever this says
@@ -244,7 +248,8 @@ class Graph:
 
 
     def links(self) -> np.ndarray:
-        """The graph's links, (n, DEGREE) int32: what a saved index keeps."""
+        """The graph's links, (n, degree) int32 (DEGREE for siann's own; as built for an imported one; -1 for an
+        empty slot): what a saved index keeps."""
         if self._links is None:
             self._links = np.asarray(self._cagra._graph, dtype=np.int32)
         return self._links
@@ -381,5 +386,9 @@ class Graph:
         g.builder, g.build_seconds, g.knn_scan = self.builder, self.build_seconds, self.knn_scan
         g.extends, g.extend_seconds = self.extends + 1, time.perf_counter() - t
         g.itopk, g.ef, g.entries, g.stop, g.patience = self.itopk, self.ef, self.entries, self.stop, self.patience
+        if self.layers is not None:                       # the new rows on layer 0 alone
+            levels = np.zeros(len(x), dtype=np.uint32)
+            levels[:len(self.layers["levels"])] = self.layers["levels"]
+            g.layers = {**self.layers, "levels": levels}
         return g
 
