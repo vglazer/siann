@@ -10,39 +10,20 @@
 *One query's 25 nearest points by Euclidean (L2), Manhattan (L1) and Chebyshev (L-infinity) distance.*
 
 **Nearest-neighbor search, and a platform for studying graph search, on any hardware.** siann builds CAGRA graphs,
-imports the HNSW graphs FAISS builds and the CAGRA graphs cuVS builds, and searches any of them with one engine whose
-searches stop once their answer has settled, which neither FAISS nor cuVS can do. It runs on CPUs, Apple and NVIDIA
-GPUs, and Google's TPUs (exact search), and one index file goes from the first experiment to a Rust service.
-
-**Scope.** siann searches dense vectors in memory on one machine, up to tens of millions of vectors. It has no
-compressed indexes and no filtering by metadata; for collections far larger than memory, or filtered search, FAISS
-or a vector database fits better.
+or takes HNSW graphs from FAISS and CAGRA graphs from cuVS, and searches them with one engine whose searches stop
+once their answer has settled, which neither FAISS nor cuVS can do. CPUs, Apple and NVIDIA GPUs, Google's TPUs.
 
 Start with the [quickstart notebook](https://github.com/vglazer/siann/blob/main/examples/quickstart.ipynb).
 
-## From research to production
-
-One index file and one engine go from the first experiment to the servers:
-
-1. **Build** it on a GPU (a graph over a million vectors in 11-17 seconds on a Mac's GPU), or import one: a CAGRA
-   graph NVIDIA's [cuVS](https://github.com/rapidsai/cuvs) built (`Index.from_cagra`), or an HNSW graph FAISS built
-   (`Index.from_hnsw`), searched as HNSW searches it, with the same results as FAISS's own search at the same width
-   ([PLUGINS](PLUGINS.md)).
-2. **Study** it in Python: `index.plan` explains each choice, `index.graph_stats` counts each search's work on
-   any graph, `index.calibrate(queries)` retargets the index as real queries arrive, `index.add()` grows it without
-   a rebuild. An index can start empty, keep your own ids, and be searched from several threads while it grows.
-3. **Tune** it on a machine like the servers with `index.tune()`; `save` keeps the result.
-4. **Serve** it from the [Rust crate](https://crates.io/crates/siann), without Python: the same engine, so the same
-   neighbors.
-
 ## What siann chooses for you
 
-- **How deep to search:** calibrated to your recall target on a sample of your queries.
-- **When a graph search stops:** at the calibrated width, or earlier by one of two published rules, Adaptive Beam
-  Search (once the next candidate lies well beyond the nearest found) or Patience in Proximity (once the nearest
-  found stop changing), kept where it pays ([IMPLEMENTATION](IMPLEMENTATION.md#graph-approximate-search)). On
-  GloVe-100 Adaptive Beam Search computes 36% fewer distances and searches 1.5 times as fast; on easy data neither
-  is kept. `stop=` chooses a rule or fixes its settings ([TUNING](TUNING.md)).
+- **When a graph search stops:** at a width calibrated to your recall target, or earlier by one of two published
+  rules, Adaptive Beam Search (once the next candidate lies well beyond the nearest found) or Patience in Proximity
+  (once the nearest found stop changing), kept where it pays
+  ([IMPLEMENTATION](IMPLEMENTATION.md#graph-approximate-search)). On GloVe-100 Adaptive Beam Search computes 36%
+  fewer distances and searches 1.5 times as fast; on easy data neither is kept. `stop=` chooses a rule or fixes its
+  settings ([TUNING](TUNING.md)).
+- **How deep to search:** calibrated to your recall target on a sample of your queries (`calibration_queries=`).
 - **Which method and device for each batch size:** by default the graph on the CPU for single queries and small
   batches, the GPU for large ones; `index.tune()` measures your machine instead ([TUNING](TUNING.md#how-to-tune)).
 - **When to adapt as the index grows:** it recalibrates as vectors are added and switches methods once another is
@@ -53,17 +34,15 @@ Every choice can be overridden; [IMPLEMENTATION](IMPLEMENTATION.md) explains eac
 ## Flexible, and still fast
 
 Every search runs on siann's own kernels: Rust on the CPU, [Metal](https://developer.apple.com/metal/) on Apple's
-GPU, [Triton](https://triton-lang.org) on NVIDIA's, and [Pallas](https://docs.jax.dev/en/latest/pallas/) on Google's
-TPUs (exact search). The Metal kernels, written once, compile in MLX or in PyTorch's MPS backend and run at the same
-speed in both, and `backend="torch"` reaches all three accelerators with siann's kernels ([BACKENDS](BACKENDS.md)).
-Exact search, an IVF and graphs, by L2, cosine, inner product, L1 and L-infinity, find the same neighbors on every
-device, up to near-ties. The kernels are where the speed comes from: with only the frameworks' built-in operations,
-every GPU backend ran slower than FAISS on a CPU.
+GPU, [Triton](https://triton-lang.org) on NVIDIA's, [Pallas](https://docs.jax.dev/en/latest/pallas/) on Google's TPUs
+(exact search). The Metal kernels run the same under MLX or PyTorch, and `backend="torch"` reaches all three
+accelerators ([BACKENDS](BACKENDS.md)). Every method and metric (L2, cosine, inner product, L1, L-infinity) finds
+the same neighbors on every device, up to near-ties, and the kernels are where the speed comes from: with only the
+frameworks' built-in operations, every GPU backend ran slower than FAISS on a CPU.
 
-None of this flexibility costs speed. Against [FAISS](https://github.com/facebookresearch/faiss) (Meta), the
-standard for similarity search, each figure is siann's queries per second divided by FAISS's, above 1 where siann is
-faster: exact search returning the same neighbors, approximate search at the same recall. L1 and L-infinity, which
-most libraries treat as an afterthought, run up to 36 times as fast.
+None of this costs speed. Against [FAISS](https://github.com/facebookresearch/faiss), siann's queries per second
+divided by FAISS's (exact search with the same neighbors, approximate at the same recall); L1 and L-infinity, which
+most libraries treat as an afterthought, run up to 36 times as fast:
 
 | Hardware | Search | siann against FAISS |
 | --- | --- | --- |
@@ -97,6 +76,8 @@ graphs), no CUDA toolkit, no compiler; the CPU engine is Rust inside the wheels,
 
 ## Python
 
+Build, study and tune an index in Python; serve the saved file from Rust ([below](#rust)), with the same engine.
+
 ```python
 import numpy as np
 
@@ -106,32 +87,29 @@ xb = np.random.default_rng(0).standard_normal((100_000, 128), dtype=np.float32)
 xq = np.random.default_rng(1).standard_normal((1_000, 128), dtype=np.float32)
 
 index = siann.Index(xb, metric="cosine")     # exact; or "l2", "l1", "linf", "ip"
-res = index.search(xq, k=10)                 # res.indices, res.scores: (1000, 10) each, best first
+res = index.search(xq, k=10)                 # res.indices, res.scores (distances, or similarities), best first
 print(index.plan)                            # what siann chose, and why
 
 approx = siann.Index(xb, metric="cosine", recall=0.95, calibration_queries=xq)  # approximate
-ids = approx.add(xq)                         # add vectors; searches return their ids
+ids = approx.add(xq)                         # add vectors, even while searching; searches return their ids
 approx.remove(ids[:10])                      # remove them by id
 approx.save("approx.siann")                  # siann.Index.load("approx.siann"), on another machine too
 
-graph = siann.Index(xb, "cosine", recall=0.95, kind="graph", stop="auto")   # stops early where that pays
-hnsw = siann.Index.from_hnsw("hnsw.faiss", "cosine", recall=0.95)           # an HNSW graph FAISS built
+graph = siann.Index(xb, "cosine", recall=0.95, kind="graph")    # stops each search early where that pays
+stats = graph.graph_stats(xq, stop="none")                       # each search's work, here without a rule
+found = graph.search(xq, 10, device="cpu", ef=64)                # override any choice for one search
+hnsw = siann.Index.from_hnsw("hnsw.faiss", "cosine", recall=0.95)  # an HNSW graph FAISS built
+cagra = siann.Index.from_cagra("graph.cagra", "cosine", recall=0.95)  # a CAGRA graph cuVS built
 ```
 
-Scores are each metric's natural value: the distance for L2 (not squared), L1 and L-infinity, the similarity for
-cosine and inner product. Every choice can be overridden: `kind="exact"`, `"ivf"` or `"graph"`, `device="cpu"` or
-`"gpu"`, for one search `nprobe=` (the IVF's depth), `ef=` (the graph's width), `stop=` (its early termination) or
-`path=` (the device and method, one of `index.paths`), `backend="torch"` for PyTorch instead of MLX (on Apple's GPU
-or an NVIDIA one), and `index.tune()` to measure your machine ([TUNING](TUNING.md)). The API is what `siann`
-exports, documented in the [API reference](https://siann.readthedocs.io); its modules are internal.
+The [API reference](https://siann.readthedocs.io) lists every option; [PLUGINS](PLUGINS.md) covers graphs built
+elsewhere (FAISS's HNSW graphs are searched as HNSW searches them, with the same results as FAISS at the same width).
 
 ## Rust
 
-Serve a saved index from a Rust service with the [`siann`](https://crates.io/crates/siann) crate, which needs
-Rust 1.88 or later and depends only on rayon and serde_json. Add it with `cargo add siann`; its API is documented on [docs.rs](https://docs.rs/siann). It
-loads the file `index.save` wrote and searches it on the CPU, each batch on the path the index routes its size to,
-at the calibrated widths: the same engine the Python package runs on the CPU, so the same neighbors and scores.
-Building stays in Python, on whatever hardware builds fastest.
+The [`siann`](https://crates.io/crates/siann) crate (`cargo add siann`; Rust 1.88 or later, depending only on
+rayon and serde_json; [docs.rs](https://docs.rs/siann)) loads the file `index.save` wrote and searches it on the CPU
+as the Python package does: the same engine, so the same neighbors and scores.
 
 ```rust
 // in Python: siann.Index(xb, "cosine", recall=0.95).save("approx.siann")
@@ -141,6 +119,12 @@ let found = index.search(&queries, 10)?;                         // each query's
 let exact = index.search_with(&queries, 10, siann::Method::Exact)?;
 println!("{:?} {:?}", &found.ids[..10], &found.scores[..10]);
 ```
+
+## Scope
+
+siann searches dense vectors in memory on one machine, up to tens of millions of vectors. It has no compressed
+indexes and no filtering by metadata; for collections far larger than memory, or filtered search, FAISS or a vector
+database fits better.
 
 ## Documentation
 
