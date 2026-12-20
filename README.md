@@ -20,9 +20,9 @@ Start with the [quickstart notebook](https://github.com/vglazer/siann/blob/main/
 - **When a graph search stops:** at a width calibrated to your recall target, or earlier by one of two published
   rules, Adaptive Beam Search (once the next candidate lies well beyond the nearest found) or Patience in Proximity
   (once the nearest found stop changing), kept where it pays
-  ([IMPLEMENTATION](IMPLEMENTATION.md#graph-approximate-search)). On GloVe-100 Adaptive Beam Search computes 36%
-  fewer distances and searches 1.5 times as fast; on easy data neither is kept. `stop=` chooses a rule or fixes its
-  settings ([TUNING](TUNING.md)).
+  ([IMPLEMENTATION](IMPLEMENTATION.md#graph-approximate-search)). Adaptive Beam Search searches GloVe-100 1.5 times
+  as fast (1.6 times on FAISS's HNSW graph of it) and NYTimes-256 1.7 times; on easy data neither is kept. `stop=`
+  chooses a rule or fixes its settings ([TUNING](TUNING.md)).
 - **How deep to search:** calibrated to your recall target on a sample of your queries (`calibration_queries=`).
 - **Which method and device for each batch size:** by default the graph on the CPU for single queries and small
   batches, the GPU for large ones; `index.tune()` measures your machine instead ([TUNING](TUNING.md#how-to-tune)).

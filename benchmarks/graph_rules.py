@@ -1,0 +1,195 @@
+"""The CPU graph search's early-termination rules, timed against the width alone at matched recall: Adaptive Beam
+Search, Patience in Proximity and both together, as siann calibrates them, on siann's own graphs and on HNSW graphs
+FAISS built (searched by siann, `Index.from_hnsw`).
+
+Per case (--cases): the index built once with the siann installed (`kind="graph"`, recall target 0.95, calibrated
+on the dataset's queries 0-999; siann's graphs with `graph_knn_scan="cpu"`, which builds the same graph every time,
+so one build per case is the whole build variance; an HNSW graph built by FAISS in a process of its own, M 16,
+efConstruction 200, then imported) and saved under --dir, or loaded from there. siann's calibration (`stop="auto"`)
+tunes each option on queries 0-999 to the smallest setting that reaches the target at its cap (1.5 times the
+calibrated width): Adaptive Beam Search's gamma, Patience in Proximity's patience, both together; the settings are
+read from what it tried (`index._stop_tried`, internal), whatever it kept. On the held-out queries (1,000-9,999;
+GIST's 1,000-1,999, its only others), each option's recall@10 and distances per query (`graph_stats(stop=...)`),
+and the width alone that reaches each option's held-out recall (the smallest on a ladder from the calibrated width).
+Recall@10 is the share of the true 10 nearest (`path="cpu-exact"`) returned.
+
+Timing, interleaved (`timing.interleaved`): every round runs every candidate on the same held-out queries (other
+queries each round), the order reversed every other round; the median, lowest and highest of --rounds rounds.
+Batch sizes 1 (300 queries, one call each) and 1,000 (one call), all threads, `path="cpu-graph"`, the rule set per
+search (`search(stop=...)`). Candidates: the width alone at the calibrated width, each option, and the width alone
+matching each option's held-out recall. An A/B on one index: not tuned (`index.tune()` would time the same
+candidates). Each finished case is written to `results/graph_rules<suffix>.json` at once, and a rerun resumes after
+the cases written (--force starts over). The run stops itself at --budget seconds, keeping what it measured.
+
+    uv run --group bench python graph_rules.py --dir ../data/graph_rules
+    uv run --group bench python graph_rules.py --dir ../data/graph_rules --cases glove --suffix _glove
+"""
+import argparse
+import json
+import platform
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import siann
+
+import numpy as np
+from datasets import load
+from timing import interleaved
+
+K = 10
+TARGET = 0.95
+# case: (dataset, metric, graph: "siann" or "hnsw")
+CASES = {"sift": ("sift", "l2", "siann"), "glove": ("glove", "cosine", "siann"),
+         "nytimes": ("nytimes", "cosine", "siann"), "gist": ("gist", "l2", "siann"),
+         "hnsw-sift": ("sift", "l2", "hnsw"), "hnsw-glove": ("glove", "cosine", "hnsw")}
+OPTIONS = ("abs", "pip", "both")
+NAMES = {"abs": "Adaptive Beam Search", "pip": "Patience in Proximity", "both": "both"}
+RESULTS = Path(__file__).resolve().parent / "results"
+SINGLE, BATCH = 300, 1000
+HNSW_M, HNSW_EF_CONSTRUCTION = 16, 200
+
+# FAISS builds the HNSW graph in a process of its own: on macOS its OpenMP runtime and PyTorch's cannot both start
+# in one process (siann's PyTorch backend may start PyTorch's); reading the file starts neither
+FAISS_BUILD = """
+import sys, numpy as np, faiss
+xb = np.load(sys.argv[1], mmap_mode="r")
+f = faiss.IndexHNSWFlat(xb.shape[1], int(sys.argv[3]), faiss.METRIC_L2)
+f.hnsw.efConstruction = int(sys.argv[4])
+f.add(np.ascontiguousarray(xb, dtype=np.float32))
+faiss.write_index(f, sys.argv[2])
+"""
+
+
+def recall(found: np.ndarray, truth: np.ndarray) -> np.ndarray:
+    return np.array([len(set(f[f >= 0]) & set(t)) / K for f, t in zip(found, truth, strict=True)])
+
+
+def build(name: str, xb: np.ndarray, xq: np.ndarray, folder: Path) -> tuple[siann.Index, float | None]:
+    """The case's index, loaded from `folder` or built (and saved) with siann's calibration of every option."""
+    _, metric, graph = CASES[name]
+    path = folder / f"{name}.siann"
+    if path.exists():
+        return siann.Index.load(path), None
+    t = time.perf_counter()
+    if graph == "siann":
+        index = siann.Index(xb, metric, recall=TARGET, kind="graph", graph_knn_scan="cpu",
+                            calibration_queries=xq[:1000], stop="auto")
+    else:
+        vectors, faiss_file = folder / f"{name}.npy", folder / f"{name}.faiss"
+        # cosine served as L2 over unit vectors, as siann searches it: the graph built over the same vectors
+        np.save(vectors, xb / np.linalg.norm(xb, axis=1, keepdims=True) if metric == "cosine" else xb)
+        subprocess.run([sys.executable, "-c", FAISS_BUILD, str(vectors), str(faiss_file), str(HNSW_M),
+                        str(HNSW_EF_CONSTRUCTION)], check=True)
+        vectors.unlink()
+        index = siann.Index.from_hnsw(faiss_file, metric, TARGET, calibration_queries=xq[:1000], stop="auto")
+    seconds = time.perf_counter() - t
+    index.save(path)
+    return index, seconds
+
+
+def main() -> None:
+    p = argparse.ArgumentParser()
+    p.add_argument("--dir", type=Path, required=True)
+    p.add_argument("--budget", type=float, default=4 * 3600)
+    p.add_argument("--rounds", type=int, default=7)
+    p.add_argument("--cases", nargs="+", default=["sift", "glove", "nytimes", "gist", "hnsw-sift", "hnsw-glove"],
+                   choices=sorted(CASES))
+    p.add_argument("--suffix", default="")
+    p.add_argument("--force", action="store_true")
+    p.add_argument("--base", type=int, help="only the first BASE base vectors: a smoke test, not a result")
+    a = p.parse_args()
+    out = RESULTS / f"graph_rules{a.suffix}.json"
+    result = {"siann": siann.__version__, "machine": platform.platform(), "target": TARGET, "cases": {}}
+    if out.exists() and not a.force:
+        result = json.loads(out.read_text(encoding="utf-8"))
+        print(f"resuming {out}: {', '.join(result['cases']) or 'no cases'} done", flush=True)
+    end = time.perf_counter() + a.budget
+    a.dir.mkdir(parents=True, exist_ok=True)
+    for name in a.cases:
+        if name in result["cases"]:
+            continue
+        if end - time.perf_counter() < 60:
+            print(f"out of time before {name}", flush=True)
+            break
+        dataset, metric, graph = CASES[name]
+        xb, xq = load(dataset, 10_000)
+        if a.base:
+            xb = xb[:a.base]
+        index, built = build(name, xb, xq, a.dir)
+        del xb
+        tried = index._stop_tried
+        width, cap = tried["width"], tried["cap"]
+        held = xq[1000:]                                  # queries 0-999 calibrated the index
+        h_truth = index.search(held, K, path="cpu-exact").indices
+        print(f"{name}: {f'built in {built:.0f} s' if built else 'loaded'}; width {width}, cap {cap}; "
+              f"{len(held):,} held-out queries", flush=True)
+        case = {"dataset": dataset, "metric": metric, "graph": graph, "n": index.n, "width": width, "cap": cap,
+                "build_seconds": built, "kept_by_calibration": tried["kept"], "options": {}}
+
+        def stats(q, truth, ef, stop):
+            st = index.graph_stats(q, K, ef=ef, stop=stop)
+            return float(recall(st.indices, truth).mean()), float(st.distances.mean())
+
+        ladder = sorted({w for w in range(width, 3 * width + 1, max(1, width // 16))})
+        alone = {w: stats(held, h_truth, w, "none") for w in ladder}
+        case["width_alone"] = dict(zip(("recall", "distances"), alone[width], strict=True))
+        cands = {f"width {width}": (width, "none")}
+        for opt in OPTIONS:
+            t = tried["tried"].get(opt)
+            if t is None:
+                print(f"  {NAMES[opt]}: did not reach the target within ef {cap}", flush=True)
+                continue
+            settings = {k: t[k] for k in ("gamma", "patience") if t[k] is not None}
+            r, d = stats(held, h_truth, cap, settings)
+            match = next((w for w in ladder if alone[w][0] >= r), None)
+            case["options"][opt] = {"settings": settings, "tune_recall": t["recall"], "recall": r, "distances": d,
+                                    "width_matching": match,
+                                    "width_matching_stats": None if match is None else dict(
+                                        zip(("recall", "distances"), alone[match], strict=True))}
+            cands[f"{NAMES[opt]} {settings}"] = (cap, settings)
+            if match is not None:
+                cands[f"width {match}"] = (match, "none")
+            print(f"  {NAMES[opt]} {settings}: held out recall {r:.4f}, {d:,.0f} distances; the width alone "
+                  f"reaches it at {match} with {alone[match][1] if match else float('nan'):,.0f}", flush=True)
+
+        def case_fn(ef, stop, batch):
+            n = SINGLE if batch == 1 else BATCH
+
+            def run(r):
+                # other queries each round; where the held-out set is no larger than a batch (GIST's 1,000),
+                # every round searches all of it
+                start = (max(r, 0) * n) % max(1, len(held) - n + 1)
+                q = held[start:start + n]
+                t = time.perf_counter()
+                if batch == 1:
+                    for i in range(len(q)):
+                        index.search(q[i:i + 1], K, ef=ef, path="cpu-graph", stop=stop)
+                else:
+                    index.search(q, K, ef=ef, path="cpu-graph", stop=stop)
+                return len(q) / (time.perf_counter() - t)
+            return run
+
+        case["timing"] = {}
+        for batch in (1, BATCH):
+            if end - time.perf_counter() < 30:
+                print(f"  out of time: batch {batch} not timed", flush=True)
+                break
+            got = interleaved({c: case_fn(ef, stop, batch) for c, (ef, stop) in cands.items()}, rounds=a.rounds)
+            case["timing"][str(batch)] = {c: {"median": s.median, "low": s.low, "high": s.high,
+                                              "rounds": list(s.values)} for c, s in got.items()}
+            base = got[f"width {width}"].median
+            print(f"  batch {batch}: queries per second, median of {a.rounds} interleaved rounds [lowest, highest]",
+                  flush=True)
+            for c, s in got.items():
+                print(f"    {c:58s} {s.median:>10,.0f} [{s.low:,.0f}, {s.high:,.0f}]  x{s.median / base:.3f}",
+                      flush=True)
+        result["cases"][name] = case
+        out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        print(f"  saved to {out}", flush=True)
+    print("done", flush=True)
+
+
+if __name__ == "__main__":
+    main()

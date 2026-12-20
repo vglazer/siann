@@ -305,10 +305,14 @@ index keeps the choice, the plan says what was tried and decided, and `index.sto
 (the Rust crate's `Index::graph_rules`). One search can apply another, `search(..., stop=...)` or
 `graph_stats(..., stop=...)` ("none" or settings), passed with that call to the search rather than set on the
 shared graph, so concurrent searches keep theirs: one graph studied under any rule without a rebuild. The rules cost
-bookkeeping beside each step, so smaller savings do not pay: at matched recall on a Mac
-(M3 Max, interleaved), SIFT1M by L2, L1 and L-infinity save 11-14% of the distances and search 0.92-1.11 times as
-fast, while GloVe-100 saves 36% and searches 1.50 times as fast, single queries and batches of 1,000 alike
-(`graph_stop.py`, `graph_stop.json`, `graph_stop_sift_l1_linf.json`). From 256 dimensions it reads float16 copies of the rows, converted by the processor's own
+bookkeeping beside each step, so smaller savings do not pay. At matched held-out recall on a Mac (M3 Max, seven
+interleaved rounds, batches of 1,000, single queries within a few percent), Adaptive Beam Search as calibration
+tunes it searches SIFT1M (L2) 1.01 times as fast for 14% fewer distances and GIST-960 1.19 times for 15%, but
+GloVe-100 1.53 times for 36% and NYTimes-256 1.72 times for 47%; on HNSW graphs FAISS built, searched by siann,
+SIFT1M 1.06 times and GloVe-100 1.58 times for 38% fewer. Patience in Proximity gains less (0.94-1.21 times), and
+the two together no more than Adaptive Beam Search alone (`graph_rules.py`, `graph_rules.json`). SIFT1M by L1 and
+L-infinity save 11-14% of the distances and search 0.92-1.11 times as fast (`graph_stop.py`,
+`graph_stop_sift_l1_linf.json`). From 256 dimensions it reads float16 copies of the rows, converted by the processor's own
 instruction inside the distance loop (`fcvtl` on ARM, F16C on x86-64) with the arithmetic in the same order, so
 the distances equal those of the rows widened; the finish scores results from the float32 vectors. On DBpedia
 (1,536 dimensions) that is 1.16 times faster for single queries and 1.55 times in batches of 100.

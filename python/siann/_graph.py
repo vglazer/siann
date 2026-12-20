@@ -26,7 +26,7 @@ FEW_ENTRIES_GAIN = 0.1
 # The CPU search's Adaptive Beam Search (siann::graph::Stop; Al-Jazzazi et al.): stop before a candidate more than (1 + gamma) times as far as
 # the k-th nearest found, the width then a cap of STOP_CAP times the calibrated one; kept only where it reaches the
 # target with at least STOP_GAIN fewer distances per calibration query than the width alone (its bookkeeping costs
-# time: on SIFT1M 11% fewer distances ran 5-12% slower, on GloVe 36% fewer 1.5 times faster, benchmarks/graph_stop.py)
+# time: on SIFT1M 14% fewer distances ran 1.01 times as fast, on GloVe 36% fewer 1.53 times, benchmarks/graph_rules.py)
 STOP_GAIN = 0.25
 STOP_CAP = 1.5
 # With tune, the rules calibration tuned are timed against the width alone instead (Index._time_stop): STOP_ROUNDS
