@@ -312,17 +312,20 @@ GloVe-100 1.53 times for 36% and NYTimes-256 1.72 times for 47%; on HNSW graphs 
 SIFT1M 1.06 times and GloVe-100 1.58 times for 38% fewer. Patience in Proximity gains less (0.94-1.21 times), and
 the two together no more than Adaptive Beam Search alone (`graph_rules.py`, `graph_rules.json`). SIFT1M by L1 and
 L-infinity save 11-14% of the distances and search 0.92-1.11 times as fast (`graph_stop.py`,
-`graph_stop_sift_l1_linf.json`). On FAISS's own HNSW graphs, against FAISS's own search of them (which stops by the
-width alone), both reading float32 rows: siann's search without a rule is 1.13-1.19 times as fast on SIFT1M,
-1.25-1.30 times on NYTimes-256 and 1.43-1.84 times on GloVe-100 at FAISS's width (the same results up to ties and
-rounding), and with Adaptive Beam Search 1.20-1.26, 2.9-3.1 and 2.1-2.8 times at matched held-out recall, FAISS at
-the width matching the rule's (HNSW graphs of M 16 and 32, single queries and batches of 1,000;
-`faiss_hnsw_rules.py --float32-rows`, `faiss_hnsw_rules_f32.json`). The storage must match: reading bytes (SIFT) or
-float16 copies (NYTimes) against FAISS's float32 doubles those first ratios, a gain of compression, not of the
-search (`faiss_hnsw_rules.json`). The graph matters too: with the engine, storage and recall the same, siann's
-search of its own CAGRA graph is 1.12-1.22 times as fast as of FAISS's HNSW graph of M 32 on SIFT1M and 1.50-1.56
-times on GloVe-100, with or without Adaptive Beam Search (`faiss_hnsw_rules.json`, timed in the same rounds).
-From 256 dimensions it reads float16 copies of the rows, converted by the processor's own
+`graph_stop_sift_l1_linf.json`). Against FAISS on the CPU, one factor at a time (`faiss_factored.py`, `faiss_factored_*.json`;
+SIFT1M, GloVe-100, NYTimes-256, recall 0.95 held out, single queries and batches of 1,000), FAISS's HNSW built with
+M 16 and 32, efConstruction 40 and 200, float32 and compressed: siann's search of FAISS's own graph, both reading
+float32 rows at FAISS's width (the same results up to ties and rounding), is 1.13 times FAISS's on SIFT1M,
+1.34-1.50 times on GloVe-100 and 0.97-1.06 times on NYTimes-256, whose graph (M 32, 64 links a vector on its bottom
+layer) leaves the least to gain; with Adaptive Beam Search, at matched recall, 1.18-2.30 times. With the engine,
+storage and recall the same, the graph decides too: siann searches its own CAGRA graph (32 links a vector) 1.03-1.12
+times as fast as FAISS's best-tuned HNSW graph on SIFT1M, but 0.77-0.82 times on GloVe-100 and 0.49-0.51 times on
+NYTimes-256, where HNSW's denser graph (64 links on its bottom layer, efConstruction 200) does better; a weakly
+built HNSW graph (efConstruction 40) reverses that on GloVe-100 and cannot reach recall 0.95 at all on
+NYTimes-256. Reading compressed rows, siann searches its CAGRA graph 1.80-1.88 times as fast as reading float32 on
+SIFT1M (bytes) and 1.24-1.83 times on NYTimes-256 (float16). End to end, siann as it runs by default is 1.12-1.70
+times FAISS's fastest configuration, M 32 and efConstruction 200 on all three (compressed on SIFT1M and NYTimes-256),
+over three FAISS builds. From 256 dimensions it reads float16 copies of the rows, converted by the processor's own
 instruction inside the distance loop (`fcvtl` on ARM, F16C on x86-64) with the arithmetic in the same order, so
 the distances equal those of the rows widened; the finish scores results from the float32 vectors. On DBpedia
 (1,536 dimensions) that is 1.16 times faster for single queries and 1.55 times in batches of 100.
