@@ -754,3 +754,36 @@ fn hnsw_layers_start_each_search_where_the_descent_ends() {
         .is_err()
     );
 }
+
+#[test]
+fn rules_given_for_a_search_are_the_graphs_rules_for_that_search() {
+    // search_stats_with(rules) finds and counts exactly what search_stats finds with the same rules set on the
+    // graph; the graph's own rules are untouched; rules it cannot apply are refused
+    let (mut g, q) = rule_graph(Kind::L2, 51);
+    let given = super::graph::Rules {
+        stop: Some(Stop { factor: 1.2 }),
+        patience: Some(4),
+    };
+    let with = g.search_stats_with(&q, 10, 64, given, false).unwrap();
+    assert_eq!(g.rules(), super::graph::Rules::default());
+    g.set_stop(given.stop).unwrap();
+    g.set_patience(given.patience).unwrap();
+    let set = g.search_stats(&q, 10, 64, false).unwrap();
+    assert_eq!(with.nearest, set.nearest);
+    assert_eq!(with.distances, set.distances);
+    let off = g
+        .search_stats_with(&q, 10, 64, super::graph::Rules::default(), false)
+        .unwrap();
+    assert!(off.distances.iter().sum::<u32>() >= set.distances.iter().sum::<u32>());
+    let bad = super::graph::Rules {
+        stop: None,
+        patience: Some(0),
+    };
+    assert!(g.search_stats_with(&q, 10, 64, bad, false).is_err());
+    let (ip, q2) = rule_graph(Kind::Ip, 52);
+    let abs = super::graph::Rules {
+        stop: Some(Stop { factor: 1.1 }),
+        patience: None,
+    };
+    assert!(ip.search_stats_with(&q2, 10, 64, abs, false).is_err());
+}

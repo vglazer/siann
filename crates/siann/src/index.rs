@@ -86,7 +86,8 @@ pub enum Method {
     },
     /// The graph, `ef` candidates wide (the calibrated width where None).
     Graph {
-        /// The search's width; None for the calibrated width.
+        /// The search's width; None for the calibrated width. The early-termination rules the index keeps
+        /// ([`Index::graph_rules`]) apply at any width, which they then cap.
         ef: Option<usize>,
     },
     /// One path, whatever the batch's size: `width` the IVF's nprobe or the graph's ef (the calibrated one
@@ -555,11 +556,25 @@ impl Index {
         self.approx.as_ref().map(|a| a.nprobe)
     }
 
-    /// The graph's calibrated search width on the CPU (None without a graph).
+    /// The graph's calibrated search width on the CPU (None without a graph): where an early-termination rule is
+    /// kept ([`Index::graph_rules`]), a cap the rule usually stops well within.
     pub fn ef(&self) -> Option<usize> {
         self.approx
             .as_ref()
             .and_then(|a| a.graph.as_ref().map(|g| g.1))
+    }
+
+    /// The graph search's early-termination rules, as calibration kept them (None without a graph): Adaptive Beam
+    /// Search's factor on scores (a search stops before a candidate whose score is more than this many times the
+    /// 10th nearest found's; squared distances for L2 and cosine), and Patience in Proximity's expansions (a search
+    /// stops after this many in a row that left the 10 nearest found unchanged); either, both or neither.
+    pub fn graph_rules(&self) -> Option<(Option<f32>, Option<u32>)> {
+        self.approx.as_ref().and_then(|a| {
+            a.graph.as_ref().map(|g| {
+                let r = g.0.rules();
+                (r.stop.map(|s| s.factor), r.patience)
+            })
+        })
     }
 
     /// The paths this index can search by (`Method::Path`): exact search, and the IVF's scans and the graph
@@ -593,6 +608,19 @@ impl Index {
         k: usize,
         method: Method,
     ) -> Result<Neighbors, Error> {
+        self.search_with_rules(queries, k, method, None)
+    }
+
+    /// As [`Index::search_with`], a graph search applying `rules` (`siann::graph::Rules`) in place of the
+    /// early-termination rules the index keeps, where given.
+    #[doc(hidden)] // the Python package's search(stop=...); not part of the crate's API
+    pub fn search_with_rules(
+        &self,
+        queries: &[f32],
+        k: usize,
+        method: Method,
+        rules: Option<crate::graph::Rules>,
+    ) -> Result<Neighbors, Error> {
         if k == 0 {
             return Err("k must be positive".into());
         }
@@ -617,7 +645,7 @@ impl Index {
         let q = self.as_ranked(queries)?;
         let (path, width) = self.path(nq, method)?;
         let blas_coarse = matches!(path, SearchPath::QueryBlas | SearchPath::List);
-        let (rows, scores) = match self.ranked_on(&q, kk, path, width, blas_coarse)? {
+        let (rows, scores) = match self.ranked_on(&q, kk, path, width, blas_coarse, rules)? {
             Some(ranked) => ranked,
             None => {
                 let rows = self.rows_on(&q, kk, path, width, blas_coarse, true)?;
@@ -652,6 +680,7 @@ impl Index {
         k: usize,
         ef: Option<usize>,
         expanded: bool,
+        rules: Option<crate::graph::Rules>,
     ) -> Result<GraphStats, Error> {
         if k == 0 {
             return Err("k must be positive".into());
@@ -673,7 +702,8 @@ impl Index {
         let nq = queries.len() / self.d;
         let kk = k.min(self.n);
         let q = self.as_ranked(queries)?;
-        let st = g.search_stats(&q, kk, ef.unwrap_or(*calibrated).max(kk), expanded)?;
+        let rules = rules.unwrap_or_else(|| g.rules());
+        let st = g.search_stats_with(&q, kk, ef.unwrap_or(*calibrated).max(kk), rules, expanded)?;
         let rows: Vec<i64> = st
             .nearest
             .iter()
@@ -749,6 +779,7 @@ impl Index {
         route: SearchPath,
         width: usize,
         blas_coarse: bool,
+        rules: Option<crate::graph::Rules>,
     ) -> Result<Option<Ranked>, Error> {
         Ok(match route {
             SearchPath::Graph => {
@@ -757,7 +788,8 @@ impl Index {
                     .as_ref()
                     .and_then(|a| a.graph.as_ref())
                     .ok_or("the index has no graph")?;
-                Some(g.search_ranked(q, k, width.max(k), &self.x, self.kernel)?)
+                let rules = rules.unwrap_or_else(|| g.rules());
+                Some(g.search_ranked_with(q, k, width.max(k), rules, &self.x, self.kernel)?)
             }
             SearchPath::Query | SearchPath::QueryBlas => {
                 let a = self.approx.as_ref().ok_or("the index has no IVF")?;

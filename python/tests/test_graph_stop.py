@@ -219,3 +219,69 @@ def test_tune_times_the_rules_against_the_width_and_keeps_the_faster(pick, monke
     path = tmp_path / "i.siann"
     index.save(path)
     assert graph_line(siann.Index.load(path)) == line
+
+
+def test_index_stop_says_what_calibration_kept(tmp_path):
+    x, q = data(12)
+    none = build(x, q, "l2", stop="none")
+    assert none.stop == {"choice": "none", "rule": "none", "gamma": None, "patience": None, "ef": none._ivf.graph.ef}
+    given = build(x, q, "l1", stop={"gamma": 0.3, "patience": 9})
+    s = given.stop
+    assert s["choice"] == {"gamma": 0.3, "patience": 9} and s["rule"] == "both" and s["patience"] == 9
+    assert s["gamma"] == pytest.approx(0.3) and s["ef"] == given._ivf.graph.ef
+    squared = build(x, q, "l2", stop={"gamma": 0.2})
+    assert squared.stop["rule"] == "abs" and squared.stop["gamma"] == pytest.approx(0.2)   # squared L2 inside
+    path = tmp_path / "i.siann"
+    given.save(path)
+    assert siann.Index.load(path).stop == s
+    assert siann.Index(x, "l2").stop is None                                              # exact: no graph
+
+
+def test_a_search_can_set_its_own_rule():
+    """search(stop=...) and graph_stats(stop=...) apply the rule given for that search alone: "none" is the width
+    alone, settings as given; the index's own rule is unchanged, and giving its own settings changes nothing."""
+    x, q = data(13)
+    index = build(x, q, "l2", stop={"gamma": 0.1, "patience": 6})
+    own = index.graph_stats(q, 10)
+    alone = index.graph_stats(q, 10, stop="none")
+    assert alone.distances.sum() >= own.distances.sum()
+    assert np.array_equal(index.search(q, 10, stop="none").indices, alone.indices)
+    same = index.graph_stats(q, 10, stop={"gamma": 0.1, "patience": 6})
+    assert np.array_equal(same.indices, own.indices) and np.array_equal(same.distances, own.distances)
+    eager = index.graph_stats(q, 10, stop={"patience": 1})
+    assert eager.distances.sum() < alone.distances.sum()
+    assert np.array_equal(index.search(q, 10, stop={"patience": 1}).indices, eager.indices)
+    assert index.stop["rule"] == "both"                                    # the index's own rule, unchanged
+    assert np.array_equal(index.graph_stats(q, 10).distances, own.distances)
+
+
+def test_a_search_s_rule_merges_added_vectors_first():
+    x, q = data(14)
+    index = build(x[:3500], q, "l2", stop="none")
+    index.add(x[3500:])
+    found = index.search(q, 10, stop={"patience": 3}).indices
+    assert index._buf is None and index.n == len(x)
+    assert np.array_equal(found, index.graph_stats(q, 10, stop={"patience": 3}).indices)
+
+
+def test_a_search_s_rule_is_checked():
+    x, q = data(15)
+    index = build(x, q, "l2", stop="none")
+    for bad, match in [("abs", "chooses among rules at the build"), ({"gamma": -1}, "gamma"),
+                       ({"patience": 0}, "patience"), ("sometimes", "stop must be one of")]:
+        with pytest.raises(ValueError, match=match):
+            index.search(q, 10, stop=bad)
+    with pytest.raises(ValueError, match="graph's search on the CPU"):
+        index.search(q, 10, stop="none", path="cpu-list")
+    with pytest.raises(ValueError, match="graph's search on the CPU"):
+        index.search(q, 10, stop="none", device="gpu")
+    with pytest.raises(ValueError, match="give one"):
+        index.search(q, 10, stop="none", nprobe=4)
+    with pytest.raises(ValueError, match="needs distances"):
+        build(x, q, "ip", stop="none").search(q, 10, stop={"gamma": 0.1})
+    with pytest.raises(ValueError, match="no graph"):
+        siann.Index(x, "l2").search(q, 10, stop="none")
+
+
+def test_internal_names_stay_private():
+    assert not hasattr(siann.Index, "GRAPH_LINES")

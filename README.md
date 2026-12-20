@@ -120,10 +120,10 @@ hnsw = siann.Index.from_hnsw("hnsw.faiss", "cosine", recall=0.95)           # an
 
 Scores are each metric's natural value: the distance for L2 (not squared), L1 and L-infinity, the similarity for
 cosine and inner product. Every choice can be overridden: `kind="exact"`, `"ivf"` or `"graph"`, `device="cpu"` or
-`"gpu"`, for one search `nprobe=` (the IVF's depth), `ef=` (the graph's width) or `path=` (the device and method,
-one of `index.paths`), `backend="torch"` for PyTorch instead of MLX (on Apple's GPU or an NVIDIA one), and
-`index.tune()` to measure your machine ([TUNING](TUNING.md)). The API is what `siann` exports, documented in the [API
-reference](https://siann.readthedocs.io); its modules are internal.
+`"gpu"`, for one search `nprobe=` (the IVF's depth), `ef=` (the graph's width), `stop=` (its early termination) or
+`path=` (the device and method, one of `index.paths`), `backend="torch"` for PyTorch instead of MLX (on Apple's GPU
+or an NVIDIA one), and `index.tune()` to measure your machine ([TUNING](TUNING.md)). The API is what `siann`
+exports, documented in the [API reference](https://siann.readthedocs.io); its modules are internal.
 
 ## Rust
 

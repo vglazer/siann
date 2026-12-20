@@ -383,7 +383,9 @@ class Index:
     Patience in Proximity is tried (and a gamma is refused). A kept rule makes the width a cap of 1.5 times the
     calibrated one. With ``tune`` (and ``index.tune()``), "auto" times each rule that reaches the target against the
     width alone on this machine and keeps one only where it is measurably faster, rather than by the distances it
-    saves. ``index.plan`` says what was tried and kept, and the saved index keeps it. A rule is tuned on the
+    saves. ``index.plan`` says what was tried and kept, ``index.stop`` gives it as settings, and the saved index
+    keeps it; ``search(..., stop=...)`` and ``graph_stats(..., stop=...)`` set another for one search. A rule is
+    tuned on the
     calibration sample, so on other queries its recall varies about the target as the width's does.
 
     ``xb`` may be empty, of shape (0, d), for an index grown by ``add``: added vectors are searched exactly,
@@ -443,6 +445,28 @@ class Index:
             self._tested_n = len(self._x)
         self._build_reasons = tuple(reasons)
         self._finish_plan(list(reasons), device, gpu)
+
+    @property
+    def stop(self) -> dict | None:
+        """The graph search's early termination, as calibration kept it (None without a graph): ``"choice"``, what
+        ``stop`` asked for at the build ("auto", "abs", "pip", "both", "none" or the settings given); ``"rule"``,
+        what the search applies ("abs" for Adaptive Beam Search, "pip" for Patience in Proximity, "both", or
+        "none"); ``"gamma"`` (Adaptive Beam Search's: a search stops before a candidate more than 1 + gamma times as
+        far as the 10th nearest found) and ``"patience"`` (Patience in Proximity's: after that many expansions in a
+        row that left the 10 nearest found unchanged), None where off; and ``"ef"``, the CPU search's width, a cap
+        where a rule is kept. ``search(..., stop=...)`` and ``graph_stats(..., stop=...)`` set another for one
+        search."""
+        g = None if self._ivf is None else self._ivf.graph
+        if g is None:
+            return None
+        gamma = None
+        if g.stop is not None:
+            gamma = float(np.sqrt(g.stop) - 1 if self._ivf.metric == "l2" else g.stop - 1)
+        rule = {(True, True): "both", (True, False): "abs", (False, True): "pip", (False, False): "none"}[
+            (g.stop is not None, g.patience is not None)]
+        choice = self._stop_choice
+        return {"choice": dict(choice) if isinstance(choice, dict) else choice, "rule": rule, "gamma": gamma,
+                "patience": g.patience, "ef": g.ef}
 
     @property
     def graph_recall(self) -> dict[str, float] | None:
@@ -1037,7 +1061,7 @@ class Index:
         return lines
 
     # The plan's lines on the graph, which _settle_graph writes: replaced together when a merge recalibrates it.
-    GRAPH_LINES = ("graph index: CAGRA", "graph index: HNSW", "a graph index kept below the target", "the graph's GPU search left out",
+    _GRAPH_LINES = ("graph index: CAGRA", "graph index: HNSW", "a graph index kept below the target", "the graph's GPU search left out",
                    "the graph's GPU search width calibrated here")
 
     def _settle_graph(self, g, k1: int, dev: str, made: str | None = None, kept: bool = False):
@@ -1427,7 +1451,8 @@ class Index:
     @classmethod
     def from_cagra(cls, path: str | os.PathLike[str], metric: str, recall: float, *, xb: ArrayLike | None = None,
                    device: str = "auto", backend: str = "auto", storage: str = "auto",
-                   calibration_queries: ArrayLike | None = None, graph_search: str = "siann") -> Index:
+                   calibration_queries: ArrayLike | None = None, graph_search: str = "siann", stop: str | dict = "auto",
+                   tune: bool = False) -> Index:
         """An index over a CAGRA graph built elsewhere: a file cuVS saved (``cuvs.neighbors.cagra.save``, with or
         without the vectors) or mlxvs saved (``mlxvs.CagraIndex.save``), built by L2, inner product or cosine.
 
@@ -1441,7 +1466,8 @@ class Index:
         the three. The vectors come from the file where it has them, else ``xb``; given both, they must be equal.
         Vectors passed without the file's to compare are checked against the graph (each vector's links must be
         far nearer than other vectors), so that vectors in another order are refused. Vectors added later are linked
-        into the graph by siann's extend, as for any graph; the other arguments are as for ``siann.Index``."""
+        into the graph by siann's extend, as for any graph; the other arguments (``stop`` and ``tune`` among them) are
+        as for ``siann.Index``."""
         from ._cuvs import read_cagra
         from ._graph import DEGREE
         from ._graph_build import prune_links
@@ -1482,13 +1508,13 @@ class Index:
                            "made": f"imported from {Path(path).name} ({GRAPH_METRIC[g['metric']]}, {what}) in {seconds:.1f} s"}
         index.__init__(x, metric, recall, device=device, backend=backend, kind="graph",
                        storage=storage, calibration_queries=calibration_queries, graph_builder="siann",
-                       graph_search=graph_search)
+                       graph_search=graph_search, stop=stop, tune=tune)
         return index
 
     @classmethod
     def from_hnsw(cls, index, metric: str, recall: float, *, device: str = "auto", backend: str = "auto",
                   storage: str = "auto", calibration_queries: ArrayLike | None = None, stop: str | dict = "auto",
-                  ) -> Index:
+                  tune: bool = False) -> Index:
         """An index over an HNSW graph FAISS built: a ``faiss.IndexHNSWFlat``, or a file ``faiss.write_index``
         wrote, by L2 or inner product (FAISS needed: ``pip install faiss-cpu``).
 
@@ -1499,7 +1525,7 @@ class Index:
         for any graph index; siann's IVF is built beside it. FAISS's own search is not used. The GPU does not search
         it (the descent runs on the CPU). Saved, loaded and served from Rust as any index; vectors added later are
         linked into layer 0 by siann's extend, and a rebuild (after removals, or a re-clustering) replaces it by a
-        CAGRA graph siann builds. ``metric`` must suit the graph: "l2" from an L2 graph, "ip" from an
+        CAGRA graph siann builds. ``stop`` and ``tune`` are as for ``siann.Index``. ``metric`` must suit the graph: "l2" from an L2 graph, "ip" from an
         inner-product one, "cosine" from either (the vectors normalized: sensible where they were built so)."""
         from ._faiss import faiss_version, read_hnsw
         if metric not in METRICS:
@@ -1519,7 +1545,7 @@ class Index:
                          "builder": f"FAISS {faiss_version()} (HNSW, {GRAPH_METRIC[h['metric']]}, imported from "
                                     f"{h['name']})"}
         out.__init__(h["x"], metric, recall, device=device, backend=backend, kind="graph", storage=storage,
-                     calibration_queries=calibration_queries, graph_builder="siann", stop=stop)
+                     calibration_queries=calibration_queries, graph_builder="siann", stop=stop, tune=tune)
         return out
 
     @classmethod
@@ -1721,26 +1747,56 @@ class Index:
         return f"siann.Index({self.n:,} vectors, {self.d} dimensions, metric={self.metric!r}, device={self._device!r})"
 
     def search(self, xq: ArrayLike, k: int = 10, *, device: str | None = None, nprobe: int | None = None,
-               ef: int | None = None, path: str | None = None) -> SearchResult:
+               ef: int | None = None, path: str | None = None, stop: str | dict | None = None) -> SearchResult:
         """The k nearest base vectors to each query in ``xq`` (m, d), or to a single query (d,),
         returned as a batch of one. ``device`` ("gpu" or "cpu") overrides the index's device; ``nprobe``
         overrides the calibrated number of lists an IVF search probes (the search then takes one of the IVF's
         scans), and ``ef`` the calibrated width of a graph search (the search then takes the graph, on the device
         the batch routes to); ``path`` overrides the path routing
         chooses for the batch: one of ``index.paths``, such as "cpu-graph" (the graph on the CPU) or "gpu-list"
-        (the IVF on the GPU, list-major), each searching at its calibrated width. Searches may run from several
-        threads at once, and alongside changes: each searches the index as it was when it began."""
+        (the IVF on the GPU, list-major), each searching at its calibrated width. A graph search on the CPU applies
+        the early-termination rule the index keeps (``stop`` in ``siann.Index``; ``index.stop`` says which), at any
+        width, which it then caps; ``stop`` sets this search's instead: "none" (the width alone) or the rules'
+        settings (``{"gamma": ...}``, ``{"patience": ...}`` or both, as for ``siann.Index``), the search then taking
+        the graph on the CPU, the only search with the rules. Searches may run from several threads at once, and
+        alongside changes: each searches the index as it was when it began (with ``stop``, added or removed vectors
+        are merged first, as ``graph_stats`` merges them)."""
+        rules = self._search_rules(stop)
         with self._lock:
+            if rules is not None and (self._buf is not None or self._dead is not None):
+                self._merge("a search set its own early termination")
+                self._refresh_plan()
             view = self._snapshot()
-        return view._search(xq, k, device, nprobe, path, ef)
+        return view._search(xq, k, device, nprobe, path, ef, rules)
+
+    def _search_rules(self, stop) -> tuple | None:
+        """``search``'s and ``graph_stats``'s ``stop``, checked, as the core takes it: None (the index's own), or
+        (Adaptive Beam Search's factor on scores, Patience in Proximity's expansions), either None for off."""
+        if stop is None:
+            return None
+        from ._graph import check_stop
+        if self._ivf is None or self._ivf.graph is None:
+            raise ValueError("stop sets a graph search's early termination, and this index has no graph")
+        given = check_stop(stop, self.metric)
+        if isinstance(given, str):
+            if given != "none":
+                raise ValueError(f"a search's stop is 'none' or the rules' settings ({{'gamma': ...}}, "
+                                 f"{{'patience': ...}}): {given!r} chooses among rules at the build")
+            return (None, None)
+        gamma = given.get("gamma")
+        factor = None if gamma is None else float((1 + gamma) ** 2 if self._ivf.metric == "l2" else 1 + gamma)
+        return (factor, given.get("patience"))
 
     def graph_stats(self, xq: ArrayLike, k: int = 10, *, ef: int | None = None,
-                    expanded: bool = False) -> GraphStats:
+                    expanded: bool = False, stop: str | dict | None = None) -> GraphStats:
         """The graph's search on the CPU, as ``search(xq, k, path="cpu-graph", ef=ef)`` runs it and with the same
         neighbors, its work counted for each query: the hops it took, the distances it computed, and the hop at
         which it reached each neighbor, and the width it ran at (``GraphStats``). ``ef`` is the search's width, the
         calibrated one by default (and at least k). ``expanded`` also records the vectors each query expanded
-        (``GraphStats.expanded``): a vector id for each hop. For studying how hard a graph is to search; the
+        (``GraphStats.expanded``): a vector id for each hop. The search applies the early-termination rule the
+        index keeps, at any width, which it then caps; ``stop`` sets this one's instead, as for ``search``: "none"
+        or the rules' settings, so that one graph can be studied under any rule without a rebuild. For studying how
+        hard a graph is to search; the
         counting costs a little, so ``search`` does not count. Vectors added or removed since the last merge are merged first, as ``save`` does, so that the
         graph searched is the whole index."""
         with self._lock:
@@ -1748,9 +1804,9 @@ class Index:
                 self._merge("graph statistics were asked for")
                 self._refresh_plan()
             view = self._snapshot()
-        return view._graph_stats(xq, k, ef, expanded)
+        return view._graph_stats(xq, k, ef, expanded, stop)
 
-    def _graph_stats(self, xq, k: int, ef: int | None, expanded: bool = False) -> GraphStats:
+    def _graph_stats(self, xq, k: int, ef: int | None, expanded: bool = False, stop=None) -> GraphStats:
         q = np.asarray(xq)
         if q.ndim == 1:
             q = q[None, :]
@@ -1765,8 +1821,9 @@ class Index:
         if graph is None:
             raise ValueError(f"graph_stats counts a graph's search, and this index has none (its kind: {self.kind})")
         width = int(ef or graph.ef or 64)
+        rules = self._search_rules(stop)
         ids, scores, hops, distances, found_at, steps = self._ivf.core("graph").graph_stats(q, int(k), width,
-                                                                                           bool(expanded))
+                                                                                           bool(expanded), rules)
         return GraphStats(ids, scores, hops, distances, found_at, ef=max(width, min(int(k), self.n)),
                           expanded=steps)
 
@@ -1799,7 +1856,7 @@ class Index:
         return view
 
     def _search(self, xq, k: int, device: str | None, nprobe: int | None, path: str | None = None,
-                ef: int | None = None) -> SearchResult:
+                ef: int | None = None, rules: tuple | None = None) -> SearchResult:
         q = np.asarray(xq)
         if q.ndim == 1:
             q = q[None, :]
@@ -1821,6 +1878,13 @@ class Index:
                 raise ValueError(f"ef applies to the graph's paths, not {path!r}")
             if self._ivf is None or self._ivf.graph is None:
                 raise ValueError("ef is a graph search's width, and this index has no graph")
+        if rules is not None:                       # the rules run in the CPU's graph search alone
+            if nprobe is not None:
+                raise ValueError("stop applies to the graph's search, nprobe to the IVF's: give one")
+            if path not in (None, "cpu-graph") or device == "gpu":
+                raise ValueError("stop applies to the graph's search on the CPU (path='cpu-graph'), the only one "
+                                 "with the early-termination rules")
+            path = "cpu-graph"
         if path is not None:
             if path not in self.paths:
                 raise ValueError(f"path {path!r} is not one of this index's paths: {', '.join(self.paths)}")
@@ -1856,7 +1920,7 @@ class Index:
                 core, width = self._ivf.core("graph"), int(ef or self._ivf.graph.ef or 64)
             else:
                 core, width = self._ivf.core("ivf"), int(nprobe or self._nprobe)
-            return SearchResult(*core.search(q, int(k), cpu_path, width))
+            return SearchResult(*core.search(q, int(k), cpu_path, width, rules))
         if self.metric == "cosine":
             q = _normalized(q, "xq")
         kk = min(int(k), self.n)
@@ -2132,7 +2196,7 @@ class Index:
             return line
         lines = []
         for r in self._build_reasons:
-            if graph_lines is not None and r.startswith(self.GRAPH_LINES):
+            if graph_lines is not None and r.startswith(self._GRAPH_LINES):
                 lines += graph_lines                               # the graph's lines, as the merge found them
                 graph_lines = []
             else:

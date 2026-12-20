@@ -301,7 +301,10 @@ reaches the target against the width alone on the calibration queries (interleav
 only where it is measurably faster on this machine (the margin routing uses), since what the bookkeeping costs differs
 by machine and dimension. A rule is tuned on the calibration sample, like the width, so on other queries its recall
 varies about the target as the width's does, without a margin (a test checks it within sampling error). The saved
-index keeps the choice, and the plan says what was tried and decided. The rules cost
+index keeps the choice, the plan says what was tried and decided, and `index.stop` gives the kept rule's settings
+(the Rust crate's `Index::graph_rules`). One search can apply another, `search(..., stop=...)` or
+`graph_stats(..., stop=...)` ("none" or settings), passed with that call to the search rather than set on the
+shared graph, so concurrent searches keep theirs: one graph studied under any rule without a rebuild. The rules cost
 bookkeeping beside each step, so smaller savings do not pay: at matched recall on a Mac
 (M3 Max, interleaved), SIFT1M by L2, L1 and L-infinity save 11-14% of the distances and search 0.92-1.11 times as
 fast, while GloVe-100 saves 36% and searches 1.50 times as fast, single queries and batches of 1,000 alike

@@ -100,8 +100,10 @@ def test_siann_finds_what_faiss_finds_at_the_same_width(metric, built):
 
 def test_from_a_file_calibrated_and_planned(built):
     _, q = data(2)
-    index = siann.Index.from_hnsw(built / "file.faiss", "l2", 0.95, calibration_queries=q[:200], stop="none")
-    assert index.kind == "graph"
+    index = siann.Index.from_hnsw(built / "file.faiss", "l2", 0.95, calibration_queries=q[:200], stop="none",
+                                  tune=True)
+    assert index.kind == "graph" and index.stop["rule"] == "none" and index._tune
+    assert "routing measured" in str(index.plan)
     line = graph_line(index)
     assert line.startswith("graph index: HNSW (24 links per vector on layer 0, searched by siann), imported from "
                            "file.faiss (FAISS ")

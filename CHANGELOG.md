@@ -12,6 +12,12 @@ serving API) changes only with a new major version. Earlier releases are describ
   the target, with the early-termination rules FAISS's search does not have. At the same width it finds exactly what
   FAISS's search finds. Saved and loaded with its upper layers, served from Rust, grown by `add()`; CPU only (the GPU
   does not search it). FAISS is needed only to read the graph.
+- **The early-termination rule, read and set per search:** `index.stop` gives what calibration kept (the rule,
+  gamma, patience, the width it caps), and `search(..., stop=...)` and `graph_stats(..., stop=...)` apply another
+  for one search ("none", or the rules' settings), so one graph can be studied under any rule without a rebuild.
+  The Rust crate's `Index::graph_rules` reads the kept rule. `Index.from_cagra` takes `stop=` and `tune=`, and
+  `Index.from_hnsw` `tune=`, as `siann.Index` does.
+- **`Index.GRAPH_LINES` is private** (`_GRAPH_LINES`): an internal list that had no underscore.
 - **The Rust crate's `Index::load` applies the saved early-termination rules** (a saved index's Adaptive Beam Search
   and Patience in Proximity); before, a Rust service searched such an index by its width alone.
 

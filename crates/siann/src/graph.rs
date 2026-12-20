@@ -217,6 +217,14 @@ pub struct Stop {
     pub factor: f32,
 }
 
+/// The early-termination rules a search applies beside its width: Adaptive Beam Search ([`Stop`]) and Patience
+/// in Proximity (expansions in a row that left the [`STOP_K`] nearest found unchanged), either, both or neither.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Rules {
+    pub stop: Option<Stop>,
+    pub patience: Option<u32>,
+}
+
 /// The nearest found that the stopping rule measures against, at least (the k calibration tunes it at): measured
 /// against the first found, a search for one neighbor stopped almost at once (recall@1 0.76 against the width's
 /// 0.97 on GloVe-100, the rule tuned at 10).
@@ -442,18 +450,39 @@ impl Graph {
 
     /// Sets the stopping rule every search applies beside its width (None: the width alone).
     pub fn set_stop(&mut self, stop: Option<Stop>) -> Result<()> {
-        if let Some(s) = stop
-            && !(s.factor.is_finite() && s.factor >= 1.0)
-        {
-            return Err("a stopping rule needs a finite factor of at least 1".into());
-        }
-        if stop.is_some() && matches!(self.metric, Kind::Ip) {
-            return Err(
-                "the inner product's scores are not distances: it has no stopping rule".into(),
-            );
-        }
+        self.check_rules(Rules {
+            stop,
+            patience: None,
+        })?;
         self.stop = stop;
         Ok(())
+    }
+
+    /// Whether `rules` can apply to this graph's searches: Adaptive Beam Search's factor finite and at least 1, and
+    /// not on the inner product (its scores are not distances); a patience of at least 1 expansion.
+    pub fn check_rules(&self, rules: Rules) -> Result<()> {
+        if let Some(s) = rules.stop {
+            if !(s.factor.is_finite() && s.factor >= 1.0) {
+                return Err("a stopping rule needs a finite factor of at least 1".into());
+            }
+            if matches!(self.metric, Kind::Ip) {
+                return Err(
+                    "the inner product's scores are not distances: it has no stopping rule".into(),
+                );
+            }
+        }
+        if rules.patience == Some(0) {
+            return Err("patience must be at least 1 expansion".into());
+        }
+        Ok(())
+    }
+
+    /// The early-termination rules every search applies unless it is given others.
+    pub fn rules(&self) -> Rules {
+        Rules {
+            stop: self.stop,
+            patience: self.patience,
+        }
     }
 
     /// The stopping rule every search applies beside its width, if any.
@@ -465,9 +494,10 @@ impl Graph {
     /// expansions in a row that left the [`STOP_K`] nearest found unchanged (None: off). Any score, the inner
     /// product's included.
     pub fn set_patience(&mut self, patience: Option<u32>) -> Result<()> {
-        if patience == Some(0) {
-            return Err("patience must be at least 1 expansion".into());
-        }
+        self.check_rules(Rules {
+            stop: None,
+            patience,
+        })?;
         self.patience = patience;
         Ok(())
     }
@@ -488,7 +518,7 @@ impl Graph {
         let nq = xq.len() / self.d;
         let mut out = vec![u32::MAX; nq * k];
         let mut none = vec![Counts::default(); nq];
-        self.run::<false>(xq, k, ef, &mut out, &mut none, None)?;
+        self.run::<false>(xq, k, ef, self.rules(), &mut out, &mut none, None)?;
         Ok(out)
     }
 
@@ -504,6 +534,20 @@ impl Graph {
         exact: &[f32],
         kind: Kind,
     ) -> Result<(Vec<i64>, Vec<f32>)> {
+        self.search_ranked_with(xq, k, ef, self.rules(), exact, kind)
+    }
+
+    /// As [`Graph::search_ranked`], with `rules` in place of the graph's own (checked as [`Graph::check_rules`]).
+    pub fn search_ranked_with(
+        &self,
+        xq: &[f32],
+        k: usize,
+        ef: usize,
+        rules: Rules,
+        exact: &[f32],
+        kind: Kind,
+    ) -> Result<(Vec<i64>, Vec<f32>)> {
+        self.check_rules(rules)?;
         if exact.len() != self.n * self.d {
             return Err("the exact vectors must be the graph's, (n, d)".into());
         }
@@ -516,6 +560,7 @@ impl Graph {
             xq,
             k,
             ef,
+            rules,
             &mut out,
             &mut none,
             Some((exact, kind, &mut ids, &mut scores)),
@@ -528,6 +573,19 @@ impl Graph {
     /// reached (0 for an entry vector; u32::MAX where fewer were found); where `expanded`, also the vectors each
     /// query expanded ([`Stats`]).
     pub fn search_stats(&self, xq: &[f32], k: usize, ef: usize, expanded: bool) -> Result<Stats> {
+        self.search_stats_with(xq, k, ef, self.rules(), expanded)
+    }
+
+    /// As [`Graph::search_stats`], with `rules` in place of the graph's own (checked as [`Graph::check_rules`]).
+    pub fn search_stats_with(
+        &self,
+        xq: &[f32],
+        k: usize,
+        ef: usize,
+        rules: Rules,
+        expanded: bool,
+    ) -> Result<Stats> {
+        self.check_rules(rules)?;
         let nq = xq.len() / self.d;
         let mut out = vec![u32::MAX; nq * k];
         let start = Counts {
@@ -535,7 +593,7 @@ impl Graph {
             ..Counts::default()
         };
         let mut counts = vec![start; nq];
-        self.run::<true>(xq, k, ef, &mut out, &mut counts, None)?;
+        self.run::<true>(xq, k, ef, rules, &mut out, &mut counts, None)?;
         let hops = counts.iter().map(|c| c.hops).collect();
         let distances = counts.iter().map(|c| c.distances).collect();
         let mut found_at = vec![u32::MAX; nq * k];
@@ -568,11 +626,13 @@ impl Graph {
     /// where `ranked` is given, ranking each query's results into its ids and scores (`ops::rank_one`) by the exact
     /// vectors and kind it names, on the same thread.
     #[allow(clippy::type_complexity)] // the optional ranking's inputs and outputs, together
+    #[allow(clippy::too_many_arguments)] // the search's settings, its outputs and the optional ranking
     fn run<const STATS: bool>(
         &self,
         xq: &[f32],
         k: usize,
         ef: usize,
+        rules: Rules,
         out: &mut [u32],
         counts: &mut [Counts],
         ranked: Option<(&[f32], Kind, &mut [i64], &mut [f32])>,
@@ -583,9 +643,9 @@ impl Graph {
         let nq = xq.len() / self.d;
         let one = |o: &mut [u32], q: &[f32], c: &mut Counts| {
             with_metric!(self.metric, M => match &self.rows {
-                Rows::F32(r) => self.one::<M, f32, STATS>(r, q, k, ef, o, c),
-                Rows::U8(r) => self.one::<M, u8, STATS>(r, q, k, ef, o, c),
-                Rows::F16(r) => self.one::<M, u16, STATS>(r, q, k, ef, o, c),
+                Rows::F32(r) => self.one::<M, f32, STATS>(r, q, k, ef, rules, o, c),
+                Rows::U8(r) => self.one::<M, u8, STATS>(r, q, k, ef, rules, o, c),
+                Rows::F16(r) => self.one::<M, u16, STATS>(r, q, k, ef, rules, o, c),
             })
         };
         let d = self.d;
@@ -626,12 +686,14 @@ impl Graph {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)] // the search's settings and its outputs
     fn one<M: Metric, T: Elem, const STATS: bool>(
         &self,
         rows: &[T],
         q: &[f32],
         k: usize,
         ef: usize,
+        rules: Rules,
         out: &mut [u32],
         counts: &mut Counts,
     ) {
@@ -664,8 +726,8 @@ impl Graph {
             let (mut ids, mut dists) = ([0u32; MAX_DEGREE], [0.0f32; MAX_DEGREE]);
             let mut best: BinaryHeap<Near> = BinaryHeap::with_capacity(ef + 1);
             // the max(k, STOP_K) nearest found, farthest on top: kept only for the stopping rules
-            let stop = self.stop;
-            let patience = self.patience;
+            let stop = rules.stop;
+            let patience = rules.patience;
             let rules = stop.is_some() || patience.is_some();
             let kr = k.max(STOP_K);
             let mut topk: BinaryHeap<Near> =

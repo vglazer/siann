@@ -239,6 +239,15 @@ fn scores<'py>(
 
 /// Ids and scores, both (nq, k).
 type Ranked<'py> = (Bound<'py, PyArray2<i64>>, Bound<'py, PyArray2<f32>>);
+/// A graph search's early-termination rules from Python's (Adaptive Beam Search's factor, Patience in Proximity's
+/// expansions).
+fn as_rules((factor, patience): (Option<f32>, Option<u32>)) -> siann::graph::Rules {
+    siann::graph::Rules {
+        stop: factor.map(|factor| siann::graph::Stop { factor }),
+        patience,
+    }
+}
+
 /// A counted graph search, as Python receives it: (ids, scores, hops, distances, found at, expanded or None).
 type Counted<'py> = (
     Bound<'py, PyArray2<i64>>,
@@ -689,8 +698,10 @@ impl Core {
 
     /// Each query's k nearest as a Rust service searches (siann::Index::search_with): (ids, scores). `method` is
     /// "auto", "exact", "ivf", "graph" or a CPU path (siann::Method::Path: "cpu-list" and so on); `width` the IVF's
-    /// nprobe or the graph's ef (the calibrated one where None).
-    #[pyo3(signature = (xq, k, method = "auto", width = None))]
+    /// nprobe or the graph's ef (the calibrated one where None); `rules`, a graph search's early termination in
+    /// place of the index's (siann::Index::search_with_rules): (Adaptive Beam Search's factor, Patience in
+    /// Proximity's expansions), either None for off; None: the index's own.
+    #[pyo3(signature = (xq, k, method = "auto", width = None, rules = None))]
     fn search<'py>(
         &self,
         py: Python<'py>,
@@ -698,6 +709,7 @@ impl Core {
         k: usize,
         method: &str,
         width: Option<usize>,
+        rules: Option<(Option<f32>, Option<u32>)>,
     ) -> PyResult<Ranked<'py>> {
         let how = match method {
             "auto" => siann::Method::Auto,
@@ -716,7 +728,12 @@ impl Core {
         };
         let d = self.get()?.dim();
         let v = read(py, xq, d)?;
-        let found = py.detach(|| self.get()?.search_with(&v, k, how).map_err(core_error))?;
+        let rules = rules.map(as_rules);
+        let found = py.detach(|| {
+            self.get()?
+                .search_with_rules(&v, k, how, rules)
+                .map_err(core_error)
+        })?;
         let nq = found.ids.len() / k;
         Ok((
             PyArray1::from_vec(py, found.ids).reshape([nq, k])?,
@@ -726,8 +743,8 @@ impl Core {
 
     /// Each query's k nearest by the graph's search on the CPU, `ef` wide (the calibrated width where None), with
     /// its work counted (siann::Index::graph_stats): (ids, scores, hops, distances, found at, and where
-    /// `expanded`, the ids each query expanded, one query's after another's; else None).
-    #[pyo3(signature = (xq, k, ef = None, expanded = false))]
+    /// `expanded`, the ids each query expanded, one query's after another's; else None); `rules` as for `search`.
+    #[pyo3(signature = (xq, k, ef = None, expanded = false, rules = None))]
     fn graph_stats<'py>(
         &self,
         py: Python<'py>,
@@ -735,12 +752,13 @@ impl Core {
         k: usize,
         ef: Option<usize>,
         expanded: bool,
+        rules: Option<(Option<f32>, Option<u32>)>,
     ) -> PyResult<Counted<'py>> {
         let d = self.get()?.dim();
         let v = read(py, xq, d)?;
         let st = py.detach(|| {
             self.get()?
-                .graph_stats(&v, k, ef, expanded)
+                .graph_stats(&v, k, ef, expanded, rules.map(as_rules))
                 .map_err(core_error)
         })?;
         let nq = st.hops.len();
