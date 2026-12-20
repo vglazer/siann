@@ -28,10 +28,9 @@ One index file and one engine go from the first experiment to the servers:
    graph NVIDIA's [cuVS](https://github.com/rapidsai/cuvs) built (`Index.from_cagra`), or an HNSW graph FAISS built
    (`Index.from_hnsw`), searched as HNSW searches it, with the same results as FAISS's own search at the same width
    ([PLUGINS](PLUGINS.md)).
-2. **Study** it in Python: `index.plan` explains each choice, `index.graph_stats` counts each search's work,
-   `siann.read_cagra` reads cuVS's graph as built, `index.calibrate(queries)` retargets the index as real queries
-   arrive, `index.add()` grows it without a rebuild. An index can start empty, keep your own ids, and be searched
-   from several threads while it grows.
+2. **Study** it in Python: `index.plan` explains each choice, `index.graph_stats` counts each search's work on
+   any graph, `index.calibrate(queries)` retargets the index as real queries arrive, `index.add()` grows it without
+   a rebuild. An index can start empty, keep your own ids, and be searched from several threads while it grows.
 3. **Tune** it on a machine like the servers with `index.tune()`; `save` keeps the result.
 4. **Serve** it from the [Rust crate](https://crates.io/crates/siann), without Python: the same engine, so the same
    neighbors.
@@ -40,10 +39,10 @@ One index file and one engine go from the first experiment to the servers:
 
 - **How deep to search:** calibrated to your recall target on a sample of your queries.
 - **When a graph search stops:** at the calibrated width, or earlier by one of two published rules, Adaptive Beam
-  Search (Al-Jazzazi et al.: once the next candidate lies well beyond the nearest found) or Patience in Proximity
-  (Teofili and Lin: once the nearest found stop changing), kept where it pays. On GloVe-100 Adaptive Beam Search
-  computes 36% fewer distances and searches 1.5 times as fast; on easy data neither is kept. `stop=` chooses a
-  rule or fixes its settings ([TUNING](TUNING.md)).
+  Search (once the next candidate lies well beyond the nearest found) or Patience in Proximity (once the nearest
+  found stop changing), kept where it pays ([IMPLEMENTATION](IMPLEMENTATION.md#graph-approximate-search)). On
+  GloVe-100 Adaptive Beam Search computes 36% fewer distances and searches 1.5 times as fast; on easy data neither
+  is kept. `stop=` chooses a rule or fixes its settings ([TUNING](TUNING.md)).
 - **Which method and device for each batch size:** by default the graph on the CPU for single queries and small
   batches, the GPU for large ones; `index.tune()` measures your machine instead ([TUNING](TUNING.md#how-to-tune)).
 - **When to adapt as the index grows:** it recalibrates as vectors are added and switches methods once another is
