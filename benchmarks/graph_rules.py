@@ -43,7 +43,8 @@ TARGET = 0.95
 # case: (dataset, metric, graph: "siann" or "hnsw")
 CASES = {"sift": ("sift", "l2", "siann"), "glove": ("glove", "cosine", "siann"),
          "nytimes": ("nytimes", "cosine", "siann"), "gist": ("gist", "l2", "siann"),
-         "hnsw-sift": ("sift", "l2", "hnsw"), "hnsw-glove": ("glove", "cosine", "hnsw")}
+         "hnsw-sift": ("sift", "l2", "hnsw"), "hnsw-glove": ("glove", "cosine", "hnsw"),
+         "hnsw-nytimes": ("nytimes", "cosine", "hnsw")}
 OPTIONS = ("abs", "pip", "both")
 NAMES = {"abs": "Adaptive Beam Search", "pip": "Patience in Proximity", "both": "both"}
 RESULTS = Path(__file__).resolve().parent / "results"

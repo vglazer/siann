@@ -48,6 +48,7 @@ most libraries treat as an afterthought, run up to 36 times as fast:
 | --- | --- | --- |
 | Apple M3 Max, CPU | Exact, every metric | **1.05-11.4x**, faster in every case |
 | Apple M3 Max, CPU | Approximate, against FAISS's HNSW, recall 0.95 | **1.0-4.3x** |
+| Apple M3 Max, CPU | Graph search of FAISS's own HNSW graph, with Adaptive Beam Search, matched recall | **2.1-5.3x** (1.6-2.3x without it) |
 | Apple M3 Max, GPU | Approximate, batches, against FAISS's GPU IVF (it has no GPU graph search) | **2.4-36x** |
 | Apple M3 Max, GPU | Exact, L1 and L-infinity, batches, against FAISS's CPU (it has no GPU path for them) | **13-17x** and **30-36x** |
 | Linux CPUs (4) | Graph, against FAISS's HNSW | 0.95-1.49x |
