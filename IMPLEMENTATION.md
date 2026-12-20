@@ -324,7 +324,11 @@ NYTimes-256, where HNSW's denser graph (64 links on its bottom layer, efConstruc
 built HNSW graph (efConstruction 40) reverses that on GloVe-100 and cannot reach recall 0.95 at all on
 NYTimes-256. At matched degree (siann's builder set to 64 links, pruned from 128 nearest, as cuVS builds), CAGRA's
 graph is 1.05-1.08 times HNSW's on SIFT1M and 0.97 times on GloVe-100, but 0.64-0.65 times on NYTimes-256; 64 links
-search 1.1-1.3 times as fast as 32 at matched recall on all three (`graph_degree.py`, `graph_degree_*.json`). Reading compressed rows, siann searches its CAGRA graph 1.80-1.88 times as fast as reading float32 on
+search 1.1-1.3 times as fast as 32 at matched recall on all three (`graph_degree.py`, `graph_degree_*.json`).
+HNSW's lead on NYTimes-256 is its bottom layer's construction, not its hierarchy: with the upper layers switched off,
+the bottom layer entered from 16 or 256 spread entry vectors needs the same width and distances at the same recall
+as with the descent (NYTimes-256: width 234-235 and about 8,000 distances against CAGRA's 416 and 11,893; GloVe-100
+alike, the two graphs close), and searches as fast (`graph_entry.py`, `graph_entry_*.json`). Reading compressed rows, siann searches its CAGRA graph 1.80-1.88 times as fast as reading float32 on
 SIFT1M (bytes) and 1.24-1.83 times on NYTimes-256 (float16). End to end, siann as it runs by default is 1.12-1.70
 times FAISS's fastest configuration, M 32 and efConstruction 200 on all three (compressed on SIFT1M and NYTimes-256),
 over three FAISS builds. From 256 dimensions it reads float16 copies of the rows, converted by the processor's own
