@@ -41,14 +41,15 @@ the same neighbors on every device, up to near-ties, and the kernels are where t
 frameworks' built-in operations, every GPU backend ran slower than FAISS on a CPU.
 
 None of this costs speed. Against [FAISS](https://github.com/facebookresearch/faiss), siann's queries per second
-divided by FAISS's (exact search with the same neighbors, approximate at the same recall); L1 and L-infinity, which
-most libraries treat as an afterthought, run up to 36 times as fast:
+divided by FAISS's (exact search with the same neighbors, approximate at the same recall), each library in its
+fastest configuration, its own graph and storage included, except where a row says otherwise; L1 and L-infinity,
+which most libraries treat as an afterthought, run up to 36 times as fast:
 
 | Hardware | Search | siann against FAISS |
 | --- | --- | --- |
 | Apple M3 Max, CPU | Exact, every metric | **1.05-11.4x**, faster in every case |
 | Apple M3 Max, CPU | Approximate, against FAISS's HNSW, recall 0.95 | **1.0-4.3x** |
-| Apple M3 Max, CPU | Graph search of FAISS's own HNSW graph, with Adaptive Beam Search, matched recall | **2.1-5.3x** (1.6-2.3x without it) |
+| Apple M3 Max, CPU | Search of FAISS's own HNSW graph, same storage, with Adaptive Beam Search, matched recall | **1.2-3.1x** (1.1-1.8x without it) |
 | Apple M3 Max, GPU | Approximate, batches, against FAISS's GPU IVF (it has no GPU graph search) | **2.4-36x** |
 | Apple M3 Max, GPU | Exact, L1 and L-infinity, batches, against FAISS's CPU (it has no GPU path for them) | **13-17x** and **30-36x** |
 | Linux CPUs (4) | Graph, against FAISS's HNSW | 0.95-1.49x |

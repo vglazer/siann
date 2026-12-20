@@ -313,10 +313,15 @@ SIFT1M 1.06 times and GloVe-100 1.58 times for 38% fewer. Patience in Proximity 
 the two together no more than Adaptive Beam Search alone (`graph_rules.py`, `graph_rules.json`). SIFT1M by L1 and
 L-infinity save 11-14% of the distances and search 0.92-1.11 times as fast (`graph_stop.py`,
 `graph_stop_sift_l1_linf.json`). On FAISS's own HNSW graphs, against FAISS's own search of them (which stops by the
-width alone), siann's search without a rule is 1.6-2.3 times as fast at FAISS's width (the same results up to ties
-and rounding: recall equal on SIFT1M, slightly higher on NYTimes-256), and with Adaptive Beam Search 2.1-2.2 times
-on SIFT1M, 2.4-2.8 times on GloVe-100 and 3.7-5.3 times on NYTimes-256 at matched held-out recall, FAISS at the
-width matching the rule's (single queries and batches of 1,000; `faiss_hnsw_rules.py`, `faiss_hnsw_rules.json`).
+width alone), both reading float32 rows: siann's search without a rule is 1.13-1.19 times as fast on SIFT1M,
+1.25-1.30 times on NYTimes-256 and 1.43-1.84 times on GloVe-100 at FAISS's width (the same results up to ties and
+rounding), and with Adaptive Beam Search 1.20-1.26, 2.9-3.1 and 2.1-2.8 times at matched held-out recall, FAISS at
+the width matching the rule's (HNSW graphs of M 16 and 32, single queries and batches of 1,000;
+`faiss_hnsw_rules.py --float32-rows`, `faiss_hnsw_rules_f32.json`). The storage must match: reading bytes (SIFT) or
+float16 copies (NYTimes) against FAISS's float32 doubles those first ratios, a gain of compression, not of the
+search (`faiss_hnsw_rules.json`). The graph matters too: with the engine, storage and recall the same, siann's
+search of its own CAGRA graph is 1.12-1.22 times as fast as of FAISS's HNSW graph of M 32 on SIFT1M and 1.50-1.56
+times on GloVe-100, with or without Adaptive Beam Search (`faiss_hnsw_rules.json`, timed in the same rounds).
 From 256 dimensions it reads float16 copies of the rows, converted by the processor's own
 instruction inside the distance loop (`fcvtl` on ARM, F16C on x86-64) with the arithmetic in the same order, so
 the distances equal those of the rows widened; the finish scores results from the float32 vectors. On DBpedia

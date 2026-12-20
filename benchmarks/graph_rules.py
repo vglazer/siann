@@ -4,8 +4,8 @@ FAISS built (searched by siann, `Index.from_hnsw`).
 
 Per case (--cases): the index built once with the siann installed (`kind="graph"`, recall target 0.95, calibrated
 on the dataset's queries 0-999; siann's graphs with `graph_knn_scan="cpu"`, which builds the same graph every time,
-so one build per case is the whole build variance; an HNSW graph built by FAISS in a process of its own, M 16,
-efConstruction 200, then imported) and saved under --dir, or loaded from there. siann's calibration (`stop="auto"`)
+so one build per case is the whole build variance; an HNSW graph built by FAISS in a process of its own, M 16
+with efConstruction 200 or M 32 with efConstruction 40 (HNSW_BUILDS), then imported) and saved under --dir, or loaded from there. siann's calibration (`stop="auto"`)
 tunes each option on queries 0-999 to the smallest setting that reaches the target at its cap (1.5 times the
 calibrated width): Adaptive Beam Search's gamma, Patience in Proximity's patience, both together; the settings are
 read from what it tried (`index._stop_tried`, internal), whatever it kept. On the held-out queries (1,000-9,999;
@@ -40,16 +40,19 @@ from timing import interleaved
 
 K = 10
 TARGET = 0.95
-# case: (dataset, metric, graph: "siann" or "hnsw")
+# case: (dataset, metric, graph: "siann", or an HNSW graph FAISS built: "hnsw" (M 16) or "hnsw32" (M 32))
 CASES = {"sift": ("sift", "l2", "siann"), "glove": ("glove", "cosine", "siann"),
          "nytimes": ("nytimes", "cosine", "siann"), "gist": ("gist", "l2", "siann"),
          "hnsw-sift": ("sift", "l2", "hnsw"), "hnsw-glove": ("glove", "cosine", "hnsw"),
-         "hnsw-nytimes": ("nytimes", "cosine", "hnsw")}
+         "hnsw-nytimes": ("nytimes", "cosine", "hnsw"),
+         "hnsw32-sift": ("sift", "l2", "hnsw32"), "hnsw32-glove": ("glove", "cosine", "hnsw32"),
+         "hnsw32-nytimes": ("nytimes", "cosine", "hnsw32")}
 OPTIONS = ("abs", "pip", "both")
 NAMES = {"abs": "Adaptive Beam Search", "pip": "Patience in Proximity", "both": "both"}
 RESULTS = Path(__file__).resolve().parent / "results"
 SINGLE, BATCH = 300, 1000
-HNSW_M, HNSW_EF_CONSTRUCTION = 16, 200
+# FAISS's HNSW builds: (M, efConstruction); M 32 with efConstruction 40 as mac_faiss.py builds FAISS's own graphs
+HNSW_BUILDS = {"hnsw": (16, 200), "hnsw32": (32, 40)}
 
 # FAISS builds the HNSW graph in a process of its own: on macOS its OpenMP runtime and PyTorch's cannot both start
 # in one process (siann's PyTorch backend may start PyTorch's); reading the file starts neither
@@ -67,24 +70,31 @@ def recall(found: np.ndarray, truth: np.ndarray) -> np.ndarray:
     return np.array([len(set(f[f >= 0]) & set(t)) / K for f, t in zip(found, truth, strict=True)])
 
 
-def build(name: str, xb: np.ndarray, xq: np.ndarray, folder: Path) -> tuple[siann.Index, float | None]:
-    """The case's index, loaded from `folder` or built (and saved) with siann's calibration of every option."""
+def build(name: str, xb: np.ndarray, xq: np.ndarray, folder: Path,
+          storage: str = "auto") -> tuple[siann.Index, float | None]:
+    """The case's index, loaded from `folder` or built (and saved) with siann's calibration of every option;
+    `storage` as for siann.Index (an index of another storage is saved under its own name)."""
     _, metric, graph = CASES[name]
-    path = folder / f"{name}.siann"
+    path = folder / f"{name}{'' if storage == 'auto' else '-' + storage}.siann"
     if path.exists():
         return siann.Index.load(path), None
     t = time.perf_counter()
     if graph == "siann":
         index = siann.Index(xb, metric, recall=TARGET, kind="graph", graph_knn_scan="cpu",
-                            calibration_queries=xq[:1000], stop="auto")
+                            calibration_queries=xq[:1000], stop="auto", storage=storage)
     else:
         vectors, faiss_file = folder / f"{name}.npy", folder / f"{name}.faiss"
+        if faiss_file.exists():                       # FAISS's graph, built for another storage of siann's
+            vectors = None
         # cosine served as L2 over unit vectors, as siann searches it: the graph built over the same vectors
-        np.save(vectors, xb / np.linalg.norm(xb, axis=1, keepdims=True) if metric == "cosine" else xb)
-        subprocess.run([sys.executable, "-c", FAISS_BUILD, str(vectors), str(faiss_file), str(HNSW_M),
-                        str(HNSW_EF_CONSTRUCTION)], check=True)
-        vectors.unlink()
-        index = siann.Index.from_hnsw(faiss_file, metric, TARGET, calibration_queries=xq[:1000], stop="auto")
+        if vectors is not None:
+            np.save(vectors, xb / np.linalg.norm(xb, axis=1, keepdims=True) if metric == "cosine" else xb)
+            m, ef_construction = HNSW_BUILDS[graph]
+            subprocess.run([sys.executable, "-c", FAISS_BUILD, str(vectors), str(faiss_file), str(m),
+                            str(ef_construction)], check=True)
+            vectors.unlink()
+        index = siann.Index.from_hnsw(faiss_file, metric, TARGET, calibration_queries=xq[:1000], stop="auto",
+                                      storage=storage)
     seconds = time.perf_counter() - t
     index.save(path)
     return index, seconds
