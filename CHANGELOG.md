@@ -4,14 +4,19 @@ siann's releases, newest first. From 1.0.0 the API (the names `siann` exports, a
 serving API) changes only with a new major version. Earlier releases are described on
 [GitHub](https://github.com/vglazer/siann/releases).
 
-## Unreleased
+## 3.3.0
 
+- **What changes for existing indexes:** with `stop="auto"`, the default, a graph index built or recalibrated now may
+  stop its CPU searches early by Adaptive Beam Search or Patience in Proximity where it did not before: a rule is
+  kept from 10% fewer distances where the search reads float rows (25% before, and still 25% where it reads bytes),
+  and Patience in Proximity is tried beside Adaptive Beam Search. Neighbors stay at the recall target; `stop="none"`
+  keeps the width alone. Saved indexes load and search as they were saved.
 - **HNSW graphs FAISS built, searched by siann: `siann.Index.from_hnsw(index_or_file, metric, recall)`.** A
-  `faiss.IndexHNSWFlat` (L2 or inner product) becomes a graph index: each query descends HNSW's upper layers greedily,
-  as HNSW does, and siann's search runs on layer 0 from there, over its links as built (2M per vector), calibrated to
-  the target, with the early-termination rules FAISS's search does not have. At the same width it finds exactly what
-  FAISS's search finds. Saved and loaded with its upper layers, served from Rust, grown by `add()`; CPU only (the GPU
-  does not search it). FAISS is needed only to read the graph.
+  `faiss.IndexHNSWFlat` (L2 or inner product) becomes a graph index: each query descends HNSW's upper layers
+  greedily, as HNSW does, and siann's search runs on layer 0 from there, over its links as built (2M per vector),
+  calibrated to the target, with the early-termination rules FAISS's search does not have. At the same width it
+  finds, up to ties and rounding, what FAISS's search finds. Saved and loaded with its upper layers, served from
+  Rust, grown by `add()`; CPU only (the GPU does not search it). FAISS is needed only to read the graph.
 - **The early-termination rule, read and set per search:** `index.stop` gives what calibration kept (the rule,
   gamma, patience, the width it caps), and `search(..., stop=...)` and `graph_stats(..., stop=...)` apply another
   for one search ("none", or the rules' settings), so one graph can be studied under any rule without a rebuild.

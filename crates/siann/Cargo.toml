@@ -1,6 +1,6 @@
 [package]
 name = "siann"
-version = "3.2.1"
+version = "3.3.0"
 edition = "2024"
 rust-version = "1.88"
 # The engine of the siann Python package, which ships it inside its wheels, and the crate a Rust service uses to
