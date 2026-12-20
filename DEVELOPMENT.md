@@ -108,15 +108,37 @@ from PyPI into a fresh environment on macOS and on Linux, and from outside the r
 To rehearse, run the workflow by hand (Actions, Release, Run workflow): it does the same, but publishes to
 TestPyPI, with the version `VERSION.devN`, N the run number, since an index accepts each version only once.
 
-## Uniform treatment
+## Consistency
 
-siann treats platforms, backends and plug-ins alike: the same methods, defaults and results on every platform,
-every backend running siann's own kernels the same way, and every plug-in's saved graphs read by siann itself,
-without the plug-in installed (cuVS's and mlxvs's files). A difference is made only where a platform requires it,
-and is stated where it applies. Today's: macOS's wheels call Accelerate for the BLAS, the others a bundled OpenBLAS;
-a TPU runs exact search alone; a plug-in's own build and search run only where the plug-in does; Apple's GPU graph
-search takes 32 links per vector; an HNSW graph imported from FAISS is searched on the CPU only; and
-`Index.from_hnsw` reads a FAISS index through FAISS's Python package.
+siann is meant to behave the same on every platform, backend and plug-in, and a change to it keeps it so:
+
+- **By default, the same answer everywhere, up to rounding.** The same call on the same data gives the same graph,
+  kind of index, stopping rule and neighbors, up to near-ties. A platform may be faster or slower; it may lack a
+  capability, and then the work runs where it can, with the same answer; its arithmetic may round differently (a
+  different BLAS, a different summation order). It does not answer differently by default to gain speed: such a
+  difference is made only as a deliberate, stated exception.
+- **After tuning (`tune=True`, `index.tune()`), answers may differ between machines**, since tuning chooses what is
+  fastest on each (the stopping rule, the scan and so the graph, the routes); recall still meets the target, the plan
+  says what tuning chose, and a saved index keeps its choices.
+- **What shapes the index is decided the same way everywhere** (the graph and its degree, the kind of index, the
+  widths, the stopping rule); only what changes how fast a search runs (routes, threads, the BLAS's cutoff) depends
+  on the machine. A new default for the former lands on every platform at once.
+- **Platforms, backends and plug-ins are treated alike:** every backend runs siann's own kernels the same way,
+  defaults do not depend on which optional packages are installed, and a plug-in's saved graphs are read by siann
+  itself, without the plug-in installed.
+
+Where siann differs today:
+
+- By design: macOS's wheels call Accelerate for the BLAS, the others a bundled OpenBLAS (rounding only); a TPU runs
+  exact search alone, by L2, cosine and inner product; a plug-in's own build and search run only where the plug-in
+  does; the default routes use a GPU or TPU where one is present, and a GPU's approximate path (its own graph search,
+  float16 IVF lists) can return other neighbors than the CPU's at the same recall target.
+- Not yet uniform: the default graph builder is a plug-in's where one is installed for the GPU backend
+  (`graph_builder="auto"`); the default neighbor scan depends on the platform, and the scans find nearly but not
+  exactly the same neighbors; `kind="auto"` keeps exact search or the IVF by which is faster on the build machine;
+  Apple's GPU graph search takes 32 links per vector and is left out beyond the widest search its threadgroup memory
+  holds; the GPU searches have no early termination and do not search HNSW graphs; `Index.from_hnsw` reads a FAISS
+  index through FAISS's Python package.
 
 ## Code layout
 
