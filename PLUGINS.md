@@ -148,13 +148,17 @@ index = siann.Index.from_hnsw("graph.faiss", "l2", recall=0.95, calibration_quer
   recall 0.95 at any width (nor on GloVe-100 at M 16); M 32 was FAISS's fastest on all three datasets measured.
   HNSW's upper layers matter little to siann's search: the bottom layer alone, entered from spread vectors, needed
   the same width at the same recall.
-- **FAISS is needed to read the graph** (`pip install faiss-cpu`); the saved siann index is not FAISS's, and loads,
-  and is served from Rust, without it. A FAISS index that stores its vectors compressed is refused.
+- **No FAISS needed to read a file:** siann reads FAISS's file format itself (tested on files FAISS 1.7.4, 1.10.0
+  and 1.16.0 wrote); an index passed in memory is read through FAISS (`faiss.serialize_index`). The saved siann
+  index is not FAISS's, and loads, and is served from Rust, without FAISS. A FAISS index that stores its vectors
+  compressed is refused.
 - **The metric** must suit the graph: `"l2"` from an L2 graph, `"ip"` from an inner-product one, `"cosine"` from
   either (sensible where its vectors were normalized when it was built).
 - **On the CPU only:** the descent runs on the CPU, so the GPU does not search such a graph (it still runs exact
   search and the IVF). Added vectors join layer 0 by siann's extend; a rebuild (after removals, or a re-clustering)
   replaces the graph by a CAGRA graph siann builds.
-- **On macOS,** FAISS's OpenMP runtime and PyTorch's cannot both start in one process: build the FAISS index in a
-  process that has not run PyTorch (or siann's PyTorch backend), and pass siann the file. Reading it starts neither.
+- **No OpenMP on the serving side:** reading the file, loading the siann index and searching it start no OpenMP
+  runtime, so a graph FAISS built is served beside PyTorch in one process. Only building it needs FAISS, whose
+  OpenMP runtime and PyTorch's cannot both start in one process on macOS: build it in a process that has not run
+  PyTorch, and pass siann the file.
 

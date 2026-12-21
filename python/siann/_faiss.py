@@ -1,59 +1,121 @@
 """HNSW graphs built by FAISS (``faiss.IndexHNSWFlat``), read for ``siann.Index.from_hnsw``: the vectors, layer 0's
 links as the graph siann searches, and the upper layers its search descends to find each query's entry, as HNSW's
-own search does. FAISS is needed only here (an optional dependency); its search is never used."""
+own search does. siann reads FAISS's file format itself (as ``faiss.write_index`` writes it), so a file needs no
+FAISS; an index object passed in memory is serialized by FAISS first (``faiss.serialize_index``) and read the same
+way. FAISS's search is never used.
+
+The format (FAISS's ``impl/index_write.cpp``, unchanged for these fields since FAISS 1.7 and read back by every
+FAISS since; little-endian): a four-byte tag ("IHNf" for ``IndexHNSWFlat``), the index header (d int32, ntotal
+int64, two unused int64, is_trained uint8, the metric int32, then its float32 argument for metrics past L2), the
+HNSW graph (assign_probas float64, cum_nneighbor_per_level int32, levels int32, offsets uint64, neighbors int32,
+each a uint64 count and its items; then entry_point, max_level, efConstruction, efSearch and a retired field, int32
+each), and the storage: a flat index ("IxF2", "IxFI" or "IxFl", its own header, then a uint64 count of four-byte
+words and the float32 vectors)."""
 from __future__ import annotations
 
 import os
 
 import numpy as np
 
+# The tags of FAISS's other HNSW indexes, for a refusal that names what was given.
+COMPRESSED = {b"IHNp": "IndexHNSWPQ", b"IHNs": "IndexHNSWSQ", b"IHN2": "IndexHNSW2Level", b"IHNr": "IndexHNSWRaBitQ",
+              b"IHfP": "IndexHNSWFlatPanorama", b"IHNc": "IndexHNSWCagra", b"IHc2": "IndexHNSWCagra"}
+FLAT = (b"IxF2", b"IxFI", b"IxFl")
+METRICS = {0: "ip", 1: "l2"}                       # FAISS's METRIC_INNER_PRODUCT and METRIC_L2
 
-def faiss_version() -> str:
-    import faiss
-    return faiss.__version__
+
+class _Reader:
+    """A cursor over FAISS's bytes (a NumPy uint8 array: a memory-mapped file or ``faiss.serialize_index``'s)."""
+
+    def __init__(self, buf: np.ndarray, name: str):
+        self.buf, self.at, self.name = buf, 0, name
+
+    def take(self, nbytes: int) -> np.ndarray:
+        if self.at + nbytes > len(self.buf):
+            raise ValueError(f"{self.name} ends early: not a complete FAISS index file")
+        out = self.buf[self.at:self.at + nbytes]
+        self.at += nbytes
+        return out
+
+    def scalar(self, dtype: str):
+        dt = np.dtype(dtype)
+        return self.take(dt.itemsize).view(dt)[0].item()
+
+    def tag(self) -> bytes:
+        return bytes(self.take(4))
+
+    def vector(self, dtype: str) -> np.ndarray:
+        dt = np.dtype(dtype)
+        count = self.scalar("<u8")
+        return self.take(count * dt.itemsize).view(dt)
+
+    def header(self) -> dict:
+        d, ntotal = self.scalar("<i4"), self.scalar("<i8")
+        self.take(16 + 1)                          # two unused int64, is_trained
+        metric = self.scalar("<i4")
+        if metric > 1:
+            self.take(4)                           # the metric's argument
+        return {"d": d, "ntotal": ntotal, "metric": metric}
 
 
 def read_hnsw(index) -> dict:
     """A FAISS HNSW index (``faiss.IndexHNSWFlat``, or a file ``faiss.write_index`` wrote) as siann needs it:
     "x" (n, d) float32, "metric" ("l2" or "ip"), "links" (n, 2M) int32 layer 0's links (-1 for an empty slot),
     "layers" (siann._graph.Graph.layers: "entry", "levels", "widths", "links"), "m" (links per node on the upper
-    layers), "ef_search" (FAISS's own search width), "name" (what it was read from)."""
-    try:
-        import faiss
-    except ImportError as e:
-        raise ImportError("reading an HNSW graph needs FAISS: pip install faiss-cpu") from e
-    name = "a FAISS index"
+    layers), "ef_search" (FAISS's own search width), "name" (what it was read from), "version" (FAISS's version for an
+    index passed in memory; None for a file, which does not record the version that wrote it)."""
+    version = None
     if isinstance(index, (str, os.PathLike)):
         name = os.path.basename(os.fspath(index))
-        index = faiss.read_index(os.fspath(index))
-    owner = index                    # owns the C++ index: the downcast proxy below does not, so it must outlive it
-    index = faiss.downcast_index(owner)
-    if not isinstance(index, faiss.IndexHNSW) or not hasattr(index, "hnsw"):
-        raise TypeError(f"{name} is a {type(index).__name__}, not a FAISS HNSW index (faiss.IndexHNSWFlat)")
-    storage = faiss.downcast_index(index.storage)
-    if not isinstance(storage, faiss.IndexFlat):
-        raise TypeError(f"{name} stores its vectors as {type(storage).__name__}: siann reads an HNSW index whose "
-                         "vectors are stored as they are (faiss.IndexHNSWFlat)")
-    metric = {faiss.METRIC_L2: "l2", faiss.METRIC_INNER_PRODUCT: "ip"}.get(index.metric_type)
+        buf = np.memmap(os.fspath(index), dtype=np.uint8, mode="r")
+    else:
+        name = "a FAISS index"
+        try:
+            import faiss
+        except ImportError as e:
+            raise ImportError("an HNSW index passed in memory is read through FAISS (pip install faiss-cpu); "
+                              "a file faiss.write_index wrote needs no FAISS") from e
+        buf, version = faiss.serialize_index(index), faiss.__version__
+    r = _Reader(buf, name)
+    tag = r.tag()
+    if tag in COMPRESSED:
+        raise TypeError(f"{name} is FAISS's {COMPRESSED[tag]}, whose vectors are stored compressed: siann reads an "
+                        "HNSW index whose vectors are stored as they are (faiss.IndexHNSWFlat)")
+    if tag not in (b"IHNf", b"IH00"):
+        raise TypeError(f"{name} is not a FAISS HNSW index (faiss.IndexHNSWFlat): its FAISS tag is "
+                        f"{tag.decode('latin-1')!r}")
+    head = r.header()
+    metric = METRICS.get(head["metric"])
     if metric is None:
-        raise ValueError(f"{name} is built by FAISS metric {index.metric_type}: siann reads L2 and inner product")
-    n = index.ntotal
+        raise ValueError(f"{name} is built by FAISS metric {head['metric']}: siann reads L2 and inner product")
+    n = head["ntotal"]
     if n == 0:
         raise ValueError(f"{name} holds no vectors")
-    x = np.ascontiguousarray(storage.reconstruct_n(0, n), dtype=np.float32)
-    h = index.hnsw
-    levels = faiss.vector_to_array(h.levels).astype(np.int64)            # layers per node: its top layer + 1
-    offsets = faiss.vector_to_array(h.offsets).astype(np.int64)
-    neighbors = faiss.vector_to_array(h.neighbors).astype(np.int64)
-    cum = faiss.vector_to_array(h.cum_nneighbor_per_level).astype(np.int64)
+    r.vector("<f8")                                # assign_probas
+    cum = r.vector("<i4").astype(np.int64)
+    levels = r.vector("<i4").astype(np.int64)      # layers per node: its top layer + 1
+    offsets = r.vector("<u8").astype(np.int64)
+    neighbors = r.vector("<i4")
+    entry, _max_level, _ef_construction, ef_search, _retired = (r.scalar("<i4") for _ in range(5))
+    if len(levels) != n or len(offsets) != n + 1:
+        raise ValueError(f"{name}: its HNSW graph does not match its {n:,} vectors")
+    storage = r.tag()
+    if storage == b"null":
+        raise ValueError(f"{name} was saved without its vectors (FAISS's IO_FLAG_SKIP_STORAGE): siann needs them")
+    if storage not in FLAT:
+        raise TypeError(f"{name} stores its vectors as FAISS tag {storage.decode('latin-1')!r}: siann reads an HNSW "
+                        "index whose vectors are stored as they are (faiss.IndexHNSWFlat)")
+    flat = r.header()
+    words = r.scalar("<u8")
+    if flat["ntotal"] != n or flat["d"] != head["d"] or words != n * head["d"]:
+        raise ValueError(f"{name}: its stored vectors do not match its graph")
+    x = np.array(r.take(4 * words).view("<f4").reshape(n, head["d"]), dtype=np.float32)
     width0 = int(cum[1])
-    links = neighbors[offsets[:n, None] + np.arange(width0)].astype(np.int32)
+    links = np.ascontiguousarray(neighbors[offsets[:n, None] + np.arange(width0)], dtype=np.int32)
     top = int(levels.max()) - 1
     widths = [int(cum[level + 1] - cum[level]) for level in range(1, top + 1)]
     upper = [neighbors[offsets[i] + width0:offsets[i] + cum[levels[i]]] for i in np.flatnonzero(levels > 1)]
-    layers = {"entry": int(h.entry_point), "levels": np.ascontiguousarray(levels - 1, dtype=np.uint32),
-              "widths": widths,
+    layers = {"entry": int(entry), "levels": np.ascontiguousarray(levels - 1, dtype=np.uint32), "widths": widths,
               "links": np.ascontiguousarray(np.concatenate(upper) if upper else np.zeros(0), dtype=np.int64)}
-    del owner                        # every array above is a copy
     return {"x": x, "metric": metric, "links": links, "layers": layers, "m": widths[0] if widths else width0 // 2,
-            "ef_search": int(h.efSearch), "name": name}
+            "ef_search": int(ef_search), "name": name, "version": version}

@@ -2056,7 +2056,6 @@ bench = [
     { name = "torch" },
 ]
 dev = [
-    { name = "faiss-cpu" },
     { name = "ipykernel" },
     { name = "jax", marker = "sys_platform != 'win32'" },
     { name = "matplotlib" },
@@ -2089,7 +2088,6 @@ bench = [
     { name = "torch", specifier = ">=2.15.0" },
 ]
 dev = [
-    { name = "faiss-cpu", specifier = ">=1.16.0" },
     { name = "ipykernel", specifier = ">=6" },
     { name = "jax", marker = "sys_platform != 'win32'", specifier = ">=0.11" },
     { name = "matplotlib", specifier = ">=3.8" },

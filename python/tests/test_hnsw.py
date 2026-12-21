@@ -1,73 +1,29 @@
-"""HNSW graphs FAISS built, imported by Index.from_hnsw: siann's search of them (HNSW's greedy descent of the upper
-layers, then siann's best-first search on layer 0) finds exactly what FAISS's own search finds at the same width,
-computing one distance more per query (the entry point's, which FAISS's statistics leave out); the import from
-an index or a file, calibration and the early-termination rules as for any graph, saving, loading and serving
-from Rust (the crate loads the layers and the rules), growth, and the errors.
+"""HNSW graphs FAISS built, imported by Index.from_hnsw: siann reads FAISS's files itself; its search of them
+(HNSW's greedy descent of the upper layers, then siann's best-first search on layer 0) finds exactly what FAISS's own
+search finds at the same width, computing one distance more per query (the entry point's, which FAISS's statistics
+leave out); calibration and the early-termination rules as for any graph, saving, loading and serving from Rust (the
+crate loads the layers and the rules), growth, files from several FAISS versions, and the errors.
 
-FAISS builds and searches in a separate process (BUILD): its OpenMP runtime and PyTorch's cannot both start in
-one process on macOS, and other tests start PyTorch's. Reading an index, all siann does, starts neither."""
-import json
-import subprocess
-import sys
+The files in faiss_files/ were written by FAISS alone (benchmarks/faiss_export.py) over cuvs_files/fixture_x.npy
+(2,000 Gaussian vectors of 32 dimensions), with FAISS's own searches of them (hnsw_search.npz). Only the last test
+needs FAISS installed: it checks that siann reads each file, and an index passed in memory, as FAISS reads them."""
+from pathlib import Path
 
 import siann
 import siann._graph
 from siann._cpu import Core
+from siann._faiss import read_hnsw
 
 import numpy as np
 import pytest
 
-faiss = pytest.importorskip("faiss")
-
+HERE = Path(__file__).parent
+FILES = HERE / "faiss_files"
+X = np.load(HERE / "cuvs_files" / "fixture_x.npy")
+FOUND = np.load(FILES / "hnsw_search.npz")
+Q = FOUND["queries"]
 EFS = (10, 24, 80)
-
-# Builds each index the tests read (and FAISS's own searches of the first two) in a process of its own.
-BUILD = """
-import json, sys
-import numpy as np, faiss
-out = sys.argv[1]
-spec = json.loads(sys.argv[2])
-for name, s in spec.items():
-    rng = np.random.default_rng(s["seed"])
-    x = rng.standard_normal((s["n"], 24), dtype=np.float32)
-    q = rng.standard_normal((400, 24), dtype=np.float32)
-    metric = faiss.METRIC_INNER_PRODUCT if s["metric"] == "ip" else faiss.METRIC_L2
-    if s["kind"] == "flat":
-        f = faiss.IndexFlatL2(24)
-    elif s["kind"] == "sq":
-        f = faiss.IndexHNSWSQ(24, faiss.ScalarQuantizer.QT_8bit, 8)
-        f.train(x)
-    else:
-        f = faiss.IndexHNSWFlat(24, 12, metric)
-        f.hnsw.efConstruction = 64
-    f.add(x[:s.get("built", s["n"])])
-    faiss.write_index(f, f"{out}/{name}.faiss")
-    if s.get("search"):
-        found = {}
-        for ef in s["search"]:
-            f.hnsw.efSearch = ef
-            faiss.cvar.hnsw_stats.reset()
-            _, ids = f.search(q, 10)
-            found[f"ids{ef}"] = ids
-            found[f"ndis{ef}"] = np.array(faiss.cvar.hnsw_stats.ndis)
-        np.savez(f"{out}/{name}.npz", **found)
-"""
-
-SPEC = {"l2": {"seed": 1, "n": 6000, "metric": "l2", "kind": "hnsw", "search": EFS},
-        "ip": {"seed": 1, "n": 6000, "metric": "ip", "kind": "hnsw", "search": EFS},
-        "file": {"seed": 2, "n": 6000, "metric": "l2", "kind": "hnsw"},
-        "served": {"seed": 3, "n": 6000, "metric": "l2", "kind": "hnsw"},
-        "grown": {"seed": 5, "n": 6000, "built": 5000, "metric": "l2", "kind": "hnsw"},
-        "small_ip": {"seed": 6, "n": 500, "metric": "ip", "kind": "hnsw"},
-        "flat": {"seed": 6, "n": 500, "metric": "l2", "kind": "flat"},
-        "sq": {"seed": 6, "n": 500, "metric": "l2", "kind": "sq"}}
-
-
-@pytest.fixture(scope="module")
-def built(tmp_path_factory):
-    out = tmp_path_factory.mktemp("hnsw")
-    subprocess.run([sys.executable, "-c", BUILD, str(out), json.dumps(SPEC)], check=True)
-    return out
+VERSIONS = sorted(FILES.glob("hnsw_l2_faiss*.faiss"))
 
 
 def data(seed: int, n: int = 6000, d: int = 24):
@@ -84,40 +40,36 @@ def recall(found: np.ndarray, truth: np.ndarray) -> float:
 
 
 @pytest.mark.parametrize("metric", ["l2", "ip"])
-def test_siann_finds_what_faiss_finds_at_the_same_width(metric, built):
-    _, q = data(1)
-    f = faiss.read_index(str(built / f"{metric}.faiss"))                # an index, not a file, given
-    index = siann.Index.from_hnsw(f, metric, 0.9, calibration_queries=q[:200], stop="none")
+def test_siann_finds_what_faiss_finds_at_the_same_width(metric):
+    index = siann.Index.from_hnsw(FILES / f"hnsw_{metric}.faiss", metric, 0.9, calibration_queries=Q[:200],
+                                  stop="none")
     g = index._ivf.graph
     assert g.layers is not None and g.links().shape[1] == 2 * 12 and not g.on_gpu
     core = index._ivf.core("graph")
-    faiss_found = np.load(built / f"{metric}.npz")
     for ef in EFS:
-        assert np.array_equal(g.search_cpu(q, 10, ef), faiss_found[f"ids{ef}"])
-        distances = core.graph_stats(q, 10, ef)[3]
-        assert distances.sum() == int(faiss_found[f"ndis{ef}"]) + len(q)
+        assert np.array_equal(g.search_cpu(Q, 10, ef), FOUND[f"{metric}_ids{ef}"])
+        distances = core.graph_stats(Q, 10, ef)[3]
+        assert distances.sum() == int(FOUND[f"{metric}_ndis{ef}"]) + len(Q)
 
 
-def test_from_a_file_calibrated_and_planned(built):
-    _, q = data(2)
-    index = siann.Index.from_hnsw(built / "file.faiss", "l2", 0.95, calibration_queries=q[:200], stop="none",
+def test_from_a_file_calibrated_and_planned():
+    index = siann.Index.from_hnsw(FILES / "hnsw_l2.faiss", "l2", 0.95, calibration_queries=Q[:200], stop="none",
                                   tune=True)
     assert index.kind == "graph" and index.stop["rule"] == "none" and index._tune
     assert "routing measured" in str(index.plan)
     line = graph_line(index)
     assert line.startswith("graph index: HNSW (24 links per vector on layer 0, searched by siann), imported from "
-                           "file.faiss (FAISS ")
+                           "hnsw_l2.faiss (FAISS's HNSW, ")
     assert "from where HNSW's greedy descent of its" in line and "the GPU does not search it" in line
-    truth = index.search(q[200:], 10, path="cpu-exact").indices
-    assert recall(index.search(q[200:], 10, path="cpu-graph").indices, truth) >= 0.95 - 0.03
+    truth = index.search(Q[200:], 10, path="cpu-exact").indices
+    assert recall(index.search(Q[200:], 10, path="cpu-graph").indices, truth) >= 0.95 - 0.03
 
 
-def test_saved_loaded_and_served_from_rust_with_its_layers_and_rule(built, tmp_path):
-    _, q = data(3)
-    index = siann.Index.from_hnsw(built / "served.faiss", "l2", 0.95, calibration_queries=q[:200], stop="pip")
+def test_saved_loaded_and_served_from_rust_with_its_layers_and_rule(tmp_path):
+    index = siann.Index.from_hnsw(FILES / "hnsw_l2.faiss", "l2", 0.95, calibration_queries=Q[:200], stop="pip")
     g = index._ivf.graph
     assert g.patience is not None
-    found = index.search(q, 10, path="cpu-graph").indices
+    found = index.search(Q, 10, path="cpu-graph").indices
     path = tmp_path / "i.siann"
     index.save(path)
     loaded = siann.Index.load(path)
@@ -126,9 +78,9 @@ def test_saved_loaded_and_served_from_rust_with_its_layers_and_rule(built, tmp_p
     assert np.array_equal(lg.layers["levels"], g.layers["levels"])
     assert np.array_equal(lg.layers["links"], g.layers["links"])
     assert graph_line(loaded) == graph_line(index)
-    assert np.array_equal(loaded.search(q, 10, path="cpu-graph").indices, found)
-    want = index._ivf.core("graph").graph_stats(q, 10, g.ef)
-    got = Core.load(path).graph_stats(np.ascontiguousarray(q), 10, g.ef)
+    assert np.array_equal(loaded.search(Q, 10, path="cpu-graph").indices, found)
+    want = index._ivf.core("graph").graph_stats(Q, 10, g.ef)
+    got = Core.load(path).graph_stats(np.ascontiguousarray(Q), 10, g.ef)
     assert np.array_equal(got[0], want[0]) and np.array_equal(got[3], want[3])     # layers and patience alike
 
 
@@ -144,25 +96,68 @@ def test_the_crate_loads_the_stopping_rules_of_any_graph(tmp_path):
     assert np.array_equal(got[0], want[0]) and np.array_equal(got[3], want[3])
 
 
-def test_added_vectors_join_layer_zero(built):
-    x, q = data(5)
-    index = siann.Index.from_hnsw(built / "grown.faiss", "l2", 0.9, calibration_queries=q[:200], stop="none")
-    index.add(x[5000:])
+def test_added_vectors_join_layer_zero():
+    more = np.random.default_rng(5).standard_normal((400, X.shape[1]), dtype=np.float32)
+    index = siann.Index.from_hnsw(FILES / "hnsw_l2.faiss", "l2", 0.9, calibration_queries=Q[:200], stop="none")
+    index.add(more)
     if index._buf is not None:
         index._merge("test")
     g = index._ivf.graph
-    assert g.layers is not None and len(g.layers["levels"]) == len(x) and not g.on_gpu
-    assert (g.layers["levels"][5000:] == 0).all()
-    truth = index.search(q[200:], 10, path="cpu-exact").indices
-    assert recall(index.search(q[200:], 10, path="cpu-graph").indices, truth) >= 0.85
+    assert g.layers is not None and len(g.layers["levels"]) == len(X) + len(more) and not g.on_gpu
+    assert (g.layers["levels"][len(X):] == 0).all()
+    truth = index.search(Q[200:], 10, path="cpu-exact").indices
+    assert recall(index.search(Q[200:], 10, path="cpu-graph").indices, truth) >= 0.85
 
 
-def test_the_errors(built):
+@pytest.mark.parametrize("path", VERSIONS, ids=[p.stem for p in VERSIONS])
+def test_files_from_several_faiss_versions(path):
+    """FAISS 1.7.4, 1.10.0 and 1.16.0 each wrote the same 500 vectors' graph (1.16.0 builds it a little
+    differently): each file reads to those vectors and a well-formed graph, which siann's search uses well."""
+    h = read_hnsw(path)
+    n = 500
+    assert np.array_equal(h["x"], X[:n]) and h["metric"] == "l2" and h["links"].shape == (n, 24)
+    assert h["links"].min() >= -1 and h["links"].max() < n and (h["links"][:, 0] >= 0).all()
+    levels = h["layers"]["levels"]
+    assert len(levels) == n and levels[h["layers"]["entry"]] == levels.max() == len(h["layers"]["widths"])
+    upper = np.concatenate([[0], np.cumsum(h["layers"]["widths"])])      # upper-layer links of a node at each level
+    assert len(h["layers"]["links"]) == upper[levels].sum()
+    index = siann.Index.from_hnsw(path, "l2", 0.95, calibration_queries=Q[:200], stop="none")
+    truth = index.search(Q[200:], 10, path="cpu-exact").indices
+    assert recall(index.search(Q[200:], 10, path="cpu-graph").indices, truth) >= 0.95 - 0.03
+
+
+def test_the_errors(tmp_path):
     with pytest.raises(TypeError, match="not a FAISS HNSW index"):
-        siann.Index.from_hnsw(built / "flat.faiss", "l2", 0.9)
+        siann.Index.from_hnsw(FILES / "flat.faiss", "l2", 0.9)
     with pytest.raises(ValueError, match="it serves 'ip' or 'cosine', not 'l2'"):
-        siann.Index.from_hnsw(built / "small_ip.faiss", "l2", 0.9)
-    with pytest.raises(TypeError, match="stores its vectors as"):
-        siann.Index.from_hnsw(built / "sq.faiss", "l2", 0.9)
+        siann.Index.from_hnsw(FILES / "hnsw_ip.faiss", "l2", 0.9)
+    with pytest.raises(TypeError, match="IndexHNSWSQ, whose vectors are stored compressed"):
+        siann.Index.from_hnsw(FILES / "sq.faiss", "l2", 0.9)
     with pytest.raises(ValueError, match="metric must be one of"):
-        siann.Index.from_hnsw(built / "file.faiss", "hamming", 0.9)
+        siann.Index.from_hnsw(FILES / "hnsw_l2.faiss", "hamming", 0.9)
+    cut = tmp_path / "cut.faiss"
+    cut.write_bytes((FILES / "hnsw_l2.faiss").read_bytes()[:100_000])
+    with pytest.raises(ValueError, match="ends early"):
+        siann.Index.from_hnsw(cut, "l2", 0.9)
+
+
+@pytest.mark.parametrize("path", sorted(FILES.glob("hnsw_*.faiss")), ids=lambda p: p.stem)
+def test_read_as_faiss_reads_it(path):
+    """With FAISS installed: siann's reading of each file (and of the index FAISS reads from it, passed in memory)
+    gives FAISS's own arrays: the vectors, the levels, the links of every layer, the entry point."""
+    faiss = pytest.importorskip("faiss")
+    f = faiss.read_index(str(path))
+    h, m = read_hnsw(path), read_hnsw(f)
+    assert m["version"] == faiss.__version__ and h["version"] is None
+    for k in ("x", "links"):
+        assert np.array_equal(h[k], m[k])
+    for k in ("entry", "levels", "widths", "links"):
+        assert np.array_equal(np.asarray(h["layers"][k]), np.asarray(m["layers"][k]))
+    hnsw = faiss.downcast_index(f).hnsw
+    levels = faiss.vector_to_array(hnsw.levels)
+    offsets = faiss.vector_to_array(hnsw.offsets).astype(np.int64)
+    neighbors = faiss.vector_to_array(hnsw.neighbors)
+    assert np.array_equal(h["x"], faiss.downcast_index(f).storage.reconstruct_n(0, f.ntotal))
+    assert np.array_equal(h["layers"]["levels"], levels - 1) and h["layers"]["entry"] == hnsw.entry_point
+    assert np.array_equal(h["links"], neighbors[offsets[:-1, None] + np.arange(h["links"].shape[1])])
+    assert h["ef_search"] == hnsw.efSearch

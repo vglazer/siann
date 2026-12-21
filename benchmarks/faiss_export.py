@@ -1,0 +1,74 @@
+"""HNSW graphs built by FAISS alone (no siann) and saved as FAISS saves them (``faiss.write_index``), for siann's
+reader of FAISS's files: over the cuVS fixtures' vectors (python/tests/cuvs_files/fixture_x.npy, 2,000 Gaussian
+vectors of 32 dimensions), written to python/tests/faiss_files:
+
+- hnsw_l2.faiss, hnsw_ip.faiss: ``IndexHNSWFlat`` (M 12, efConstruction 64) by L2 and inner product over all 2,000,
+  with FAISS's own searches of them in hnsw_search.npz (400 Gaussian queries, seed 1; the 10 nearest found and the
+  distances computed at efSearch 10, 24 and 80), which siann's search must reproduce;
+- flat.faiss (``IndexFlatL2``) and sq.faiss (``IndexHNSWSQ``, 8 bits), over the first 100: files siann refuses;
+- hnsw_l2_faiss<version>.faiss: the L2 graph over the first 500, one per FAISS version that wrote it, so that the
+  reader is tested on files from more than one version.
+
+Run once with the current FAISS (all files), and with older ones for their version files alone:
+
+    uv run --group bench python faiss_export.py --all
+    uv run --no-project --python 3.11 --with faiss-cpu==1.7.4 --with "numpy<2" python faiss_export.py
+    uv run --no-project --python 3.11 --with faiss-cpu==1.10.0 --with "numpy<2" python faiss_export.py
+"""
+import argparse
+from pathlib import Path
+
+import faiss
+import numpy as np
+
+ROOT = Path(__file__).parent.parent
+OUT = ROOT / "python" / "tests" / "faiss_files"
+EFS = (10, 24, 80)
+
+
+def hnsw(x: np.ndarray, metric: int) -> faiss.IndexHNSWFlat:
+    f = faiss.IndexHNSWFlat(x.shape[1], 12, metric)
+    f.hnsw.efConstruction = 64
+    f.add(x)
+    return f
+
+
+def write(f, name: str) -> None:
+    faiss.write_index(f, str(OUT / name))
+    print(f"  {name}: {(OUT / name).stat().st_size:,} bytes", flush=True)
+
+
+def main() -> None:
+    p = argparse.ArgumentParser()
+    p.add_argument("--all", action="store_true", help="every file, not only this FAISS version's")
+    a = p.parse_args()
+    faiss.omp_set_num_threads(1)                   # the same graph on every run
+    x = np.load(ROOT / "python" / "tests" / "cuvs_files" / "fixture_x.npy")
+    OUT.mkdir(exist_ok=True)
+    print(f"FAISS {faiss.__version__}: {len(x):,} x {x.shape[1]}", flush=True)
+    write(hnsw(x[:500], faiss.METRIC_L2), f"hnsw_l2_faiss{faiss.__version__}.faiss")
+    if not a.all:
+        return
+    q = np.random.default_rng(1).standard_normal((400, x.shape[1]), dtype=np.float32)
+    found = {"queries": q}
+    for name, metric in (("l2", faiss.METRIC_L2), ("ip", faiss.METRIC_INNER_PRODUCT)):
+        f = hnsw(x, metric)
+        write(f, f"hnsw_{name}.faiss")
+        for ef in EFS:
+            f.hnsw.efSearch = ef
+            faiss.cvar.hnsw_stats.reset()
+            found[f"{name}_ids{ef}"] = f.search(q, 10)[1].astype(np.int32)
+            found[f"{name}_ndis{ef}"] = np.array(faiss.cvar.hnsw_stats.ndis)
+    np.savez_compressed(OUT / "hnsw_search.npz", **found)
+    print(f"  hnsw_search.npz: {(OUT / 'hnsw_search.npz').stat().st_size:,} bytes", flush=True)
+    flat = faiss.IndexFlatL2(x.shape[1])
+    flat.add(x[:100])
+    write(flat, "flat.faiss")
+    sq = faiss.IndexHNSWSQ(x.shape[1], faiss.ScalarQuantizer.QT_8bit, 12)
+    sq.train(x[:100])
+    sq.add(x[:100])
+    write(sq, "sq.faiss")
+
+
+if __name__ == "__main__":
+    main()

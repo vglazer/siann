@@ -4,6 +4,15 @@ siann's releases, newest first. From 1.0.0 the API (the names `siann` exports, a
 serving API) changes only with a new major version. Earlier releases are described on
 [GitHub](https://github.com/vglazer/siann/releases).
 
+## Unreleased
+
+- **`Index.from_hnsw` reads FAISS's files without FAISS:** siann reads FAISS's file format itself, so a file
+  `faiss.write_index` wrote needs no FAISS installed (tested on files FAISS 1.7.4, 1.10.0 and 1.16.0 wrote, and
+  against FAISS's own reading of them); an index passed in memory is still read through FAISS. Reading, loading and
+  searching start no OpenMP runtime. The plan names FAISS's version only for an index passed in memory (a file does
+  not record it). The tests read small committed FAISS files (`python/tests/faiss_files`, written by
+  `benchmarks/faiss_export.py`), and FAISS left the test dependencies.
+
 ## 3.3.0
 
 - **What changes for existing indexes:** with `stop="auto"`, the default, a graph index built or recalibrated now may

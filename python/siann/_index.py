@@ -1521,8 +1521,8 @@ class Index:
     def from_hnsw(cls, index, metric: str, recall: float, *, device: str = "auto", backend: str = "auto",
                   storage: str = "auto", calibration_queries: ArrayLike | None = None, stop: str | dict = "auto",
                   tune: bool = False) -> Index:
-        """An index over an HNSW graph FAISS built: a ``faiss.IndexHNSWFlat``, or a file ``faiss.write_index``
-        wrote, by L2 or inner product (FAISS needed: ``pip install faiss-cpu``).
+        """An index over an HNSW graph FAISS built: a file ``faiss.write_index`` wrote, read by siann itself (no
+        FAISS needed), or a ``faiss.IndexHNSWFlat`` in memory (read through FAISS), by L2 or inner product.
 
         siann searches the graph as HNSW does: each query descends the upper layers greedily from HNSW's entry
         point, and siann's best-first search runs on layer 0 from where the descent ends, with layer 0's links as
@@ -1533,7 +1533,7 @@ class Index:
         linked into layer 0 by siann's extend, and a rebuild (after removals, or a re-clustering) replaces it by a
         CAGRA graph siann builds. ``stop`` and ``tune`` are as for ``siann.Index``. ``metric`` must suit the graph: "l2" from an L2 graph, "ip" from an
         inner-product one, "cosine" from either (the vectors normalized: sensible where they were built so)."""
-        from ._faiss import faiss_version, read_hnsw
+        from ._faiss import read_hnsw
         if metric not in METRICS:
             raise ValueError(f"metric must be one of {', '.join(METRICS)}, not {metric!r}")
         t = time.perf_counter()
@@ -1544,11 +1544,12 @@ class Index:
                              f"{' or '.join(repr(m) for m in serves)}, not {metric!r}")
         seconds = time.perf_counter() - t
         layers = len(h["layers"]["widths"])
-        made = (f"imported from {h['name']} (FAISS {faiss_version()}'s HNSW, {GRAPH_METRIC[h['metric']]}, M "
+        faiss = f"FAISS {h['version']}" if h["version"] else "FAISS"
+        made = (f"imported from {h['name']} ({faiss}'s HNSW, {GRAPH_METRIC[h['metric']]}, M "
                 f"{h['m']}, {layers} upper layer{'s' if layers != 1 else ''}) in {seconds:.1f} s")
         out = cls.__new__(cls)
         out._imported = {"links": h["links"], "seconds": seconds, "layers": h["layers"], "made": made,
-                         "builder": f"FAISS {faiss_version()} (HNSW, {GRAPH_METRIC[h['metric']]}, imported from "
+                         "builder": f"{faiss} (HNSW, {GRAPH_METRIC[h['metric']]}, imported from "
                                     f"{h['name']})"}
         out.__init__(h["x"], metric, recall, device=device, backend=backend, kind="graph", storage=storage,
                      calibration_queries=calibration_queries, graph_builder="siann", stop=stop, tune=tune)
