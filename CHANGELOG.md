@@ -42,6 +42,13 @@ serving API) changes only with a new major version. Earlier releases are describ
 - **A merge recalibrates a grown graph's width with the width alone:** it had calibrated it under the rule kept
   before, whose early stops could leave no width reaching the target, so that after `add()` an index with a kept
   rule could end up "kept below the target" at the widest search.
+- **`Index.from_cagra` reads files from current cuVS releases:** cuVS writes format 6 from 26.08 (each cuVS reads its
+  own format alone); siann read format 5 only (cuVS 25.12-26.06), so files from cuVS 26.08 on were refused. It now
+  reads formats 4 to 6 (cuVS 25.08-26.12), and reads format 5's and 6's trailing flags as the bitmask they are: a
+  file with source indices but no vectors was misread as holding vectors. Source indices become the index's ids.
+- **`Index.from_hnsw` reads FAISS's `IndexHNSWCagra` and `IndexIDMap`:** an `IndexHNSWCagra` at float32 (FAISS 1.9 on),
+  which siann refused as compressed, searched from its bottom layer alone where `base_level_only` says so (as FAISS
+  searches it); an HNSW index inside an `IndexIDMap`, whose ids the index keeps.
 - **`Index.from_hnsw` reads FAISS's files without FAISS:** siann reads FAISS's file format itself, so a file
   `faiss.write_index` wrote needs no FAISS installed (tested on files FAISS 1.7.4, 1.10.0 and 1.16.0 wrote, and
   against FAISS's own reading of them); an index passed in memory is still read through FAISS. Reading, loading and

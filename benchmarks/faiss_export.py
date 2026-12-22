@@ -7,7 +7,11 @@ vectors of 32 dimensions), written to python/tests/faiss_files:
   distances computed at efSearch 10, 24 and 80), which siann's search must reproduce;
 - flat.faiss (``IndexFlatL2``) and sq.faiss (``IndexHNSWSQ``, 8 bits), over the first 100: files siann refuses;
 - hnsw_l2_faiss<version>.faiss: the L2 graph over the first 500, one per FAISS version that wrote it, so that the
-  reader is tested on files from more than one version.
+  reader is tested on files from more than one version;
+- hnsw_cagra_l2_faiss<version>.faiss: an ``IndexHNSWCagra`` (FAISS 1.9 on) over the first 500, searched from layer 0
+  alone (``base_level_only``), one per FAISS version (1.9-1.11 write it as "IHNc", 1.12 on as "IHc2");
+- hnsw_idmap_l2.faiss: an ``IndexHNSWFlat`` over the first 500 inside an ``IndexIDMap``, ids 1,000,000 + 7 i;
+- cagra_fp16.faiss: an ``IndexHNSWCagra`` at float16 over the first 100 (FAISS 1.12 on), which siann refuses.
 
 Run once with the current FAISS (all files), and with older ones for their version files alone:
 
@@ -47,6 +51,12 @@ def main() -> None:
     OUT.mkdir(exist_ok=True)
     print(f"FAISS {faiss.__version__}: {len(x):,} x {x.shape[1]}", flush=True)
     write(hnsw(x[:500], faiss.METRIC_L2), f"hnsw_l2_faiss{faiss.__version__}.faiss")
+    if hasattr(faiss, "IndexHNSWCagra"):                       # FAISS 1.9 on
+        c = faiss.IndexHNSWCagra(x.shape[1], 12, faiss.METRIC_L2)
+        c.hnsw.efConstruction = 64
+        c.add(x[:500])
+        c.base_level_only = True
+        write(c, f"hnsw_cagra_l2_faiss{faiss.__version__}.faiss")
     if not a.all:
         return
     q = np.random.default_rng(1).standard_normal((400, x.shape[1]), dtype=np.float32)
@@ -64,6 +74,12 @@ def main() -> None:
     flat = faiss.IndexFlatL2(x.shape[1])
     flat.add(x[:100])
     write(flat, "flat.faiss")
+    idmap = faiss.IndexIDMap(hnsw(np.zeros((0, x.shape[1]), dtype=np.float32), faiss.METRIC_L2))
+    idmap.add_with_ids(x[:500], 1_000_000 + 7 * np.arange(500, dtype=np.int64))
+    write(idmap, "hnsw_idmap_l2.faiss")
+    half = faiss.IndexHNSWCagra(x.shape[1], 12, faiss.METRIC_L2, faiss.Float16)
+    half.add(x[:100])
+    write(half, "cagra_fp16.faiss")
     sq = faiss.IndexHNSWSQ(x.shape[1], faiss.ScalarQuantizer.QT_8bit, 12)
     sq.train(x[:100])
     sq.add(x[:100])

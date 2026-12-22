@@ -423,7 +423,10 @@ graph; added vectors join layer 0 by siann's extend, and a rebuild (after remova
 graph by a CAGRA graph siann builds. siann reads FAISS's file format itself (`_faiss.py`, from FAISS's
 `index_write.cpp`: a file needs no FAISS installed; tested on files FAISS 1.7.4, 1.10.0 and 1.16.0 wrote, and
 against FAISS's own reading of them), and an index passed in memory through FAISS's `serialize_index`, read the same
-way. It only reads it: an index FAISS stores compressed (`IndexHNSWSQ`, `IndexHNSWPQ`) is refused.
+way. It reads `IndexHNSWFlat`, `IndexHNSWCagra` at float32 (its upper layers left aside where its `base_level_only`
+says FAISS searches layer 0 alone from random entries; siann starts from its spread nodes instead) and either inside an
+`IndexIDMap` (whose ids the index keeps); an index FAISS stores compressed (`IndexHNSWSQ`, `IndexHNSWPQ`,
+`IndexHNSWCagra` at float16) is refused.
 
 ## The kernels
 

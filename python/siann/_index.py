@@ -466,8 +466,9 @@ class Index:
         x = _as_matrix(xb, "xb")
         if x.shape[1] == 0:
             raise ValueError("xb's vectors have no dimensions")
+        imported_ids = (getattr(self, "_imported", None) or {}).get("ids")      # an imported graph's ids, if any
         gpu = self._setup(_normalized(x, "xb") if metric == "cosine" else x, metric, recall, device, gpu, kind,
-                          nlist, storage)
+                          nlist, storage, ids=imported_ids)
         self._set_plugins(graph_builder, graph_search)
         from ._graph import check_degree, check_stop
         stop = check_stop(stop, metric)
@@ -1556,8 +1557,9 @@ class Index:
                    device: str = "auto", backend: str = "auto", storage: str = "auto",
                    calibration_queries: ArrayLike | None = None, graph_search: str = "siann", stop: str | dict = "auto",
                    tune: bool = False, graph_degree: int | None = None) -> Index:
-        """An index over a CAGRA graph built elsewhere: a file cuVS saved (``cuvs.neighbors.cagra.save``, with or
-        without the vectors) or mlxvs saved (``mlxvs.CagraIndex.save``), built by L2, inner product or cosine.
+        """An index over a CAGRA graph built elsewhere: a file cuVS saved (``cuvs.neighbors.cagra.save``, cuVS 25.08 to
+        26.12, with or without the vectors; its source indices, where it has them, become the index's ids) or mlxvs
+        saved (``mlxvs.CagraIndex.save``), built by L2, inner product or cosine.
 
         The index is a graph index (``kind="graph"``) like one siann builds: siann's IVF beside the graph, both
         calibrated to ``recall`` on ``calibration_queries`` (or the vectors themselves), routed by siann's defaults
@@ -1604,6 +1606,8 @@ class Index:
             _check_links_fit(x, g["links"], metric)
         xr = _normalized(x, "xb") if metric == "cosine" else x
         links, what = g["links"], f"{g['degree']} links per vector"
+        if g.get("ids") is not None:
+            what += ", its ids from cuVS's source indices"
         kept = max((d for d in DEGREES if d <= g["degree"]), default=g["degree"])      # fewer than 16: as built
         if graph_degree is not None:
             kept = min(kept, check_degree(graph_degree))
@@ -1612,7 +1616,7 @@ class Index:
             what += f", pruned to {kept} by siann"
         seconds = time.perf_counter() - t
         index = cls.__new__(cls)
-        index._imported = {"links": links, "seconds": seconds, "degree": kept,
+        index._imported = {"links": links, "seconds": seconds, "degree": kept, "ids": g.get("ids"),
                            "builder": f"another library ({GRAPH_METRIC[g['metric']]} imported from {Path(path).name})",
                            "made": f"imported from {Path(path).name} ({GRAPH_METRIC[g['metric']]}, {what}) in {seconds:.1f} s"}
         index.__init__(x, metric, recall, device=device, backend=backend, kind="graph",
@@ -1625,7 +1629,10 @@ class Index:
                   storage: str = "auto", calibration_queries: ArrayLike | None = None, stop: str | dict = "auto",
                   tune: bool = False) -> Index:
         """An index over an HNSW graph FAISS built: a file ``faiss.write_index`` wrote, read by siann itself (no
-        FAISS needed), or a ``faiss.IndexHNSWFlat`` in memory (read through FAISS), by L2 or inner product.
+        FAISS needed), or an index in memory (read through FAISS), by L2 or inner product: a ``faiss.IndexHNSWFlat``,
+        or a ``faiss.IndexHNSWCagra`` at float32 (searched from its layer 0 alone where FAISS's ``base_level_only``
+        says so, from siann's spread starting nodes), either inside a ``faiss.IndexIDMap`` (its ids become the
+        index's) or not.
 
         siann searches the graph as HNSW does: each query descends the upper layers greedily from HNSW's entry
         point, and siann's best-first search runs on layer 0 from where the descent ends, with layer 0's links as
@@ -1646,12 +1653,18 @@ class Index:
             raise ValueError(f"{h['name']} holds {GRAPH_METRIC[h['metric']]}: it serves "
                              f"{' or '.join(repr(m) for m in serves)}, not {metric!r}")
         seconds = time.perf_counter() - t
-        layers = len(h["layers"]["widths"])
         faiss = f"FAISS {h['version']}" if h["version"] else "FAISS"
-        made = (f"imported from {h['name']} ({faiss}'s HNSW, {GRAPH_METRIC[h['metric']]}, M "
-                f"{h['m']}, {layers} upper layer{'s' if layers != 1 else ''}) in {seconds:.1f} s")
+        ids = "" if h["ids"] is None else ", its ids from an IndexIDMap"
+        if h["layers"] is None:                     # IndexHNSWCagra searched from layer 0 alone, as FAISS searches it
+            shape = f"{faiss}'s IndexHNSWCagra, {GRAPH_METRIC[h['metric']]}, layer 0 alone"
+        else:
+            layers = len(h["layers"]["widths"])
+            shape = (f"{faiss}'s HNSW, {GRAPH_METRIC[h['metric']]}, M {h['m']}, {layers} upper "
+                     f"layer{'s' if layers != 1 else ''}")
+        made = f"imported from {h['name']} ({shape}{ids}) in {seconds:.1f} s"
         out = cls.__new__(cls)
         out._imported = {"links": h["links"], "seconds": seconds, "layers": h["layers"], "made": made,
+                         "ids": h["ids"],
                          "builder": f"{faiss} (HNSW, {GRAPH_METRIC[h['metric']]}, imported from "
                                     f"{h['name']})"}
         out.__init__(h["x"], metric, recall, device=device, backend=backend, kind="graph", storage=storage,

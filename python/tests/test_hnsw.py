@@ -24,6 +24,7 @@ FOUND = np.load(FILES / "hnsw_search.npz")
 Q = FOUND["queries"]
 EFS = (10, 24, 80)
 VERSIONS = sorted(FILES.glob("hnsw_l2_faiss*.faiss"))
+CAGRA_FILES = sorted(FILES.glob("hnsw_cagra_l2_faiss*.faiss"))         # IndexHNSWCagra: IHNc (1.10), IHc2 (1.16)
 
 
 def data(seed: int, n: int = 6000, d: int = 24):
@@ -135,6 +136,8 @@ def test_the_errors(tmp_path):
         siann.Index.from_hnsw(FILES / "sq.faiss", "l2", 0.9)
     with pytest.raises(ValueError, match="metric must be one of"):
         siann.Index.from_hnsw(FILES / "hnsw_l2.faiss", "hamming", 0.9)
+    with pytest.raises(TypeError, match="IndexHNSWCagra at float16, whose vectors are stored compressed"):
+        siann.Index.from_hnsw(FILES / "cagra_fp16.faiss", "l2", 0.9)
     cut = tmp_path / "cut.faiss"
     cut.write_bytes((FILES / "hnsw_l2.faiss").read_bytes()[:100_000])
     with pytest.raises(ValueError, match="ends early"):
@@ -149,15 +152,52 @@ def test_read_as_faiss_reads_it(path):
     f = faiss.read_index(str(path))
     h, m = read_hnsw(path), read_hnsw(f)
     assert m["version"] == faiss.__version__ and h["version"] is None
-    for k in ("x", "links"):
-        assert np.array_equal(h[k], m[k])
-    for k in ("entry", "levels", "widths", "links"):
-        assert np.array_equal(np.asarray(h["layers"][k]), np.asarray(m["layers"][k]))
-    hnsw = faiss.downcast_index(f).hnsw
+    for k in ("x", "links", "ids"):
+        assert np.array_equal(h[k], m[k]) if h[k] is not None else m[k] is None
+    if h["layers"] is not None:
+        for k in ("entry", "levels", "widths", "links"):
+            assert np.array_equal(np.asarray(h["layers"][k]), np.asarray(m["layers"][k]))
+    owner = f                                    # owns the C++ index: the downcast proxies below do not
+    top = faiss.downcast_index(owner)
+    f = top
+    if isinstance(top, faiss.IndexIDMap):                                # its ids, then the HNSW it wraps
+        assert np.array_equal(h["ids"], faiss.vector_to_array(top.id_map))
+        f = faiss.downcast_index(top.index)
+    hnsw = f.hnsw
     levels = faiss.vector_to_array(hnsw.levels)
     offsets = faiss.vector_to_array(hnsw.offsets).astype(np.int64)
     neighbors = faiss.vector_to_array(hnsw.neighbors)
-    assert np.array_equal(h["x"], faiss.downcast_index(f).storage.reconstruct_n(0, f.ntotal))
-    assert np.array_equal(h["layers"]["levels"], levels - 1) and h["layers"]["entry"] == hnsw.entry_point
+    assert np.array_equal(h["x"], faiss.downcast_index(f.storage).reconstruct_n(0, f.ntotal))
+    if h["layers"] is not None:
+        assert np.array_equal(h["layers"]["levels"], levels - 1) and h["layers"]["entry"] == hnsw.entry_point
     assert np.array_equal(h["links"], neighbors[offsets[:-1, None] + np.arange(h["links"].shape[1])])
     assert h["ef_search"] == hnsw.efSearch
+
+
+@pytest.mark.parametrize("path", CAGRA_FILES, ids=[p.stem for p in CAGRA_FILES])
+def test_faiss_s_index_hnsw_cagra_searched_from_layer_0_as_faiss_searches_it(path):
+    """FAISS's IndexHNSWCagra (IHNc from FAISS 1.10, IHc2 from 1.16) at float32 with base_level_only: read without
+    FAISS, its upper layers left aside as FAISS's search leaves them, searched from siann's spread starting nodes."""
+    h = read_hnsw(path)
+    assert h["kind"] == "IndexHNSWCagra" and h["layers"] is None and h["ids"] is None
+    assert np.array_equal(h["x"], X[:500]) and h["links"].shape == (500, 24)
+    index = siann.Index.from_hnsw(path, "l2", 0.95, calibration_queries=Q[:200], stop="none")
+    assert index._ivf.graph.layers is None
+    assert "IndexHNSWCagra, an L2 graph, layer 0 alone" in graph_line(index)
+    truth = index.search(Q[200:], 10, path="cpu-exact").indices
+    assert recall(index.search(Q[200:], 10, path="cpu-graph").indices, truth) >= 0.95 - 0.03
+
+
+def test_an_index_id_map_gives_the_index_its_ids(tmp_path):
+    """An IndexHNSWFlat inside FAISS's IndexIDMap: each row's id from the map, searches answering in those ids, kept by
+    a saved index."""
+    index = siann.Index.from_hnsw(FILES / "hnsw_idmap_l2.faiss", "l2", 0.95, calibration_queries=Q[:200], stop="none")
+    ids = 1_000_000 + 7 * np.arange(500)
+    assert "its ids from an IndexIDMap" in graph_line(index)
+    found = index.search(Q[200:], 10, path="cpu-graph").indices
+    assert np.isin(found, ids).all()
+    rows = (found - 1_000_000) // 7
+    truth = siann.Index(X[:500], "l2").search(Q[200:], 10).indices
+    assert recall(rows, truth) >= 0.95 - 0.03
+    index.save(tmp_path / "m.siann")
+    assert np.array_equal(siann.Index.load(tmp_path / "m.siann").search(Q[200:], 10, path="cpu-graph").indices, found)

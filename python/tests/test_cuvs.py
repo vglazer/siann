@@ -147,3 +147,60 @@ def test_from_cagra_refuses(name, metric, xb, match):
              "changed": x + (np.arange(len(x)) == 7)[:, None], "short": x[1:]}[xb]
     with pytest.raises(ValueError, match=match):
         siann.Index.from_cagra(FILES / name, metric, 0.9, xb=given, device="cpu")
+
+
+def _cagra_file(tmp_path, version: int, with_data: bool = True, ids: np.ndarray | None = None) -> Path:
+    """The L2 fixture cuVS 26.06 wrote (format 5) laid out as cuVS writes format ``version`` (4, 5 or 6; from cuVS's
+    cagra_serialize.cuh at v25.10, v26.06 and v26.12), with or without its vectors and source indices: a check of the
+    reader against the source until files cuVS 26.08 on wrote are in cuvs_files."""
+    from siann._cuvs import _record, _records
+    with open(FILES / "fixture_sqeuclidean_default_data.cagra", "rb") as f:
+        dtype, r = _records(f)
+    _, n, d, degree, metric, graph, _, tag, cuda, rows, dim, stride, data = r
+    out = [np.int32(version)] + ([np.uint32(2 if with_data else 0)] if version >= 6 else [])
+    out += [np.uint32(n), np.uint32(d), np.uint32(degree), np.int32(metric), graph]
+    flags = (1 if with_data else 0) | (2 if ids is not None else 0)
+    out.append(np.bool_(with_data) if version == 4 else np.uint32(flags))
+    if with_data:
+        out += [np.uint32(tag), np.int32(cuda), np.int64(rows), np.uint32(dim), np.uint32(stride),
+                np.ascontiguousarray(data[:, :d])]
+    if ids is not None:
+        out.append(ids.astype(np.uint32))
+    path = tmp_path / f"v{version}.cagra"
+    path.write_bytes(dtype.encode("latin1").ljust(4, b"\x00") + b"".join(_record(np.asarray(a)) for a in out))
+    return path
+
+
+@pytest.mark.parametrize("version", [4, 5, 6])
+def test_cagra_files_of_each_format(version, tmp_path):
+    """Formats 4 (cuVS 25.08-25.10), 5 (25.12-26.06) and 6 (26.08-26.12) read alike: the graph, the vectors, the
+    metric."""
+    want = _cuvs.read_cagra(FILES / "fixture_sqeuclidean_default_data.cagra")
+    got = _cuvs.read_cagra(_cagra_file(tmp_path, version))
+    assert got["version"] == version and got["metric"] == want["metric"] and got["ids"] is None
+    assert np.array_equal(got["links"], want["links"]) and np.array_equal(got["vectors"], want["vectors"])
+    with pytest.raises(ValueError, match="siann reads formats 4, 5, 6"):
+        b = bytearray(_cagra_file(tmp_path, version).read_bytes())
+        p = tmp_path / "bad.cagra"
+        b[4 + 128] = 9                                                   # the version record's first data byte
+        p.write_bytes(bytes(b))
+        _cuvs.read_cagra(p)
+
+
+@pytest.mark.parametrize("version", [5, 6])
+def test_source_indices_become_the_index_s_ids(version, tmp_path):
+    """From format 5 the flag is a bitmask: source indices (each graph row's index in the original data) without the
+    vectors are read as such, not as vectors; with them, from_cagra's index answers in those ids."""
+    x = np.load(FILES / "fixture_x.npy")
+    src = 5_000 + 3 * np.arange(len(x))
+    alone = _cuvs.read_cagra(_cagra_file(tmp_path, version, with_data=False, ids=src))
+    assert alone["vectors"] is None and np.array_equal(alone["ids"], src)
+    path = _cagra_file(tmp_path, version, ids=src)
+    q = np.random.default_rng(7).standard_normal((300, 32), dtype=np.float32)
+    index = siann.Index.from_cagra(path, "l2", 0.9, device="cpu", calibration_queries=q[:200])
+    assert "its ids from cuVS's source indices" in str(index.plan)
+    found = index.search(q[200:], 10, path="cpu-graph").indices
+    assert np.isin(found, src).all()
+    truth = siann.Index(x, "l2").search(q[200:], 10).indices
+    rows = (found - 5_000) // 3
+    assert np.mean([len(set(f) & set(t)) / 10 for f, t in zip(rows, truth, strict=True)]) >= 0.85

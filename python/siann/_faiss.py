@@ -19,7 +19,12 @@ import numpy as np
 
 # The tags of FAISS's other HNSW indexes, for a refusal that names what was given.
 COMPRESSED = {b"IHNp": "IndexHNSWPQ", b"IHNs": "IndexHNSWSQ", b"IHN2": "IndexHNSW2Level", b"IHNr": "IndexHNSWRaBitQ",
-              b"IHfP": "IndexHNSWFlatPanorama", b"IHNc": "IndexHNSWCagra", b"IHc2": "IndexHNSWCagra"}
+              b"IHfP": "IndexHNSWFlatPanorama"}
+HNSW_TAGS = (b"IHNf", b"IH00", b"IHNc", b"IHc2")   # IndexHNSWFlat, IndexHNSW, IndexHNSWCagra (before and with its type)
+CAGRA_TAGS = (b"IHNc", b"IHc2")                    # IndexHNSWCagra: FAISS reads IHNc from 1.9.0, IHc2 from 1.12.0
+ID_MAPS = (b"IxMp", b"IxM2")                       # IndexIDMap, IndexIDMap2: the same on file
+FLOAT32 = 0                                        # FAISS's NumericType: Float32, Float16, UInt8, Int8
+NUMERIC = {1: "float16", 2: "uint8", 3: "int8"}
 FLAT = (b"IxF2", b"IxFI", b"IxFl")
 METRICS = {0: "ip", 1: "l2"}                       # FAISS's METRIC_INNER_PRODUCT and METRIC_L2
 
@@ -59,11 +64,14 @@ class _Reader:
 
 
 def read_hnsw(index) -> dict:
-    """A FAISS HNSW index (``faiss.IndexHNSWFlat``, or a file ``faiss.write_index`` wrote) as siann needs it:
-    "x" (n, d) float32, "metric" ("l2" or "ip"), "links" (n, 2M) int32 layer 0's links (-1 for an empty slot),
-    "layers" (siann._graph.Graph.layers: "entry", "levels", "widths", "links"), "m" (links per node on the upper
-    layers), "ef_search" (FAISS's own search width), "name" (what it was read from), "version" (FAISS's version for an
-    index passed in memory; None for a file, which does not record the version that wrote it)."""
+    """A FAISS HNSW index (``faiss.IndexHNSWFlat`` or ``faiss.IndexHNSWCagra`` at float32, either inside a
+    ``faiss.IndexIDMap`` or not; or a file ``faiss.write_index`` wrote) as siann needs it: "x" (n, d) float32, "metric"
+    ("l2" or "ip"), "links" (n, 2M) int32 layer 0's links (-1 for an empty slot), "layers" (siann._graph.Graph.layers:
+    "entry", "levels", "widths", "links"; None for an ``IndexHNSWCagra`` searched from layer 0 alone, as FAISS
+    searches it), "m" (links per node on the upper layers), "ef_search" (FAISS's own search width), "kind" (FAISS's
+    class), "ids" (each row's id from an ``IndexIDMap``; None without one), "name" (what it was read from), "version"
+    (FAISS's version for an index passed in memory; None for a file, which does not record the version that wrote
+    it)."""
     version = None
     if isinstance(index, (str, os.PathLike)):
         name = os.path.basename(os.fspath(index))
@@ -78,13 +86,36 @@ def read_hnsw(index) -> dict:
         buf, version = faiss.serialize_index(index), faiss.__version__
     r = _Reader(buf, name)
     tag = r.tag()
+    ids = None
+    if tag in ID_MAPS:                             # an IndexIDMap: its header, the index it wraps, then the ids
+        r.header()
+        h = _read_hnsw_index(r, r.tag(), name)
+        ids = np.array(r.vector("<i8"), dtype=np.int64)
+        if len(ids) != len(h["x"]) or len(np.unique(ids)) != len(ids):
+            raise ValueError(f"{name}: its IndexIDMap does not give each of its {len(h['x']):,} vectors its own id")
+    else:
+        h = _read_hnsw_index(r, tag, name)
+    return h | {"ids": ids, "name": name, "version": version}
+
+
+def _read_hnsw_index(r: _Reader, tag: bytes, name: str) -> dict:
+    """The HNSW index tagged ``tag`` that ``r`` stands at: read_hnsw's dict but for "ids", "name" and "version"."""
     if tag in COMPRESSED:
         raise TypeError(f"{name} is FAISS's {COMPRESSED[tag]}, whose vectors are stored compressed: siann reads an "
-                        "HNSW index whose vectors are stored as they are (faiss.IndexHNSWFlat)")
-    if tag not in (b"IHNf", b"IH00"):
+                        "HNSW index whose vectors are stored as they are (faiss.IndexHNSWFlat, or IndexHNSWCagra at "
+                        "float32)")
+    if tag not in HNSW_TAGS:
         raise TypeError(f"{name} is not a FAISS HNSW index (faiss.IndexHNSWFlat): its FAISS tag is "
                         f"{tag.decode('latin-1')!r}")
     head = r.header()
+    base_only = False
+    if tag in CAGRA_TAGS:                          # IndexHNSWCagra: keep_max_size_level0, base_level_only, entry points
+        r.take(1)
+        base_only = bool(r.scalar("u1"))
+        r.scalar("<i4")
+        if tag == b"IHc2" and (numeric := r.scalar("<i4")) != FLOAT32:
+            raise TypeError(f"{name} is FAISS's IndexHNSWCagra at {NUMERIC.get(numeric, f'numeric type {numeric}')}, "
+                            "whose vectors are stored compressed: siann reads it at float32")
     metric = METRICS.get(head["metric"])
     if metric is None:
         raise ValueError(f"{name} is built by FAISS metric {head['metric']}: siann reads L2 and inner product")
@@ -114,8 +145,10 @@ def read_hnsw(index) -> dict:
     links = np.ascontiguousarray(neighbors[offsets[:n, None] + np.arange(width0)], dtype=np.int32)
     top = int(levels.max()) - 1
     widths = [int(cum[level + 1] - cum[level]) for level in range(1, top + 1)]
-    upper = [neighbors[offsets[i] + width0:offsets[i] + cum[levels[i]]] for i in np.flatnonzero(levels > 1)]
-    layers = {"entry": int(entry), "levels": np.ascontiguousarray(levels - 1, dtype=np.uint32), "widths": widths,
-              "links": np.ascontiguousarray(np.concatenate(upper) if upper else np.zeros(0), dtype=np.int64)}
+    layers = None
+    if not base_only:                              # IndexHNSWCagra's base_level_only: layer 0 alone, as FAISS searches
+        upper = [neighbors[offsets[i] + width0:offsets[i] + cum[levels[i]]] for i in np.flatnonzero(levels > 1)]
+        layers = {"entry": int(entry), "levels": np.ascontiguousarray(levels - 1, dtype=np.uint32), "widths": widths,
+                  "links": np.ascontiguousarray(np.concatenate(upper) if upper else np.zeros(0), dtype=np.int64)}
     return {"x": x, "metric": metric, "links": links, "layers": layers, "m": widths[0] if widths else width0 // 2,
-            "ef_search": int(ef_search), "name": name, "version": version}
+            "ef_search": int(ef_search), "kind": "IndexHNSWCagra" if tag in CAGRA_TAGS else "IndexHNSWFlat"}

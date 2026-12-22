@@ -67,7 +67,8 @@ index.add(more_vectors)                   # linked into the graph at the next me
 index.save("graph.siann")                 # served from Rust like any index
 ```
 
-- **The file** is cuVS's (`cuvs.neighbors.cagra.save`), with the vectors (cuVS's default) or without them, then
+- **The file** is cuVS's (`cuvs.neighbors.cagra.save`, any of its formats from cuVS 25.08 to 26.12; source indices,
+  where the file has them, become the index's ids), with the vectors (cuVS's default) or without them, then
   passed as `xb=` in the graph's order; or mlxvs's (`mlxvs.CagraIndex.save`, a safetensors file with the vectors).
   siann reads both itself, wherever it runs, without cuVS or MLX. Vectors passed and stored must be equal; vectors
   passed alone are checked against the graph (each vector's links far nearer than other vectors), so that vectors
@@ -132,8 +133,9 @@ mlxvs runs NVIDIA cuVS's methods on MLX, on Apple silicon. On an M3 Max:
 
 ## HNSW graphs FAISS built
 
-An HNSW graph [FAISS](https://github.com/facebookresearch/faiss) built (`faiss.IndexHNSWFlat`, by L2 or inner
-product) becomes a siann index too, searched by siann's engine with its early-termination rules, which FAISS's own
+An HNSW graph [FAISS](https://github.com/facebookresearch/faiss) built (`faiss.IndexHNSWFlat`, or
+`faiss.IndexHNSWCagra` at float32, searched from its bottom layer alone where its `base_level_only` says so; either
+inside a `faiss.IndexIDMap`, whose ids the index keeps; by L2 or inner product) becomes a siann index too, searched by siann's engine with its early-termination rules, which FAISS's own
 HNSW search does not have (it stops by the width alone):
 
 ```python
