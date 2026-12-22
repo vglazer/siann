@@ -65,7 +65,8 @@ Pass queries when you have them, drawn like the ones the index will serve; 1,000
 before you had them, or grown from empty, takes them later: `index.calibrate(queries)` recalibrates nprobe
 on them at once and keeps them for every later recalibration. To trade recall
 for speed by hand, `search(..., nprobe=)` overrides the calibrated value for one search, and `kind=` picks
-exact search or the IVF regardless of which was faster.
+exact search, the IVF or the graph. With a recall target, `kind="auto"` builds the IVF and the graph on every
+machine; only with `tune=True` may it keep exact search, where measured routes find it fastest at every batch size.
 
 ## Approximate search: where each batch runs
 

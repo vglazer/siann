@@ -105,3 +105,13 @@ def test_plan_explains_the_choice():
 @gpu_only
 def test_auto_routing_by_default():
     assert siann.Index(np.ones((6, 4), dtype=np.float32), "l2").plan.device == "auto"
+
+
+def test_an_untuned_index_s_kind_does_not_depend_on_timing():
+    """With a recall target and no tuning, kind="auto" builds the IVF and the graph at any size: its routes are
+    siann's defaults, which time nothing, so the kind is the same on every machine (only tune=True may keep exact
+    search, by measured routes)."""
+    rng = np.random.default_rng(31)
+    for n, d in ((800, 8), (6_000, 24)):
+        index = siann.Index(rng.standard_normal((n, d), dtype=np.float32), "l2", recall=0.95)
+        assert index.kind == "graph"

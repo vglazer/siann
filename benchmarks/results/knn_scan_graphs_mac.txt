@@ -1,0 +1,10 @@
+# siann 3.3.0, macOS-15.6.1-arm64-arm-64bit
+dbpedia (200,000 x 1536): widths 41 (CPU scan), 41 (GPU scan)
+  links differing: 0.08% of each vector's (mean)
+  cpu scan's graph at width 41: held-out recall 0.9516, 1,082 distances per query
+  gpu scan's graph at width 41: held-out recall 0.9517, 1,082 distances per query
+glove (1,183,514 x 100): widths 682 (CPU scan), 683 (GPU scan)
+  links differing: 0.15% of each vector's (mean)
+  cpu scan's graph at width 682: held-out recall 0.9455, 12,500 distances per query
+  gpu scan's graph at width 682: held-out recall 0.9454, 12,499 distances per query
+  gpu scan's graph at width 683: held-out recall 0.9456, 12,514 distances per query

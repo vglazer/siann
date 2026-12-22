@@ -268,7 +268,10 @@ overtakes the CPU as vectors grow: on an M3 Max its scan ran at 0.36 of the CPU'
 768 is a coarse one above that crossover, for Macs whose GPU is smaller beside their CPU. With `tune=True` it
 is timed when the graph is built, interleaved (several rounds, every scan in each, the order reversed every other
 round; the default kept unless another is 10% faster).
-They find nearly the same neighbors, not always the same (near-ties, and the GPU's float16 lists): by the rule, or
+They find nearly the same neighbors, not always the same (near-ties, and the GPU's float16 lists), and build what
+is, in effect, the same graph: the CPU's scan and the GPU's left 0.08% of DBpedia's links different (its first
+200,000) and 0.15% of GloVe-100's, the calibrated widths equal or one apart, and held-out recall at one width within
+0.0001 (`knn_scan_graphs.py`, `knn_scan_graphs_mac.txt`). By the rule, or
 with one scan named (`graph_knn_scan="cpu"`, `"cpu-blas"` or `"gpu"`), a build repeats exactly on the same machine;
 timed, a rebuild can differ slightly when another scan wins, as on a busy machine. The plan and the saved index
 record the scan used either way.
