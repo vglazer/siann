@@ -16,7 +16,7 @@ in place of siann's, where you name it.
 ## What siann does with a plug-in
 
 By default (`graph_builder="auto"`), with a plug-in installed for the index's GPU backend and metric, **the plug-in
-builds the graph**: a CAGRA graph like siann's own, 32 links per vector, built faster. siann's own search serves it,
+builds the graph**: a CAGRA graph like siann's own, at the same degree (`graph_degree=`, 32 by default), built faster. siann's own search serves it,
 on the GPU as everywhere else (`graph_search="siann"`, the default). A plug-in that cannot run there (another
 backend, L1 or L-infinity, no GPU) is left aside and siann's builder builds, the plan saying why.
 
@@ -74,11 +74,14 @@ index.save("graph.siann")                 # served from Rust like any index
   and pass them.
 - **The metric** must suit the graph: `"l2"` from an L2 graph, `"ip"` from an inner-product one, `"cosine"` from any
   of the three. The plan names the graph's metric and where it came from.
-- **64 links become 32.** cuVS builds 64 links per vector by default, siann searches 32: siann prunes the 64 as its
-  own build prunes its candidates (each list ordered nearest first, then CAGRA's detour counting). On SIFT's first
-  200,000 the pruned graph searches as fast as the 64 links at recall 0.95 and 0.99 (within 4%), and as siann's own
-  graph; cutting to the first 32 instead is 16-19% slower at 0.99 (`benchmarks/graph_import.py`). A graph of 32
-  links is taken as it is.
+- **The links are kept as built** where their number is one of siann's degrees (16, 32, 64, 128): cuVS's default 64
+  stays 64, which searched 1.1-1.3 times as fast as 32 links on SIFT1M, GloVe-100 and NYTimes-256 on the CPU
+  (`benchmarks/graph_degree.py`). Another number is pruned to the largest of those below it, and
+  `from_cagra(..., graph_degree=32)` prunes to fewer, as siann's own build prunes its candidates (each list ordered
+  nearest first, then CAGRA's detour counting): on SIFT's first 200,000, 64 links pruned so searched as fast as the
+  64 at recall 0.95 and 0.99 (within 4%), where cutting to the first 32 was 16-19% slower at 0.99
+  (`benchmarks/graph_import.py`). Apple's Metal search takes 32 links alone, so on a Mac a graph of another degree is
+  searched on the CPU.
 - **To study the graph as it was built,** `siann.read_cagra(path)` reads either file without making an index:
   a `siann.CagraGraph` with the links as built (all of cuVS's 64, none pruned; -1 for an empty slot), the metric,
   the dimensions, and the vectors where the file holds them. A graph cuVS built on an NVIDIA GPU can then be

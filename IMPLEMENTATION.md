@@ -45,7 +45,7 @@ flowchart TB
     build(["siann.Index(xb, metric, recall=?)"]) --> target{"recall<br/>target?"}
     target -- no --> exact["exact search"]
     target -- yes --> ivf["IVF: siann's k-means lists,<br/>nprobe calibrated to the target"]
-    ivf --> cagra["graph: 32 links per vector,<br/>search widths calibrated to the target"]
+    ivf --> cagra["graph: 32 links per vector (graph_degree=),<br/>search widths calibrated to the target"]
     cagra --> table["every path timed at 1 to 4,096 queries:<br/>a table of the fastest at each batch size"]
     table --> everywhere{"exact search the fastest<br/>at every size?"}
     everywhere -- yes --> exact
@@ -242,7 +242,10 @@ data whose coordinates are integers from 0 to 255 (lossless).
 
 A graph index links each vector to some of its near neighbors and searches by walking the links, keeping the best
 candidates found, so a query touches far fewer vectors than an IVF scans. siann's graphs are CAGRA graphs: one
-level, 32 links per vector. It also searches HNSW graphs FAISS built (below).
+level, 32 links per vector by default (`graph_degree=`: 16, 32, 64 or 128, each vector's links pruned from twice as
+many nearest; 64, cuVS's default, searched 1.1-1.3 times as fast as 32 on the CPU on SIFT1M, GloVe-100 and
+NYTimes-256, `graph_degree.py`; Apple's Metal search takes 32 alone, so on a Mac another degree is searched on the
+CPU). It also searches HNSW graphs FAISS built (below).
 
 **Building.** siann's builder runs wherever siann does, on the CPU or a GPU, for every metric: each vector's 64 nearest, found roughly by the
 index's own IVF, then CAGRA's pruning in Rust, which keeps the 32 links with the fewest detours (other links that

@@ -22,6 +22,13 @@ serving API) changes only with a new major version. Earlier releases are describ
   (`"tau"`, `"beta"`, `"epsilon"`), never tried by calibration: they did no better than the depth there. The Rust
   search matches the CAGRA study's offline copy on every query, at depth 10 (Patience in Proximity as 3.3 searched
   it), deeper, and with decaying weights.
+- **`graph_degree=`:** the links per vector of a graph siann builds (or a plug-in builds for it), 16, 32 (the default),
+  64 or 128, each vector's pruned from twice as many nearest; 64, cuVS's default, searched 1.1-1.3 times as fast as
+  32 on SIFT1M, GloVe-100 and NYTimes-256 on the CPU. Saved, loaded and served from Rust at its degree, and kept by
+  rebuilds. Apple's Metal search takes 32 links alone: on a Mac a graph of another degree is searched on the CPU.
+- **What changes for imported graphs: `Index.from_cagra` keeps a graph's links as built** where their number is one
+  of siann's degrees (cuVS's default 64 stays 64; it was pruned to 32), else prunes to the largest below it;
+  `graph_degree=32` prunes as before. On a Mac such a graph is now searched on the CPU (Metal takes 32 links).
 - **`index.calibrate(queries)` recalibrates the graph too:** its search widths and early-termination rule, as at
   the build (`stop` as given there), as TUNING said it did; it had recalibrated only the IVF's nprobe.
 - **A merge recalibrates a grown graph's width with the width alone:** it had calibrated it under the rule kept

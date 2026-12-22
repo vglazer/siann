@@ -15,8 +15,19 @@ import numpy as np
 
 from ._backends import to_torch
 
-DEGREE = 32              # links per vector, pruned from INTERMEDIATE, as in mlxvs's and cuVS's defaults
-INTERMEDIATE = 64
+DEGREE = 32              # links per vector by default (graph_degree=), each pruned from twice as many candidates
+INTERMEDIATE = 64        # the candidates at the default degree (2 * DEGREE), as cuVS's and mlxvs's builds take them
+# graph_degree=: powers of two, which every search of siann's can take (the Triton search's lanes; Apple's Metal search
+# takes 32 alone, so a graph of another degree is searched on the CPU there), up to the CPU search's 128
+DEGREES = (16, 32, 64, 128)
+METAL_DEGREE = 32        # what Apple's Metal search takes (siann.graph_metal)
+
+
+def check_degree(degree) -> int:
+    """Index(graph_degree=...) checked: one of DEGREES."""
+    if isinstance(degree, bool) or not isinstance(degree, (int, np.integer)) or int(degree) not in DEGREES:
+        raise ValueError(f"graph_degree must be one of {', '.join(map(str, DEGREES))}, not {degree!r}")
+    return int(degree)
 MAX_ITOPK = 1024         # the widest GPU search calibration tries
 MAX_EF = 1024            # the widest CPU search
 # The CPU search's entry vectors: siann's default number, and the fewer calibration tries, kept only where they reach
@@ -211,7 +222,7 @@ def triton_search(gpu_backend: str | None) -> bool:
 class Graph:
     """A CAGRA graph over ``x`` (the IVF's vectors), searched by ``metric`` (any of ALL_METRICS), its rows stored
     as bytes where the IVF's lists are, else as float16 on the GPU and float32 on the CPU. Built (unless ``links``
-    (n, DEGREE) are given, as when loading, or ``cagra``, an mlxvs index already built) by the GPU backend's
+    (n, degree) are given, as when loading, or ``cagra``, an mlxvs index already built) by the GPU backend's
     plug-in (``plugin``: cuVS on NVIDIA GPUs, mlxvs on MLX) where ``builder`` names it, or is "auto" and the
     plug-in can (plugin_missing), otherwise by siann's own builder, which reuses ``ivf`` (the index's IVF over
     ``x``) for each vector's nearest, on ``gpu`` where given, else on the CPU; ``self.builder`` says which.
@@ -221,7 +232,7 @@ class Graph:
 
     def __init__(self, x: np.ndarray, metric: str, storage: str, links: np.ndarray | None = None, cagra=None,
                  ivf=None, gpu: str | None = None, rows=None, builder: str = "auto", searcher: str = "siann",
-                 knn_scan: str = "auto"):
+                 knn_scan: str = "auto", degree: int = DEGREE):
         self.x, self.metric, self.storage = x, metric, storage
         self.gpu, self._rows, self.builder_choice, self.searcher = gpu, rows, builder, searcher
         self._dev = None                               # siann's GPU search: the rows, links and entries there
@@ -242,6 +253,8 @@ class Graph:
         self.plugin = plugin_for(gpu)
         self._cuvs = None                              # cuVS's index (siann._cuvs.Cagra), built or from the links
         self._links = None if links is None else np.ascontiguousarray(links, dtype=np.int32)
+        # links per vector: as given (loaded, imported, grown), else as built, each pruned from twice as many
+        self.degree = int(links.shape[1]) if links is not None else int(degree)
         self._cagra = cagra
         self._core = None                              # the IVF's core, once the graph belongs to an IVF
         self._lock = threading.Lock()
@@ -255,25 +268,27 @@ class Graph:
                 builder == "auto" and knn_scan in ("auto", "timed") and plugin_missing(self.plugin, metric, gpu) is None))
             if by_plugin and self.plugin == "mlxvs":
                 import mlxvs
-                self._cagra = mlxvs.CagraIndex.build(x, graph_degree=DEGREE, metric=METRICS[metric],
-                                                     intermediate_graph_degree=INTERMEDIATE, dtype=self.dtype)
+                self._cagra = mlxvs.CagraIndex.build(x, graph_degree=self.degree, metric=METRICS[metric],
+                                                     intermediate_graph_degree=2 * self.degree, dtype=self.dtype)
                 self.builder = f"mlxvs {mlxvs_version()}"
             elif by_plugin:
                 from ._cuvs import Cagra, cuvs_version
-                self._cuvs = Cagra.build(x, metric, DEGREE, INTERMEDIATE)
+                self._cuvs = Cagra.build(x, metric, self.degree, 2 * self.degree)
                 self._links = self._cuvs.links()
                 self.builder = f"cuVS {cuvs_version()}"
             else:
                 from ._graph_build import build_links
-                self._links, times = build_links(x, metric, DEGREE, INTERMEDIATE, device="gpu" if gpu else "cpu",
+                self._links, times = build_links(x, metric, self.degree, 2 * self.degree, device="gpu" if gpu else "cpu",
                                                  gpu=gpu, ivf=ivf, scan=knn_scan)
                 self.builder, self.knn_scan = "siann", times["scan"]
             self.build_seconds = time.perf_counter() - t
 
     @property
     def siann_gpu(self) -> bool:
-        """Whether siann's own search runs on the GPU here: any GPU backend, any metric."""
-        return self.gpu is not None and self.searcher == "siann" and "siann" not in self.short
+        """Whether siann's own search runs on the GPU here: any GPU backend, any metric, any of DEGREES on NVIDIA
+        GPUs (Triton) and 32 links on Apple's (Metal)."""
+        return (self.gpu is not None and self.searcher == "siann" and "siann" not in self.short
+                and (self.degree == METAL_DEGREE or triton_search(self.gpu)))
 
     @property
     def plugin_gpu(self) -> bool:
@@ -349,7 +364,7 @@ class Graph:
         from ._pace import paced
         dev = self._on_device()
         n, d = self.x.shape
-        per_query = width * DEGREE * d                                # roughly: each expansion's distances
+        per_query = width * self.degree * d                           # roughly: each expansion's distances
         if triton_search(self.gpu):
             from . import triton_graph
             ent = dev["entries"].get(width)
@@ -394,7 +409,7 @@ class Graph:
         import mlx.core as mx
 
         from ._memory import budget
-        step = max(1024, budget("mlx") // (64 * width + 4 * DEGREE * width) // 1024 * 1024)
+        step = max(1024, budget("mlx") // (64 * width + 4 * self.degree * width) // 1024 * 1024)
         cagra = self._gpu()
         out = []
         for s in range(0, len(q), step):
@@ -413,7 +428,7 @@ class Graph:
                     from ._cuvs import Cagra
                     self._cuvs = Cagra.from_links(self.x, self.links(), self.metric)
         cuvs = self._cuvs
-        per_query = width * DEGREE * self.x.shape[1]
+        per_query = width * self.degree * self.x.shape[1]
         return np.concatenate(paced(("cuvs", "graph", self.metric), len(q), per_query, 1 << 16,
                                     lambda a, b: cuvs.search(q[a:b], k, width), width=width))
 

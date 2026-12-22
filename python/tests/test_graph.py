@@ -260,3 +260,37 @@ def test_kind_graph_stays_on_the_graph_when_its_gpu_search_is_left_out(monkeypat
     g = index._ivf.graph
     assert g.ef > 512 and not g.on_gpu                           # the state: wide on the CPU, left out on the GPU
     assert {index._ivf_path(b, None) for b in (1, 16, 256, 4096)} == {"cpu-graph"}
+
+
+@pytest.mark.parametrize("degree", [16, 64])
+def test_graph_degree_builds_saves_loads_and_serves(degree, tmp_path):
+    """graph_degree= sets the links per vector of a graph siann builds: the plan says it, the saved index keeps it
+    (and rebuilds take it), and Rust serves it with the same neighbors; a bad degree is refused."""
+    from siann._cpu import Core
+    x = clustered(3_000, 16, 21)
+    q = clustered(200, 16, 22)
+    index = siann.Index(x, "l2", recall=0.9, kind="graph", graph_builder="siann", graph_degree=degree,
+                        calibration_queries=q, device="cpu")
+    g = index._ivf.graph
+    assert g.links().shape == (len(x), degree) and g.degree == degree
+    assert f"CAGRA ({degree} links per vector)" in str(index.plan)
+    found = index.search(q, 10, path="cpu-graph").indices
+    index.save(tmp_path / "d.siann")
+    back = siann.Index.load(tmp_path / "d.siann", device="cpu")
+    assert back._ivf.graph.degree == degree and back._graph_degree == degree
+    assert np.array_equal(back.search(q, 10, path="cpu-graph").indices, found)
+    served = Core.load(tmp_path / "d.siann").graph_stats(np.ascontiguousarray(q), 10, g.ef)
+    assert np.array_equal(served[0], index._ivf.core("graph").graph_stats(q, 10, g.ef)[0])
+    for bad in (0, 33, 256, 32.0, True, "64"):
+        with pytest.raises(ValueError, match="graph_degree must be one of"):
+            siann.Index(x[:500], "l2", recall=0.9, graph_degree=bad)
+
+
+def test_a_graph_of_another_degree_is_searched_on_the_cpu_where_the_gpu_search_takes_32():
+    """Apple's Metal search takes 32 links per vector: siann's GPU search of a graph of another degree is left to the
+    CPU there (Triton's takes any of siann's degrees)."""
+    from siann._graph import Graph
+    x = clustered(500, 8, 23)
+    links = np.zeros((500, 64), dtype=np.int32)
+    assert not Graph(x, "l2", "float32", links=links, gpu="mlx").siann_gpu
+    assert Graph(x, "l2", "float32", links=links[:, :32], gpu="mlx").siann_gpu

@@ -136,8 +136,8 @@ Where siann differs today:
 - Not yet uniform: the default graph builder is a plug-in's where one is installed for the GPU backend
   (`graph_builder="auto"`); the default neighbor scan depends on the platform, and the scans find nearly but not
   exactly the same neighbors; `kind="auto"` keeps exact search or the IVF by which is faster on the build machine;
-  Apple's GPU graph search takes 32 links per vector and is left out beyond the widest search its threadgroup memory
-  holds; the GPU searches have no early termination and do not search HNSW graphs.
+  Apple's GPU graph search takes 32 links per vector (a graph of another `graph_degree` is searched on the CPU there)
+  and is left out beyond the widest search its threadgroup memory holds; the GPU searches have no early termination and do not search HNSW graphs.
 
 ## Code layout
 
@@ -182,7 +182,7 @@ flowchart TB
 | --- | --- |
 | `python/siann/_index.py` | `siann.Index`: building, searching, the plan, exact routing |
 | `python/siann/_ivf.py` | The IVF behind `Index(recall=)`: calibration, the timed choice against exact search, measured routing |
-| `python/siann/_graph.py`, `_graph_build.py` | The graph index: built by siann's own builder or a plug-in (cuVS, mlxvs), or imported (`Index.from_cagra`, pruned to 32 links; `Index.from_hnsw`, layer 0 as built with HNSW's upper layers); grown at each merge by siann's extend; searched on the CPU, and on the GPU by siann's own search or the plug-in's |
+| `python/siann/_graph.py`, `_graph_build.py` | The graph index: built by siann's own builder or a plug-in (cuVS, mlxvs), or imported (`Index.from_cagra`, its links kept where their number is one of siann's degrees; `Index.from_hnsw`, layer 0 as built with HNSW's upper layers); grown at each merge by siann's extend; searched on the CPU, and on the GPU by siann's own search or the plug-in's |
 | `crates/siann/src/index.rs`, `npz.rs` | The crate's serving API: an index file read (its zip of NumPy arrays and JSON metadata) and searched on the CPU by the same paths the Python package calls |
 | `python/siann/_cuvs.py` | cuVS as a plug-in: its CAGRA build and search, and its CAGRA file format, read and written |
 | `python/siann/_faiss.py` | FAISS's HNSW graphs (`IndexHNSWFlat`), read for `Index.from_hnsw` from FAISS's file format with NumPy alone: the vectors, layer 0's links and the upper layers |

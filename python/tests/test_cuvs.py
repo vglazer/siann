@@ -104,14 +104,19 @@ def test_a_cuvs_graph_pruned_to_32():
 
 
 def test_from_cagra_imports_a_cuvs_graph(tmp_path):
-    """siann.Index.from_cagra over a graph cuVS built: pruned to 32 links, calibrated, searched, saved and loaded
-    with the same neighbors; the plan says where the graph came from."""
+    """siann.Index.from_cagra over a graph cuVS built: its 64 links kept as built (pruned to 32 where graph_degree=32
+    asks), calibrated, searched, saved and loaded with the same neighbors and degree; the plan says where the graph
+    came from."""
     x = np.load(FILES / "fixture_x.npy")
     q = np.random.default_rng(5).standard_normal((300, 32), dtype=np.float32)
     index = siann.Index.from_cagra(FILES / "fixture_sqeuclidean_default_data.cagra", "l2", 0.9, device="cpu",
                                    calibration_queries=q[:200])
-    assert "imported from fixture_sqeuclidean_default_data.cagra (an L2 graph, 64 links per vector, pruned to 32 by siann)" \
-        in str(index.plan)
+    assert "imported from fixture_sqeuclidean_default_data.cagra (an L2 graph, 64 links per vector)" in str(index.plan)
+    assert index._ivf.graph.links().shape == (len(x), 64) and "CAGRA (64 links per vector)" in str(index.plan)
+    pruned = siann.Index.from_cagra(FILES / "fixture_sqeuclidean_default_data.cagra", "l2", 0.9, device="cpu",
+                                    calibration_queries=q[:200], graph_degree=32)
+    assert "(an L2 graph, 64 links per vector, pruned to 32 by siann)" in str(pruned.plan)
+    assert pruned._ivf.graph.links().shape == (len(x), 32)
     assert "cpu-graph" in index.paths
     found = index.search(q[200:], 10, path="cpu-graph").indices
     truth = siann.Index(x, "l2").search(q[200:], 10).indices
@@ -119,6 +124,7 @@ def test_from_cagra_imports_a_cuvs_graph(tmp_path):
     index.save(tmp_path / "imported.siann")
     back = siann.Index.load(tmp_path / "imported.siann", device="cpu")
     assert np.array_equal(back.search(q[200:], 10, path="cpu-graph").indices, found)
+    assert back._ivf.graph.degree == 64 and back._graph_degree == 64          # a rebuild after removals: 64 too
     cos = siann.Index.from_cagra(FILES / "fixture_sqeuclidean_default_data.cagra", "cosine", 0.9, device="cpu")
     assert "cpu-graph" in cos.paths                                        # cosine from an L2 graph
     ip = siann.Index.from_cagra(FILES / "fixture_inner_product_32_nodata.cagra", "ip", 0.9, xb=x, device="cpu")

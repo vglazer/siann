@@ -4,9 +4,8 @@ searched by siann's CPU search, the same storage (siann's choice), at matched he
 
 `faiss_factored.py` found FAISS's best-tuned HNSW graph better than siann's CAGRA graph on GloVe-100 and NYTimes-256
 under one engine, at twice the degree; this asks whether the degree is the difference. siann builds 32 links per
-vector, pruned from each vector's 64 nearest (`siann._graph.DEGREE`, `INTERMEDIATE`); the degree-64 graph is built
-with those set to 64 and 128 for its build alone (cuVS's defaults; internal settings, so this graph is searched on
-the CPU only: siann's Metal search takes 32 links a step). Graphs with `graph_knn_scan="cpu"` (the same graph each
+vector by default, pruned from each vector's 64 nearest; the degree-64 graph is built with `graph_degree=64`
+(pruned from 128, cuVS's defaults; searched on the CPU here: siann's Metal search takes 32 links a step). Graphs with `graph_knn_scan="cpu"` (the same graph each
 build); FAISS's graph is `faiss_factored.py`'s saved under --dir.
 
 Per dataset: each graph's width alone at the smallest width whose held-out recall@10 reaches CAGRA-32's at its
@@ -24,7 +23,6 @@ import time
 from pathlib import Path
 
 import siann
-import siann._graph
 
 import numpy as np
 from datasets import load
@@ -49,15 +47,10 @@ def degree64(dataset: str, xb: np.ndarray, xq: np.ndarray, folder: Path) -> sian
     path = folder / f"{dataset}-degree64.siann"
     if path.exists():
         return siann.Index.load(path, device="cpu")
-    saved = siann._graph.DEGREE, siann._graph.INTERMEDIATE
-    siann._graph.DEGREE, siann._graph.INTERMEDIATE = 64, 128
-    try:
-        t = time.perf_counter()
-        index = siann.Index(xb, CASES[dataset][1], recall=TARGET, kind="graph", graph_knn_scan="cpu",
-                            calibration_queries=xq[:1000], stop="auto", device="cpu")
-        print(f"  CAGRA, 64 links: built in {time.perf_counter() - t:.0f} s", flush=True)
-    finally:
-        siann._graph.DEGREE, siann._graph.INTERMEDIATE = saved
+    t = time.perf_counter()
+    index = siann.Index(xb, CASES[dataset][1], recall=TARGET, kind="graph", graph_knn_scan="cpu",
+                        calibration_queries=xq[:1000], stop="auto", device="cpu", graph_degree=64)
+    print(f"  CAGRA, 64 links: built in {time.perf_counter() - t:.0f} s", flush=True)
     assert index._ivf.graph.links().shape[1] == 64
     index.save(path)
     return index

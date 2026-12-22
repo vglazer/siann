@@ -50,7 +50,7 @@ def test_from_cagra_imports_an_mlxvs_graph(tmp_path):
     back = siann.Index.load(tmp_path / "m.siann", device="cpu")
     assert np.array_equal(back.search(q[200:], 10, path="cpu-graph").indices, found)
     cos = siann.Index.from_cagra(FILES / "mlxvs_cosine_64.safetensors", "cosine", 0.9, device="cpu")
-    assert "(a cosine graph, 64 links per vector, pruned to 32 by siann)" in str(cos.plan)
+    assert "(a cosine graph, 64 links per vector)" in str(cos.plan)                # kept as built
     ip = siann.Index.from_cagra(FILES / "mlxvs_ip_float16.safetensors", "ip", 0.9, device="cpu")
     assert ip.kind == "graph"
 
