@@ -42,6 +42,16 @@ serving API) changes only with a new major version. Earlier releases are describ
 - **A merge recalibrates a grown graph's width with the width alone:** it had calibrated it under the rule kept
   before, whose early stops could leave no width reaching the target, so that after `add()` an index with a kept
   rule could end up "kept below the target" at the widest search.
+- **The imports take `require_recall=`** as `siann.Index` does: `Index.from_cagra` and `Index.from_hnsw` with
+  `require_recall=False` keep a graph that falls short of the target, at its widest search, with the recall it
+  reached (`index.graph_recall`); they refused it, as they still do by default.
+- **`Index.from_cagra(..., graph_degree=)` refuses a degree above the graph's links** (an import can prune, never add
+  links); it had kept the graph's own degree without saying so.
+- **`siann.read_cagra` gives cuVS's source indices** (`CagraGraph.ids`, int64) where the file has them.
+- **The Rust crate's rules in its documented API:** `Rules`, `Stop`, `Terminus` and `Decay` (with `STOP_K` and
+  `TERMINUS_DEPTH`) at the crate's root, where `Index::graph_rules` returns them, and
+  `Index::search_with_rules(queries, k, method, rules)` searching by other rules than the index keeps (Python's
+  `search(stop=...)`); before, they were in a module the docs leave out.
 - **`index.to_cagra(path, version=6)`: a graph written to cuVS's CAGRA format,** any graph as it is (an HNSW graph's
   upper layers left out), the vectors included, the ids as source indices, in cuVS's format 6, 5 or 4 (each cuVS
   reads its own alone); format 5 byte for byte as cuVS 26.06 writes it (PLUGINS, "Carrying graphs between libraries").

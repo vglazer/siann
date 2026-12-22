@@ -16,7 +16,7 @@
 //! layers first), for L2, cosine, inner product, L1 and L-infinity; each batch takes the CPU path the file's
 //! routes give for its size (siann's defaults, or those `index.tune()` measured), at the calibrated widths and
 //! with the early-termination rules calibration kept (Adaptive Beam Search, Terminus), unless
-//! [`Index::search_with`] names one. Scores are each metric's natural value (the distance for L2, L1 and
+//! [`Index::search_with`] names a method or [`Index::search_with_rules`] other [`Rules`]. Scores are each metric's natural value (the distance for L2, L1 and
 //! L-infinity; the similarity for cosine and inner product). The same code is the Python package's CPU engine;
 //! its other modules are internal.
 
@@ -54,6 +54,7 @@ mod tests;
 #[doc(hidden)]
 pub mod vectors;
 
+pub use graph::{Decay, Rules, STOP_K, Stop, TERMINUS_DEPTH, Terminus};
 pub use index::{Error, Index, Method, Neighbors, SearchPath};
 #[doc(hidden)]
 pub use index::{FORMAT, FORMAT_VERSION, GraphStats};

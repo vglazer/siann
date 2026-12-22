@@ -587,11 +587,11 @@ impl Index {
     }
 
     /// The graph search's early-termination rules, as calibration kept them (None without a graph): Adaptive Beam
-    /// Search ([`crate::graph::Stop`]: a search stops before a candidate whose score is more than its factor times
-    /// the 10th nearest found's; squared distances for L2 and cosine) and Terminus ([`crate::graph::Terminus`]: a
+    /// Search ([`crate::Stop`]: a search stops before a candidate whose score is more than its factor times
+    /// the 10th nearest found's; squared distances for L2 and cosine) and Terminus ([`crate::Terminus`]: a
     /// search stops after its patience in expansions in a row without progress among the nearest found); either,
-    /// both or neither.
-    pub fn graph_rules(&self) -> Option<crate::graph::Rules> {
+    /// both or neither. [`Index::search_with_rules`] searches by others.
+    pub fn graph_rules(&self) -> Option<crate::Rules> {
         self.approx
             .as_ref()
             .and_then(|a| a.graph.as_ref().map(|g| g.0.rules()))
@@ -631,15 +631,17 @@ impl Index {
         self.search_with_rules(queries, k, method, None)
     }
 
-    /// As [`Index::search_with`], a graph search applying `rules` (`siann::graph::Rules`) in place of the
-    /// early-termination rules the index keeps, where given.
-    #[doc(hidden)] // the Python package's search(stop=...); not part of the crate's API
+    /// As [`Index::search_with`], the graph's search applying `rules` in place of the early-termination rules the
+    /// index keeps, where given (as Python's `search(stop=...)`): `Some(Rules::default())` searches by the width
+    /// alone; `None` keeps the index's ([`Index::graph_rules`]). Rules apply only where the search takes the graph,
+    /// and are refused where they cannot apply (Adaptive Beam Search's factor below 1 or on the inner product,
+    /// Terminus's patience or depth 0).
     pub fn search_with_rules(
         &self,
         queries: &[f32],
         k: usize,
         method: Method,
-        rules: Option<crate::graph::Rules>,
+        rules: Option<crate::Rules>,
     ) -> Result<Neighbors, Error> {
         if k == 0 {
             return Err("k must be positive".into());

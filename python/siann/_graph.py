@@ -1,6 +1,6 @@
-"""A graph index: a CAGRA graph (NVIDIA cuVS's graph, 32 links per vector), built by siann's own builder
-(siann._graph_build: on any machine) or by the GPU backend's plug-in (cuVS on NVIDIA GPUs, mlxvs on MLX: by
-default where it is installed, for its faster builds), searched on the GPU by siann's own beam search
+"""A graph index: a CAGRA graph (NVIDIA cuVS's graph, 32 links per vector by default, ``graph_degree=``), built by
+siann's own builder (siann._graph_build: on any machine, by default) or, where ``graph_builder=`` names it, by the
+GPU backend's plug-in (cuVS on NVIDIA GPUs, mlxvs on MLX, for its faster builds), or imported, searched on the GPU by siann's own beam search
 (siann.graph_metal on Apple's GPU, siann.triton_graph on NVIDIA GPUs) or, where ``graph_search=`` names it, by
 the plug-in's, and on the CPU by siann's own graph search (through the IVF's core, siann._cpu.Core) anywhere.
 An IVF index keeps one alongside its lists. The search widths (on the GPU, ``itopk``; on the CPU, ``ef``) are

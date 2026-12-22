@@ -84,12 +84,15 @@ class CagraGraph:
     """A CAGRA graph as a file holds it (``read_cagra``): ``links``, each vector's links as built, (n, degree)
     int32, -1 for an empty slot (cuVS's default degree is 64; nothing is pruned); ``metric``, the one it was built
     by ("l2", "ip" or "cosine"); ``dimensions``; and ``vectors``, (n, dimensions) as the file stores them, or None
-    where it was saved without them. For studying a graph built elsewhere as it was built; ``Index.from_cagra``
-    makes an index of it instead, its links pruned to siann's 32."""
+    where it was saved without them; ``ids``, cuVS's source indices (n,) int64 where the file has them (cuVS's
+    searches return them in place of row numbers), else None. For studying a graph built elsewhere as it was built;
+    ``Index.from_cagra`` makes an index of it instead, its links kept where their number is one of siann's degrees,
+    the source indices as its ids."""
     links: np.ndarray
     metric: str
     dimensions: int
     vectors: np.ndarray | None = None
+    ids: np.ndarray | None = None
 
     @property
     def degree(self) -> int:
@@ -106,7 +109,9 @@ def read_cagra(path: str | os.PathLike[str]) -> CagraGraph:
     with open(path, "rb") as f:
         head = f.read(16)
     g = read_mlxvs(path) if is_mlxvs(head) else cuvs_file(path)
-    return CagraGraph(links=g["links"], metric=g["metric"], dimensions=int(g["d"]), vectors=g["vectors"])
+    ids = g.get("ids")
+    return CagraGraph(links=g["links"], metric=g["metric"], dimensions=int(g["d"]), vectors=g["vectors"],
+                      ids=None if ids is None else np.asarray(ids, dtype=np.int64))
 
 
 @dataclass(frozen=True)
@@ -1526,7 +1531,7 @@ class Index:
                 "ef_search": width, "ids": ids is not None, "vectors": "float32" + (
                     " (normalized: cosine as inner product)" if self.metric == "cosine" else ""), "path": str(path)}
 
-    def to_cagra(self, path: str | os.PathLike[str], version: int = 6) -> dict:
+    def to_cagra(self, path: str | os.PathLike[str], *, version: int = 6) -> dict:
         """Writes the index's graph to ``path`` as a cuVS CAGRA file (``cuvs.neighbors.cagra.load`` reads it;
         siann's ``Index.from_cagra`` too), of cuVS's format ``version``: 6 (cuVS 26.08 to 26.12), 5 (25.12 to 26.06)
         or 4 (25.08 to 25.10), each cuVS reading its own alone. The graph as it is (any degree; an empty slot as the
@@ -1631,7 +1636,7 @@ class Index:
     def from_cagra(cls, path: str | os.PathLike[str], metric: str, recall: float, *, xb: ArrayLike | None = None,
                    device: str = "auto", backend: str = "auto", storage: str = "auto",
                    calibration_queries: ArrayLike | None = None, graph_search: str = "siann", stop: str | dict = "auto",
-                   tune: bool = False, graph_degree: int | None = None) -> Index:
+                   tune: bool = False, graph_degree: int | None = None, require_recall: bool = True) -> Index:
         """An index over a CAGRA graph built elsewhere: a file cuVS saved (``cuvs.neighbors.cagra.save``, cuVS 25.08 to
         26.12, with or without the vectors; its source indices, where it has them, become the index's ids) or mlxvs
         saved (``mlxvs.CagraIndex.save``), built by L2, inner product or cosine.
@@ -1641,7 +1646,7 @@ class Index:
         (``index.tune()`` measures them), searched on the CPU and the GPU, saved and served from Rust as any index. The graph keeps its links as built
         where their number is one of siann's degrees (16, 32, 64, 128; cuVS builds 64), else is pruned to the largest
         of those below it, as siann's own build prunes its candidates; ``graph_degree`` prunes it to fewer instead
-        (32, say, which searched as fast on SIFT at the same recall). A graph rebuilt later (after removals) takes the
+        (32, say, which searched as fast on SIFT at the same recall), and is refused above the links kept. A graph rebuilt later (after removals) takes the
         degree kept; one kept with fewer than 16 links is searched on the CPU alone. The plan says where the graph came
         from.
 
@@ -1649,8 +1654,8 @@ class Index:
         the three. The vectors come from the file where it has them, else ``xb``; given both, they must be equal.
         Vectors passed without the file's to compare are checked against the graph (each vector's links must be
         far nearer than other vectors), so that vectors in another order are refused. Vectors added later are linked
-        into the graph by siann's extend, as for any graph; the other arguments (``stop`` and ``tune`` among them) are
-        as for ``siann.Index``."""
+        into the graph by siann's extend, as for any graph; the other arguments (``stop``, ``tune`` and
+        ``require_recall`` among them) are as for ``siann.Index``."""
         from ._cuvs import read_cagra
         from ._graph import DEGREES, check_degree
         from ._graph_build import prune_links
@@ -1685,7 +1690,12 @@ class Index:
             what += ", its ids from cuVS's source indices"
         kept = max((d for d in DEGREES if d <= g["degree"]), default=g["degree"])      # fewer than 16: as built
         if graph_degree is not None:
-            kept = min(kept, check_degree(graph_degree))
+            asked = check_degree(graph_degree)
+            if asked > kept:
+                raise ValueError(f"graph_degree={asked}: {Path(path).name}'s graph has {g['degree']} links per vector"
+                                 + (f", of which siann keeps {kept}" if kept != g["degree"] else "")
+                                 + "; an import can prune a graph's links, never add to them")
+            kept = asked
         if g["degree"] != kept:
             links = prune_links(xr, links, "ip" if metric == "ip" else "l2", kept)
             what += f", pruned to {kept} by siann"
@@ -1696,13 +1706,13 @@ class Index:
                            "made": f"imported from {Path(path).name} ({GRAPH_METRIC[g['metric']]}, {what}) in {seconds:.1f} s"}
         index.__init__(x, metric, recall, device=device, backend=backend, kind="graph",
                        storage=storage, calibration_queries=calibration_queries, graph_builder="siann",
-                       graph_search=graph_search, stop=stop, tune=tune)
+                       graph_search=graph_search, stop=stop, tune=tune, require_recall=require_recall)
         return index
 
     @classmethod
     def from_hnsw(cls, index, metric: str, recall: float, *, device: str = "auto", backend: str = "auto",
                   storage: str = "auto", calibration_queries: ArrayLike | None = None, stop: str | dict = "auto",
-                  tune: bool = False) -> Index:
+                  tune: bool = False, require_recall: bool = True) -> Index:
         """An index over an HNSW graph FAISS built: a file ``faiss.write_index`` wrote, read by siann itself (no
         FAISS needed), or an index in memory (read through FAISS), by L2 or inner product: a ``faiss.IndexHNSWFlat``,
         or a ``faiss.IndexHNSWCagra`` at float32 (searched from its layer 0 alone where FAISS's ``base_level_only``
@@ -1716,7 +1726,7 @@ class Index:
         for any graph index; siann's IVF is built beside it. FAISS's own search is not used. The GPU does not search
         it (the descent runs on the CPU). Saved, loaded and served from Rust as any index; vectors added later are
         linked into layer 0 by siann's extend, and a rebuild (after removals, or a re-clustering) replaces it by a
-        CAGRA graph siann builds. ``stop`` and ``tune`` are as for ``siann.Index``. ``metric`` must suit the graph: "l2" from an L2 graph, "ip" from an
+        CAGRA graph siann builds. ``stop``, ``tune`` and ``require_recall`` are as for ``siann.Index``. ``metric`` must suit the graph: "l2" from an L2 graph, "ip" from an
         inner-product one, "cosine" from either (the vectors normalized: sensible where they were built so)."""
         from ._faiss import read_hnsw
         if metric not in METRICS:
@@ -1743,7 +1753,8 @@ class Index:
                          "builder": f"{faiss} (HNSW, {GRAPH_METRIC[h['metric']]}, imported from "
                                     f"{h['name']})"}
         out.__init__(h["x"], metric, recall, device=device, backend=backend, kind="graph", storage=storage,
-                     calibration_queries=calibration_queries, graph_builder="siann", stop=stop, tune=tune)
+                     calibration_queries=calibration_queries, graph_builder="siann", stop=stop, tune=tune,
+                     require_recall=require_recall)
         return out
 
     @classmethod

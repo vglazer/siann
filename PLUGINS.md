@@ -86,7 +86,7 @@ index.save("graph.siann")                 # served from Rust like any index
   links (fewer than 16) is searched on the CPU.
 - **To study the graph as it was built,** `siann.read_cagra(path)` reads either file without making an index:
   a `siann.CagraGraph` with the links as built (all of cuVS's 64, none pruned; -1 for an empty slot), the metric,
-  the dimensions, and the vectors where the file holds them. A graph cuVS built on an NVIDIA GPU can then be
+  the dimensions, the vectors where the file holds them, and cuVS's source indices where it has them. A graph cuVS built on an NVIDIA GPU can then be
   analyzed, or searched by your own code, on a Mac or any CPU, beside siann's own graph of the same vectors.
 - **From there it is a siann index:** calibrated, timed and routed on the machine it is loaded on, grown by
   `add()` (siann's extend links new vectors in), saved and served from Rust. On an M3 Max, cuVS's graph of SIFT's

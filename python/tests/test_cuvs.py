@@ -117,6 +117,9 @@ def test_from_cagra_imports_a_cuvs_graph(tmp_path):
                                     calibration_queries=q[:200], graph_degree=32)
     assert "(an L2 graph, 64 links per vector, pruned to 32 by siann)" in str(pruned.plan)
     assert pruned._ivf.graph.links().shape == (len(x), 32)
+    with pytest.raises(ValueError, match="has 64 links per vector; an import can prune"):
+        siann.Index.from_cagra(FILES / "fixture_sqeuclidean_default_data.cagra", "l2", 0.9, device="cpu",
+                               graph_degree=128)
     assert "cpu-graph" in index.paths
     found = index.search(q[200:], 10, path="cpu-graph").indices
     truth = siann.Index(x, "l2").search(q[200:], 10).indices
@@ -195,6 +198,9 @@ def test_source_indices_become_the_index_s_ids(version, tmp_path):
     src = 5_000 + 3 * np.arange(len(x))
     alone = _cuvs.read_cagra(_cagra_file(tmp_path, version, with_data=False, ids=src))
     assert alone["vectors"] is None and np.array_equal(alone["ids"], src)
+    public = siann.read_cagra(_cagra_file(tmp_path, version, with_data=False, ids=src))
+    assert public.vectors is None and public.ids.dtype == np.int64 and np.array_equal(public.ids, src)
+    assert siann.read_cagra(FILES / "fixture_sqeuclidean_default_data.cagra").ids is None
     path = _cagra_file(tmp_path, version, ids=src)
     q = np.random.default_rng(7).standard_normal((300, 32), dtype=np.float32)
     index = siann.Index.from_cagra(path, "l2", 0.9, device="cpu", calibration_queries=q[:200])
@@ -259,3 +265,25 @@ def test_to_cagra_writes_an_hnsw_graph_its_ids_and_cosine(tmp_path):
         siann.Index(x, "l1", recall=0.9, kind="graph", device="cpu").to_cagra(tmp_path / "l1.cagra")
     with pytest.raises(ValueError, match="version must be one of"):
         index.to_cagra(tmp_path / "v.cagra", version=7)
+
+
+def test_to_cagra_takes_its_version_by_name(tmp_path):
+    """to_cagra's version is keyword-only, like every option in siann's API."""
+    index = siann.Index.from_cagra(FILES / "fixture_sqeuclidean_default_data.cagra", "l2", 0.9, device="cpu")
+    with pytest.raises(TypeError):
+        index.to_cagra(tmp_path / "g.cagra", 5)
+    assert index.to_cagra(tmp_path / "g.cagra", version=5)["version"] == 5
+
+
+def test_imports_keep_a_short_graph_on_request(monkeypatch):
+    """require_recall=False on the imports as on siann.Index: a graph short of the target is refused by default and
+    kept on request, with the recall it reached."""
+    import siann._graph
+    monkeypatch.setattr(siann._graph, "MAX_EF", 10)          # the widest search: too narrow for recall 0.999
+    q = np.random.default_rng(9).standard_normal((200, 32), dtype=np.float32)
+    path = FILES / "fixture_sqeuclidean_default_data.cagra"
+    with pytest.raises(RuntimeError, match="below the target"):
+        siann.Index.from_cagra(path, "l2", 0.999, device="cpu", calibration_queries=q, stop="none")
+    kept = siann.Index.from_cagra(path, "l2", 0.999, device="cpu", calibration_queries=q, stop="none",
+                                  require_recall=False)
+    assert 0 < kept.graph_recall["cpu"] < 0.999

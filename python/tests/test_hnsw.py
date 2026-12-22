@@ -297,3 +297,14 @@ def test_faiss_reads_and_searches_what_to_hnsw_writes(source, tmp_path):
     assert recall(r["found"], truth) >= recall(index.search(Q[200:], 10, path="cpu-graph").indices, truth) - 0.05
     if source == "ids":
         assert np.isin(r["found"], 1_000_000 + 7 * np.arange(500)).all()
+
+
+def test_from_hnsw_keeps_a_short_graph_on_request(monkeypatch):
+    """require_recall=False on from_hnsw as on siann.Index: a graph short of the target is refused by default and
+    kept on request, with the recall it reached."""
+    monkeypatch.setattr(siann._graph, "MAX_EF", 10)          # the widest search: too narrow for recall 0.999
+    with pytest.raises(RuntimeError, match="below the target"):
+        siann.Index.from_hnsw(FILES / "hnsw_l2.faiss", "l2", 0.999, calibration_queries=Q[:200], stop="none")
+    kept = siann.Index.from_hnsw(FILES / "hnsw_l2.faiss", "l2", 0.999, calibration_queries=Q[:200], stop="none",
+                                 require_recall=False)
+    assert 0 < kept.graph_recall["cpu"] < 0.999
