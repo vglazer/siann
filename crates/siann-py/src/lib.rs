@@ -886,7 +886,12 @@ fn graph_entries<'py>(
 
 /// cuVS's starting nodes for a search `width` wide over n vectors of `degree` links (siann::graph::cuvs_entries).
 #[pyfunction]
-fn graph_cuvs_entries(py: Python<'_>, n: usize, width: usize, degree: usize) -> Bound<'_, PyArray1<i64>> {
+fn graph_cuvs_entries(
+    py: Python<'_>,
+    n: usize,
+    width: usize,
+    degree: usize,
+) -> Bound<'_, PyArray1<i64>> {
     let e: Vec<i64> = siann::graph::cuvs_entries(n, width, degree)
         .into_iter()
         .map(i64::from)
