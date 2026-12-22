@@ -1,10 +1,11 @@
-"""The CPU graph search's early termination, as calibration chooses it: Adaptive Beam Search, Patience in Proximity
-or both (named; "auto" tries each alone), kept with stop="auto" where they save at least STOP_GAIN of the distances
+"""The CPU graph search's early termination, as calibration chooses it: Adaptive Beam Search, Terminus (its depth
+and patience tuned; at depth 10 it is Patience in Proximity) or both (named; "auto" tries each alone), kept with stop="auto" where they save at least STOP_GAIN of the distances
 (STOP_GAIN where the search reads bytes, STOP_GAIN_FLOAT where it reads float rows; here the threshold is moved,
 since small random data saves little) and wherever they reach the target when named, the width then a cap of
 STOP_CAP times the calibrated one; the plan says what was decided; a kept rule still reaches the target, and an
 index saved with it loads with it and finds the same neighbors. The inner product, whose scores are not distances,
-is never offered Adaptive Beam Search, but may get Patience in Proximity."""
+is never offered Adaptive Beam Search, but may get Terminus. Files from siann 3.3 load with their Patience in
+Proximity as Terminus at depth 10."""
 import siann
 import siann._graph
 
@@ -44,7 +45,7 @@ def check_kept_and_saved(index, q, tmp_path):
     path = tmp_path / "i.siann"
     index.save(path)
     loaded = siann.Index.load(path)
-    assert loaded._ivf.graph.stop == g.stop and loaded._ivf.graph.patience == g.patience
+    assert loaded._ivf.graph.stop == g.stop and loaded._ivf.graph.terminus == g.terminus
     assert loaded._stop_choice == index._stop_choice
     assert np.array_equal(loaded.search(q, 10, path="cpu-graph").indices, found)
 
@@ -56,19 +57,21 @@ def test_adaptive_beam_search_named_is_kept_and_saved(metric, monkeypatch, tmp_p
     plain_width = build(x, q, metric)._ivf.graph.ef
     index = build(x, q, metric, stop="abs")
     g = index._ivf.graph
-    assert g.stop is not None and g.stop >= 1.0 and g.patience is None
+    assert g.stop is not None and g.stop >= 1.0 and g.terminus is None
     assert g.ef == min(siann._graph.MAX_EF, max(plain_width, int(np.ceil(siann._graph.STOP_CAP * plain_width))))
     assert "Adaptive Beam Search: stopping a search once its next candidate is beyond" in graph_line(index)
     check_kept_and_saved(index, q, tmp_path)
 
 
 @pytest.mark.parametrize("metric", ["l2", "cosine", "ip"])
-def test_patience_named_is_kept_and_saved(metric, tmp_path):
+def test_terminus_named_is_kept_and_saved(metric, tmp_path):
     x, q = data(4)
-    index = build(x, q, metric, stop="pip")
+    index = build(x, q, metric, stop="terminus")
     g = index._ivf.graph
-    assert g.stop is None and g.patience is not None and 1 <= g.patience <= siann._graph.PATIENCE_MAX
-    assert "Patience in Proximity: stopping a search after" in graph_line(index)
+    t = g.terminus
+    assert g.stop is None and t is not None and 1 <= t["patience"] <= siann._graph.PATIENCE_MAX
+    assert t["depth"] in siann._graph.TERMINUS_DEPTHS and t["decay"] is None
+    assert "Terminus: stopping a search after" in graph_line(index)
     check_kept_and_saved(index, q, tmp_path)
 
 
@@ -79,8 +82,8 @@ def test_both_named_are_kept_together_and_saved(tmp_path):
     if g.stop is None:                                                  # could not reach the target together
         assert "not used" in graph_line(index)
         return
-    assert g.patience is not None
-    assert "Adaptive Beam Search and Patience in Proximity: stopping a search" in graph_line(index)
+    assert g.terminus is not None
+    assert "Adaptive Beam Search and Terminus: stopping a search" in graph_line(index)
     check_kept_and_saved(index, q, tmp_path)
 
 
@@ -89,7 +92,7 @@ def test_auto_keeps_the_cheapest_rule_that_saves_enough(monkeypatch):
     set_gain(monkeypatch, -1.0)             # any rule that reaches the target is kept
     index = build(x, q, "l2")                                           # (small random data saves little)
     g = index._ivf.graph
-    assert g.stop is not None or g.patience is not None
+    assert g.stop is not None or g.terminus is not None
     tried = index._stop_tried
     kept = tried["tried"][tried["kept"]]
     assert kept["work"] == min(v["work"] for v in tried["tried"].values() if v is not None)
@@ -99,14 +102,14 @@ def test_a_rule_that_saves_too_little_is_not_used(monkeypatch):
     set_gain(monkeypatch, 1.0)              # no rule saves every distance
     x, q = data(2)
     index = build(x, q, "l2")
-    assert index._ivf.graph.stop is None and index._ivf.graph.patience is None
+    assert index._ivf.graph.stop is None and index._ivf.graph.terminus is None
     assert "early termination tried, none used" in graph_line(index)
 
 
 def test_stop_none_tries_nothing_and_a_bad_choice_is_refused():
     x, q = data(7)
     index = build(x, q, "l2", stop="none")
-    assert index._ivf.graph.stop is None and index._ivf.graph.patience is None
+    assert index._ivf.graph.stop is None and index._ivf.graph.terminus is None
     assert "stopping a search" not in graph_line(index) and "early termination" not in graph_line(index)
     with pytest.raises(ValueError, match="stop must be one of"):
         build(x, q, "l2", stop="sometimes")
@@ -133,16 +136,16 @@ def test_the_plan_says_what_the_unused_rules_saved(used, baseline, words):
     from siann._index import Index
     index = Index.__new__(Index)
     index._stop_tried = {"choice": "auto", "cap": 60, "fixed_work": baseline, "kept": None,
-                         "tried": {"abs": {"gamma": 0.1, "patience": None, "recall": 0.95, "work": used},
-                                   "pip": None}}
-    g = SimpleNamespace(stop=None, patience=None, ef=40)
+                         "tried": {"abs": {"gamma": 0.1, "terminus": None, "recall": 0.95, "work": used},
+                                   "terminus": None}}
+    g = SimpleNamespace(stop=None, terminus=None, ef=40)
     words_out = index._stop_words(g)
     assert f"Adaptive Beam Search {words}" in words_out
-    assert "Patience in Proximity did not reach the target within ef 60" in words_out
+    assert "Terminus did not reach the target within ef 60" in words_out
     assert "-0%" not in words_out
 
 
-@pytest.mark.parametrize("stop", ["abs", "pip"])
+@pytest.mark.parametrize("stop", ["abs", "terminus"])
 def test_a_rule_reaches_the_target_on_other_queries_as_the_width_does(stop):
     """Tuned on the calibration sample, a rule's recall on other queries stays about the target: within three
     standard errors of both samples (no margin, as for the width)."""
@@ -159,7 +162,9 @@ def test_a_rule_reaches_the_target_on_other_queries_as_the_width_does(stop):
 
 
 @pytest.mark.parametrize(("metric", "stop"), [("l2", {"gamma": 0.3}), ("l1", {"gamma": 0.25}),
-                                              ("ip", {"patience": 7}), ("cosine", {"gamma": 0.2, "patience": 40})])
+                                              ("ip", {"patience": 7}), ("cosine", {"gamma": 0.2, "patience": 40}),
+                                              ("l2", {"patience": 12, "depth": 32}),
+                                              ("ip", {"patience": 5, "tau": 1.8, "beta": 0.5, "epsilon": 0.05})])
 def test_settings_given_are_kept_as_given_and_saved(metric, stop, tmp_path):
     x, q = data(8)
     plain_width = build(x, q, metric, stop="none")._ivf.graph.ef
@@ -167,7 +172,7 @@ def test_settings_given_are_kept_as_given_and_saved(metric, stop, tmp_path):
     g = index._ivf.graph
     square = metric in ("l2", "cosine")
     assert g.stop == (None if "gamma" not in stop else (1 + stop["gamma"]) ** (2 if square else 1))
-    assert g.patience == stop.get("patience")
+    assert g.terminus == siann._graph.terminus_of(stop)
     assert g.ef == min(siann._graph.MAX_EF, max(plain_width, int(np.ceil(siann._graph.STOP_CAP * plain_width))))
     line = graph_line(index)
     assert "as given (stop=)" in line
@@ -177,11 +182,14 @@ def test_settings_given_are_kept_as_given_and_saved(metric, stop, tmp_path):
     index.save(path)
     loaded = siann.Index.load(path)
     assert loaded._stop_choice == stop and graph_line(loaded) == line
-    assert loaded._ivf.graph.stop == g.stop and loaded._ivf.graph.patience == g.patience
+    assert loaded._ivf.graph.stop == g.stop and loaded._ivf.graph.terminus == g.terminus
 
 
 @pytest.mark.parametrize("bad", [{}, {"gama": 0.1}, {"gamma": -0.1}, {"gamma": float("inf")}, {"gamma": "0.1"},
-                                 {"patience": 0}, {"patience": 2.5}, {"patience": True}, ["abs"]])
+                                 {"patience": 0}, {"patience": 2.5}, {"patience": True}, ["abs"], "pip",
+                                 {"depth": 16}, {"patience": 5, "depth": 0}, {"patience": 5, "tau": 1.8},
+                                 {"patience": 5, "tau": 0, "beta": 0.5, "epsilon": 0.1},
+                                 {"patience": 5, "tau": 1.8, "beta": 0.5, "epsilon": -1}])
 def test_bad_settings_are_refused(bad):
     x, q = data(9)
     with pytest.raises(ValueError, match="stop"):
@@ -216,7 +224,7 @@ def test_tune_times_the_rules_against_the_width_and_keeps_the_faster(pick, monke
     g = index._ivf.graph
     line = graph_line(index)
     if pick == "none":
-        assert tried["kept"] is None and g.stop is None and g.patience is None and g.ef == tried["width"]
+        assert tried["kept"] is None and g.stop is None and g.terminus is None and g.ef == tried["width"]
         assert "none used" in line and "measurably faster on this machine" in line
         assert f"ef {tried['width']} reaches {tried['width_recall']:.3f}" in line
     else:
@@ -231,13 +239,17 @@ def test_tune_times_the_rules_against_the_width_and_keeps_the_faster(pick, monke
 def test_index_stop_says_what_calibration_kept(tmp_path):
     x, q = data(12)
     none = build(x, q, "l2", stop="none")
-    assert none.stop == {"choice": "none", "rule": "none", "gamma": None, "patience": None, "ef": none._ivf.graph.ef}
+    assert none.stop == {"choice": "none", "rule": "none", "gamma": None, "patience": None, "depth": None,
+                         "decay": None, "ef": none._ivf.graph.ef}
     given = build(x, q, "l1", stop={"gamma": 0.3, "patience": 9})
     s = given.stop
     assert s["choice"] == {"gamma": 0.3, "patience": 9} and s["rule"] == "both" and s["patience"] == 9
+    assert s["depth"] == siann._graph.TERMINUS_DEPTH and s["decay"] is None
     assert s["gamma"] == pytest.approx(0.3) and s["ef"] == given._ivf.graph.ef
     squared = build(x, q, "l2", stop={"gamma": 0.2})
     assert squared.stop["rule"] == "abs" and squared.stop["gamma"] == pytest.approx(0.2)   # squared L2 inside
+    weighted = build(x, q, "l2", stop={"patience": 4, "depth": 16, "tau": 2.0, "beta": 1.0, "epsilon": 0.01})
+    assert weighted.stop["rule"] == "terminus" and weighted.stop["decay"] == {"tau": 2.0, "beta": 1.0, "epsilon": 0.01}
     path = tmp_path / "i.siann"
     given.save(path)
     assert siann.Index.load(path).stop == s
@@ -258,6 +270,8 @@ def test_a_search_can_set_its_own_rule():
     eager = index.graph_stats(q, 10, stop={"patience": 1})
     assert eager.distances.sum() < alone.distances.sum()
     assert np.array_equal(index.search(q, 10, stop={"patience": 1}).indices, eager.indices)
+    deeper = index.graph_stats(q, 10, stop={"patience": 1, "depth": 64})      # more counts as progress
+    assert (deeper.distances >= eager.distances).all() and deeper.distances.sum() > eager.distances.sum()
     assert index.stop["rule"] == "both"                                    # the index's own rule, unchanged
     assert np.array_equal(index.graph_stats(q, 10).distances, own.distances)
 
@@ -295,7 +309,7 @@ def test_internal_names_stay_private():
 
 
 def test_auto_tries_each_rule_alone_and_keeps_by_what_the_search_reads():
-    """stop="auto" tries Adaptive Beam Search and Patience in Proximity, never both together (it never saved more), and
+    """stop="auto" tries Adaptive Beam Search and Terminus, never both together (it never saved more), and
     keeps a rule from STOP_GAIN fewer distances where the search reads bytes, STOP_GAIN_FLOAT where it reads float
     rows; the threshold used is recorded, and the plan says it."""
     assert siann._graph.stop_gain("bytes") == siann._graph.STOP_GAIN
@@ -303,7 +317,7 @@ def test_auto_tries_each_rule_alone_and_keeps_by_what_the_search_reads():
     assert siann._graph.STOP_GAIN_FLOAT < siann._graph.STOP_GAIN
     x, q = data(16)
     floats = build(x, q, "l2")
-    assert set(floats._stop_tried["tried"]) <= {"abs", "pip"}
+    assert set(floats._stop_tried["tried"]) <= {"abs", "terminus"}
     assert floats._stop_tried["gain"] == siann._graph.STOP_GAIN_FLOAT
     ints = np.clip(np.rint((x + 3) * 40), 0, 255).astype(np.float32)       # whole numbers 0-255: stored as bytes
     qi = np.clip(np.rint((q + 3) * 40), 0, 255).astype(np.float32)
@@ -311,3 +325,33 @@ def test_auto_tries_each_rule_alone_and_keeps_by_what_the_search_reads():
     assert byte_index._storage == "uint8" and byte_index._stop_tried["gain"] == siann._graph.STOP_GAIN
     if byte_index._stop_tried["kept"] is None:
         assert f"kept from {siann._graph.STOP_GAIN:.0%} saved" in graph_line(byte_index)
+
+
+def test_a_file_from_siann_3_3_loads_its_patience_as_terminus_at_depth_10(tmp_path):
+    """siann 3.3 saved Patience in Proximity as a patience alone (and named it "pip" in what calibration tried):
+    loaded, it is Terminus at depth 10, which searches exactly as it did, and the plan names it Terminus."""
+    import json
+    x, q = data(17)
+    index = build(x, q, "l2", stop={"patience": 6})
+    path = tmp_path / "new.siann"
+    index.save(path)
+    with np.load(path) as z:
+        arrays = {k: z[k] for k in z.files}
+    meta = json.loads(bytes(arrays["meta"]).decode("utf-8"))
+    for key in ("depth", "decay"):
+        del meta["graph"][key]
+    tried = meta["graph"]["stop_tried"]
+    tried["tried"] = {"pip" if k == "terminus" else k: v for k, v in tried["tried"].items()}
+    for v in tried["tried"].values():
+        if v is not None:
+            t = v.pop("terminus")
+            v["patience"] = None if t is None else t["patience"]
+    arrays["meta"] = np.frombuffer(json.dumps(meta).encode("utf-8"), dtype=np.uint8)
+    old = tmp_path / "old.siann"
+    with open(old, "wb") as f:                                          # np.savez would add ".npz" to a name
+        np.savez(f, **arrays)
+    loaded = siann.Index.load(old)
+    assert loaded._ivf.graph.terminus == {"depth": 10, "patience": 6, "decay": None}
+    assert loaded.stop["rule"] == "terminus"
+    assert np.array_equal(loaded.graph_stats(q, 10).distances, index.graph_stats(q, 10).distances)
+    assert "Terminus" in graph_line(loaded) and "Patience in Proximity" not in graph_line(loaded)

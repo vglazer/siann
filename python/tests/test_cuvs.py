@@ -125,7 +125,7 @@ def test_from_cagra_imports_a_cuvs_graph(tmp_path):
     assert "(an inner-product graph, 32 links per vector)" in str(ip.plan)                     # 32 links: taken as they are
     chosen = siann.Index.from_cagra(FILES / "fixture_sqeuclidean_default_data.cagra", "l2", 0.9, device="cpu",
                                     calibration_queries=q[:200], stop={"patience": 4}, tune=True)
-    assert chosen.stop["rule"] == "pip" and chosen.stop["patience"] == 4               # stop= and tune= as for Index
+    assert chosen.stop["rule"] == "terminus" and chosen.stop["patience"] == 4               # stop= and tune= as for Index
     assert chosen._tune and "routing measured" in str(chosen.plan)
 
 

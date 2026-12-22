@@ -68,7 +68,7 @@ def main() -> None:
 
     # the graph search's early termination: what calibration kept, and a rule set for one search
     kept = graph.stop
-    assert kept["rule"] in ("none", "abs", "pip", "both") and kept["ef"] >= 10, kept
+    assert kept["rule"] in ("none", "abs", "terminus", "both") and kept["ef"] >= 10, kept
     alone = graph.graph_stats(qg[100:], 10, stop="none")
     assert (graph.search(qg[100:], 10, path="cpu-graph", stop="none").indices == alone.indices).all()
     eager = graph.graph_stats(qg[100:], 10, stop={"patience": 2})

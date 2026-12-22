@@ -15,7 +15,7 @@
 //! Exact search, the IVF and graphs (CAGRA graphs, or HNSW graphs FAISS built, each query descending HNSW's upper
 //! layers first), for L2, cosine, inner product, L1 and L-infinity; each batch takes the CPU path the file's
 //! routes give for its size (siann's defaults, or those `index.tune()` measured), at the calibrated widths and
-//! with the early-termination rules calibration kept (Adaptive Beam Search, Patience in Proximity), unless
+//! with the early-termination rules calibration kept (Adaptive Beam Search, Terminus), unless
 //! [`Index::search_with`] names one. Scores are each metric's natural value (the distance for L2, L1 and
 //! L-infinity; the similarity for cosine and inner product). The same code is the Python package's CPU engine;
 //! its other modules are internal.

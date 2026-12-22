@@ -283,8 +283,8 @@ on its own, so results can depend on the batch size's route; the plan says so.
 
 **Stopping each search when it is done.** One width serves every query, and it is set by the hardest; easier
 queries need far less. A graph search can also stop on its own evidence: *Adaptive Beam Search* stops once the
-next candidate lies well beyond the 10th nearest found, *Patience in Proximity* once the 10 nearest found have
-stayed the same for a number of expansions. By default (`stop="auto"`) calibration tries each and keeps the one of
+next candidate lies well beyond the 10th nearest found, *Terminus* once the nearest found, down to some rank, have
+stayed the same for a number of expansions (at rank 10 it is Patience in Proximity). By default (`stop="auto"`) calibration tries each and keeps the one of
 fewest distances where it saves at least a tenth of them (a quarter where the search reads bytes, whose distances are
 cheap); `stop=` names one, or both together (`"both"`), instead. Each
 reaches the target; the distances a query computes (`index.graph_stats`) show what each saves on this data:
@@ -292,13 +292,13 @@ reaches the target; the distances a query computes (`index.graph_stats`) show wh
     code("""
 def rule_words(ix):                     # what the plan says about early termination
     line = next(line for line in str(ix.plan).splitlines() if "graph index" in line)
-    for start in ("early termination tried", "Adaptive Beam Search", "Patience in Proximity"):
+    for start in ("early termination tried", "Adaptive Beam Search", "Terminus"):
         if start in line:
             return line[line.index(start):].split(" (")[0]
     return "the width alone"
 
 
-for stop in ("none", "abs", "pip", "both", "auto"):
+for stop in ("none", "abs", "terminus", "both", "auto"):
     ix = siann.Index(xb, "l2", recall=0.95, calibration_queries=xq[:1000], kind="graph", stop=stop,
                      graph_knn_scan="cpu")   # a named scan: the same graph every time, so only the rule differs
     print(f"stop={stop!r}: recall@10 {recall(ix.search(rest, 10, path='cpu-graph').indices, rest_truth):.3f}, "

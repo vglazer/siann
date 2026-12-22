@@ -128,7 +128,8 @@ def main() -> None:
         def s_rec(ix, ef, stop, q=held_q, truth=h_truth):
             return float(recall(ix.search(q, K, ef=ef, path="cpu-graph", stop=stop).indices, truth).mean())
 
-        own_settings = {k: own[k] for k in ("gamma", "patience") if own[k] is not None} or "none"
+        own_settings = ({k: own[k] for k in ("gamma", "patience", "depth") if own[k] is not None}
+                        | (own["decay"] or {})) or "none"
         r_e2e = s_rec(cagra, own["ef"], own_settings)
         print(f"{dataset}: siann's CAGRA graph: width {c_width}, kept {own['rule']} (ef {own['ef']}): held-out "
               f"recall {r_e2e:.4f}", flush=True)

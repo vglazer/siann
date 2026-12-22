@@ -7,7 +7,7 @@ on the dataset's queries 0-999; siann's graphs with `graph_knn_scan="cpu"`, whic
 so one build per case is the whole build variance; an HNSW graph built by FAISS in a process of its own, M 16
 with efConstruction 200 or M 32 with efConstruction 40 (HNSW_BUILDS), then imported) and saved under --dir, or loaded from there. siann's calibration (`stop="auto"`)
 tunes each option on queries 0-999 to the smallest setting that reaches the target at its cap (1.5 times the
-calibrated width): Adaptive Beam Search's gamma, Patience in Proximity's patience, both together; the settings are
+calibrated width): Adaptive Beam Search's gamma, Terminus's patience and depth, both together; the settings are
 read from what it tried (`index._stop_tried`, internal), whatever it kept. On the held-out queries (1,000-9,999;
 GIST's 1,000-1,999, its only others), each option's recall@10 and distances per query (`graph_stats(stop=...)`),
 and the width alone that reaches each option's held-out recall (the smallest on a ladder from the calibrated width).
@@ -50,8 +50,8 @@ CASES = {"sift": ("sift", "l2", "siann"), "glove": ("glove", "cosine", "siann"),
          "hnsw32-nytimes": ("nytimes", "cosine", "hnsw32"),
          "hnswbest-sift": ("sift", "l2", "hnswbest"), "hnswbest-glove": ("glove", "cosine", "hnswbest"),
          "hnswbest-nytimes": ("nytimes", "cosine", "hnswbest")}
-OPTIONS = ("abs", "pip", "both")
-NAMES = {"abs": "Adaptive Beam Search", "pip": "Patience in Proximity", "both": "both"}
+OPTIONS = ("abs", "terminus", "both")
+NAMES = {"abs": "Adaptive Beam Search", "terminus": "Terminus", "both": "both"}
 RESULTS = Path(__file__).resolve().parent / "results"
 SINGLE, BATCH = 300, 1000
 # FAISS's HNSW builds: (M, efConstruction); M 32 with efConstruction 40 as mac_faiss.py builds FAISS's own graphs
@@ -156,7 +156,9 @@ def main() -> None:
             if t is None:
                 print(f"  {NAMES[opt]}: did not reach the target within ef {cap}", flush=True)
                 continue
-            settings = {k: t[k] for k in ("gamma", "patience") if t[k] is not None}
+            settings = {} if t["gamma"] is None else {"gamma": t["gamma"]}
+            if t["terminus"] is not None:
+                settings |= {"patience": t["terminus"]["patience"], "depth": t["terminus"]["depth"]}
             r, d = stats(held, h_truth, cap, settings)
             match = next((w for w in ladder if alone[w][0] >= r), None)
             case["options"][opt] = {"settings": settings, "tune_recall": t["recall"], "recall": r, "distances": d,

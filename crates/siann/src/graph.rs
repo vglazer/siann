@@ -2,7 +2,7 @@
 //! cuVS or mlxvs, or the bottom layer of an HNSW graph FAISS built), searched best first from a spread set of entry
 //! vectors (as CAGRA starts from many: a graph's clusters need not be linked to each other), or on an HNSW graph
 //! from where a greedy descent of its upper layers ([`Layers`]) ends, keeping the `ef` nearest found so far, as
-//! HNSW searches its bottom layer, and stopping earlier where a rule says ([`Stop`], [`Graph::set_patience`]). One thread per query; a query's visited vectors are marked in a
+//! HNSW searches its bottom layer, and stopping earlier where a rule says ([`Stop`], [`Terminus`]). One thread per query; a query's visited vectors are marked in a
 //! per-thread array of epochs, so that nothing is cleared between queries.
 
 use rayon::prelude::*;
@@ -217,12 +217,36 @@ pub struct Stop {
     pub factor: f32,
 }
 
-/// The early-termination rules a search applies beside its width: Adaptive Beam Search ([`Stop`]) and Patience
-/// in Proximity (expansions in a row that left the [`STOP_K`] nearest found unchanged), either, both or neither.
+/// Terminus's decaying weights (Lu, Cidon and Freedman, "When Enough Is Enough: Rank-Aware Early Termination for
+/// Vector Search", MLSys 2026): a node entering the nearest found at rank r (0 the nearest) weighs
+/// exp(-(r / tau)^beta), and an expansion whose weights sum to at most `epsilon` counts as one without progress.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Decay {
+    pub tau: f32,
+    pub beta: f32,
+    pub epsilon: f32,
+}
+
+/// Terminus's rule (Lu, Cidon and Freedman, MLSys 2026): a search stops after `patience` expansions in a row without
+/// progress. By default (`decay` None, a step weight) an expansion makes progress where a node it reached entered the
+/// `depth` nearest found (at least the k a search asks for); Patience in Proximity (Teofili and Lin) is depth
+/// [`TERMINUS_DEPTH`]. With `decay`, Terminus's decaying weights decide instead, over the whole width's ranks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Terminus {
+    pub depth: u32,
+    pub patience: u32,
+    pub decay: Option<Decay>,
+}
+
+/// Terminus's default depth: a change among the 10 nearest found (the k calibration tunes at).
+pub const TERMINUS_DEPTH: u32 = 10;
+
+/// The early-termination rules a search applies beside its width: Adaptive Beam Search ([`Stop`]) and Terminus
+/// ([`Terminus`]), either, both or neither.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rules {
     pub stop: Option<Stop>,
-    pub patience: Option<u32>,
+    pub terminus: Option<Terminus>,
 }
 
 /// The nearest found that the stopping rule measures against, at least (the k calibration tunes it at): measured
@@ -342,9 +366,8 @@ pub struct Graph {
     layers: Option<Layers>,
     /// The stopping rule every search applies beside its width, if any.
     stop: Option<Stop>,
-    /// Patience in Proximity beside the width, if any: stop after this many expansions in a row that left the
-    /// [`STOP_K`] nearest found (the k-th where a search asks for more) unchanged.
-    patience: Option<u32>,
+    /// Terminus's rule beside the width, if any.
+    terminus: Option<Terminus>,
     /// Whether a found candidate already beyond the stopping rule's bound is left out of the queue of candidates to
     /// expand (it would stop the search when reached, so leaving it out changes nothing but the queue's size; off
     /// only in a test that checks exactly that).
@@ -427,7 +450,7 @@ impl Graph {
             entries,
             layers: None,
             stop: None,
-            patience: None,
+            terminus: None,
             prune: true,
         })
     }
@@ -452,14 +475,15 @@ impl Graph {
     pub fn set_stop(&mut self, stop: Option<Stop>) -> Result<()> {
         self.check_rules(Rules {
             stop,
-            patience: None,
+            terminus: None,
         })?;
         self.stop = stop;
         Ok(())
     }
 
     /// Whether `rules` can apply to this graph's searches: Adaptive Beam Search's factor finite and at least 1, and
-    /// not on the inner product (its scores are not distances); a patience of at least 1 expansion.
+    /// not on the inner product (its scores are not distances); Terminus's depth and patience at least 1, its
+    /// decaying weights' tau and beta positive and epsilon at least 0, all finite.
     pub fn check_rules(&self, rules: Rules) -> Result<()> {
         if let Some(s) = rules.stop {
             if !(s.factor.is_finite() && s.factor >= 1.0) {
@@ -471,8 +495,26 @@ impl Graph {
                 );
             }
         }
-        if rules.patience == Some(0) {
-            return Err("patience must be at least 1 expansion".into());
+        if let Some(t) = rules.terminus {
+            if t.patience == 0 {
+                return Err("Terminus's patience must be at least 1 expansion".into());
+            }
+            if t.depth == 0 {
+                return Err("Terminus's depth must be at least 1".into());
+            }
+            if let Some(w) = t.decay
+                && !(w.tau.is_finite()
+                    && w.tau > 0.0
+                    && w.beta.is_finite()
+                    && w.beta > 0.0
+                    && w.epsilon.is_finite()
+                    && w.epsilon >= 0.0)
+            {
+                return Err(
+                    "Terminus's weights need a positive tau and beta and an epsilon of at least 0"
+                        .into(),
+                );
+            }
         }
         Ok(())
     }
@@ -481,7 +523,7 @@ impl Graph {
     pub fn rules(&self) -> Rules {
         Rules {
             stop: self.stop,
-            patience: self.patience,
+            terminus: self.terminus,
         }
     }
 
@@ -490,21 +532,19 @@ impl Graph {
         self.stop
     }
 
-    /// Sets Patience in Proximity beside the width (Teofili and Lin; counted in expansions): stop after `p`
-    /// expansions in a row that left the [`STOP_K`] nearest found unchanged (None: off). Any score, the inner
-    /// product's included.
-    pub fn set_patience(&mut self, patience: Option<u32>) -> Result<()> {
+    /// Sets Terminus's rule beside the width ([`Terminus`]; None: off). Any score, the inner product's included.
+    pub fn set_terminus(&mut self, terminus: Option<Terminus>) -> Result<()> {
         self.check_rules(Rules {
             stop: None,
-            patience,
+            terminus,
         })?;
-        self.patience = patience;
+        self.terminus = terminus;
         Ok(())
     }
 
-    /// Patience in Proximity beside the width, if any (expansions).
-    pub fn patience(&self) -> Option<u32> {
-        self.patience
+    /// Terminus's rule beside the width, if any.
+    pub fn terminus(&self) -> Option<Terminus> {
+        self.terminus
     }
 
     #[cfg(test)]
@@ -725,26 +765,48 @@ impl Graph {
             let mut todo: BinaryHeap<std::cmp::Reverse<Near>> = BinaryHeap::new();
             let (mut ids, mut dists) = ([0u32; MAX_DEGREE], [0.0f32; MAX_DEGREE]);
             let mut best: BinaryHeap<Near> = BinaryHeap::with_capacity(ef + 1);
-            // the max(k, STOP_K) nearest found, farthest on top: kept only for the stopping rules
+            // the max(k, STOP_K) nearest found, farthest on top: kept only for Adaptive Beam Search
             let stop = rules.stop;
-            let patience = rules.patience;
-            let rules = stop.is_some() || patience.is_some();
             let kr = k.max(STOP_K);
             let mut topk: BinaryHeap<Near> =
-                BinaryHeap::with_capacity(if rules { kr + 1 } else { 0 });
-            // true if c entered the kr nearest found
-            let keep = |topk: &mut BinaryHeap<Near>, c: Near| -> bool {
-                if rules && (topk.len() < kr || c < *topk.peek().unwrap()) {
+                BinaryHeap::with_capacity(if stop.is_some() { kr + 1 } else { 0 });
+            let keep = |topk: &mut BinaryHeap<Near>, c: Near| {
+                if stop.is_some() && (topk.len() < kr || c < *topk.peek().unwrap()) {
                     topk.push(c);
                     if topk.len() > kr {
                         topk.pop();
                     }
-                    return true;
                 }
-                false
             };
-            // Patience in Proximity: expansions in a row that left the kr nearest found unchanged
-            let mut unchanged: u32 = 0;
+            // Terminus: the nearest found in order, as many as its weights read (the depth, at least k, for a step;
+            // the whole width for decaying weights), and the expansions in a row without progress
+            let terminus = rules.terminus;
+            let ranks = match terminus {
+                Some(Terminus { decay: Some(_), .. }) => ef,
+                Some(t) => (t.depth as usize).max(k),
+                None => 0,
+            };
+            let mut ranked: Vec<Near> = Vec::with_capacity(if ranks > 0 { ranks + 1 } else { 0 });
+            // a node's weight where it enters the order at `r` (0 the nearest), None where it does not enter it
+            let mut enter = |c: Near| -> Option<usize> {
+                if ranks == 0 || (ranked.len() >= ranks && c >= ranked[ranks - 1]) {
+                    return None;
+                }
+                let r = ranked.partition_point(|x| *x < c);
+                ranked.insert(r, c);
+                ranked.truncate(ranks);
+                Some(r)
+            };
+            let weight = |r: usize| -> f64 {
+                match terminus.and_then(|t| t.decay) {
+                    Some(w) => (-(r as f64 / f64::from(w.tau)).powf(f64::from(w.beta))).exp(),
+                    None => 1.0,
+                }
+            };
+            let epsilon = terminus
+                .and_then(|t| t.decay)
+                .map_or(0.5, |w| f64::from(w.epsilon));
+            let mut stalled: u32 = 0;
             // HNSW's upper layers: one entry, where the descent ends (its distances counted as work)
             let mut descended = [0u32; 1];
             let mut descent = 0u32;
@@ -785,6 +847,7 @@ impl Graph {
                     }
                     best.push(start);
                     keep(&mut topk, start);
+                    enter(start);
                     if best.len() > ef {
                         best.pop();
                     }
@@ -794,8 +857,8 @@ impl Graph {
                 if best.len() >= ef && c > *best.peek().unwrap() {
                     break;
                 }
-                if let Some(p) = patience
-                    && unchanged >= p
+                if let Some(t) = terminus
+                    && stalled >= t.patience
                 {
                     break;
                 }
@@ -863,7 +926,7 @@ impl Graph {
                 if STATS {
                     counts.distances += m as u32;
                 }
-                let mut moved = false;
+                let mut utility = 0.0f64;
                 for (&nb, &dv) in ids[..m].iter().zip(&dists[..m]) {
                     let cand = Near(dv, nb);
                     if best.len() < ef || cand < *best.peek().unwrap() {
@@ -879,13 +942,16 @@ impl Graph {
                             counts.reached.push((nb, counts.hops));
                         }
                         best.push(cand);
-                        moved |= keep(&mut topk, cand);
+                        keep(&mut topk, cand);
+                        if let Some(r) = enter(cand) {
+                            utility += weight(r);
+                        }
                         if best.len() > ef {
                             best.pop();
                         }
                     }
                 }
-                unchanged = if moved { 0 } else { unchanged + 1 };
+                stalled = if utility > epsilon { 0 } else { stalled + 1 };
             }
             let found = best.into_sorted_vec();
             for (o, c) in out.iter_mut().zip(found.iter().take(k)) {

@@ -347,16 +347,18 @@ impl Index {
         Ok(())
     }
 
-    /// Sets the graph search's Patience in Proximity beside its width (`siann::graph::Graph::set_patience`:
-    /// expansions in a row that left the nearest found unchanged; None: off).
+    /// Sets the graph search's Terminus rule beside its width (`siann::graph::Graph::set_terminus`; None: off).
     #[doc(hidden)] // the Python package's, as set_graph_stop
-    pub fn set_graph_patience(&mut self, patience: Option<u32>) -> Result<(), Error> {
+    pub fn set_graph_terminus(
+        &mut self,
+        terminus: Option<crate::graph::Terminus>,
+    ) -> Result<(), Error> {
         let (g, _) = self
             .approx
             .as_mut()
             .and_then(|a| a.graph.as_mut())
             .ok_or("the index has no graph")?;
-        g.set_patience(patience)?;
+        g.set_terminus(terminus)?;
         Ok(())
     }
 
@@ -451,8 +453,28 @@ impl Index {
                 if let Some(f) = g.get("stop").and_then(Value::as_f64) {
                     index.set_graph_stop(Some(f as f32))?;
                 }
+                // Terminus's patience, depth and weights (a file from siann 3.3 records a patience alone: depth 10,
+                // which is its Patience in Proximity)
                 if let Some(p) = g.get("patience").and_then(Value::as_u64) {
-                    index.set_graph_patience(Some(p as u32))?;
+                    let depth = g
+                        .get("depth")
+                        .and_then(Value::as_u64)
+                        .map_or(crate::graph::TERMINUS_DEPTH, |d| d as u32);
+                    let decay = g.get("decay").filter(|w| !w.is_null()).map(|w| {
+                        let num = |key: &str| {
+                            w.get(key).and_then(Value::as_f64).unwrap_or(f64::NAN) as f32
+                        };
+                        crate::graph::Decay {
+                            tau: num("tau"),
+                            beta: num("beta"),
+                            epsilon: num("epsilon"),
+                        }
+                    });
+                    index.set_graph_terminus(Some(crate::graph::Terminus {
+                        depth,
+                        patience: p as u32,
+                        decay,
+                    }))?;
                 }
                 // HNSW's upper layers, for a graph imported from FAISS
                 if let (Some(h), true) =
@@ -565,16 +587,14 @@ impl Index {
     }
 
     /// The graph search's early-termination rules, as calibration kept them (None without a graph): Adaptive Beam
-    /// Search's factor on scores (a search stops before a candidate whose score is more than this many times the
-    /// 10th nearest found's; squared distances for L2 and cosine), and Patience in Proximity's expansions (a search
-    /// stops after this many in a row that left the 10 nearest found unchanged); either, both or neither.
-    pub fn graph_rules(&self) -> Option<(Option<f32>, Option<u32>)> {
-        self.approx.as_ref().and_then(|a| {
-            a.graph.as_ref().map(|g| {
-                let r = g.0.rules();
-                (r.stop.map(|s| s.factor), r.patience)
-            })
-        })
+    /// Search ([`crate::graph::Stop`]: a search stops before a candidate whose score is more than its factor times
+    /// the 10th nearest found's; squared distances for L2 and cosine) and Terminus ([`crate::graph::Terminus`]: a
+    /// search stops after its patience in expansions in a row without progress among the nearest found); either,
+    /// both or neither.
+    pub fn graph_rules(&self) -> Option<crate::graph::Rules> {
+        self.approx
+            .as_ref()
+            .and_then(|a| a.graph.as_ref().map(|g| g.0.rules()))
     }
 
     /// The paths this index can search by (`Method::Path`): exact search, and the IVF's scans and the graph

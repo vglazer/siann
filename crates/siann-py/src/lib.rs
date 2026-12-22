@@ -239,12 +239,24 @@ fn scores<'py>(
 
 /// Ids and scores, both (nq, k).
 type Ranked<'py> = (Bound<'py, PyArray2<i64>>, Bound<'py, PyArray2<f32>>);
-/// A graph search's early-termination rules from Python's (Adaptive Beam Search's factor, Patience in Proximity's
-/// expansions).
-fn as_rules((factor, patience): (Option<f32>, Option<u32>)) -> siann::graph::Rules {
+/// Terminus's rule as Python passes it: (depth, patience, decaying weights (tau, beta, epsilon) or None).
+type PyTerminus = (u32, u32, Option<(f32, f32, f32)>);
+/// A graph search's early-termination rules as Python passes them: (Adaptive Beam Search's factor, Terminus's rule),
+/// either None for off.
+type PyRules = (Option<f32>, Option<PyTerminus>);
+
+fn as_terminus((depth, patience, decay): PyTerminus) -> siann::graph::Terminus {
+    siann::graph::Terminus {
+        depth,
+        patience,
+        decay: decay.map(|(tau, beta, epsilon)| siann::graph::Decay { tau, beta, epsilon }),
+    }
+}
+
+fn as_rules((factor, terminus): PyRules) -> siann::graph::Rules {
     siann::graph::Rules {
         stop: factor.map(|factor| siann::graph::Stop { factor }),
-        patience,
+        terminus: terminus.map(as_terminus),
     }
 }
 
@@ -639,12 +651,12 @@ impl Core {
         self.get_mut()?.set_graph_stop(factor).map_err(core_error)
     }
 
-    /// The graph search's Patience in Proximity beside its width (siann::Index::set_graph_patience): stop after
-    /// `patience` expansions in a row that left the nearest found unchanged; None: off.
-    #[pyo3(signature = (patience = None))]
-    fn set_graph_patience(&self, patience: Option<u32>) -> PyResult<()> {
+    /// The graph search's Terminus rule beside its width (siann::Index::set_graph_terminus): (depth, patience,
+    /// decaying weights or None); None: off.
+    #[pyo3(signature = (terminus = None))]
+    fn set_graph_terminus(&self, terminus: Option<PyTerminus>) -> PyResult<()> {
         self.get_mut()?
-            .set_graph_patience(patience)
+            .set_graph_terminus(terminus.map(as_terminus))
             .map_err(core_error)
     }
 
@@ -699,8 +711,8 @@ impl Core {
     /// Each query's k nearest as a Rust service searches (siann::Index::search_with): (ids, scores). `method` is
     /// "auto", "exact", "ivf", "graph" or a CPU path (siann::Method::Path: "cpu-list" and so on); `width` the IVF's
     /// nprobe or the graph's ef (the calibrated one where None); `rules`, a graph search's early termination in
-    /// place of the index's (siann::Index::search_with_rules): (Adaptive Beam Search's factor, Patience in
-    /// Proximity's expansions), either None for off; None: the index's own.
+    /// place of the index's (siann::Index::search_with_rules): (Adaptive Beam Search's factor, Terminus's
+    /// (depth, patience, weights)), either None for off; None: the index's own.
     #[pyo3(signature = (xq, k, method = "auto", width = None, rules = None))]
     fn search<'py>(
         &self,
@@ -709,7 +721,7 @@ impl Core {
         k: usize,
         method: &str,
         width: Option<usize>,
-        rules: Option<(Option<f32>, Option<u32>)>,
+        rules: Option<PyRules>,
     ) -> PyResult<Ranked<'py>> {
         let how = match method {
             "auto" => siann::Method::Auto,
@@ -752,7 +764,7 @@ impl Core {
         k: usize,
         ef: Option<usize>,
         expanded: bool,
-        rules: Option<(Option<f32>, Option<u32>)>,
+        rules: Option<PyRules>,
     ) -> PyResult<Counted<'py>> {
         let d = self.get()?.dim();
         let v = read(py, xq, d)?;

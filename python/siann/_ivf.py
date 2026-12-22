@@ -97,13 +97,14 @@ class IVF:
                 if g.layers is not None:                       # HNSW's upper layers: a descent to each entry
                     c.set_graph_layers(g.layers["entry"], g.layers["levels"], g.layers["widths"],
                                        g.layers["links"])
-                st["graph"], st["stop"], st["patience"] = (g, g.cpu_rows, g.entries), None, None
+                st["graph"], st["stop"], st["terminus"] = (g, g.cpu_rows, g.entries), None, None
             if g is not None and st["graph"] is not None and st["graph"][0] is g and st.get("stop") != g.stop:
                 c.set_graph_stop(g.stop)
                 st["stop"] = g.stop
-            if g is not None and st["graph"] is not None and st["graph"][0] is g and st.get("patience") != g.patience:
-                c.set_graph_patience(g.patience)
-                st["patience"] = g.patience
+            if g is not None and st["graph"] is not None and st["graph"][0] is g and st.get("terminus") != g.terminus:
+                from ._graph import terminus_core
+                c.set_graph_terminus(terminus_core(g.terminus))
+                st["terminus"] = None if g.terminus is None else dict(g.terminus)
             return c
 
     @property

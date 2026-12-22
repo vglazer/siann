@@ -295,21 +295,29 @@ first: without a bound, a search whose candidates lie at nearly the same distanc
 the 10th so that one gamma, tuned at k = 10, serves every k: measured against the first, a search for one neighbor
 would stop almost at once. A candidate found already beyond that bound is never queued for expansion (it would
 stop the search when reached, and the bound only falls), as Al-Jazzazi et al. recommend: the queue stays smaller and
-nothing else changes, which a test checks result for result. The search can also stop by **Patience in Proximity**
-(Teofili and Lin): after p expansions in a row that left the 10 nearest found unchanged. Its authors count candidates
-visited rather than expansions; at k = 10 one visit replaces at most one of the 10, and counted per expansion it did
-as well or better on the CAGRA study's graphs, at one check per expansion. It needs no distance, so it applies to the
-inner product too, where Adaptive Beam Search does not: on the inner product, whose scores are not distances, the
-search never stops on distance. With both, a search stops on whichever fires first. Calibration (`stop="auto"`)
-tunes each alone on the calibration sample to the smallest setting that reaches the target, gamma by bisection, p
-over expansions up to 4,096 (together they never saved more than Adaptive Beam Search alone, so "auto" does not try
-them together), then keeps the one that computes fewest distances where it saves at least 10% of them, or 25% where
+nothing else changes, which a test checks result for result. The search can also stop by **Terminus** (Lu, Cidon
+and Freedman, MLSys 2026): after p expansions in a row without progress, an expansion making progress where a node it
+reached entered the nearest found down to a rank, its depth (at least k). Terminus weighs each node by the rank it
+enters at, exp(-(r/tau)^beta), and counts an expansion whose weights sum to at most epsilon as one without progress;
+by default siann uses a step instead (weight 1 down to the depth, 0 beyond), with which the rule needs two settings,
+the depth and the patience: in the CAGRA study the decaying weights did no better than the step, whose depth they
+in effect choose, so they apply only where given (`stop={"patience": ..., "tau": ..., "beta": ..., "epsilon": ...}`).
+At depth 10 the rule is **Patience in Proximity** (Teofili and Lin): stop once the 10 nearest found have stayed the
+same for p expansions. Teofili and Lin count candidates visited rather than expansions; at k = 10 one visit replaces
+at most one of the 10, and counted per expansion it did as well or better on the CAGRA study's graphs, at one check
+per expansion. A deeper depth computed 11-18% fewer distances than depth 10 on GloVe-100 and NYTimes-256 there, and
+0-4% fewer elsewhere. Terminus needs no distance, so it applies to the inner product too, where Adaptive Beam Search
+does not: on the inner product, whose scores are not distances, the search never stops on distance. With both, a
+search stops on whichever fires first. Calibration (`stop="auto"`) tunes each alone on the calibration sample to the
+smallest setting that reaches the target, gamma by bisection, Terminus's patience over expansions up to 4,096 at
+each depth of 10, 16, 32 and 64, the depth of fewest distances kept (together the two rules never saved more than
+Adaptive Beam Search alone, so "auto" does not try them together), then keeps the one that computes fewest distances where it saves at least 10% of them, or 25% where
 the search reads bytes: the rules' bookkeeping costs about the same per step whatever a distance costs, so cheap
 distances need the larger saving (13% fewer distances ran 1.00-1.02 times as fast on SIFT1M's bytes, 1.05-1.08 times
-on its float32 rows and 1.11-1.17 times on GIST-960's, `stop_gain.py`, `stop_gain.json`); `stop="abs"`, `"pip"` or
-`"both"` (both together, p at twice its own) keeps that rule wherever it reaches the target,
-`stop="none"` none, and `stop={"gamma": ..., "patience": ...}` (either key or both) keeps the settings given, whatever
-recall they reach, the plan stating it. With `tune=True` or `index.tune()`, `"auto"` instead times each option that
+on its float32 rows and 1.11-1.17 times on GIST-960's, `stop_gain.py`, `stop_gain.json`); `stop="abs"`, `"terminus"` or
+`"both"` (both together, Terminus's patience at twice its own) keeps that rule wherever it reaches the target,
+`stop="none"` none, and `stop={"gamma": ..., "patience": ..., "depth": ...}` (Adaptive Beam Search's key, Terminus's,
+or both; depth 10 if not given) keeps the settings given, whatever recall they reach, the plan stating it. With `tune=True` or `index.tune()`, `"auto"` instead times each option that
 reaches the target against the width alone on the calibration queries (interleaved, five rounds) and keeps a rule
 only where it is measurably faster on this machine (the margin routing uses), since what the bookkeeping costs differs
 by machine and dimension. A rule is tuned on the calibration sample, like the width, so on other queries its recall
@@ -322,7 +330,7 @@ bookkeeping beside each step, so smaller savings do not pay. At matched held-out
 interleaved rounds, batches of 1,000, single queries within a few percent), Adaptive Beam Search as calibration
 tunes it searches SIFT1M (L2) 1.01 times as fast for 14% fewer distances and GIST-960 1.19 times for 15%, but
 GloVe-100 1.53 times for 36% and NYTimes-256 1.72 times for 47%; on HNSW graphs FAISS built, searched by siann,
-SIFT1M 1.06 times and GloVe-100 1.58 times for 38% fewer. Patience in Proximity gains less (0.94-1.21 times), and
+SIFT1M 1.06 times and GloVe-100 1.58 times for 38% fewer. Terminus at depth 10 (Patience in Proximity) gained less (0.94-1.21 times), and
 the two together no more than Adaptive Beam Search alone (`graph_rules.py`, `graph_rules.json`). SIFT1M by L1 and
 L-infinity save 11-14% of the distances and search 0.92-1.11 times as fast (`graph_stop.py`,
 `graph_stop_sift_l1_linf.json`). Against FAISS on the CPU, one factor at a time (`faiss_factored.py`, `faiss_factored_*.json`;

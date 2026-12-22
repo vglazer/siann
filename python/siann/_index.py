@@ -285,6 +285,39 @@ def _check_links_fit(x: np.ndarray, links: np.ndarray, metric: str) -> None:
                          f"linked vectors are no nearer than random ones (vectors in another order than the graph's?)")
 
 
+def _saved_terminus(graph: dict) -> dict | None:
+    """A saved graph's Terminus rule (siann._graph.terminus_of's dict), or None: a file from siann 3.3 records a
+    patience alone, its Patience in Proximity, which is Terminus at depth 10; older files, no rule."""
+    from ._graph import TERMINUS_DEPTH
+    if graph.get("patience") is None:
+        return None
+    return {"depth": int(graph.get("depth") or TERMINUS_DEPTH), "patience": int(graph["patience"]),
+            "decay": graph.get("decay")}
+
+
+def _saved_tried(tried: dict | None) -> dict | None:
+    """A saved record of what calibration tried, in this release's terms: a file from siann 3.3 names Patience in
+    Proximity "pip" and records its patience alone, which here is Terminus at depth 10."""
+    if not tried:
+        return tried
+    from ._graph import TERMINUS_DEPTH
+    rename = {"pip": "terminus"}
+
+    def entry(v: dict | None) -> dict | None:
+        if v is None or "terminus" in v:
+            return v
+        p = v.get("patience")
+        return {"gamma": v.get("gamma"), "recall": v.get("recall"), "work": v.get("work"),
+                "terminus": None if p is None else {"depth": TERMINUS_DEPTH, "patience": int(p), "decay": None}}
+    out = dict(tried)
+    out["choice"] = rename.get(tried.get("choice"), tried.get("choice"))
+    out["kept"] = rename.get(tried.get("kept"), tried.get("kept"))
+    out["tried"] = {rename.get(k, k): entry(v) for k, v in (tried.get("tried") or {}).items()}
+    if tried.get("timed"):
+        out["timed"] = {rename.get(k, k): v for k, v in tried["timed"].items()}
+    return out
+
+
 def _normalized(a: np.ndarray, name: str) -> np.ndarray:
     from ._cpu import normalize
     out, zeros = normalize(np.ascontiguousarray(a, dtype=np.float32))
@@ -374,14 +407,16 @@ class Index:
 
     ``stop``: with a graph, how its CPU search may end before the width says (early termination): "auto" (the
     default: calibration tries Adaptive Beam Search, which stops once the next candidate lies well beyond the 10th
-    nearest found, and Patience in Proximity, which stops once the 10 nearest found have stayed the same for a number
-    of expansions, each tuned on the calibration sample to reach the target, and keeps the one that computes fewest
-    distances where it saves at least a tenth of them, a quarter where the search reads bytes, whose distances are
-    cheap; otherwise neither), "abs", "pip" or "both" (that rule, or both together, kept wherever it reaches the
-    target), "none", or the rules' settings, kept as given whatever recall
-    they reach (``{"gamma": 0.2}`` for Adaptive Beam Search, ``{"patience": 30}`` for Patience in Proximity, counted
-    in expansions, or both keys for both). Adaptive Beam Search needs distances, so with the inner product only
-    Patience in Proximity is tried (and a gamma is refused). A kept rule makes the width a cap of 1.5 times the
+    nearest found, and Terminus, which stops once a number of expansions in a row have changed nothing among the
+    nearest found (its patience) down to some rank (its depth; at depth 10 it is Patience in Proximity), each tuned on
+    the calibration sample to reach the target, and keeps the one that computes fewest distances where it saves at
+    least a tenth of them, a quarter where the search reads bytes, whose distances are cheap; otherwise neither),
+    "abs", "terminus" or "both" (that rule, or both together, kept wherever it reaches the target), "none", or the
+    rules' settings, kept as given whatever recall they reach (``{"gamma": 0.2}`` for Adaptive Beam Search,
+    ``{"patience": 30}`` for Terminus at depth 10, ``{"patience": 15, "depth": 32}`` deeper, or both rules' keys;
+    ``"tau"``, ``"beta"`` and ``"epsilon"`` beside a patience give Terminus's decaying weights, which calibration
+    never tries: they did no better than the depth in the CAGRA study). Adaptive Beam Search needs distances, so with
+    the inner product only Terminus is tried (and a gamma is refused). A kept rule makes the width a cap of 1.5 times the
     calibrated one. With ``tune`` (and ``index.tune()``), "auto" times each rule that reaches the target against the
     width alone on this machine and keeps one only where it is measurably faster, rather than by the distances it
     saves. ``index.plan`` says what was tried and kept, ``index.stop`` gives it as settings, and the saved index
@@ -450,11 +485,12 @@ class Index:
     @property
     def stop(self) -> dict | None:
         """The graph search's early termination, as calibration kept it (None without a graph): ``"choice"``, what
-        ``stop`` asked for at the build ("auto", "abs", "pip", "both", "none" or the settings given); ``"rule"``,
-        what the search applies ("abs" for Adaptive Beam Search, "pip" for Patience in Proximity, "both", or
-        "none"); ``"gamma"`` (Adaptive Beam Search's: a search stops before a candidate more than 1 + gamma times as
-        far as the 10th nearest found) and ``"patience"`` (Patience in Proximity's: after that many expansions in a
-        row that left the 10 nearest found unchanged), None where off; and ``"ef"``, the CPU search's width, a cap
+        ``stop`` asked for at the build ("auto", "abs", "terminus", "both", "none" or the settings given);
+        ``"rule"``, what the search applies ("abs" for Adaptive Beam Search, "terminus", "both", or "none");
+        ``"gamma"`` (Adaptive Beam Search's: a search stops before a candidate more than 1 + gamma times as far as the
+        10th nearest found), ``"patience"`` and ``"depth"`` (Terminus's: after that many expansions in a row that
+        changed nothing among the nearest found down to that rank), and ``"decay"`` (Terminus's decaying weights,
+        ``{"tau", "beta", "epsilon"}``, where given), None where off; and ``"ef"``, the CPU search's width, a cap
         where a rule is kept. ``search(..., stop=...)`` and ``graph_stats(..., stop=...)`` set another for one
         search."""
         g = None if self._ivf is None else self._ivf.graph
@@ -463,11 +499,13 @@ class Index:
         gamma = None
         if g.stop is not None:
             gamma = float(np.sqrt(g.stop) - 1 if self._ivf.metric == "l2" else g.stop - 1)
-        rule = {(True, True): "both", (True, False): "abs", (False, True): "pip", (False, False): "none"}[
-            (g.stop is not None, g.patience is not None)]
+        t = g.terminus
+        rule = {(True, True): "both", (True, False): "abs", (False, True): "terminus", (False, False): "none"}[
+            (g.stop is not None, t is not None)]
         choice = self._stop_choice
         return {"choice": dict(choice) if isinstance(choice, dict) else choice, "rule": rule, "gamma": gamma,
-                "patience": g.patience, "ef": g.ef}
+                "patience": None if t is None else t["patience"], "depth": None if t is None else t["depth"],
+                "decay": None if t is None or t.get("decay") is None else dict(t["decay"]), "ef": g.ef}
 
     @property
     def graph_recall(self) -> dict[str, float] | None:
@@ -779,23 +817,28 @@ class Index:
         kept, or nothing."""
         from ._graph import STOP_GAIN
         tried = getattr(self, "_stop_tried", None)
-        names = {"abs": "Adaptive Beam Search", "pip": "Patience in Proximity",
-                 "both": "Adaptive Beam Search and Patience in Proximity together"}
+        names = {"abs": "Adaptive Beam Search", "terminus": "Terminus",
+                 "both": "Adaptive Beam Search and Terminus together"}
 
         def saved_words(work: float, fixed: float) -> str:
             saved = round(1 - work / fixed, 2)                   # rounded as printed, so that -0.4% reads as none
             return (f"saved {saved:.0%} of the distances" if saved > 0 else "saved none of the distances"
                     if saved == 0 else f"computed {-saved:.0%} more distances")
 
-        if g.stop is not None or g.patience is not None:
+        t = g.terminus
+        if g.stop is not None or t is not None:
             parts = []
             if g.stop is not None:
                 parts.append(f"once its next candidate is beyond {g.stop:.4f} times the 10th found's score "
                              "(the k-th for k above 10)")
-            if g.patience is not None:
-                parts.append(f"after {g.patience} expansions in a row that left the 10 nearest found unchanged")
+            if t is not None:
+                w = t.get("decay")
+                change = (f"changed nothing among the {t['depth']} nearest found (the k for k above {t['depth']})"
+                          if w is None else f"scored at most {w['epsilon']:g} by Terminus's weights (tau "
+                          f"{w['tau']:g}, beta {w['beta']:g})")
+                parts.append(f"after {t['patience']} expansions in a row that {change}")
             rules = " and ".join(n for n, on in (("Adaptive Beam Search", g.stop is not None),
-                                                 ("Patience in Proximity", g.patience is not None)) if on)
+                                                 ("Terminus", t is not None)) if on)
             words = f", {rules}: stopping a search " + ", or ".join(parts)
             if tried and tried.get("kept"):
                 kept = tried["tried"][tried["kept"]]
@@ -837,7 +880,7 @@ class Index:
         g.entries = GRAPH_ENTRIES
         g.ef, reached_cpu, _, _ = self._calibrate(self._ivf, self._cal_q, self._cal_ids, k1, self.recall, dev,
                                                   graph="cpu")
-        g.stop = g.patience = None
+        g.stop = g.terminus = None
         if reached_cpu >= self.recall:
             if g.layers is None:                     # HNSW's descent picks each search's one entry
                 reached_cpu = self._fewer_entries(g, k1, dev, reached_cpu)
@@ -846,17 +889,25 @@ class Index:
 
     def _stopping_rules(self, g, k1: int, reached: float) -> float:
         """The CPU search's early-termination rules, calibrated on the calibration sample (STOP_CAP, STOP_GAIN,
-        STOP_GAIN_FLOAT, PATIENCE_MAX in siann._graph): the width becomes a cap of STOP_CAP times the calibrated one,
-        and each rule the ``stop`` choice allows is tuned to the smallest setting that reaches the target: Adaptive
-        Beam Search's gamma (bisection; not for the inner product, whose scores are not distances), Patience in
-        Proximity's p (bisection over expansions), and with stop="both" both together (gamma tuned with p at twice
-        its own). With stop="auto" (Adaptive Beam Search and Patience in Proximity tried, each alone: together they
-        never saved more) the option of fewest distances per calibration query is kept where it saves at least
-        stop_gain(rows) of them (more where the search reads bytes, whose distances are cheap); a named rule is kept
-        wherever it reaches the target. Records what was tried (self._stop_tried) for the plan. Returns
-        the recall reached."""
+        STOP_GAIN_FLOAT, PATIENCE_MAX, TERMINUS_DEPTHS in siann._graph): the width becomes a cap of STOP_CAP times the
+        calibrated one, and each rule the ``stop`` choice allows is tuned to the smallest setting that reaches the
+        target: Adaptive Beam Search's gamma (bisection; not for the inner product, whose scores are not distances),
+        Terminus's patience (bisection over expansions) at each depth of TERMINUS_DEPTHS, the depth computing fewest
+        distances kept, and with stop="both" both together (gamma tuned with Terminus at that depth and twice its
+        patience). With stop="auto" (Adaptive Beam Search and Terminus tried, each alone: together they never saved
+        more) the option of fewest distances per calibration query is kept where it saves at least stop_gain(rows) of
+        them (more where the search reads bytes, whose distances are cheap); a named rule is kept wherever it reaches
+        the target. Records what was tried (self._stop_tried) for the plan. Returns the recall reached."""
         from ._cpu import without_own
-        from ._graph import MAX_EF, PATIENCE_MAX, STOP_CAP, STOP_METRICS, stop_gain
+        from ._graph import (
+            MAX_EF,
+            PATIENCE_MAX,
+            STOP_CAP,
+            STOP_METRICS,
+            TERMINUS_DEPTHS,
+            stop_gain,
+            terminus_of,
+        )
         from ._ivf import CALIBRATION_K, recall_of
         self._stop_tried = None
         choice = self._stop_choice
@@ -867,7 +918,7 @@ class Index:
             choice = "given"
         distances = g.metric in STOP_METRICS or self._ivf.metric in STOP_METRICS
         if choice in ("abs", "both") and not distances:
-            choice = "pip"                                  # the inner product: Patience in Proximity alone
+            choice = "terminus"                             # the inner product: Terminus alone
         q, ids = self._cal_q, self._cal_ids
         core = self._ivf.core
         exact = core().rows(np.ascontiguousarray(q, dtype=np.float32), int(k1), "cpu-exact")
@@ -881,51 +932,60 @@ class Index:
         def factor(gamma: float) -> float:
             return float((1 + gamma) ** 2 if square else 1 + gamma)
 
-        def run(ef: int, gamma: float | None, patience: int | None) -> tuple[float, float]:
+        def run(ef: int, gamma: float | None, terminus: dict | None) -> tuple[float, float]:
             g.stop = None if gamma is None else factor(gamma)
-            g.patience = patience
+            g.terminus = terminus
             found = g.search_cpu(q, k1, ef)                      # rows, as calibration counts them
             dists = core("graph").graph_stats(q, k1, ef)[3]       # the distances each query computed
-            g.stop = g.patience = None
+            g.stop = g.terminus = None
             if ids is not None:
                 found = without_own(np.ascontiguousarray(found, dtype=np.int64),
                                     np.ascontiguousarray(ids, dtype=np.int64), CALIBRATION_K)
             return recall_of(found, kth, self._scores(q, found), larger), float(np.mean(dists))
 
+        def steps(depth: int, patience: int) -> dict:
+            return {"depth": int(depth), "patience": int(patience), "decay": None}
+
         width = g.ef
         _, fixed_work = run(width, None, None)
         cap = min(MAX_EF, max(width, int(np.ceil(STOP_CAP * width))))
 
-        def tune_gamma(patience: int | None):
+        def tune_gamma(terminus: dict | None):
             lo, hi = 0.0, 1.0
-            if run(cap, hi, patience)[0] < self.recall:
+            if run(cap, hi, terminus)[0] < self.recall:
                 return None
             for _ in range(16):
                 mid = (lo + hi) / 2
-                lo, hi = (lo, mid) if run(cap, mid, patience)[0] >= self.recall else (mid, hi)
-            r, w = run(cap, hi, patience)
-            return {"gamma": hi, "patience": patience, "recall": r, "work": w}
+                lo, hi = (lo, mid) if run(cap, mid, terminus)[0] >= self.recall else (mid, hi)
+            r, w = run(cap, hi, terminus)
+            return {"gamma": hi, "terminus": terminus, "recall": r, "work": w}
 
-        def tune_patience():
+        def tune_patience(depth: int):
             lo, hi = 1, PATIENCE_MAX
-            if run(cap, None, hi)[0] < self.recall:
+            if run(cap, None, steps(depth, hi))[0] < self.recall:
                 return None
             while lo < hi:
                 mid = (lo + hi) // 2
-                lo, hi = (lo, mid) if run(cap, None, mid)[0] >= self.recall else (mid + 1, hi)
-            r, w = run(cap, None, hi)
-            return {"gamma": None, "patience": hi, "recall": r, "work": w}
+                lo, hi = (lo, mid) if run(cap, None, steps(depth, mid))[0] >= self.recall else (mid + 1, hi)
+            r, w = run(cap, None, steps(depth, hi))
+            return {"gamma": None, "terminus": steps(depth, hi), "recall": r, "work": w}
+
+        def tune_terminus():
+            found = [t for d in TERMINUS_DEPTHS if (t := tune_patience(d)) is not None]
+            return min(found, key=lambda t: t["work"]) if found else None
 
         tried = {}
         if given is not None:                       # the settings as given, kept whatever they reach
-            r, w = run(cap, given.get("gamma"), given.get("patience"))
-            tried["given"] = {"gamma": given.get("gamma"), "patience": given.get("patience"), "recall": r, "work": w}
+            terminus = terminus_of(given)
+            r, w = run(cap, given.get("gamma"), terminus)
+            tried["given"] = {"gamma": given.get("gamma"), "terminus": terminus, "recall": r, "work": w}
         if distances and choice in ("auto", "abs", "both"):
             tried["abs"] = tune_gamma(None)
-        if choice in ("auto", "pip", "both"):
-            tried["pip"] = tune_patience()
-        if distances and choice == "both" and tried.get("pip"):         # named only: together never paid more
-            tried["both"] = tune_gamma(min(PATIENCE_MAX, 2 * tried["pip"]["patience"]))
+        if choice in ("auto", "terminus", "both"):
+            tried["terminus"] = tune_terminus()
+        if distances and choice == "both" and tried.get("terminus"):    # named only: together never paid more
+            t = tried["terminus"]["terminus"]
+            tried["both"] = tune_gamma(steps(t["depth"], min(PATIENCE_MAX, 2 * t["patience"])))
         reaching = {k: v for k, v in tried.items() if v is not None}
         rows = "bytes" if self._storage == "uint8" else g.cpu_rows
         gain = stop_gain(rows)
@@ -935,11 +995,12 @@ class Index:
                 name = None
         else:
             name = choice if choice in reaching else None
-        tried = {k: None if v is None else {"gamma": v["gamma"], "patience": v["patience"],
+        tried = {k: None if v is None else {"gamma": v["gamma"], "terminus": v["terminus"],
                                             "recall": float(v["recall"]), "work": float(v["work"])}
                  for k, v in tried.items()}                                 # plain numbers: saved as JSON
         self._stop_tried = {"choice": choice, "width": int(width), "width_recall": float(reached), "cap": int(cap),
-                            "square": bool(square), "fixed_work": float(fixed_work), "tried": tried, "kept": name, "gain": gain}
+                            "square": bool(square), "fixed_work": float(fixed_work), "tried": tried, "kept": name,
+                            "gain": gain}
         if self._tune and choice == "auto" and reaching:
             return self._time_stop(g, q, k1)
         return self._apply_stop(g)
@@ -951,13 +1012,13 @@ class Index:
         tried = self._stop_tried
         name = tried["kept"]
         if name is None:
-            g.stop = g.patience = None
+            g.stop = g.terminus = None
             g.ef = tried["width"]
             return tried["width_recall"]
         kept = tried["tried"][name]
         gamma = kept["gamma"]
         g.stop = None if gamma is None else float((1 + gamma) ** 2 if tried["square"] else 1 + gamma)
-        g.patience = kept["patience"]
+        g.terminus = kept["terminus"]
         g.ef = tried["cap"]
         return tried["width_recall"] if name == "given" else kept["recall"]
 
@@ -1428,7 +1489,10 @@ class Index:
                              "rows": graph.cpu_rows, "reached_recall": self._graph_reached,
                              "reached_recalls": self._graph_reached_all,
                              "knn_scan": graph.knn_scan, "entries": graph.entries, "stop": graph.stop,
-                             "patience": graph.patience, "stop_tried": getattr(self, "_stop_tried", None),
+                             "patience": None if graph.terminus is None else graph.terminus["patience"],
+                             "depth": None if graph.terminus is None else graph.terminus["depth"],
+                             "decay": None if graph.terminus is None else graph.terminus.get("decay"),
+                             "stop_tried": getattr(self, "_stop_tried", None),
                              "hnsw": None if graph.layers is None else {"entry": int(graph.layers["entry"]),
                                                                         "widths": list(graph.layers["widths"])}}
         bytes_ok = self._storage == "uint8"                 # every coordinate an integer 0-255: stored as bytes
@@ -1652,8 +1716,8 @@ class Index:
                 g.builder, g.knn_scan = meta["graph"].get("builder"), meta["graph"].get("knn_scan")
                 g.entries = meta["graph"].get("entries", g.entries)    # files from before the choice: the default
                 g.stop = meta["graph"].get("stop")                     # files from before the rule: off
-                g.patience = meta["graph"].get("patience")             # files from before patience: off
-                self._stop_tried = meta["graph"].get("stop_tried")      # what calibration tried, for the plan
+                g.terminus = _saved_terminus(meta["graph"])
+                self._stop_tried = _saved_tried(meta["graph"].get("stop_tried"))   # what calibration tried
                 self._ivf.graph = g
                 self._graph_reached = meta["graph"].get("reached_recall")
                 saved = meta["graph"].get("reached_recalls")      # "gpu-siann" or "gpu-mlxvs" before 3.0.0: "gpu"
@@ -1765,7 +1829,7 @@ class Index:
         (the IVF on the GPU, list-major), each searching at its calibrated width. A graph search on the CPU applies
         the early-termination rule the index keeps (``stop`` in ``siann.Index``; ``index.stop`` says which), at any
         width, which it then caps; ``stop`` sets this search's instead: "none" (the width alone) or the rules'
-        settings (``{"gamma": ...}``, ``{"patience": ...}`` or both, as for ``siann.Index``), the search then taking
+        settings (``{"gamma": ...}``, ``{"patience": ..., "depth": ...}`` or both, as for ``siann.Index``), the search then taking
         the graph on the CPU, the only search with the rules. Searches may run from several threads at once, and
         alongside changes: each searches the index as it was when it began (with ``stop``, added or removed vectors
         are merged first, as ``graph_stats`` merges them)."""
@@ -1779,10 +1843,10 @@ class Index:
 
     def _search_rules(self, stop) -> tuple | None:
         """``search``'s and ``graph_stats``'s ``stop``, checked, as the core takes it: None (the index's own), or
-        (Adaptive Beam Search's factor on scores, Patience in Proximity's expansions), either None for off."""
+        (Adaptive Beam Search's factor on scores, Terminus's (depth, patience, weights)), either None for off."""
         if stop is None:
             return None
-        from ._graph import check_stop
+        from ._graph import check_stop, terminus_core, terminus_of
         if self._ivf is None or self._ivf.graph is None:
             raise ValueError("stop sets a graph search's early termination, and this index has no graph")
         given = check_stop(stop, self.metric)
@@ -1793,7 +1857,7 @@ class Index:
             return (None, None)
         gamma = given.get("gamma")
         factor = None if gamma is None else float((1 + gamma) ** 2 if self._ivf.metric == "l2" else 1 + gamma)
-        return (factor, given.get("patience"))
+        return (factor, terminus_core(terminus_of(given)))
 
     def graph_stats(self, xq: ArrayLike, k: int = 10, *, ef: int | None = None,
                     expanded: bool = False, stop: str | dict | None = None) -> GraphStats:

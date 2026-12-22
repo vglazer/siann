@@ -21,7 +21,7 @@ let found = index.search(&queries, 10)?;      // queries: row by row, index.dim(
 - **The same choices as Python:** each batch takes the CPU path the file's routes give for its size (siann's
   defaults, or those `index.tune()` measured), with the CPU's choices it measured, at the calibrated widths
   (nprobe, the graph's ef) and with the graph search's early-termination rules calibration kept (Adaptive Beam
-  Search, Patience in Proximity; `Index::graph_rules` reads them, and `ef` is then a cap); `search_with` names a method and a width instead,
+  Search, Terminus; `Index::graph_rules` reads them, and `ef` is then a cap); `search_with` names a method and a width instead,
   or one path (`Method::Path`, `Index::paths`), as Python's `search(path=...)` does.
 - **Scores** are each metric's natural value: the distance for L2, L1 and L-infinity, the similarity for cosine
   and inner product.

@@ -44,25 +44,52 @@ STOP_CAP = 1.5
 STOP_ROUNDS = 5
 STOP_SECONDS = 0.05
 STOP_METRICS = ("l2", "l1", "linf")              # the IVF's metrics with distances (cosine arrives as L2)
-# The CPU search's Patience in Proximity (Teofili and Lin; siann::graph::Graph::set_patience): stop after p expansions
-# in a row that left the 10 nearest found unchanged, counted per expansion (as good as per candidate visited or better
-# on the CAGRA study's graphs: GloVe 0.825 of the fixed width's distances against 0.969); any score, the inner
-# product's included; calibrated like Adaptive Beam Search, p the smallest up to PATIENCE_MAX that reaches the target
+# The CPU search's Terminus (Lu, Cidon and Freedman, MLSys 2026; siann::graph::Terminus): stop after p expansions in
+# a row without progress, an expansion making progress where a node it reached entered the `depth` nearest found
+# (a step weight; Patience in Proximity, Teofili and Lin, is depth 10), counted per expansion (as good as per candidate
+# visited or better on the CAGRA study's graphs: GloVe 0.825 of the fixed width's distances against 0.969); any score,
+# the inner product's included. Calibration tunes the depth on TERMINUS_DEPTHS and, at each, p the smallest up to
+# PATIENCE_MAX that reaches the target (a deeper depth saved 11-18% more than depth 10 on GloVe-100 and NYTimes-256 in
+# the CAGRA study, nothing elsewhere; Terminus's decaying weights did no better than the step, so they are used only
+# where given: tau, beta, epsilon)
 PATIENCE_MAX = 4096
-STOP_CHOICES = ("auto", "none", "abs", "pip", "both")   # Index(stop=...): the rules calibration may choose among
+TERMINUS_DEPTH = 10
+TERMINUS_DEPTHS = (10, 16, 32, 64)
+STOP_CHOICES = ("auto", "none", "abs", "terminus", "both")   # Index(stop=...): the rules calibration may choose among
+STOP_KEYS = ("gamma", "patience", "depth", "tau", "beta", "epsilon")
+
+
+def terminus_of(given: dict) -> dict | None:
+    """Terminus's rule from checked stop= settings (check_stop): {"depth", "patience", "decay"} or None."""
+    if "patience" not in given:
+        return None
+    decay = None
+    if "tau" in given:
+        decay = {k: given[k] for k in ("tau", "beta", "epsilon")}
+    return {"depth": given.get("depth", TERMINUS_DEPTH), "patience": given["patience"], "decay": decay}
+
+
+def terminus_core(t: dict | None) -> tuple | None:
+    """Terminus's rule as the core takes it: (depth, patience, (tau, beta, epsilon) or None), or None."""
+    if t is None:
+        return None
+    w = t.get("decay")
+    return (int(t["depth"]), int(t["patience"]),
+            None if w is None else (float(w["tau"]), float(w["beta"]), float(w["epsilon"])))
 
 
 def check_stop(stop, metric: str):
-    """Index(stop=...) checked: one of STOP_CHOICES, or the rules' settings given ({"gamma": ..., "patience": ...},
-    either or both: Adaptive Beam Search's gamma, at least 0, and Patience in Proximity's p, at least 1), returned as
-    a new dict. Adaptive Beam Search needs distances: no gamma with the inner product."""
+    """Index(stop=...) checked: one of STOP_CHOICES, or the rules' settings given: Adaptive Beam Search's "gamma", at
+    least 0, and Terminus's "patience" (expansions, at least 1) with its "depth" (at least 1; 10 if not given) and,
+    for its decaying weights, "tau", "beta" (positive) and "epsilon" (at least 0), all three together; either rule
+    or both; returned as a new dict. Adaptive Beam Search needs distances: no gamma with the inner product."""
     if isinstance(stop, str):
         if stop not in STOP_CHOICES:
             raise ValueError(f"stop must be one of {', '.join(STOP_CHOICES)} or the rules' settings, not {stop!r}")
         return stop
-    if not isinstance(stop, dict) or not stop or set(stop) - {"gamma", "patience"}:
+    if not isinstance(stop, dict) or not stop or set(stop) - set(STOP_KEYS):
         raise ValueError(f"stop must be one of {', '.join(STOP_CHOICES)} or a dict of the rules' settings "
-                         f"(\"gamma\", \"patience\", either or both), not {stop!r}")
+                         f"({', '.join(repr(k) for k in STOP_KEYS)}), not {stop!r}")
     given = {}
     if "gamma" in stop:
         gamma = stop["gamma"]
@@ -76,6 +103,23 @@ def check_stop(stop, metric: str):
         if isinstance(p, bool) or not isinstance(p, (int, np.integer)) or p < 1:
             raise ValueError(f"stop's patience must be a whole number of at least 1, not {p!r}")
         given["patience"] = int(p)
+    if "depth" in stop:
+        dep = stop["depth"]
+        if isinstance(dep, bool) or not isinstance(dep, (int, np.integer)) or dep < 1:
+            raise ValueError(f"stop's depth must be a whole number of at least 1, not {dep!r}")
+        given["depth"] = int(dep)
+    weights = [k for k in ("tau", "beta", "epsilon") if k in stop]
+    if weights and len(weights) != 3:
+        raise ValueError("stop's tau, beta and epsilon set Terminus's decaying weights: give all three")
+    for k in weights:
+        v = stop[k]
+        low_ok = (lambda v: v >= 0) if k == "epsilon" else (lambda v: v > 0)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not (low_ok(v) and v < float("inf")):
+            raise ValueError(f"stop's {k} must be a finite number {'of at least 0' if k == 'epsilon' else 'above 0'}"
+                             f", not {v!r}")
+        given[k] = float(v)
+    if ("depth" in given or weights) and "patience" not in given:
+        raise ValueError("stop's depth, tau, beta and epsilon belong to Terminus, which needs a patience")
     return given
 METRICS = {"l2": "l2", "ip": "inner_product"}     # mlxvs's (and CAGRA's): cosine arrives as L2 on unit vectors
 ALL_METRICS = ("l1", "l2", "linf", "ip")         # siann's own builder and searches: any of siann's metrics
@@ -186,7 +230,7 @@ class Graph:
         from ._cpu import GRAPH_ENTRIES
         self.entries = GRAPH_ENTRIES                   # how many entry vectors the CPU's search starts from
         self.stop = None                               # the CPU search's Adaptive Beam Search, its factor on scores (None: off)
-        self.patience = None                           # the CPU search's Patience in Proximity, in expansions (None: off)
+        self.terminus = None                           # the CPU search's Terminus (terminus_of's dict; None: off)
         # HNSW's upper layers, for a graph imported from FAISS (Index.from_hnsw; None for a CAGRA graph): "entry",
         # "levels" (each node's top layer, uint32), "widths" (links per node on layers 1 up), "links" (int64, every
         # node's upper lists in turn); the CPU search starts where HNSW's greedy descent of them ends
@@ -395,7 +439,7 @@ class Graph:
                   searcher=self.searcher)
         g.builder, g.build_seconds, g.knn_scan = self.builder, self.build_seconds, self.knn_scan
         g.extends, g.extend_seconds = self.extends + 1, time.perf_counter() - t
-        g.itopk, g.ef, g.entries, g.stop, g.patience = self.itopk, self.ef, self.entries, self.stop, self.patience
+        g.itopk, g.ef, g.entries, g.stop, g.terminus = self.itopk, self.ef, self.entries, self.stop, self.terminus
         if self.layers is not None:                       # the new rows on layer 0 alone
             levels = np.zeros(len(x), dtype=np.uint32)
             levels[:len(self.layers["levels"])] = self.layers["levels"]
