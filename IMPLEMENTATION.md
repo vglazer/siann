@@ -244,8 +244,8 @@ A graph index links each vector to some of its near neighbors and searches by wa
 candidates found, so a query touches far fewer vectors than an IVF scans. siann's graphs are CAGRA graphs: one
 level, 32 links per vector by default (`graph_degree=`: 16, 32, 64 or 128, each vector's links pruned from twice as
 many nearest; 64, cuVS's default, searched 1.1-1.3 times as fast as 32 on the CPU on SIFT1M, GloVe-100 and
-NYTimes-256, `graph_degree.py`; Apple's Metal search takes 32 alone, so on a Mac another degree is searched on the
-CPU). It also searches HNSW graphs FAISS built (below).
+NYTimes-256, `graph_degree.py`; siann's GPU searches take each degree, Metal expanding a node's links 32 at a time).
+It also searches HNSW graphs FAISS built (below).
 
 **Building.** siann's builder runs wherever siann does, on the CPU or a GPU, for every metric: each vector's 64 nearest, found roughly by the
 index's own IVF, then CAGRA's pruning in Rust, which keeps the 32 links with the fewest detours (other links that
@@ -385,8 +385,9 @@ neighbors are the search's; the counting is compiled out of ordinary searches.
 
 **Searching on the GPU** is siann's own beam search, the same design in Metal (Apple) and Triton (NVIDIA). Each
 query keeps its best candidates, expands the nearest not yet expanded, and merges in the distances of its links.
-In Metal a query is one group of 32 threads, its candidates in threadgroup memory with a table of vectors already
-computed; that memory is 32 KB, so the widest search depends on the dimension (1,024 up to 1,472 dimensions, 512
+In Metal a query is one group of 32 threads, which take an expanded node's links 32 at a time (two rounds at 64
+links, four at 128, all merged before the next step), its candidates in threadgroup memory with a table of vectors
+already computed; that memory is 32 KB, so the widest search depends on the dimension (1,024 up to 1,472 dimensions, 512
 up to 4,800), and a GPU search that cannot reach the target is left out while the CPU's keeps the graph. Two
 choices make it fast, measured on SIFT1M on an M3 Max (`metal_graph.py --dataset sift --spread`, `--slots 2`,
 `--slots 16`; `metal_graph_sift_*.txt`):

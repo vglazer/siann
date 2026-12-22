@@ -81,8 +81,8 @@ index.save("graph.siann")                 # served from Rust like any index
   `from_cagra(..., graph_degree=32)` prunes to fewer, as siann's own build prunes its candidates (each list ordered
   nearest first, then CAGRA's detour counting): on SIFT's first 200,000, 64 links pruned so searched as fast as the
   64 at recall 0.95 and 0.99 (within 4%), where cutting to the first 32 was 16-19% slower at 0.99
-  (`benchmarks/graph_import.py`). Apple's Metal search takes 32 links alone, so on a Mac a graph of another degree is
-  searched on the CPU.
+  (`benchmarks/graph_import.py`). siann's GPU searches take any of these degrees; a graph kept with another number of
+  links (fewer than 16) is searched on the CPU.
 - **To study the graph as it was built,** `siann.read_cagra(path)` reads either file without making an index:
   a `siann.CagraGraph` with the links as built (all of cuVS's 64, none pruned; -1 for an empty slot), the metric,
   the dimensions, and the vectors where the file holds them. A graph cuVS built on an NVIDIA GPU can then be

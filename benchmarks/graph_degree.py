@@ -5,7 +5,8 @@ searched by siann's CPU search, the same storage (siann's choice), at matched he
 `faiss_factored.py` found FAISS's best-tuned HNSW graph better than siann's CAGRA graph on GloVe-100 and NYTimes-256
 under one engine, at twice the degree; this asks whether the degree is the difference. siann builds 32 links per
 vector by default, pruned from each vector's 64 nearest; the degree-64 graph is built with `graph_degree=64`
-(pruned from 128, cuVS's defaults; searched on the CPU here: siann's Metal search takes 32 links a step). Graphs with `graph_knn_scan="cpu"` (the same graph each
+(pruned from 128, cuVS's defaults). Every graph is searched on the CPU here (`device="cpu"`): a comparison of graphs under
+the CPU engine. Graphs with `graph_knn_scan="cpu"` (the same graph each
 build); FAISS's graph is `faiss_factored.py`'s saved under --dir.
 
 Per dataset: each graph's width alone at the smallest width whose held-out recall@10 reaches CAGRA-32's at its

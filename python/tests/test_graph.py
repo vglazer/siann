@@ -11,6 +11,7 @@ import pytest
 has_mlxvs = _graph.mlxvs_version() is not None
 needs_mlxvs = pytest.mark.skipif(not has_mlxvs, reason="mlxvs (siann[mlxvs]) with an Apple GPU not available")
 needs_gpu = pytest.mark.skipif(not siann.gpu_available(), reason="no GPU")
+needs_apple_gpu = pytest.mark.skipif(not siann._backends.get("mlx").available(), reason="no Apple GPU (MLX)")
 
 
 def clustered(n, d, seed, integer=False):
@@ -291,11 +292,22 @@ def test_graph_degree_builds_saves_loads_and_serves(degree, tmp_path):
             siann.Index(x[:500], "l2", recall=0.9, graph_degree=bad)
 
 
-def test_a_graph_of_another_degree_is_searched_on_the_cpu_where_the_gpu_search_takes_32():
-    """Apple's Metal search takes 32 links per vector: siann's GPU search of a graph of another degree is left to the
-    CPU there (Triton's takes any of siann's degrees)."""
+def test_siann_s_gpu_search_takes_each_of_its_degrees_and_leaves_others_to_the_cpu():
+    """siann's GPU searches (Metal, Triton) take a graph of any of siann's degrees; one imported with another number
+    of links is searched on the CPU."""
     from siann._graph import Graph
     x = clustered(500, 8, 23)
-    links = np.zeros((500, 64), dtype=np.int32)
-    assert not Graph(x, "l2", "float32", links=links, gpu="mlx").siann_gpu
-    assert Graph(x, "l2", "float32", links=links[:, :32], gpu="mlx").siann_gpu
+    for degree in (16, 32, 64, 128):
+        assert Graph(x, "l2", "float32", links=np.zeros((500, degree), dtype=np.int32), gpu="mlx").siann_gpu
+    assert not Graph(x, "l2", "float32", links=np.zeros((500, 24), dtype=np.int32), gpu="mlx").siann_gpu
+
+
+@needs_apple_gpu
+def test_a_graph_of_64_links_is_searched_on_apple_s_gpu():
+    x, q = clustered(8_000, 16, 24), clustered(400, 16, 25)
+    index = siann.Index(x, "l2", recall=0.9, kind="graph", graph_builder="siann", graph_degree=64,
+                        calibration_queries=q[:200])
+    g = index._ivf.graph
+    assert g.degree == 64 and g.on_gpu and "siann's Metal search width" in str(index.plan)
+    truth = siann.Index(x, "l2").search(q[200:], 10, device="cpu").indices
+    assert recall(index._ivf.search(q[200:], 10, index.nprobe, "gpu-graph"), truth) >= 0.85

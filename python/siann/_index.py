@@ -400,8 +400,7 @@ class Index:
     ``graph_degree``: the links per vector of a graph siann builds (or a plug-in builds for it), each vector's pruned
     from twice as many nearest: 16, 32 (the default), 64 or 128. More links cost memory and build time and make each
     step dearer, but a search needs fewer steps; 64, cuVS's default, searched 1.1-1.3 times as fast as 32 at the same
-    recall on SIFT1M, GloVe-100 and NYTimes-256 on the CPU. Apple's Metal search takes 32 links alone, so on a Mac a
-    graph of another degree is searched on the CPU; NVIDIA's (Triton) takes any of them.
+    recall on SIFT1M, GloVe-100 and NYTimes-256 on the CPU. siann's GPU searches (Metal, Triton) take each degree.
 
     ``tune``: with a recall target, construction calibrates (the search widths that meet the target: counted on the
     calibration queries, not timed) and routes each batch size by siann's defaults: single queries and small
@@ -1567,8 +1566,8 @@ class Index:
         where their number is one of siann's degrees (16, 32, 64, 128; cuVS builds 64), else is pruned to the largest
         of those below it, as siann's own build prunes its candidates; ``graph_degree`` prunes it to fewer instead
         (32, say, which searched as fast on SIFT at the same recall). A graph rebuilt later (after removals) takes the
-        degree kept. Apple's Metal search takes 32 links alone, so on a Mac a graph of another degree is searched on the
-        CPU. The plan says where the graph came from.
+        degree kept; one kept with fewer than 16 links is searched on the CPU alone. The plan says where the graph came
+        from.
 
         ``metric`` must suit the graph: "l2" from an L2 graph, "ip" from an inner-product one, "cosine" from any of
         the three. The vectors come from the file where it has them, else ``xb``; given both, they must be equal.

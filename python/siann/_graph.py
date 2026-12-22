@@ -17,10 +17,9 @@ from ._backends import to_torch
 
 DEGREE = 32              # links per vector by default (graph_degree=), each pruned from twice as many candidates
 INTERMEDIATE = 64        # the candidates at the default degree (2 * DEGREE), as cuVS's and mlxvs's builds take them
-# graph_degree=: powers of two, which every search of siann's can take (the Triton search's lanes; Apple's Metal search
-# takes 32 alone, so a graph of another degree is searched on the CPU there), up to the CPU search's 128
+# graph_degree=: powers of two, which every search of siann's takes (Triton's lanes; Apple's Metal search, 32 links a
+# round), up to the CPU search's 128
 DEGREES = (16, 32, 64, 128)
-METAL_DEGREE = 32        # what Apple's Metal search takes (siann.graph_metal)
 
 
 def check_degree(degree) -> int:
@@ -285,10 +284,10 @@ class Graph:
 
     @property
     def siann_gpu(self) -> bool:
-        """Whether siann's own search runs on the GPU here: any GPU backend, any metric, any of DEGREES on NVIDIA
-        GPUs (Triton) and 32 links on Apple's (Metal)."""
+        """Whether siann's own search runs on the GPU here: any GPU backend, any metric, a graph of any of DEGREES
+        (Metal and Triton take each; a graph imported with another number of links is searched on the CPU)."""
         return (self.gpu is not None and self.searcher == "siann" and "siann" not in self.short
-                and (self.degree == METAL_DEGREE or triton_search(self.gpu)))
+                and self.degree in DEGREES)
 
     @property
     def plugin_gpu(self) -> bool:

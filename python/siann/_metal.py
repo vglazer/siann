@@ -428,8 +428,9 @@ _GRAPH_DIST = """
 def graph_search(x_type: str, spread: bool = False) -> Kernel:
     """CAGRA-graph search, siann's beam search (as siann.triton_graph's): one simdgroup of 32 threads per query
     (threadgroup l), its best W candidates kept sorted in threadgroup memory (WMAX at most), the first not yet
-    expanded expanded at each step: its 32 links (one per lane) less those computed before (_GRAPH_SEEN), their
-    distances, merged in. It starts from the W ``entries`` (spread through the base; -1 past them) and stops
+    expanded expanded at each step: its DEG links, 32 at a time (one per lane; lanes past DEG idle where it is 16),
+    less those computed before (_GRAPH_SEEN), their distances, merged in, all of them before the next step, so that
+    the kept set after a step is the CPU search's whatever the degree. It starts from the W ``entries`` (spread through the base; -1 past them) and stops
     when every kept candidate has been expanded, or after ITERS steps. Writes each query's K nearest found
     (-1 where fewer). ``spread``: the distances by _GRAPH_DIST_SPREAD (for the benchmarks)."""
     return Kernel("graph_beam", [("q", "float"), ("x", x_type), ("links", "int"), ("entries", "int")],
@@ -463,8 +464,10 @@ def graph_search(x_type: str, spread: bool = False) -> Kernel:
         simdgroup_barrier(mem_flags::mem_threadgroup);
         if (tid == 0) kf[cur][first] = 1;
         simdgroup_barrier(mem_flags::mem_threadgroup);
-        int c = links[uint(parent) * 32 + tid];
+        for (uint g0 = 0; g0 < DEG; g0 += 32) {                   // the parent's links, 32 at a time
+        int c = g0 + tid < DEG ? links[uint(parent) * DEG + g0 + tid] : -1;
 """ + _GRAPH_SEEN + (_GRAPH_DIST_SPREAD if spread else _GRAPH_DIST) + _GRAPH_MERGE + """
+        }
     }
     for (uint a = tid; a < K; a += 32) out[l * K + a] = kd[cur][a] < INFINITY ? ki[cur][a] : -1;
 """)

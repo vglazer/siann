@@ -69,8 +69,10 @@ def entries(n: int, width: int) -> np.ndarray:
 
 
 def _check(width: int, k: int, degree: int, d: int) -> None:
-    if degree != 32:
-        raise ValueError(f"siann's Metal graph search takes 32 links per vector, not {degree}")
+    from ._graph import DEGREES
+    if degree not in DEGREES:
+        raise ValueError(f"siann's Metal graph search takes {', '.join(map(str, DEGREES))} links per vector, "
+                         f"not {degree}")
     if not k <= width <= max_width(d):
         raise ValueError(f"the search width must be from k ({k}) to {max_width(d)} at {d} dimensions, not {width}")
 
@@ -84,7 +86,8 @@ def _mlx_kernel(metric: str, spread: bool):
 
 def mlx_search(x, links, ent, q: np.ndarray, k: int, width: int, metric: str, spread: bool = False) -> np.ndarray:
     """Each query's k nearest rows of x (an MLX array: float32, float16 or uint8) found (int64, nearest first;
-    -1 where fewer), ``width`` candidates wide over ``links`` (n x 32, int32) from ``ent`` (``entries``).
+    -1 where fewer), ``width`` candidates wide over ``links`` (n x degree, int32; a degree of siann._graph.DEGREES)
+    from ``ent`` (``entries``).
     ``spread``: the kernel's slower form, for the benchmarks (siann._metal.graph_search)."""
     import mlx.core as mx
 
@@ -96,7 +99,8 @@ def mlx_search(x, links, ent, q: np.ndarray, k: int, width: int, metric: str, sp
     w = wmax(width)
     out = _mlx_kernel(metric, spread)(inputs=[mx.array(np.ascontiguousarray(q, dtype=np.float32)), x, links, ent,
                                       sz(nq, width, 10 * w)],
-                              template=[("D", d), ("K", k), ("WMAX", w), ("HS", hs(w, d))], grid=(32 * nq, 1, 1),
+                              template=[("D", d), ("K", k), ("WMAX", w), ("HS", hs(w, d)), ("DEG", links.shape[1])],
+                              grid=(32 * nq, 1, 1),
                               threadgroup=(32, 1, 1), output_shapes=[(nq * k,)], output_dtypes=[mx.int32])[0]
     mx.eval(out)
     return np.asarray(out, dtype=np.int64).reshape(nq, k)
@@ -114,7 +118,7 @@ def torch_search(x, links, ent, q: np.ndarray, k: int, width: int, metric: str, 
     w = wmax(width)
     out = torch.empty(nq * k, dtype=torch.int32, device="mps")
     lib = tk._lib(COMBINE[metric] + LANES[metric] + graph_search(METAL_TYPE[x_type]).torch_source(), D=d, K=k, WMAX=w,
-                 HS=hs(w, d))
+                 HS=hs(w, d), DEG=int(links.shape[1]))
     lib.graph_beam(to_torch(np.ascontiguousarray(q, dtype=np.float32), "mps"), x, links, ent,
                    tk.sz(nq, width, 10 * w), out, threads=[32 * nq], group_size=[32])
     return out.cpu().numpy().astype(np.int64).reshape(nq, k)

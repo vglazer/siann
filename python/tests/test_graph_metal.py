@@ -55,3 +55,56 @@ def test_fewer_vectors_than_k():
     found = graph_metal.mlx_search(x, mx.array(links), mx.array(graph_metal.entries(3, 32)),
                                    np.zeros((2, 4), np.float32), 5, 32, "l2")
     assert found[0].tolist() == [0, 1, 2, -1, -1]
+
+
+@pytest.mark.parametrize("metric", ["l2", "ip", "l1"])
+@pytest.mark.parametrize("degree", [16, 32, 64, 128])
+def test_metal_graph_search_at_each_degree(metric, degree):
+    """Each of siann's degrees, its links expanded 32 at a time (lanes past 16 idle): about the CPU search's recall
+    and, mostly, its very neighbors at the same width (a graph of 16 links is the most sensitive to rounding in which
+    candidate comes next), the same on MLX and PyTorch's MPS."""
+    from siann import graph_metal
+    from siann._cpu import graph_candidates
+    from siann._graph_build import build_links
+
+    import mlx.core as mx
+    rng = np.random.default_rng(3)
+    xb = rng.standard_normal((4000, 20), dtype=np.float32)
+    xq = rng.standard_normal((120, 20), dtype=np.float32)
+    links, _ = build_links(xb, metric, degree, 2 * degree, device="cpu", gpu=None)
+    assert links.shape == (len(xb), degree)
+    truth = siann.Index(xb, metric).search(xq, 10).indices
+    width = 48
+    e = graph_metal.entries(len(xb), width)
+    found = graph_metal.mlx_search(mx.array(xb), mx.array(links), mx.array(e), xq, 10, width, metric)
+    cpu = graph_candidates(xb, np.ascontiguousarray(links, dtype=np.int64), metric, xq, 10, width)
+
+    def recall(f):
+        return np.mean([len(set(a) & set(t)) / 10 for a, t in zip(f, truth, strict=True)])
+    assert all(len(set(r)) == 10 for r in found)
+    assert recall(found) >= recall(cpu) - 0.03
+    assert np.mean([set(a) == set(b) for a, b in zip(found, cpu, strict=True)]) >= (0.85 if degree == 16 else 0.98)
+    if _backends.get("torch").available() and _backends.get("torch").device() == "mps":
+        import torch
+        dev = [torch.from_numpy(np.array(a)).to("mps") for a in (xb, links, e)]          # writable copies
+        assert np.array_equal(graph_metal.torch_search(*dev, xq, 10, width, metric, "float32"), found)
+
+
+def test_empty_link_slots_and_rounds_change_nothing():
+    """A graph of 16 links padded with empty slots (-1) to 32 or 64 finds exactly what the 16 find: idle lanes and
+    further rounds of 32 add no candidate."""
+    from siann import graph_metal
+    from siann._graph_build import build_links
+
+    import mlx.core as mx
+    rng = np.random.default_rng(4)
+    xb = rng.standard_normal((3000, 16), dtype=np.float32)
+    xq = rng.standard_normal((80, 16), dtype=np.float32)
+    l16, _ = build_links(xb, "l2", 16, 32, device="cpu", gpu=None)
+    e = graph_metal.entries(len(xb), 48)
+    want = graph_metal.mlx_search(mx.array(xb), mx.array(l16), mx.array(e), xq, 10, 48, "l2")
+    for width in (32, 64):
+        padded = np.full((len(xb), width), -1, dtype=np.int32)
+        padded[:, :16] = l16
+        assert np.array_equal(graph_metal.mlx_search(mx.array(xb), mx.array(padded), mx.array(e), xq, 10, 48, "l2"),
+                              want)
