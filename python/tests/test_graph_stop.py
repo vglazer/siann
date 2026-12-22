@@ -355,3 +355,68 @@ def test_a_file_from_siann_3_3_loads_its_patience_as_terminus_at_depth_10(tmp_pa
     assert loaded.stop["rule"] == "terminus"
     assert np.array_equal(loaded.graph_stats(q, 10).distances, index.graph_stats(q, 10).distances)
     assert "Terminus" in graph_line(loaded) and "Patience in Proximity" not in graph_line(loaded)
+
+
+def test_calibrate_recalibrates_the_graph_and_its_rule(monkeypatch):
+    """index.calibrate(queries) calibrates the graph again, its width and its early-termination rule as at the build
+    (here Terminus, built with depth 10 alone allowed and calibrated with depth 64 alone): the plan's graph line is
+    replaced, not added to."""
+    x, q = data(18)
+    monkeypatch.setattr(siann._graph, "TERMINUS_DEPTHS", (10,))
+    index = build(x, q, "l2", stop="terminus")
+    assert index._ivf.graph.terminus["depth"] == 10
+    monkeypatch.setattr(siann._graph, "TERMINUS_DEPTHS", (64,))
+    index.calibrate(q)
+    g = index._ivf.graph
+    assert g.terminus is not None and g.terminus["depth"] == 64 and index.stop["depth"] == 64
+    lines = [line for line in str(index.plan).splitlines() if "graph index" in line]
+    assert len(lines) == 1 and "the 64 nearest found" in lines[0]
+
+
+def test_a_merge_recalibrates_the_width_without_the_kept_rule():
+    """A merge calibrates the grown graph's width with the width alone, as the build does, not under the rule kept
+    before (which would stop the calibration's searches early and leave no width reaching the target)."""
+    x, q = data(19)
+    index = build(x[:3500], q, "l2", stop={"patience": 2})
+    index.add(x[3500:])
+    index._merge("test")
+    g = index._ivf.graph
+    assert index._graph_reached is None and g.terminus == {"depth": 10, "patience": 2, "decay": None}
+    assert g.ef < siann._graph.MAX_EF and "kept below the target" not in str(index.plan)
+
+
+@pytest.mark.parametrize(("metric", "gain", "terminus_tried"), [("l2", -1.0, False), ("l2", 1.0, True),
+                                                                 ("ip", -1.0, True)])
+def test_auto_tries_terminus_only_where_adaptive_beam_search_does_not_pay(metric, gain, terminus_tried, monkeypatch):
+    """stop="auto" tunes Terminus only where Adaptive Beam Search saves too little to be kept (here: it always pays,
+    or never can), or cannot apply (the inner product)."""
+    set_gain(monkeypatch, gain)
+    x, q = data(20)
+    tried = build(x, q, metric)._stop_tried["tried"]
+    assert ("terminus" in tried) == terminus_tried and ("abs" in tried) == (metric != "ip")
+
+
+def test_terminus_s_depths_are_tuned_within_the_last_one_s_patience(monkeypatch):
+    """Each depth's patience is found by bisection within the patience the shallower depth needed: the same settings
+    as a bisection from PATIENCE_MAX at every depth (a deeper depth never needs a longer patience), and fewer
+    calibration searches."""
+    import siann._index
+    x, q = data(21)
+    calls = []
+    real = siann._graph.Graph.search_cpu
+    monkeypatch.setattr(siann._graph.Graph, "search_cpu", lambda self, *a, **k: (calls.append(1), real(self, *a, **k))[1])
+    warm = build(x, q, "l2", stop="terminus")
+    warm_calls = len(calls)
+    per_depth = {}
+    for d in siann._graph.TERMINUS_DEPTHS:          # each depth alone: a bisection from PATIENCE_MAX
+        monkeypatch.setattr(siann._graph, "TERMINUS_DEPTHS", (d,))
+        calls.clear()
+        alone = build(x, q, "l2", stop="terminus")
+        per_depth[d] = (alone._stop_tried["tried"]["terminus"], len(calls))
+    calls.clear()
+    build(x, q, "l2", stop="none")                  # the build's own searches, the rule's tuning aside
+    base = len(calls) + 1                           # and the width alone's, which every tuning measures once
+    monkeypatch.undo()
+    best = min((t for t, _ in per_depth.values() if t is not None), key=lambda t: t["work"])
+    assert warm._stop_tried["tried"]["terminus"] == best
+    assert warm_calls - base < sum(n - base for _, n in per_depth.values())

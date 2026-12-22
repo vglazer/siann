@@ -15,10 +15,18 @@ serving API) changes only with a new major version. Earlier releases are describ
   number of expansions in a row that changed nothing among the nearest found down to a rank, its depth
   (`stop={"patience": ..., "depth": ...}`; `index.stop` gives both). At depth 10 it is Patience in Proximity.
   Calibration tunes the depth (10, 16, 32 or 64) with the patience; in the CAGRA study a deeper depth computed 11-18%
-  fewer distances than depth 10 on GloVe-100 and NYTimes-256. Terminus's own decaying weights apply where given
+  fewer distances than depth 10 on GloVe-100 and NYTimes-256. With `stop="auto"` Terminus is tuned only where
+  Adaptive Beam Search saves too little to be kept, or cannot apply (the inner product): where Adaptive Beam Search
+  paid, Terminus never did better, and tuning it would only cost calibration time. Where it is tuned, each depth's
+  patience is found within the shallower depth's (the same settings for fewer calibration searches). Terminus's own decaying weights apply where given
   (`"tau"`, `"beta"`, `"epsilon"`), never tried by calibration: they did no better than the depth there. The Rust
   search matches the CAGRA study's offline copy on every query, at depth 10 (Patience in Proximity as 3.3 searched
   it), deeper, and with decaying weights.
+- **`index.calibrate(queries)` recalibrates the graph too:** its search widths and early-termination rule, as at
+  the build (`stop` as given there), as TUNING said it did; it had recalibrated only the IVF's nprobe.
+- **A merge recalibrates a grown graph's width with the width alone:** it had calibrated it under the rule kept
+  before, whose early stops could leave no width reaching the target, so that after `add()` an index with a kept
+  rule could end up "kept below the target" at the widest search.
 - **`Index.from_hnsw` reads FAISS's files without FAISS:** siann reads FAISS's file format itself, so a file
   `faiss.write_index` wrote needs no FAISS installed (tested on files FAISS 1.7.4, 1.10.0 and 1.16.0 wrote, and
   against FAISS's own reading of them); an index passed in memory is still read through FAISS. Reading, loading and

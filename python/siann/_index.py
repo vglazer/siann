@@ -407,10 +407,11 @@ class Index:
 
     ``stop``: with a graph, how its CPU search may end before the width says (early termination): "auto" (the
     default: calibration tries Adaptive Beam Search, which stops once the next candidate lies well beyond the 10th
-    nearest found, and Terminus, which stops once a number of expansions in a row have changed nothing among the
-    nearest found (its patience) down to some rank (its depth; at depth 10 it is Patience in Proximity), each tuned on
-    the calibration sample to reach the target, and keeps the one that computes fewest distances where it saves at
-    least a tenth of them, a quarter where the search reads bytes, whose distances are cheap; otherwise neither),
+    nearest found, and keeps it where it saves at least a tenth of the distances, a quarter where the search reads
+    bytes, whose distances are cheap; where it saves less, or cannot apply (the inner product), it tries Terminus,
+    which stops once a number of expansions in a row have changed nothing among the nearest found (its patience)
+    down to some rank (its depth; at depth 10 it is Patience in Proximity), and keeps whichever saves more where that
+    clears the same bar; each tuned on the calibration sample to reach the target; otherwise neither),
     "abs", "terminus" or "both" (that rule, or both together, kept wherever it reaches the target), "none", or the
     rules' settings, kept as given whatever recall they reach (``{"gamma": 0.2}`` for Adaptive Beam Search,
     ``{"patience": 30}`` for Terminus at depth 10, ``{"patience": 15, "depth": 32}`` deeper, or both rules' keys;
@@ -640,7 +641,8 @@ class Index:
     @_changing
     def calibrate(self, queries: ArrayLike) -> int | None:
         """Calibrates on ``queries`` (m, d), representative queries (up to 1,000 used), kept for every later
-        calibration. An IVF recalibrates nprobe for its recall target now, re-measures routing and returns the
+        calibration. An IVF recalibrates nprobe for its recall target now, and a graph its search widths and
+        early-termination rules (as at the build, ``stop`` as given there), re-measures routing and returns the
         new nprobe; an exact index keeps them for its next choice between an IVF and exact search, and returns
         None."""
         if self.recall is None:
@@ -654,11 +656,20 @@ class Index:
         q, ids, k1, source = self._calibration_sample(self._cal_given)
         self._cal_q, self._cal_ids = q, ids
         self._nprobe, reached, _, _ = self._calibrate(self._ivf, q, ids, k1, self.recall, dev)
+        graph_lines = None
+        if self._ivf.graph is not None:                 # as a merge does: kept even where it now falls short
+            _, graph_lines = self._settle_graph(self._ivf.graph, k1, dev, kept=True)
         routing = self._route()
         line = (f"calibrated: nprobe {self._nprobe} reaches recall@{CALIBRATION_K} {reached:.3f} "
                 f"(target {self.recall}) on {source}, given to index.calibrate()")
-        self._build_reasons = tuple(line if r.startswith("calibrated: ") else routing if r.startswith("routing ")
-                                    else r for r in self._build_reasons)
+        lines = []
+        for r in self._build_reasons:
+            if graph_lines is not None and r.startswith(self._GRAPH_LINES):
+                lines += graph_lines                    # the graph's lines, as calibration found them
+                graph_lines = []
+            else:
+                lines.append(line if r.startswith("calibrated: ") else routing if r.startswith("routing ") else r)
+        self._build_reasons = tuple(lines)
         self._refresh_plan()
         return self._nprobe
 
@@ -878,9 +889,9 @@ class Index:
             reached_gpu = {g.gpu_search: r}
         from ._cpu import GRAPH_ENTRIES
         g.entries = GRAPH_ENTRIES
+        g.stop = g.terminus = None                   # the width alone: a rule kept before (a recalibration, a merge)
         g.ef, reached_cpu, _, _ = self._calibrate(self._ivf, self._cal_q, self._cal_ids, k1, self.recall, dev,
                                                   graph="cpu")
-        g.stop = g.terminus = None
         if reached_cpu >= self.recall:
             if g.layers is None:                     # HNSW's descent picks each search's one entry
                 reached_cpu = self._fewer_entries(g, k1, dev, reached_cpu)
@@ -892,12 +903,14 @@ class Index:
         STOP_GAIN_FLOAT, PATIENCE_MAX, TERMINUS_DEPTHS in siann._graph): the width becomes a cap of STOP_CAP times the
         calibrated one, and each rule the ``stop`` choice allows is tuned to the smallest setting that reaches the
         target: Adaptive Beam Search's gamma (bisection; not for the inner product, whose scores are not distances),
-        Terminus's patience (bisection over expansions) at each depth of TERMINUS_DEPTHS, the depth computing fewest
+        Terminus's patience (bisection over expansions) at each depth of TERMINUS_DEPTHS, shallowest first, each
+        within the patience the last found (a deeper depth never needs a longer one), the depth computing fewest
         distances kept, and with stop="both" both together (gamma tuned with Terminus at that depth and twice its
-        patience). With stop="auto" (Adaptive Beam Search and Terminus tried, each alone: together they never saved
-        more) the option of fewest distances per calibration query is kept where it saves at least stop_gain(rows) of
-        them (more where the search reads bytes, whose distances are cheap); a named rule is kept wherever it reaches
-        the target. Records what was tried (self._stop_tried) for the plan. Returns the recall reached."""
+        patience). With stop="auto", Adaptive Beam Search is tried where there are distances, and Terminus only where
+        it does not save stop_gain(rows) of the distances (or cannot apply: the inner product); each alone (together
+        they never saved more); the option of fewest distances per calibration query is kept where it saves at least
+        stop_gain(rows) of them (more where the search reads bytes, whose distances are cheap); a named rule is kept
+        wherever it reaches the target. Records what was tried (self._stop_tried) for the plan. Returns the recall reached."""
         from ._cpu import without_own
         from ._graph import (
             MAX_EF,
@@ -960,10 +973,15 @@ class Index:
             r, w = run(cap, hi, terminus)
             return {"gamma": hi, "terminus": terminus, "recall": r, "work": w}
 
-        def tune_patience(depth: int):
-            lo, hi = 1, PATIENCE_MAX
-            if run(cap, None, steps(depth, hi))[0] < self.recall:
-                return None
+        def tune_patience(depth: int, hi: int | None = None):
+            """The smallest patience reaching the target at ``depth`` by bisection, within ``hi`` where it is known to
+            reach it (a shallower depth's: a deeper depth counts at least as many expansions as progress, so its
+            searches stop no sooner, and that patience reaches the target too), else within PATIENCE_MAX."""
+            lo = 1
+            if hi is None:
+                hi = PATIENCE_MAX
+                if run(cap, None, steps(depth, hi))[0] < self.recall:
+                    return None
             while lo < hi:
                 mid = (lo + hi) // 2
                 lo, hi = (lo, mid) if run(cap, None, steps(depth, mid))[0] >= self.recall else (mid + 1, hi)
@@ -971,9 +989,16 @@ class Index:
             return {"gamma": None, "terminus": steps(depth, hi), "recall": r, "work": w}
 
         def tune_terminus():
-            found = [t for d in TERMINUS_DEPTHS if (t := tune_patience(d)) is not None]
+            found, hi = [], None
+            for d in sorted(TERMINUS_DEPTHS):           # shallow first: each depth's bisection within the last's
+                t = tune_patience(d, hi)
+                if t is not None:
+                    found.append(t)
+                    hi = t["terminus"]["patience"]
             return min(found, key=lambda t: t["work"]) if found else None
 
+        rows = "bytes" if self._storage == "uint8" else g.cpu_rows
+        gain = stop_gain(rows)
         tried = {}
         if given is not None:                       # the settings as given, kept whatever they reach
             terminus = terminus_of(given)
@@ -981,14 +1006,15 @@ class Index:
             tried["given"] = {"gamma": given.get("gamma"), "terminus": terminus, "recall": r, "work": w}
         if distances and choice in ("auto", "abs", "both"):
             tried["abs"] = tune_gamma(None)
-        if choice in ("auto", "terminus", "both"):
+        # "auto" tries Terminus only where Adaptive Beam Search does not pay (or cannot apply): it never did better
+        # where Adaptive Beam Search paid, and tuning it there only costs calibration time
+        abs_pays = tried.get("abs") is not None and tried["abs"]["work"] <= (1 - gain) * fixed_work
+        if choice in ("terminus", "both") or (choice == "auto" and not abs_pays):
             tried["terminus"] = tune_terminus()
         if distances and choice == "both" and tried.get("terminus"):    # named only: together never paid more
             t = tried["terminus"]["terminus"]
             tried["both"] = tune_gamma(steps(t["depth"], min(PATIENCE_MAX, 2 * t["patience"])))
         reaching = {k: v for k, v in tried.items() if v is not None}
-        rows = "bytes" if self._storage == "uint8" else g.cpu_rows
-        gain = stop_gain(rows)
         if choice == "auto":
             name = min(reaching, key=lambda k: reaching[k]["work"]) if reaching else None
             if name is not None and reaching[name]["work"] > (1 - gain) * fixed_work:

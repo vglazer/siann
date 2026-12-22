@@ -18,11 +18,16 @@ queries each round), the order reversed every other round; the median, lowest an
 Batch sizes 1 (300 queries, one call each) and 1,000 (one call), all threads, `path="cpu-graph"`, the rule set per
 search (`search(stop=...)`). Candidates: the width alone at the calibrated width, each option, and the width alone
 matching each option's held-out recall. An A/B on one index: not tuned (`index.tune()` would time the same
-candidates). Each finished case is written to `results/graph_rules<suffix>.json` at once, and a rerun resumes after
+candidates). With --recalibrate, a loaded index is calibrated again on queries 0-999 (`index.calibrate`), so that
+it is timed as this siann calibrates (Terminus's depth tuned since 4.0.0), and calibration's own time is measured:
+with Terminus tuned at every depth of `siann._graph.TERMINUS_DEPTHS` against depth 10 alone, interleaved over
+--cal-rounds rounds (the order reversed every other round), the index then calibrated with every depth for the
+timing. Each finished case is written to `results/graph_rules<suffix>.json` at once, and a rerun resumes after
 the cases written (--force starts over). The run stops itself at --budget seconds, keeping what it measured.
 
     uv run --group bench python graph_rules.py --dir ../data/graph_rules
     uv run --group bench python graph_rules.py --dir ../data/graph_rules --cases glove --suffix _glove
+    uv run --group bench python graph_rules.py --dir ../data/graph_rules --recalibrate --suffix _terminus
 """
 import argparse
 import json
@@ -104,6 +109,28 @@ def build(name: str, xb: np.ndarray, xq: np.ndarray, folder: Path,
     return index, seconds
 
 
+def time_calibration(index: siann.Index, cal: np.ndarray, rounds: int) -> dict:
+    """Calibration's time on ``cal``, Terminus tuned at every depth of siann._graph.TERMINUS_DEPTHS against depth 10
+    alone, interleaved (timing.interleaved; seconds, from its rates); the index left calibrated with every depth."""
+    import siann._graph
+    grid = tuple(siann._graph.TERMINUS_DEPTHS)
+
+    def calibrate(depths):
+        def run(r):
+            siann._graph.TERMINUS_DEPTHS = depths
+            try:
+                t = time.perf_counter()
+                index.calibrate(cal)
+                return 1 / (time.perf_counter() - t)
+            finally:
+                siann._graph.TERMINUS_DEPTHS = grid
+        return run
+    got = interleaved({"depths": calibrate(grid), "depth10": calibrate((10,))}, rounds=rounds, warm=False)
+    index.calibrate(cal)                                  # every depth, for the timing
+    return {"depth_grid": list(grid), **{k: {"median": 1 / s.median, "low": 1 / s.high, "high": 1 / s.low,
+                                              "rounds": [1 / v for v in s.values]} for k, s in got.items()}}
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--dir", type=Path, required=True)
@@ -114,6 +141,8 @@ def main() -> None:
     p.add_argument("--suffix", default="")
     p.add_argument("--force", action="store_true")
     p.add_argument("--base", type=int, help="only the first BASE base vectors: a smoke test, not a result")
+    p.add_argument("--recalibrate", action="store_true", help="calibrate a loaded index again, timing calibration")
+    p.add_argument("--cal-rounds", type=int, default=3)
     a = p.parse_args()
     out = RESULTS / f"graph_rules{a.suffix}.json"
     result = {"siann": siann.__version__, "machine": platform.platform(), "target": TARGET, "cases": {}}
@@ -134,6 +163,12 @@ def main() -> None:
             xb = xb[:a.base]
         index, built = build(name, xb, xq, a.dir)
         del xb
+        calibration = None
+        if a.recalibrate and built is None:
+            calibration = time_calibration(index, xq[:1000], a.cal_rounds)
+            print(f"{name}: calibration {calibration['depths']['median']:.1f} s with depths "
+                  f"{calibration['depth_grid']}, {calibration['depth10']['median']:.1f} s with depth 10 alone "
+                  f"(median of {a.cal_rounds} interleaved rounds)", flush=True)
         tried = index._stop_tried
         width, cap = tried["width"], tried["cap"]
         held = xq[1000:]                                  # queries 0-999 calibrated the index
@@ -141,7 +176,8 @@ def main() -> None:
         print(f"{name}: {f'built in {built:.0f} s' if built else 'loaded'}; width {width}, cap {cap}; "
               f"{len(held):,} held-out queries", flush=True)
         case = {"dataset": dataset, "metric": metric, "graph": graph, "n": index.n, "width": width, "cap": cap,
-                "build_seconds": built, "kept_by_calibration": tried["kept"], "options": {}}
+                "build_seconds": built, "kept_by_calibration": tried["kept"], "calibration": calibration,
+                "options": {}}
 
         def stats(q, truth, ef, stop):
             st = index.graph_stats(q, K, ef=ef, stop=stop)

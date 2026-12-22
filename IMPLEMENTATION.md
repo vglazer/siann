@@ -308,10 +308,14 @@ at most one of the 10, and counted per expansion it did as well or better on the
 per expansion. A deeper depth computed 11-18% fewer distances than depth 10 on GloVe-100 and NYTimes-256 there, and
 0-4% fewer elsewhere. Terminus needs no distance, so it applies to the inner product too, where Adaptive Beam Search
 does not: on the inner product, whose scores are not distances, the search never stops on distance. With both, a
-search stops on whichever fires first. Calibration (`stop="auto"`) tunes each alone on the calibration sample to the
-smallest setting that reaches the target, gamma by bisection, Terminus's patience over expansions up to 4,096 at
-each depth of 10, 16, 32 and 64, the depth of fewest distances kept (together the two rules never saved more than
-Adaptive Beam Search alone, so "auto" does not try them together), then keeps the one that computes fewest distances where it saves at least 10% of them, or 25% where
+search stops on whichever fires first. Calibration (`stop="auto"`) tunes Adaptive Beam Search where there are
+distances, and Terminus only where Adaptive Beam Search saves too little to be kept or cannot apply (Terminus never
+did better where Adaptive Beam Search paid, and tuning it costs calibration time), each alone on the calibration
+sample to the smallest setting that reaches the target, gamma by bisection, Terminus's patience over expansions up
+to 4,096 at each depth of 10, 16, 32 and 64, shallowest first, each depth's bisection within the patience the last
+needed (a deeper depth counts at least as much as progress, so it never needs a longer one: the same settings for
+fewer searches), the depth of fewest distances kept (together the two rules never saved
+more than Adaptive Beam Search alone, so "auto" does not try them together), then keeps the one that computes fewest distances where it saves at least 10% of them, or 25% where
 the search reads bytes: the rules' bookkeeping costs about the same per step whatever a distance costs, so cheap
 distances need the larger saving (13% fewer distances ran 1.00-1.02 times as fast on SIFT1M's bytes, 1.05-1.08 times
 on its float32 rows and 1.11-1.17 times on GIST-960's, `stop_gain.py`, `stop_gain.json`); `stop="abs"`, `"terminus"` or
