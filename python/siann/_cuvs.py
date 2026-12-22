@@ -11,7 +11,8 @@ boolean), from format 5 a bitmask (1: the vectors; 2: source indices, each graph
 The vectors (``include_dataset=True``, cuVS's default): how they are stored (2 for row by row, uncompressed), the
 CUDA element type (0 for float32), the number of vectors (int64), the dimension and the row stride (uint32 each),
 then the vectors (n x d; format 5 may pad them to the stride). Then the source indices where flagged. ``read_cagra``
-reads formats 4 to 6, with or without the vectors; ``write_cagra`` writes one without them."""
+reads formats 4 to 6, with or without the vectors; ``write_cagra`` writes any of them, with or without the vectors
+and source indices."""
 from __future__ import annotations
 
 import ast
@@ -21,7 +22,8 @@ import struct
 
 import numpy as np
 
-WRITTEN_VERSION = 5      # the format cagra_bytes writes (cuVS 25.12 to 26.06)
+CAGRA_VERSION = 6        # the format written by default (cuVS 26.08 to 26.12)
+CUDA_TYPES = {"<f4": 0}  # cudaDataType: CUDA_R_32F (siann writes float32 alone)
 VERSIONS = (4, 5, 6)     # the formats read: 4 (cuVS 25.08-25.10), 5 (25.12-26.06), 6 (26.08-26.12)
 METRIC_CODES = {"l2": 0, "cosine": 2, "ip": 6}     # cuVS's DistanceType: L2Expanded, CosineExpanded, InnerProduct
 ROW_BY_ROW = 2           # how a file stores its vectors: row by row, uncompressed (other kinds compress them)
@@ -98,15 +100,55 @@ def read_cagra(path) -> dict:
             "degree": int(degree), "vectors": vectors, "ids": ids, "version": int(version)}
 
 
-def cagra_bytes(links: np.ndarray, d: int, metric: str, dtype: str = "<f4") -> bytes:
-    """A cuVS CAGRA file, without the vectors, for a graph's ``links`` (n x degree; -1 where a list is short)
-    over ``d``-dimensional vectors stored as ``dtype`` (a NumPy type string, cuVS's dataset type)."""
+def format_for(version: str | None) -> int:
+    """The CAGRA file format a cuVS release reads (its own alone): 6 from 26.08, 5 from 25.12, 4 before; 6 where
+    the release is unknown."""
+    try:
+        major, minor = (int(p) for p in str(version).split(".")[:2])
+    except ValueError:
+        return CAGRA_VERSION
+    return 6 if (major, minor) >= (26, 8) else 5 if (major, minor) >= (25, 12) else 4
+
+
+def padded_stride(d: int, itemsize: int) -> int:
+    """cuVS's padded row length for ``d`` elements of ``itemsize`` bytes: rows aligned to 16 bytes."""
+    per = max(1, 16 // itemsize)
+    return -(-d // per) * per
+
+
+def cagra_bytes(links: np.ndarray, d: int, metric: str, dtype: str = "<f4", version: int = CAGRA_VERSION,
+                vectors: np.ndarray | None = None, ids: np.ndarray | None = None) -> bytes:
+    """A cuVS CAGRA file of ``version`` (4, 5 or 6; the layout of cuVS's cagra_serialize.cuh, the record types of the
+    files cuVS writes) for a graph's ``links`` (n x degree; -1 where a list is short, written as an all-ones id,
+    which cuVS's search skips) over ``d``-dimensional vectors stored as ``dtype`` (a NumPy type string, cuVS's dataset
+    type): with ``vectors`` (n x d, as float32 rows) where given, and ``ids`` as cuVS's source indices (uint32, from
+    format 5) where given."""
+    if version not in VERSIONS:
+        raise ValueError(f"cuVS CAGRA format {version}: siann writes formats {', '.join(map(str, VERSIONS))}")
+    if ids is not None and version < 5:
+        raise ValueError("cuVS's format 4 holds no source indices: write format 5 or 6")
     n, degree = links.shape
     graph = np.where(links >= 0, links, np.int64(0xFFFFFFFF)).astype("<u4")
     out = io.BytesIO()
-    out.write(dtype.encode("latin1") + b"\x00")
-    for a in (np.int32(WRITTEN_VERSION), np.uint32(n), np.uint32(d), np.uint32(degree),
-              np.int32(METRIC_CODES[metric]), graph, np.uint32(0)):      # 0: the vectors are not included
+    out.write(dtype.encode("latin1").ljust(4, b"\x00"))
+    records = [np.int32(version)]
+    if version >= 6:                               # the dataset's kind: 1, CAGRA's padded layout, as cagra.build keeps it
+        records.append(np.uint32(1 if vectors is not None else 0))
+    records += [np.uint32(n), np.uint32(d), np.uint32(degree), np.int32(METRIC_CODES[metric]), graph]
+    flags = (1 if vectors is not None else 0) | (2 if ids is not None else 0)
+    records.append(np.bool_(vectors is not None) if version == 4 else np.uint32(flags))
+    if vectors is not None:
+        x = np.ascontiguousarray(vectors, dtype=dtype)
+        if x.shape != (n, d):
+            raise ValueError(f"the vectors are {x.shape}, the graph {n} x {d}")
+        records += [np.uint32(ROW_BY_ROW), np.uint32(CUDA_TYPES[np.dtype(dtype).str]), np.int64(n), np.uint32(d),
+                    np.uint32(padded_stride(d, x.itemsize)), x]
+    if ids is not None:
+        ids = np.asarray(ids)
+        if len(ids) != n or ids.min() < 0 or ids.max() > 0xFFFFFFFE:
+            raise ValueError("cuVS's source indices are uint32, one per vector: these ids do not fit")
+        records.append(ids.astype("<u4"))
+    for a in records:
         out.write(_record(np.asarray(a)))
     return out.getvalue()
 
@@ -121,10 +163,12 @@ def _record(a: np.ndarray) -> bytes:
     return b"\x93NUMPY\x01\x00" + struct.pack("<H", len(head)) + head + np.ascontiguousarray(a).tobytes()
 
 
-def write_cagra(path, links: np.ndarray, d: int, metric: str, dtype: str = "<f4") -> None:
-    """Writes ``cagra_bytes`` to ``path``: a file ``cuvs.neighbors.cagra.load`` reads (then given the vectors)."""
+def write_cagra(path, links: np.ndarray, d: int, metric: str, dtype: str = "<f4", version: int = CAGRA_VERSION,
+                vectors: np.ndarray | None = None, ids: np.ndarray | None = None) -> None:
+    """Writes ``cagra_bytes`` to ``path``: a file ``cuvs.neighbors.cagra.load`` of a cuVS reading ``version`` reads
+    (given the vectors after, where the file has none)."""
     with open(path, "wb") as f:
-        f.write(cagra_bytes(links, d, metric, dtype))
+        f.write(cagra_bytes(links, d, metric, dtype, version, vectors, ids))
 
 
 @functools.cache
@@ -187,7 +231,7 @@ class Cagra:
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "graph.cuvs")
-            write_cagra(path, graph.astype(np.int64), x.shape[1], metric)
+            write_cagra(path, graph.astype(np.int64), x.shape[1], metric, version=format_for(cuvs_version()))
             index = cagra.load(path)
         index.update_dataset(data)
         return cls(index, data, scale, "load")

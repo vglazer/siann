@@ -852,10 +852,10 @@ class Index:
                              "(the k-th for k above 10)")
             if t is not None:
                 w = t.get("decay")
-                change = (f"changed nothing among the {t['depth']} nearest found (the k for k above {t['depth']})"
+                change = (f"changed nothing among the {t['depth']} nearest found (the k nearest for k above {t['depth']})"
                           if w is None else f"scored at most {w['epsilon']:g} by Terminus's weights (tau "
                           f"{w['tau']:g}, beta {w['beta']:g})")
-                parts.append(f"after {t['patience']} expansions in a row that {change}")
+                parts.append(f"after {t['patience']} expansion{'s' if t['patience'] != 1 else ''} in a row that {change}")
             rules = " and ".join(n for n, on in (("Adaptive Beam Search", g.stop is not None),
                                                  ("Terminus", t is not None)) if on)
             words = f", {rules}: stopping a search " + ", or ".join(parts)
@@ -1525,6 +1525,46 @@ class Index:
         return {"format": "IndexHNSWFlat" if g.layers is not None else "IndexHNSWCagra", "metric": metric,
                 "ef_search": width, "ids": ids is not None, "vectors": "float32" + (
                     " (normalized: cosine as inner product)" if self.metric == "cosine" else ""), "path": str(path)}
+
+    def to_cagra(self, path: str | os.PathLike[str], version: int = 6) -> dict:
+        """Writes the index's graph to ``path`` as a cuVS CAGRA file (``cuvs.neighbors.cagra.load`` reads it;
+        siann's ``Index.from_cagra`` too), of cuVS's format ``version``: 6 (cuVS 26.08 to 26.12), 5 (25.12 to 26.06)
+        or 4 (25.08 to 25.10), each cuVS reading its own alone. The graph as it is (any degree; an empty slot as the
+        all-ones id cuVS's search skips; an HNSW graph's upper layers left out, CAGRA having none), the vectors as
+        float32 rows in the index's order, by L2, inner product or cosine (over the normalized vectors, the original
+        norms not kept). The index's ids, where it has them, as cuVS's source indices (formats 5 and 6, ids from 0 to
+        2^32 - 2), which cuVS's searches return; otherwise beside the file (``path`` + ".ids.npy"). Added or removed
+        vectors are merged first. The search settings (the calibrated widths, the early-termination rules, the routes)
+        do not travel: cuVS's file holds none. Returns what was written: {"version", "metric", "degree", "vectors",
+        "ids", "upper_layers", "path"}."""
+        from ._cuvs import VERSIONS, write_cagra
+        if self._ivf is None or self._ivf.graph is None:
+            raise ValueError("to_cagra writes a graph index's graph, and this index has none")
+        if self.metric not in ("l2", "ip", "cosine"):
+            raise ValueError(f"cuVS's CAGRA files take L2, inner product and cosine, not {self.metric}")
+        if version not in VERSIONS:
+            raise ValueError(f"version must be one of {', '.join(map(str, VERSIONS))} (cuVS's formats), not {version!r}")
+        with self._lock:
+            if self._buf is not None or self._dead is not None:
+                self._merge("an export to cuVS's format")
+                self._refresh_plan()
+            g, x, ids = self._ivf.graph, np.asarray(self._x, dtype=np.float32), self._ids
+        links = g.links()
+        written_ids = None
+        beside = None
+        if ids is not None:
+            ids = np.asarray(ids, dtype=np.int64)
+            if version >= 5 and ids.min() >= 0 and ids.max() <= 0xFFFFFFFE:
+                written_ids = ids
+            else:
+                beside = str(path) + ".ids.npy"
+        write_cagra(path, links, x.shape[1], self.metric, version=version, vectors=x, ids=written_ids)
+        if beside is not None:
+            np.save(beside, ids)
+        return {"version": version, "metric": self.metric, "degree": int(links.shape[1]),
+                "vectors": "float32" + (" (normalized)" if self.metric == "cosine" else ""),
+                "ids": None if ids is None else "source indices" if written_ids is not None else f"beside: {beside}",
+                "upper_layers": "left out" if g.layers is not None else None, "path": str(path)}
 
     def save(self, path: str | os.PathLike[str]) -> None:
         """Writes the index to ``path`` (a NumPy ``.npz`` file, written at exactly that path): the base

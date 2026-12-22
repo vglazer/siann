@@ -429,7 +429,9 @@ says FAISS searches layer 0 alone from random entries; siann starts from its spr
 `IndexHNSWCagra` at float16) is refused. `index.to_hnsw` writes the other way, any graph index's graph in FAISS's
 format (`_faiss.hnsw_bytes`): a CAGRA graph as an `IndexHNSWCagra` (layer 0 alone, M half the degree, FAISS's level
 probabilities as FAISS computes them), an imported HNSW graph as an `IndexHNSWFlat` with its layers, which FAISS reads
-back byte for byte as it wrote it but for efConstruction and efSearch.
+back byte for byte as it wrote it but for efConstruction and efSearch. `index.to_cagra` writes cuVS's CAGRA format
+(`_cuvs.cagra_bytes`, formats 4 to 6 from cuVS's serializer; format 5 byte for byte as cuVS 26.06 writes it), the
+graph as it is, empty slots as the all-ones id cuVS's search skips.
 
 ## The kernels
 

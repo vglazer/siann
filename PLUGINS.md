@@ -175,6 +175,7 @@ with `Index.from_cagra`) or FAISS (`Index.from_hnsw`).
 
 ```python
 index.to_hnsw("graph.faiss")      # FAISS's format: faiss.read_index reads it, on any machine
+index.to_cagra("graph.cagra")     # cuVS's: cuvs.neighbors.cagra.load reads it, on an NVIDIA GPU
 ```
 
 - **To FAISS** (`to_hnsw`): a CAGRA graph, built by siann or cuVS, as FAISS's `IndexHNSWCagra` (FAISS 1.9 on), which
@@ -184,7 +185,13 @@ index.to_hnsw("graph.faiss")      # FAISS's format: faiss.read_index reads it, o
   product over the normalized vectors, whose original norms are not kept); inside an `IndexIDMap` where the index has
   ids. FAISS's `efSearch` is set to siann's calibrated width. Tested against FAISS's own reader and search: FAISS
   1.10, 1.12 and 1.16 search a siann graph so exported at about the recall siann's calibration targeted.
-- **What does not travel:** everything but the graph, the vectors, the ids and one width. FAISS has none of siann's
-  early-termination rules, routes or calibration; what was tuned in siann is served as tuned where siann serves it
+- **To cuVS** (`to_cagra`): any graph as it is, in cuVS's CAGRA format `version` 6 (cuVS 26.08 to 26.12; 5 for cuVS
+  25.12 to 26.06, 4 for 25.08 to 25.10: each cuVS reads its own format alone); an empty slot (as HNSW leaves them) as
+  the all-ones id cuVS's search skips; an HNSW graph's upper layers left out, CAGRA having none; the vectors included
+  as float32; by L2, inner product or cosine; the index's ids as cuVS's source indices, which its searches return
+  (beside the file, `path.ids.npy`, where they do not fit in uint32, or in format 4). Written as cuVS writes: format 5
+  byte for byte the files cuVS 26.06 wrote.
+- **What does not travel:** everything but the graph, the vectors, the ids and, for FAISS, one width. Neither has
+  siann's early-termination rules, routes or calibration; what was tuned in siann is served as tuned where siann serves it
   (a saved siann index, from Python or from Rust).
 

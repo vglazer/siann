@@ -49,7 +49,7 @@ def test_files_cuvs_wrote(name, metric, degree, with_vectors):
         assert np.array_equal(g["vectors"], x)
     else:
         assert g["vectors"] is None
-        assert _cuvs.cagra_bytes(g["links"], 32, metric) == (FILES / name).read_bytes()     # byte for byte
+        assert _cuvs.cagra_bytes(g["links"], 32, metric, version=5) == (FILES / name).read_bytes()  # byte for byte
 
 
 @pytest.mark.parametrize(("name", "metric", "degree", "with_vectors"), [
@@ -204,3 +204,58 @@ def test_source_indices_become_the_index_s_ids(version, tmp_path):
     truth = siann.Index(x, "l2").search(q[200:], 10).indices
     rows = (found - 5_000) // 3
     assert np.mean([len(set(f) & set(t)) / 10 for f, t in zip(rows, truth, strict=True)]) >= 0.85
+
+
+@pytest.mark.parametrize("name", ["fixture_sqeuclidean_default_data.cagra", "fixture_inner_product_32_nodata.cagra",
+                                  "fixture_cosine_default_nodata.cagra"])
+def test_the_writer_writes_cuvs_s_own_files(name):
+    """Format 5, with or without the vectors: byte for byte the files cuVS 26.06 wrote on a T4."""
+    g = _cuvs.read_cagra(FILES / name)
+    data = _cuvs.cagra_bytes(g["links"], g["d"], g["metric"], g["dtype"], version=5, vectors=g["vectors"])
+    assert data == (FILES / name).read_bytes()
+
+
+@pytest.mark.parametrize("version", [4, 5, 6])
+def test_to_cagra_round_trips(version, tmp_path):
+    """A cuVS graph imported and written back by to_cagra, and a graph siann built, at each format: read back with
+    the same links and vectors, and searched as well."""
+    x = np.load(FILES / "fixture_x.npy")
+    q = np.random.default_rng(8).standard_normal((300, 32), dtype=np.float32)
+    imported = siann.Index.from_cagra(FILES / "fixture_sqeuclidean_default_data.cagra", "l2", 0.9, device="cpu",
+                                      calibration_queries=q[:200])
+    built = siann.Index(x, "l2", recall=0.9, kind="graph", device="cpu", calibration_queries=q[:200])
+    for index in (imported, built):
+        out = index.to_cagra(tmp_path / "g.cagra", version=version)
+        assert out["version"] == version and out["degree"] == index._ivf.graph.degree and out["ids"] is None
+        g = _cuvs.read_cagra(tmp_path / "g.cagra")
+        assert g["version"] == version and np.array_equal(g["links"], index._ivf.graph.links())
+        assert np.array_equal(g["vectors"], x)
+        back = siann.Index.from_cagra(tmp_path / "g.cagra", "l2", 0.9, device="cpu", calibration_queries=q[:200])
+        truth = siann.Index(x, "l2").search(q[200:], 10).indices
+        found = back.search(q[200:], 10, path="cpu-graph").indices
+        assert np.mean([len(set(f) & set(t)) / 10 for f, t in zip(found, truth, strict=True)]) >= 0.85
+
+
+def test_to_cagra_writes_an_hnsw_graph_its_ids_and_cosine(tmp_path):
+    """An HNSW graph from FAISS: its layer 0 written with its empty slots (all-ones ids, read back as empty), its
+    upper layers left out, its IndexIDMap's ids as source indices; ids that do not fit, or format 4, beside the file;
+    cosine over the normalized vectors; L1 refused."""
+    hfiles = Path(__file__).with_name("faiss_files")
+    index = siann.Index.from_hnsw(hfiles / "hnsw_idmap_l2.faiss", "l2", 0.9, stop="none")
+    out = index.to_cagra(tmp_path / "h.cagra")
+    assert out["upper_layers"] == "left out" and out["ids"] == "source indices"
+    g = _cuvs.read_cagra(tmp_path / "h.cagra")
+    assert np.array_equal(g["links"], index._ivf.graph.links()) and (g["links"] < 0).any()
+    assert np.array_equal(g["ids"], 1_000_000 + 7 * np.arange(500))
+    four = index.to_cagra(tmp_path / "h4.cagra", version=4)
+    assert four["ids"] == f"beside: {tmp_path / 'h4.cagra'}.ids.npy"
+    assert np.array_equal(np.load(str(tmp_path / "h4.cagra") + ".ids.npy"), 1_000_000 + 7 * np.arange(500))
+    x = np.load(FILES / "fixture_x.npy")
+    cos = siann.Index(x, "cosine", recall=0.9, kind="graph", device="cpu")
+    assert cos.to_cagra(tmp_path / "c.cagra")["metric"] == "cosine"
+    c = _cuvs.read_cagra(tmp_path / "c.cagra")
+    assert c["metric"] == "cosine" and np.allclose(np.linalg.norm(c["vectors"], axis=1), 1, atol=1e-5)
+    with pytest.raises(ValueError, match="take L2, inner product and cosine"):
+        siann.Index(x, "l1", recall=0.9, kind="graph", device="cpu").to_cagra(tmp_path / "l1.cagra")
+    with pytest.raises(ValueError, match="version must be one of"):
+        index.to_cagra(tmp_path / "v.cagra", version=7)

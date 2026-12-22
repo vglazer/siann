@@ -10,8 +10,8 @@
 *One query's 25 nearest points by Euclidean (L2), Manhattan (L1) and Chebyshev (L-infinity) distance.*
 
 **Nearest-neighbor search, and a platform for studying graph search, on any hardware.** siann builds CAGRA graphs,
-or takes HNSW graphs from FAISS and CAGRA graphs from cuVS, and searches them with one engine, so graphs and search
-methods can be compared apart; its searches stop once their answer has settled, which neither FAISS nor cuVS can do.
+or takes HNSW graphs from FAISS and CAGRA graphs from cuVS (and writes any of them back in either library's format),
+and searches them with one engine, so graphs and search methods can be compared apart; its searches stop once their answer has settled, which neither FAISS nor cuVS can do.
 An HNSW graph you built with FAISS, served by siann, searches 1.9-5.4 times as fast as through FAISS at the same
 recall. CPUs, Apple and NVIDIA GPUs, Google's TPUs.
 
@@ -111,10 +111,12 @@ stats = graph.graph_stats(xq, stop="none")                       # each search's
 found = graph.search(xq, 10, device="cpu", ef=64)                # override any choice for one search
 hnsw = siann.Index.from_hnsw("hnsw.faiss", "cosine", recall=0.95)  # an HNSW graph FAISS built
 cagra = siann.Index.from_cagra("graph.cagra", "cosine", recall=0.95)  # a CAGRA graph cuVS built
+cagra.to_hnsw("graph.faiss")                     # the same graph for FAISS to search; to_cagra for cuVS
 ```
 
 The [API reference](https://siann.readthedocs.io) lists every option; [PLUGINS](PLUGINS.md) covers graphs built
-elsewhere (FAISS's HNSW graphs are searched as HNSW searches them, with the same results as FAISS at the same width).
+elsewhere (FAISS's HNSW graphs are searched as HNSW searches them, with the same results as FAISS at the same width)
+and carrying graphs between libraries.
 
 ## Rust
 

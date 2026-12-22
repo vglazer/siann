@@ -402,6 +402,30 @@ else:
     same = np.mean([np.array_equal(a, b) for a, b in zip(stats.indices, faiss_found["l2_ids24"])])
     print(f"width 24: siann's results equal FAISS's for {same:.1%} of the queries")
 """),
+    md(f"""
+A graph carries between the libraries through siann: `index.to_hnsw(path)` writes FAISS's format
+(`faiss.read_index` reads it; a CAGRA graph as FAISS's `IndexHNSWCagra`), `index.to_cagra(path)` cuVS's
+(`cuvs.neighbors.cagra.load` reads it; an HNSW graph's layer 0). The graph and the vectors travel; siann's calibrated
+width becomes FAISS's `efSearch`; the early-termination rules do not travel, since neither library has them
+([PLUGINS]({GH}PLUGINS.md#carrying-graphs-between-libraries)). Below, the cuVS graph above goes to FAISS's format and
+FAISS's graph to cuVS's, each read back.
+"""),
+    code("""
+import tempfile
+
+if path is None:
+    print("this cell uses the two graphs above, read from a clone of siann's repository")
+else:
+    with tempfile.TemporaryDirectory() as tmp:
+        wrote = imported.to_hnsw(Path(tmp) / "from_cuvs.faiss")
+        print("cuVS -> FAISS:", {k: v for k, v in wrote.items() if k != "path"})
+        back = siann.Index.from_hnsw(Path(tmp) / "from_cuvs.faiss", "l2", recall=0.9)
+        print("  read back:", next(ln.strip() for ln in str(back.plan).splitlines() if "graph index" in ln))
+        wrote = from_faiss.to_cagra(Path(tmp) / "from_faiss.cagra")
+        print("FAISS -> cuVS:", {k: v for k, v in wrote.items() if k != "path"})
+        g2 = siann.read_cagra(Path(tmp) / "from_faiss.cagra")
+        print(f"  read back: {len(g2.links):,} nodes, {g2.degree} edges each, by {g2.metric}")
+"""),
 
     # 5. Where searches run
     md("""
