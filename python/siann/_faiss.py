@@ -152,3 +152,110 @@ def _read_hnsw_index(r: _Reader, tag: bytes, name: str) -> dict:
                   "links": np.ascontiguousarray(np.concatenate(upper) if upper else np.zeros(0), dtype=np.int64)}
     return {"x": x, "metric": metric, "links": links, "layers": layers, "m": widths[0] if widths else width0 // 2,
             "ef_search": int(ef_search), "kind": "IndexHNSWCagra" if tag in CAGRA_TAGS else "IndexHNSWFlat"}
+
+
+ENTRY_POINTS = 256       # IndexHNSWCagra's num_base_level_search_entrypoints, FAISS's default
+
+
+class _Writer:
+    """FAISS's file format written field by field (little-endian), as ``faiss.write_index`` writes it."""
+
+    def __init__(self):
+        self.parts: list[bytes] = []
+
+    def put(self, value, dtype: str) -> None:
+        self.parts.append(np.asarray(value, dtype=dtype).tobytes())
+
+    def vector(self, a, dtype: str) -> None:
+        a = np.ascontiguousarray(a, dtype=dtype)
+        self.put(len(a), "<u8")
+        self.parts.append(a.tobytes())
+
+    def header(self, d: int, n: int, metric: int) -> None:
+        self.put(d, "<i4")
+        self.put(n, "<i8")
+        self.put([1 << 20, 1 << 20], "<i8")        # two unused int64
+        self.put(1, "u1")                          # is_trained
+        self.put(metric, "<i4")
+
+    def bytes(self) -> bytes:
+        return b"".join(self.parts)
+
+
+def default_probas(m: int) -> tuple[np.ndarray, list[int]]:
+    """FAISS's HNSW level probabilities and cumulative links per level for ``m`` (HNSW::set_default_probas, its
+    levelMult 1 / ln m, computed in float32 as FAISS computes them): 2m links on layer 0, m on each above."""
+    level_mult = np.float32(1.0 / np.log(m))
+    probas, cum, nn = [], [0], 0
+    for level in range(64):
+        p = np.float32(np.exp(np.float32(-level) / level_mult) * (np.float32(1) - np.exp(np.float32(-1) / level_mult)))
+        if p < 1e-9:
+            break
+        probas.append(float(p))
+        nn += 2 * m if level == 0 else m
+        cum.append(nn)
+    return np.array(probas, dtype=np.float64), cum
+
+
+def hnsw_bytes(x: np.ndarray, metric: str, links: np.ndarray, layers: dict | None, ef_search: int,
+               entry: int, ids: np.ndarray | None = None) -> bytes:
+    """A FAISS file of a graph over ``x`` (n, d) float32 by ``metric`` ("l2" or "ip"): with ``layers``
+    (siann._graph.Graph.layers: HNSW's upper layers) an ``IndexHNSWFlat`` ("IHNf"), else an ``IndexHNSWCagra``
+    ("IHNc", FAISS 1.9 on: float32, ``base_level_only``, ENTRY_POINTS entry points) whose layer 0 is ``links``
+    (n, 2m) int32, -1 for an empty slot; ``ef_search`` FAISS's search width, ``entry`` the entry point (HNSW's, or a
+    node to start from); inside an ``IndexIDMap`` ("IxMp") where ``ids`` are given."""
+    n, d = x.shape
+    degree = links.shape[1]
+    if degree % 2:
+        raise ValueError(f"FAISS's HNSW keeps 2M links per vector on layer 0, an even number, not {degree}")
+    m = degree // 2
+    code = {"l2": 1, "ip": 0}[metric]               # FAISS's METRIC_L2, METRIC_INNER_PRODUCT
+    probas, cum = default_probas(m)
+    if layers is None:
+        levels = np.ones(n, dtype=np.int64)          # layer 0 alone
+        upper = np.zeros(0, dtype=np.int64)
+    else:
+        if list(layers["widths"]) != [m] * len(layers["widths"]):
+            raise ValueError(f"the upper layers' links per vector must each be M ({m}): {layers['widths']}")
+        levels = np.asarray(layers["levels"], dtype=np.int64) + 1
+        upper = np.asarray(layers["links"], dtype=np.int64)
+        while len(cum) <= int(levels.max()):        # FAISS's own levels stop at a probability of 1e-9
+            cum.append(cum[-1] + m)
+            probas = np.append(probas, 0.0)
+    per_node = np.asarray(cum, dtype=np.int64)[levels]
+    offsets = np.concatenate([[0], np.cumsum(per_node)]).astype(np.uint64)
+    neighbors = np.full(int(offsets[-1]), -1, dtype=np.int32)
+    starts = offsets[:-1].astype(np.int64)
+    neighbors[(starts[:, None] + np.arange(degree)).ravel()] = np.asarray(links, dtype=np.int32).ravel()
+    tall = np.flatnonzero(levels > 1)
+    if len(tall):
+        extra = per_node[tall] - degree               # each tall node's upper lists, in turn
+        if int(extra.sum()) != len(upper):
+            raise ValueError("the upper layers' links do not match their levels")
+        within = np.arange(int(extra.sum())) - np.repeat(np.cumsum(extra) - extra, extra)
+        neighbors[np.repeat(starts[tall] + degree, extra) + within] = upper.astype(np.int32)
+    w = _Writer()
+    if ids is not None:
+        w.parts.append(b"IxMp")
+        w.header(d, n, code)
+    w.parts.append(b"IHNf" if layers is not None else b"IHNc")
+    w.header(d, n, code)
+    if layers is None:
+        w.put(1, "u1")                              # keep_max_size_level0
+        w.put(1, "u1")                              # base_level_only
+        w.put(ENTRY_POINTS, "<i4")
+    w.vector(probas, "<f8")
+    w.vector(cum, "<i4")
+    w.vector(levels, "<i4")
+    w.vector(offsets, "<u8")
+    w.vector(neighbors, "<i4")
+    max_level = int(levels.max()) - 1
+    for v in (entry, max_level, 40, ef_search, 1):   # entry point, max level, efConstruction, efSearch, retired field
+        w.put(v, "<i4")
+    w.parts.append(b"IxF2" if metric == "l2" else b"IxFI")
+    w.header(d, n, code)
+    w.put(n * d, "<u8")                             # four-byte words
+    w.parts.append(np.ascontiguousarray(x, dtype="<f4").tobytes())
+    if ids is not None:
+        w.vector(ids, "<i8")
+    return w.bytes()

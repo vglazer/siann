@@ -42,6 +42,11 @@ serving API) changes only with a new major version. Earlier releases are describ
 - **A merge recalibrates a grown graph's width with the width alone:** it had calibrated it under the rule kept
   before, whose early stops could leave no width reaching the target, so that after `add()` an index with a kept
   rule could end up "kept below the target" at the widest search.
+- **`index.to_hnsw(path)`: a graph written to FAISS's format,** for FAISS to search: a CAGRA graph (siann's or cuVS's)
+  as FAISS's `IndexHNSWCagra` (FAISS 1.9 on, its bottom layer alone), an HNSW graph imported from FAISS as an
+  `IndexHNSWFlat` with its upper layers; float32 vectors, L2 or inner product (cosine as inner product over the
+  normalized vectors), ids in an `IndexIDMap`, siann's calibrated width as `efSearch` (PLUGINS, "Carrying graphs
+  between libraries").
 - **`Index.from_cagra` reads files from current cuVS releases:** cuVS writes format 6 from 26.08 (each cuVS reads its
   own format alone); siann read format 5 only (cuVS 25.12-26.06), so files from cuVS 26.08 on were refused. It now
   reads formats 4 to 6 (cuVS 25.08-26.12), and reads format 5's and 6's trailing flags as the bitmask they are: a

@@ -426,7 +426,10 @@ against FAISS's own reading of them), and an index passed in memory through FAIS
 way. It reads `IndexHNSWFlat`, `IndexHNSWCagra` at float32 (its upper layers left aside where its `base_level_only`
 says FAISS searches layer 0 alone from random entries; siann starts from its spread nodes instead) and either inside an
 `IndexIDMap` (whose ids the index keeps); an index FAISS stores compressed (`IndexHNSWSQ`, `IndexHNSWPQ`,
-`IndexHNSWCagra` at float16) is refused.
+`IndexHNSWCagra` at float16) is refused. `index.to_hnsw` writes the other way, any graph index's graph in FAISS's
+format (`_faiss.hnsw_bytes`): a CAGRA graph as an `IndexHNSWCagra` (layer 0 alone, M half the degree, FAISS's level
+probabilities as FAISS computes them), an imported HNSW graph as an `IndexHNSWFlat` with its layers, which FAISS reads
+back byte for byte as it wrote it but for efConstruction and efSearch.
 
 ## The kernels
 

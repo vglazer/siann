@@ -138,13 +138,13 @@ jobs:
       - name: Tests
         # fail on text I/O that relies on the platform's default encoding (cp1252 on Windows)
         run: uv run python -X warn_default_encoding -m pytest -v -W error::EncodingWarning
-      - name: siann's reading of FAISS's files against FAISS's own
+      - name: siann's reading and writing of FAISS's files against FAISS's own
         # FAISS is not a test dependency (siann reads its files itself); on one runner it is installed after the
         # tests, for the tests that compare siann's reading with FAISS's (they skip without it)
         if: matrix.os == 'ubuntu-latest'
         run: |
           uv pip install faiss-cpu
-          uv run --no-sync python -X warn_default_encoding -m pytest -v -W error::EncodingWarning python/tests/test_hnsw.py -k read_as_faiss
+          uv run --no-sync python -X warn_default_encoding -m pytest -v -W error::EncodingWarning python/tests/test_hnsw.py -k "read_as_faiss or faiss_reads_and_searches"
 
   triton:
     name: Triton (NVIDIA's code path, through its interpreter)

@@ -168,3 +168,23 @@ index = siann.Index.from_hnsw("graph.faiss", "l2", recall=0.95, calibration_quer
   OpenMP runtime and PyTorch's cannot both start in one process on macOS: build it in a process that has not run
   PyTorch, and pass siann the file.
 
+## Carrying graphs between libraries
+
+A graph index's graph can be written out for another library to search, whoever built it: siann, cuVS (imported
+with `Index.from_cagra`) or FAISS (`Index.from_hnsw`).
+
+```python
+index.to_hnsw("graph.faiss")      # FAISS's format: faiss.read_index reads it, on any machine
+```
+
+- **To FAISS** (`to_hnsw`): a CAGRA graph, built by siann or cuVS, as FAISS's `IndexHNSWCagra` (FAISS 1.9 on), which
+  FAISS searches on its bottom layer alone (from the nearest of 256 random nodes); an HNSW graph imported from FAISS
+  as an `IndexHNSWFlat` with its upper layers (FAISS's own file again, but for its efConstruction and efSearch). The
+  vectors are written as float32 rows in the index's order (merged first); by L2 or inner product (cosine as inner
+  product over the normalized vectors, whose original norms are not kept); inside an `IndexIDMap` where the index has
+  ids. FAISS's `efSearch` is set to siann's calibrated width. Tested against FAISS's own reader and search: FAISS
+  1.10, 1.12 and 1.16 search a siann graph so exported at about the recall siann's calibration targeted.
+- **What does not travel:** everything but the graph, the vectors, the ids and one width. FAISS has none of siann's
+  early-termination rules, routes or calibration; what was tuned in siann is served as tuned where siann serves it
+  (a saved siann index, from Python or from Rust).
+

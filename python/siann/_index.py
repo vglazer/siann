@@ -1491,6 +1491,41 @@ class Index:
         return freed
 
     @_changing
+    def to_hnsw(self, path: str | os.PathLike[str]) -> dict:
+        """Writes the index's graph to ``path`` as a FAISS file (``faiss.read_index`` reads it; siann's
+        ``Index.from_hnsw`` too): a graph siann built or imported from a CAGRA file as FAISS's ``IndexHNSWCagra``
+        (FAISS 1.9 on; layer 0 alone, ``base_level_only``, M half the graph's degree), a graph imported from FAISS's
+        HNSW with its upper layers as an ``IndexHNSWFlat``; the vectors as float32 rows in the index's order; by L2,
+        or by inner product (cosine as inner product over the normalized vectors, the original norms not kept); FAISS's
+        ``efSearch`` siann's calibrated width; inside an ``IndexIDMap`` where the index has ids. Added or removed
+        vectors are merged first. The search settings beyond the width (the early-termination rules, the routes) do not
+        travel: FAISS has none. Returns what was written: {"format", "metric", "ef_search", "ids", "vectors", "path"}.
+        """
+        from ._faiss import hnsw_bytes
+        if self._ivf is None or self._ivf.graph is None:
+            raise ValueError("to_hnsw writes a graph index's graph, and this index has none")
+        if self.metric not in ("l2", "ip", "cosine"):
+            raise ValueError(f"FAISS's HNSW files take L2 and inner product (cosine as inner product), not {self.metric}")
+        with self._lock:
+            if self._buf is not None or self._dead is not None:
+                self._merge("an export to FAISS's format")
+                self._refresh_plan()
+            g, x, ids = self._ivf.graph, np.asarray(self._x, dtype=np.float32), self._ids
+        tried = getattr(self, "_stop_tried", None)
+        width = int(tried["width"] if tried else g.ef)
+        if g.layers is not None:
+            entry = int(g.layers["entry"])
+        else:                                         # siann's first start: the vector nearest the mean
+            entry = int(np.argmin(((x - x.mean(axis=0)) ** 2).sum(axis=1)))
+        metric = "l2" if self.metric == "l2" else "ip"
+        data = hnsw_bytes(x, metric, g.links(), g.layers, width, entry,
+                          None if ids is None else np.asarray(ids, dtype=np.int64))
+        with open(path, "wb") as f:
+            f.write(data)
+        return {"format": "IndexHNSWFlat" if g.layers is not None else "IndexHNSWCagra", "metric": metric,
+                "ef_search": width, "ids": ids is not None, "vectors": "float32" + (
+                    " (normalized: cosine as inner product)" if self.metric == "cosine" else ""), "path": str(path)}
+
     def save(self, path: str | os.PathLike[str]) -> None:
         """Writes the index to ``path`` (a NumPy ``.npz`` file, written at exactly that path): the base
         vectors, the IVF's centroids and lists, the calibration and its sample, the routes and
