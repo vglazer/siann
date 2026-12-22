@@ -104,12 +104,31 @@ def cuvs_entries(n: int, width: int, degree: int) -> np.ndarray:
     return graph_cuvs_entries(n, width, degree).astype(np.int32)
 
 
+def rule_sizes(k: int, rules: tuple | None) -> tuple:
+    """The kernel's sizes for the early-termination rules (``rules`` as siann's CPU core takes them: Adaptive Beam
+    Search's factor on scores and Terminus's (depth, patience, weights), either None for off; None for none):
+    KR, STOPB, PAT, DEPTH, TAUB, BETAB, EPSB (floats as their bits)."""
+    from ._cpu import GRAPH_STOP_K as STOP_K
+
+    def bits(v: float) -> int:
+        return int(np.float32(v).view(np.uint32))
+    factor, terminus = rules if rules is not None else (None, None)
+    sizes = [max(k, STOP_K), 0 if factor is None else bits(factor), 0, 0, 0, 0, 0]
+    if terminus is not None:
+        depth, patience, weights = terminus
+        sizes[2], sizes[3] = int(patience), int(depth)
+        if weights is not None:
+            sizes[4], sizes[5], sizes[6] = (bits(w) for w in weights)
+    return tuple(sizes)
+
+
 def mlx_search(x, links, ent, q: np.ndarray, k: int, width: int, metric: str, spread: bool = False,
-               count: int | None = None) -> np.ndarray:
+               count: int | None = None, rules: tuple | None = None, work: bool = False):
     """Each query's k nearest rows of x (an MLX array: float32, float16 or uint8) found (int64, nearest first;
     -1 where fewer), ``width`` candidates wide over ``links`` (n x degree, int32; a degree of siann._graph.DEGREES)
     from ``ent``: its first ``count`` (``width`` by default; ``entries``), or more (``cuvs_entries``), the nearest
-    ``width`` of them kept.
+    ``width`` of them kept. ``rules``: the early-termination rules (``rule_sizes``), checked as siann's CPU search
+    checks them. ``work``: also each query's expansions and distances computed, (nq, 2) int64.
     ``spread``: the kernel's slower form, for the benchmarks (siann._metal.graph_search)."""
     import mlx.core as mx
 
@@ -117,26 +136,29 @@ def mlx_search(x, links, ent, q: np.ndarray, k: int, width: int, metric: str, sp
     nq, d = q.shape
     _check(width, k, links.shape[1], d)
     if nq == 0:
-        return np.empty((0, k), dtype=np.int64)
+        empty = np.empty((0, k), dtype=np.int64)
+        return (empty, np.empty((0, 2), dtype=np.int64)) if work else empty
     w = wmax(width)
     big = wide(width, d)
     h = hs_wide(w) if big else hs(w, d)
-    shapes, dtypes = [(nq * k,)], [mx.int32]
+    shapes, dtypes = [(nq * k,), (nq * 2,)], [mx.int32, mx.uint32]
     if big:                                                       # the device-memory form's scratch buffers
         shapes += [(nq * 2 * w,), (nq * 2 * w,), (nq * 2 * w,), (nq * h,)]
         dtypes += [mx.float32, mx.int32, mx.uint8, mx.int32]
-    out = _mlx_kernel(metric, spread, big)(inputs=[mx.array(np.ascontiguousarray(q, dtype=np.float32)), x, links,
-                                                   ent, sz(nq, width, 10 * w, width if count is None else count)],
+    out, done = _mlx_kernel(metric, spread, big)(inputs=[mx.array(np.ascontiguousarray(q, dtype=np.float32)), x, links,
+                                                   ent, sz(nq, width, 10 * w, width if count is None else count,
+                                                           *rule_sizes(k, rules))],
                                            template=[("D", d), ("K", k), ("WMAX", w), ("HS", h),
                                                      ("DEG", links.shape[1])],
                                            grid=(32 * nq, 1, 1), threadgroup=(32, 1, 1), output_shapes=shapes,
-                                           output_dtypes=dtypes)[0]
-    mx.eval(out)
-    return np.asarray(out, dtype=np.int64).reshape(nq, k)
+                                           output_dtypes=dtypes)[:2]
+    mx.eval(out, done)
+    found = np.asarray(out, dtype=np.int64).reshape(nq, k)
+    return (found, np.asarray(done, dtype=np.int64).reshape(nq, 2)) if work else found
 
 
 def torch_search(x, links, ent, q: np.ndarray, k: int, width: int, metric: str, x_type: str,
-                 count: int | None = None) -> np.ndarray:
+                 count: int | None = None, rules: tuple | None = None, work: bool = False):
     """As ``mlx_search``, through PyTorch's MPS backend (x a tensor stored as ``x_type``)."""
     import torch
 
@@ -144,11 +166,13 @@ def torch_search(x, links, ent, q: np.ndarray, k: int, width: int, metric: str, 
     nq, d = q.shape
     _check(width, k, links.shape[1], d)
     if nq == 0:
-        return np.empty((0, k), dtype=np.int64)
+        empty = np.empty((0, k), dtype=np.int64)
+        return (empty, np.empty((0, 2), dtype=np.int64)) if work else empty
     w = wmax(width)
     big = wide(width, d)
     h = hs_wide(w) if big else hs(w, d)
     out = torch.empty(nq * k, dtype=torch.int32, device="mps")
+    done = torch.empty(nq * 2, dtype=torch.int32, device="mps")
     scratch = []
     if big:                                                       # the device-memory form's scratch buffers
         scratch = [torch.empty(nq * 2 * w, dtype=t, device="mps") for t in (torch.float32, torch.int32, torch.uint8)]
@@ -156,6 +180,7 @@ def torch_search(x, links, ent, q: np.ndarray, k: int, width: int, metric: str, 
     lib = tk._lib(COMBINE[metric] + LANES[metric] + graph_search(METAL_TYPE[x_type], False, big)
                   .torch_source(), D=d, K=k, WMAX=w, HS=h, DEG=int(links.shape[1]))
     lib.graph_beam(to_torch(np.ascontiguousarray(q, dtype=np.float32), "mps"), x, links, ent,
-                   tk.sz(nq, width, 10 * w, width if count is None else count), out, *scratch, threads=[32 * nq],
-                   group_size=[32])
-    return out.cpu().numpy().astype(np.int64).reshape(nq, k)
+                   tk.sz(nq, width, 10 * w, width if count is None else count, *rule_sizes(k, rules)), out, done,
+                   *scratch, threads=[32 * nq], group_size=[32])
+    found = out.cpu().numpy().astype(np.int64).reshape(nq, k)
+    return (found, done.cpu().numpy().astype(np.int64).reshape(nq, 2)) if work else found

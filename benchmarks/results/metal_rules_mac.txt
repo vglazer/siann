@@ -1,0 +1,9 @@
+# siann 3.3.0, macOS-15.6.1-arm64-arm-64bit
+stop='auto': CPU abs (gamma 0.086212158203125, depth None, patience None), ef 503; GPU {'rule': 'abs', 'gamma': 0.086273193359375, 'patience': None, 'depth': None, 'decay': None, 'width': 497}
+  CPU: 30% fewer distances than its width alone (4,355 against 6,200 per calibration query)
+  GPU: 35% fewer distances than its width alone (5,304 against 8,156 per calibration query)
+  held-out recall@10: GPU 0.9445, CPU 0.9445
+stop='terminus': CPU terminus (gamma None, depth 32, patience 76), ef 503; GPU {'rule': 'terminus', 'gamma': None, 'patience': 78, 'depth': 32, 'decay': None, 'width': 497}
+  CPU: 21% fewer distances than its width alone (4,904 against 6,200 per calibration query)
+  GPU: 26% fewer distances than its width alone (6,060 against 8,156 per calibration query)
+  held-out recall@10: GPU 0.9461, CPU 0.9441

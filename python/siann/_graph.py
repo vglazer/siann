@@ -241,6 +241,8 @@ class Graph:
         self.entries = GRAPH_ENTRIES                   # how many entry vectors the CPU's search starts from
         self.stop = None                               # the CPU search's Adaptive Beam Search, its factor on scores (None: off)
         self.terminus = None                           # the CPU search's Terminus (terminus_of's dict; None: off)
+        self.gpu_stop = None                           # siann's GPU search's own, tuned on the GPU (Apple's): its factor
+        self.gpu_terminus = None                       # and its Terminus (None: off)
         # HNSW's upper layers, for a graph imported from FAISS (Index.from_hnsw; None for a CAGRA graph): "entry",
         # "levels" (each node's top layer, uint32), "widths" (links per node on layers 1 up), "links" (int64, every
         # node's upper lists in turn); the CPU search starts where HNSW's greedy descent of them ends
@@ -301,6 +303,47 @@ class Graph:
         return self.siann_gpu or self.plugin_gpu
 
     @property
+    def rules_on_gpu(self) -> bool:
+        """Whether siann's GPU search here can apply the early-termination rules: Apple's GPU (Metal)."""
+        return self.siann_gpu and self.gpu_search == "siann" and not triton_search(self.gpu)
+
+    def kept_rules(self) -> tuple | None:
+        """The rules the GPU search applies by default, as the core takes them (Adaptive Beam Search's factor,
+        Terminus's (depth, patience, weights)): those calibration tuned on the GPU, where its search applies them."""
+        if not self.rules_on_gpu or (self.gpu_stop is None and self.gpu_terminus is None):
+            return None
+        return (self.gpu_stop, terminus_core(self.gpu_terminus))
+
+    def search_work(self, q: np.ndarray, k: int, width: int, rules: tuple | None) -> tuple[np.ndarray, np.ndarray]:
+        """siann's search on Apple's GPU in one call, with ``rules`` (as Graph.search takes them; None for none):
+        each query's k nearest rows found and its work, (nq, 2) int64: expansions and distances computed."""
+        from . import graph_metal
+        dev = self._on_device()
+        ent, count = self._metal_entries(dev, width)
+        if self.gpu == "mlx":
+            return graph_metal.mlx_search(dev["x"], dev["links"], ent, q, k, width, self.metric, count=count,
+                                          rules=rules, work=True)
+        return graph_metal.torch_search(dev["x"], dev["links"], ent, q, k, width, self.metric, self.dtype,
+                                        count=count, rules=rules, work=True)
+
+    def _metal_entries(self, dev: dict, width: int):
+        """The Metal search's entries for ``width`` on the device (kept), and their count where cuVS's starts
+        are more than the width (None: the width)."""
+        from . import graph_metal
+        cuvs = self.entries == "cuvs"
+        ent = dev["entries"].get((width, cuvs))
+        if ent is None:
+            e = graph_metal.cuvs_entries(len(self.x), width, self.degree) if cuvs else graph_metal.entries(len(self.x),
+                                                                                                         width)
+            if self.gpu == "mlx":
+                import mlx.core as mx
+                ent = mx.array(e)
+            else:
+                ent = to_torch(e, "mps")
+            dev["entries"][(width, cuvs)] = ent
+        return ent, (int(ent.shape[0]) if cuvs else None)
+
+    @property
     def gpu_search(self) -> str:
         """What searches it on the GPU by default (the "gpu-graph" route): "siann", or the plug-in."""
         return "siann" if self.siann_gpu else self.plugin
@@ -357,7 +400,7 @@ class Graph:
                     self._dev = dev
         return self._dev
 
-    def _search_siann(self, q: np.ndarray, k: int, width: int) -> np.ndarray:
+    def _search_siann(self, q: np.ndarray, k: int, width: int, rules: tuple | None = None) -> np.ndarray:
         """Through siann's GPU search (Metal on Apple's GPU, Triton on NVIDIA GPUs), in calls sized by time
         (siann._pace)."""
         from ._pace import paced
@@ -377,36 +420,34 @@ class Graph:
                 return triton_graph.search(dev["x"], dev["links"], ent, q[a:b], k, width, self.metric, count)
         else:
             from . import graph_metal
-            ent = dev["entries"].get((width, cuvs))
-            if ent is None:
-                e = graph_metal.cuvs_entries(n, width, self.degree) if cuvs else graph_metal.entries(n, width)
-                if self.gpu == "mlx":
-                    import mlx.core as mx
-                    ent = mx.array(e)
-                else:
-                    ent = to_torch(e, "mps")
-                dev["entries"][(width, cuvs)] = ent
-            count = int(ent.shape[0]) if cuvs else None
+            ent, count = self._metal_entries(dev, width)
             if self.gpu == "mlx":
                 def call(a, b):
                     return graph_metal.mlx_search(dev["x"], dev["links"], ent, q[a:b], k, width, self.metric,
-                                                  count=count)
+                                                  count=count, rules=rules)
             else:
                 def call(a, b):
                     return graph_metal.torch_search(dev["x"], dev["links"], ent, q[a:b], k, width, self.metric,
-                                                    self.dtype, count=count)
+                                                    self.dtype, count=count, rules=rules)
         return np.concatenate(paced((self.gpu, "graph", self.metric), len(q), per_query, 1 << 16, call,
                                     width=width))
 
-    def search(self, q: np.ndarray, k: int, itopk: int | None = None, using: str | None = None) -> np.ndarray:
+    def search(self, q: np.ndarray, k: int, itopk: int | None = None, using: str | None = None,
+               rules: tuple | None = None) -> np.ndarray:
         """The k nearest rows of x to each query on the GPU (int64, -1 where fewer than k were found), by
         ``using`` ("siann", "cuvs" or "mlxvs"; ``gpu_search`` by default), searching ``itopk`` candidates wide
-        (that search's calibrated width by default)."""
+        (that search's calibrated width by default). ``rules``: siann's Metal search's early-termination rules, as
+        the core takes them ((None, None) for none); by default the CPU's where the GPU's width was calibrated with
+        them (``kept_rules``)."""
         using = using or self.gpu_search
         width = itopk or self.itopk or 64
         width = max(int(width), k)
         if using == "siann":                     # Metal: past threadgroup memory, its device-memory form
-            return self._search_siann(q, k, width)
+            if rules is None:
+                rules = self.kept_rules()
+            elif rules == (None, None):
+                rules = None
+            return self._search_siann(q, k, width, rules)
         if using == "cuvs":
             return self._search_cuvs(q, k, width)
         import mlx.core as mx
@@ -458,6 +499,7 @@ class Graph:
         g.builder, g.build_seconds, g.knn_scan = self.builder, self.build_seconds, self.knn_scan
         g.extends, g.extend_seconds = self.extends + 1, time.perf_counter() - t
         g.itopk, g.ef, g.entries, g.stop, g.terminus = self.itopk, self.ef, self.entries, self.stop, self.terminus
+        g.gpu_stop, g.gpu_terminus = self.gpu_stop, self.gpu_terminus
         if self.layers is not None:                       # the new rows on layer 0 alone
             levels = np.zeros(len(x), dtype=np.uint32)
             levels[:len(self.layers["levels"])] = self.layers["levels"]

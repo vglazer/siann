@@ -147,16 +147,16 @@ class IVF:
         return self._coarse
 
     def search(self, q: np.ndarray, k: int, nprobe: int, path: str, coarse: str = "auto",
-               width: int | None = None) -> np.ndarray:
+               width: int | None = None, rules: tuple | None = None) -> np.ndarray:
         """The k nearest by one path: "gpu-query", "gpu-list", "cpu-query", "cpu-query-blas" (its coarse
         step through BLAS), "cpu-list" or "cpu-split" (one query at a time, spread over threads); -1 where
         fewer than k were found. ``coarse`` ("auto", "blas" or "rust") overrides how the CPU's batch paths
         find each query's lists ("auto": as the path says; the list-major scan through BLAS). ``width``: a graph
-        path's search width (its calibrated one where None).
-        All return the same neighbors."""
+        path's search width (its calibrated one where None); ``rules``: the GPU graph search's early termination
+        (Graph.search). All return the same neighbors."""
         nprobe = min(nprobe, self.nlist)
         if path == "gpu-graph":
-            return self.graph.search(q, k, width)
+            return self.graph.search(q, k, width, rules=rules)
         if path == "cpu-graph":
             return self.graph.search_cpu(q, k, width)
         if path in ("gpu-query", "gpu-list"):

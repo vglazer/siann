@@ -518,8 +518,10 @@ class Index:
         ``"gamma"`` (Adaptive Beam Search's: a search stops before a candidate more than 1 + gamma times as far as the
         10th nearest found), ``"patience"`` and ``"depth"`` (Terminus's: after that many expansions in a row that
         changed nothing among the nearest found down to that rank), and ``"decay"`` (Terminus's decaying weights,
-        ``{"tau", "beta", "epsilon"}``, where given), None where off; and ``"ef"``, the CPU search's width, a cap
-        where a rule is kept. ``search(..., stop=...)`` and ``graph_stats(..., stop=...)`` set another for one
+        ``{"tau", "beta", "epsilon"}``, where given), None where off; ``"ef"``, the CPU search's width, a cap
+        where a rule is kept; and ``"gpu"``, the same for siann's search on Apple's GPU, tuned there (its own
+        settings: it starts from as many vectors as its width), with its ``"width"``, or None where the GPU does
+        not apply the rules. ``search(..., stop=...)`` and ``graph_stats(..., stop=...)`` set another for one
         search."""
         g = None if self._ivf is None else self._ivf.graph
         if g is None:
@@ -531,9 +533,17 @@ class Index:
         rule = {(True, True): "both", (True, False): "abs", (False, True): "terminus", (False, False): "none"}[
             (g.stop is not None, t is not None)]
         choice = self._stop_choice
+        gpu = None
+        if g.rules_on_gpu and g.itopk is not None:
+            gs, gt = g.gpu_stop, g.gpu_terminus
+            gpu = {"rule": {(True, True): "both", (True, False): "abs", (False, True): "terminus",
+                            (False, False): "none"}[(gs is not None, gt is not None)],
+                   "gamma": None if gs is None else float(np.sqrt(gs) - 1 if self._ivf.metric == "l2" else gs - 1),
+                   "patience": None if gt is None else gt["patience"], "depth": None if gt is None else gt["depth"],
+                   "decay": None if gt is None or gt.get("decay") is None else dict(gt["decay"]), "width": g.itopk}
         return {"choice": dict(choice) if isinstance(choice, dict) else choice, "rule": rule, "gamma": gamma,
                 "patience": None if t is None else t["patience"], "depth": None if t is None else t["depth"],
-                "decay": None if t is None or t.get("decay") is None else dict(t["decay"]), "ef": g.ef}
+                "decay": None if t is None or t.get("decay") is None else dict(t["decay"]), "ef": g.ef, "gpu": gpu}
 
     @property
     def graph_recall(self) -> dict[str, float] | None:
@@ -832,8 +842,9 @@ class Index:
                      f"({g.extend_seconds:.1f} s the last)")
         gpu = ""
         if reached_gpu:
-            gpu = "on the GPU, " + ", ".join(f"{g.search_label(s)} width {g.itopk} reaches recall@10 {r:.3f}"
-                                             for s, r in reached_gpu.items()) + "; "
+            ruled = self._gpu_stop_words(g)
+            gpu = "on the GPU, " + ", ".join(f"{g.search_label(s)} width {g.itopk}{ruled if s == 'siann' else ''} "
+                                             f"reaches recall@10 {r:.3f}" for s, r in reached_gpu.items()) + "; "
         rows = ", over float16 copies of the rows" if g.cpu_rows == "float16" and self._storage != "uint8" else ""
         tried = getattr(self, "_stop_tried", None)
         if tried and tried["choice"] == "given":                 # the rules' settings as given: what they reach
@@ -850,6 +861,24 @@ class Index:
         line = (f"graph index: {what}, {made}; {gpu}on the CPU{rows}, ef {g.ef} reaches "
                 f"{reached_cpu:.3f} (target {self.recall}, on the same sample) {start}")
         return line + self._stop_words(g)
+
+    def _gpu_stop_words(self, g) -> str:
+        """The plan's words for the GPU search's early termination, where calibration kept a rule for it."""
+        rules = g.kept_rules()
+        tried = getattr(self, "_stop_tried_gpu", None)
+        if rules is None:
+            return ""
+        factor, terminus = rules
+        parts = []
+        if factor is not None:
+            gamma = float(np.sqrt(factor) - 1 if self._ivf.metric == "l2" else factor - 1)
+            parts.append(f"Adaptive Beam Search (gamma {gamma:.3f})")
+        if terminus is not None:
+            parts.append(f"Terminus (depth {terminus[0]}, patience {terminus[1]})")
+        saved = ""
+        if tried and tried.get("kept"):
+            saved = f": {1 - tried['tried'][tried['kept']]['work'] / tried['fixed_work']:.0%} fewer distances"
+        return f" (a cap; {' and '.join(parts)}, tuned for it{saved})"
 
     def _stop_words(self, g) -> str:
         """The plan's words for the CPU search's early termination: the rules kept, or what each saved where none was
@@ -912,6 +941,7 @@ class Index:
         (None where it cannot search it), and the CPU's."""
         from ._cpu import GRAPH_ENTRIES
         g.entries = "cuvs" if self._entries == "cuvs" and g.layers is None else GRAPH_ENTRIES
+        g.gpu_stop = g.gpu_terminus = None           # the GPU's width alone first, as the CPU's
         reached_gpu = None
         if g.on_gpu and self._approx_gpu() and dev == "gpu":
             g.itopk, r, _, _ = self._calibrate(self._ivf, self._cal_q, self._cal_ids, k1, self.recall, "gpu",
@@ -924,6 +954,9 @@ class Index:
             if g.layers is None and g.entries != "cuvs":     # HNSW's descent picks each search's one entry
                 reached_cpu = self._fewer_entries(g, k1, dev, reached_cpu)
             reached_cpu = self._stopping_rules(g, k1, reached_cpu)
+        self._stop_tried_gpu = None
+        if reached_gpu is not None and g.rules_on_gpu and reached_gpu[g.gpu_search] >= self.recall:
+            reached_gpu = {g.gpu_search: self._gpu_stopping_rules(g, k1, reached_gpu[g.gpu_search])}
         return reached_gpu, reached_cpu
 
     def _stopping_rules(self, g, k1: int, reached: float) -> float:
@@ -939,30 +972,72 @@ class Index:
         they never saved more); the option of fewest distances per calibration query is kept where it saves at least
         stop_gain(rows) of them (more where the search reads bytes, whose distances are cheap); a named rule is kept
         wherever it reaches the target. Records what was tried (self._stop_tried) for the plan. Returns the recall reached."""
-        from ._cpu import without_own
-        from ._graph import (
-            MAX_EF,
-            PATIENCE_MAX,
-            STOP_CAP,
-            STOP_METRICS,
-            TERMINUS_DEPTHS,
-            stop_gain,
-            terminus_of,
-        )
-        from ._ivf import CALIBRATION_K, recall_of
+        from ._graph import STOP_METRICS, stop_gain
         self._stop_tried = None
         choice = self._stop_choice
         if choice == "none":
             return reached
+        core = self._ivf.core
+
+        def search(ef: int, factor: float | None, terminus: dict | None):
+            g.stop, g.terminus = factor, terminus
+            found = g.search_cpu(self._cal_q, k1, ef)            # rows, as calibration counts them
+            dists = core("graph").graph_stats(self._cal_q, k1, ef)[3]       # the distances each query computed
+            g.stop = g.terminus = None
+            return found, float(np.mean(dists))
+
+        rows = "bytes" if self._storage == "uint8" else g.cpu_rows
+        self._stop_tried = self._tune_rules(search, g.ef, reached, k1, stop_gain(rows),
+                                            g.metric in STOP_METRICS or self._ivf.metric in STOP_METRICS)
+        if self._tune and self._stop_tried["choice"] == "auto" and any(self._stop_tried["tried"].values()):
+            return self._time_stop(g, self._cal_q, k1)
+        return self._apply_stop(g)
+
+    def _gpu_stopping_rules(self, g, k1: int, reached: float) -> float:
+        """The early-termination rules of siann's search on Apple's GPU, tuned there as the CPU's are on the CPU
+        (_tune_rules: the same choices, the GPU's own settings, its distances counted by its kernel, its width a cap
+        where a rule is kept): the GPU's search starts from as many vectors as its width, so the settings that pay
+        differ from the CPU's. Records what was tried (self._stop_tried_gpu); returns the recall reached."""
+        from ._graph import STOP_METRICS, stop_gain, terminus_core
+        self._stop_tried_gpu = None
+        g.gpu_stop = g.gpu_terminus = None
+        if self._stop_choice == "none" or not g.rules_on_gpu:
+            return reached
+
+        def search(ef: int, factor: float | None, terminus: dict | None):
+            found, work = g.search_work(self._cal_q, k1, ef, (factor, terminus_core(terminus)))
+            return found, float(work[:, 1].mean())
+
+        tried = self._tune_rules(search, g.itopk, reached, k1, stop_gain("bytes" if self._storage == "uint8" else
+                                                                          "float16"),
+                                 g.metric in STOP_METRICS or self._ivf.metric in STOP_METRICS)
+        self._stop_tried_gpu = tried
+        name = tried["kept"]
+        if name is None:
+            return reached
+        kept = tried["tried"][name]
+        gamma = kept["gamma"]
+        g.gpu_stop = None if gamma is None else float((1 + gamma) ** 2 if tried["square"] else 1 + gamma)
+        g.gpu_terminus = kept["terminus"]
+        g.itopk = tried["cap"]
+        return tried["width_recall"] if name == "given" else kept["recall"]
+
+    def _tune_rules(self, search, width: int, reached: float, k1: int, gain: float, distances: bool) -> dict:
+        """The tuning behind _stopping_rules, for a search ``search(ef, factor, terminus) -> (rows found on the
+        calibration sample, mean distances per query)`` calibrated alone to ``width`` (recall ``reached``): the
+        width a cap of STOP_CAP times it, each rule the ``stop`` choice allows tuned and the kept one chosen as
+        _stopping_rules says. Returns what was tried (the form self._stop_tried takes)."""
+        from ._cpu import without_own
+        from ._graph import MAX_EF, PATIENCE_MAX, STOP_CAP, TERMINUS_DEPTHS, terminus_of
+        from ._ivf import CALIBRATION_K, recall_of
+        choice = self._stop_choice
         given = choice if isinstance(choice, dict) else None
         if given is not None:
             choice = "given"
-        distances = g.metric in STOP_METRICS or self._ivf.metric in STOP_METRICS
         if choice in ("abs", "both") and not distances:
             choice = "terminus"                             # the inner product: Terminus alone
         q, ids = self._cal_q, self._cal_ids
-        core = self._ivf.core
-        exact = core().rows(np.ascontiguousarray(q, dtype=np.float32), int(k1), "cpu-exact")
+        exact = self._ivf.core().rows(np.ascontiguousarray(q, dtype=np.float32), int(k1), "cpu-exact")
         truth = exact if ids is None else without_own(np.ascontiguousarray(exact, dtype=np.int64),
                                                       np.ascontiguousarray(ids, dtype=np.int64), CALIBRATION_K)
         larger = self.metric in ("cosine", "ip")
@@ -974,23 +1049,17 @@ class Index:
             return float((1 + gamma) ** 2 if square else 1 + gamma)
 
         def run(ef: int, gamma: float | None, terminus: dict | None) -> tuple[float, float]:
-            g.stop = None if gamma is None else factor(gamma)
-            g.terminus = terminus
-            found = g.search_cpu(q, k1, ef)                      # rows, as calibration counts them
-            dists = core("graph").graph_stats(q, k1, ef)[3]       # the distances each query computed
-            g.stop = g.terminus = None
+            found, work = search(ef, None if gamma is None else factor(gamma), terminus)
             if ids is not None:
                 found = without_own(np.ascontiguousarray(found, dtype=np.int64),
                                     np.ascontiguousarray(ids, dtype=np.int64), CALIBRATION_K)
-            return recall_of(found, kth, self._scores(q, found), larger), float(np.mean(dists))
+            return recall_of(found, kth, self._scores(q, found), larger), work
 
         def steps(depth: int, patience: int) -> dict:
             return {"depth": int(depth), "patience": int(patience), "decay": None}
 
-        width = g.ef
         _, fixed_work = run(width, None, None)
         cap = min(MAX_EF, max(width, int(np.ceil(STOP_CAP * width))))
-
         def tune_gamma(terminus: dict | None):
             lo, hi = 0.0, 1.0
             if run(cap, hi, terminus)[0] < self.recall:
@@ -1025,8 +1094,6 @@ class Index:
                     hi = t["terminus"]["patience"]
             return min(found, key=lambda t: t["work"]) if found else None
 
-        rows = "bytes" if self._storage == "uint8" else g.cpu_rows
-        gain = stop_gain(rows)
         tried = {}
         if given is not None:                       # the settings as given, kept whatever they reach
             terminus = terminus_of(given)
@@ -1052,12 +1119,8 @@ class Index:
         tried = {k: None if v is None else {"gamma": v["gamma"], "terminus": v["terminus"],
                                             "recall": float(v["recall"]), "work": float(v["work"])}
                  for k, v in tried.items()}                                 # plain numbers: saved as JSON
-        self._stop_tried = {"choice": choice, "width": int(width), "width_recall": float(reached), "cap": int(cap),
-                            "square": bool(square), "fixed_work": float(fixed_work), "tried": tried, "kept": name,
-                            "gain": gain}
-        if self._tune and choice == "auto" and reaching:
-            return self._time_stop(g, q, k1)
-        return self._apply_stop(g)
+        return {"choice": choice, "width": int(width), "width_recall": float(reached), "cap": int(cap),
+                "square": bool(square), "fixed_work": float(fixed_work), "tried": tried, "kept": name, "gain": gain}
 
     def _apply_stop(self, g) -> float:
         """Sets the graph's CPU search to the option self._stop_tried keeps (the width alone where it keeps none);
@@ -1618,6 +1681,8 @@ class Index:
                              "rows": graph.cpu_rows, "reached_recall": self._graph_reached,
                              "reached_recalls": self._graph_reached_all,
                              "knn_scan": graph.knn_scan, "entries": graph.entries, "stop": graph.stop,
+                             "gpu_stop": graph.gpu_stop, "gpu_terminus": graph.gpu_terminus,
+                             "stop_tried_gpu": getattr(self, "_stop_tried_gpu", None),
                              "patience": None if graph.terminus is None else graph.terminus["patience"],
                              "depth": None if graph.terminus is None else graph.terminus["depth"],
                              "decay": None if graph.terminus is None else graph.terminus.get("decay"),
@@ -1875,6 +1940,9 @@ class Index:
                 g.builder, g.knn_scan = meta["graph"].get("builder"), meta["graph"].get("knn_scan")
                 g.entries = meta["graph"].get("entries", g.entries)    # files from before the choice: the default
                 g.stop = meta["graph"].get("stop")                     # files from before the rule: off
+                g.gpu_stop = meta["graph"].get("gpu_stop")             # before 4.0.0: the GPU without rules
+                g.gpu_terminus = meta["graph"].get("gpu_terminus")
+                self._stop_tried_gpu = meta["graph"].get("stop_tried_gpu")
                 g.terminus = _saved_terminus(meta["graph"])
                 self._stop_tried = _saved_tried(meta["graph"].get("stop_tried"))   # what calibration tried
                 self._ivf.graph = g
@@ -1892,16 +1960,20 @@ class Index:
                 if on_gpu is None:
                     reasons.append("the graph index searched on the CPU only")
                 if g.on_gpu and g.itopk is None:
-                    # no width saved for this search (another machine's, or none): calibrated here
+                    # no width saved for this search (another machine's, or none): calibrated here, and the
+                    # rules tuned where this GPU's search applies them, as at the build
                     using = g.gpu_search
+                    g.gpu_stop = g.gpu_terminus = None
                     w, reached, _, _ = self._calibrate(self._ivf, self._cal_q, self._cal_ids, k1, self.recall,
                                                        "gpu", graph="gpu")
                     g.itopk = w
                     if reached < self.recall:
                         reasons += self._leave_out_short(g, {using: reached})
                     else:
+                        reached = self._gpu_stopping_rules(g, k1, reached)
+                        rule = " with the early-termination rule tuned here" if g.kept_rules() is not None else ""
                         reasons.append(f"the graph's GPU search width calibrated here ({g.search_label(using)}): "
-                                       f"{w} reaches recall@{CALIBRATION_K} {reached:.3f}")
+                                       f"{g.itopk}{rule} reaches recall@{CALIBRATION_K} {reached:.3f}")
                     redo = True                             # a new path: routing done again
             if redo:                        # a path the saved routes could not cover
                 line = self._route()            # measured where the index is tuned, siann's defaults where not
@@ -1989,7 +2061,8 @@ class Index:
         the early-termination rule the index keeps (``stop`` in ``siann.Index``; ``index.stop`` says which), at any
         width, which it then caps; ``stop`` sets this search's instead: "none" (the width alone) or the rules'
         settings (``{"gamma": ...}``, ``{"patience": ..., "depth": ...}`` or both, as for ``siann.Index``), the search then taking
-        the graph on the CPU, the only search with the rules. Searches may run from several threads at once, and
+        the graph on the CPU, or on Apple's GPU where ``device="gpu"`` or ``path="gpu-graph"`` asks (siann's Metal
+        search, which applies the rules too, by default with the settings calibration tuned for it). Searches may run from several threads at once, and
         alongside changes: each searches the index as it was when it began (with ``stop``, added or removed vectors
         are merged first, as ``graph_stats`` merges them)."""
         rules = self._search_rules(stop)
@@ -2109,13 +2182,19 @@ class Index:
                 raise ValueError(f"ef applies to the graph's paths, not {path!r}")
             if self._ivf is None or self._ivf.graph is None:
                 raise ValueError("ef is a graph search's width, and this index has no graph")
-        if rules is not None:                       # the rules run in the CPU's graph search alone
+        if rules is not None:                       # the rules: the CPU's graph search, and Apple's GPU's
             if nprobe is not None:
                 raise ValueError("stop applies to the graph's search, nprobe to the IVF's: give one")
-            if path not in (None, "cpu-graph") or device == "gpu":
-                raise ValueError("stop applies to the graph's search on the CPU (path='cpu-graph'), the only one "
-                                 "with the early-termination rules")
-            path = "cpu-graph"
+            on_gpu = self._ivf.graph.rules_on_gpu and "gpu-graph" in self.paths
+            if path == "gpu-graph" or (path is None and device == "gpu"):
+                if not on_gpu:
+                    raise ValueError("stop applies to the graph's search on the CPU (path='cpu-graph') and to siann's "
+                                     "on Apple's GPU, the searches with the early-termination rules")
+                path = "gpu-graph"
+            elif path not in (None, "cpu-graph"):
+                raise ValueError(f"stop applies to the graph's searches, not {path!r}")
+            else:
+                path = "cpu-graph"
         if path is not None:
             if path not in self.paths:
                 raise ValueError(f"path {path!r} is not one of this index's paths: {', '.join(self.paths)}")
@@ -2161,7 +2240,7 @@ class Index:
             idx, sc = self._search_changed(q, kk, path, dev, nprobe, ef)
         else:
             if self._ivf is not None and not path.endswith("exact"):
-                idx = self._ivf.search(q, kk, int(nprobe or self._nprobe), path, width=ef)
+                idx = self._ivf.search(q, kk, int(nprobe or self._nprobe), path, width=ef, rules=rules)
             else:
                 idx = (self._search_gpu if dev == "gpu" else self._search_cpu)(q, kk)
             # finished by the core, as a Rust service's search is: best first by the exact scores, ties by row,

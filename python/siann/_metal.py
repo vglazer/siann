@@ -335,6 +335,34 @@ _GRAPH_MERGE = """
         int wi = ki[cur][W - 1];
         bool ok = c >= 0 && (cd < wd || (cd == wd && c < wi));
         uint nok = simd_sum(ok ? 1u : 0u);
+        if (counting && PAT > 0) {                                // Terminus: this expansion's progress
+            if (TAUB == 0u) {                                     // a step: a node entering the depth nearest
+                uint R = metal::min(metal::max(DEPTH, uint(K)), W);
+                float rd = kd[cur][R - 1];
+                int ri = ki[cur][R - 1];
+                if (simd_any(ok && (cd < rd || (cd == rd && c < ri)))) util += 1.0f;
+            } else {                                              // decaying weights, by the rank each enters at
+                uint r = 0;
+                if (ok) {
+                    uint lo = 0, hi = W;
+                    while (lo < hi) {
+                        uint m = (lo + hi) / 2;
+                        if (kd[cur][m] < cd || (kd[cur][m] == cd && ki[cur][m] < c)) lo = m + 1; else hi = m;
+                    }
+                    r = lo;
+                }
+                uint okv = ok ? 1u : 0u;
+                for (uint o = 0; o < 32; ++o) {                   // and the lanes before it, inserted before it
+                    float od = simd_shuffle(cd, ushort(o));
+                    int oi = simd_shuffle(c, ushort(o));
+                    uint ook = simd_shuffle(okv, ushort(o));
+                    if (o < tid && ook != 0u && (od < cd || (od == cd && oi < c))) ++r;
+                }
+                float wgt = ok && r < W
+                    ? metal::exp(-metal::pow(float(r) / as_type<float>(TAUB), as_type<float>(BETAB))) : 0.0f;
+                util += simd_sum(wgt);
+            }
+        }
         if (nok > 0) {
         float sd = ok ? cd : INFINITY;
         int si = ok ? c : 0x7FFFFF00 + int(tid);                  // unique keys: the sort has no ties
@@ -408,7 +436,7 @@ _GRAPH_SEEN = """
                 if (e != -1) h = (h + 1) & (HS - 1);
             }
         }
-        seen += simd_sum(c >= 0 ? 1u : 0u);
+        { uint fresh = simd_sum(c >= 0 ? 1u : 0u); seen += fresh; ndist += fresh; }
         simdgroup_barrier(mem_flags::mem_threadgroup);
 """
 
@@ -449,11 +477,15 @@ def graph_search(x_type: str, spread: bool = False, wide: bool = False) -> Kerne
     less those computed before (_GRAPH_SEEN), their distances, merged in, all of them before the next step, so that
     the kept set after a step is the CPU search's whatever the degree. It starts from the nearest W of the E
     ``entries`` (W spread through the base, -1 past them; or cuVS's starting nodes, more than W) and stops
-    when every kept candidate has been expanded, or after ITERS steps. Writes each query's K nearest found
-    (-1 where fewer). ``spread``: the distances by _GRAPH_DIST_SPREAD (for the benchmarks). ``wide``: the kept set,
+    when every kept candidate has been expanded, or after ITERS steps, or by the early-termination rules, checked
+    before each expansion as siann's CPU search checks them: Terminus (PAT expansions in a row without progress, 0
+    for off: a node entering the max(DEPTH, K) nearest, or with decaying weights (TAUB, BETAB, EPSB: floats' bits;
+    TAUB 0 for a step) their sum over the ranks nodes enter at, in the order of the links, above EPSB) and Adaptive
+    Beam Search (the candidate beyond STOPB, a float's bits, 0 for off, times the KR-th nearest kept). Writes each
+    query's K nearest found (-1 where fewer) and its work (``work``: expansions and distances computed). ``spread``: the distances by _GRAPH_DIST_SPREAD (for the benchmarks). ``wide``: the kept set,
     the table and the query in device memory (_WIDE), for beams wider than threadgroup memory holds; its scratch
     buffers are the outputs after ``out`` (per query: 2 x WMAX distances, indices and flags, HS table slots)."""
-    outputs = [("out", "int")] + ([("kept_d", "float"), ("kept_i", "int"), ("kept_f", "uchar"), ("seen_tab", "int")]
+    outputs = [("out", "int"), ("work", "uint")] + ([("kept_d", "float"), ("kept_i", "int"), ("kept_f", "uchar"), ("seen_tab", "int")]
                                   if wide else [])
     body = _GRAPH_BODY_HEAD + _GRAPH_SEEN + (_GRAPH_DIST_SPREAD if spread else _GRAPH_DIST) + _GRAPH_MERGE + \
         _GRAPH_BODY_STEP + _GRAPH_SEEN + (_GRAPH_DIST_SPREAD if spread else _GRAPH_DIST) + _GRAPH_MERGE + _GRAPH_BODY_TAIL
@@ -463,7 +495,8 @@ def graph_search(x_type: str, spread: bool = False, wide: bool = False) -> Kerne
             body = body.replace(a, b)
         body = body.replace("mem_flags::mem_threadgroup", "mem_flags::mem_threadgroup | mem_flags::mem_device")
     return Kernel("graph_beam", [("q", "float"), ("x", x_type), ("links", "int"), ("entries", "int")],
-                  outputs, ("Q", "W", "ITERS", "E"), "group", body)
+                  outputs, ("Q", "W", "ITERS", "E", "KR", "STOPB", "PAT", "DEPTH", "TAUB", "BETAB", "EPSB"), "group",
+                  body)
 
 
 _GRAPH_BODY_HEAD = """
@@ -476,6 +509,9 @@ _GRAPH_BODY_HEAD = """
     threadgroup int cs_i[32];
     threadgroup atomic_int hs[HS];
     uint cur = 0, seen = 0;
+    uint hops = 0, ndist = 0, stalled = 0;                        // the work, and Terminus's expansions without progress
+    bool counting = false;                                        // the entries' merges are not expansions
+    float util = 0.0f;
     float qr[QR];                                                 // spread: the query's coordinates by lane
     for (uint r = 0; r < QR; ++r) { uint d = tid + r * 32; qr[r] = d < D ? q[l * D + d] : 0.0f; }
     threadgroup float qs[D];
@@ -493,6 +529,14 @@ _GRAPH_BODY_STEP = """
         for (uint i = tid; i < W; i += 32) if (kf[cur][i] == 0 && kd[cur][i] < INFINITY) { first = i; break; }
         first = simd_min(first);
         if (first >= W) break;                                    // every kept candidate expanded
+        if (PAT > 0 && stalled >= PAT) break;                     // Terminus
+        if (STOPB != 0u && KR <= W) {                             // Adaptive Beam Search: beyond factor x the k-th
+            float kth = kd[cur][KR - 1];
+            if (kth < INFINITY && kth > 0.0f && kd[cur][first] > as_type<float>(STOPB) * kth) break;
+        }
+        counting = true;
+        util = 0.0f;
+        ++hops;
         int parent = ki[cur][first];
         simdgroup_barrier(mem_flags::mem_threadgroup);
         if (tid == 0) kf[cur][first] = 1;
@@ -502,6 +546,8 @@ _GRAPH_BODY_STEP = """
 """
 _GRAPH_BODY_TAIL = """
         }
+        if (PAT > 0) stalled = util > (TAUB == 0u ? 0.5f : as_type<float>(EPSB)) ? 0 : stalled + 1;
     }
     for (uint a = tid; a < K; a += 32) out[l * K + a] = kd[cur][a] < INFINITY ? ki[cur][a] : -1;
+    if (tid == 0) { work[l * 2] = hops; work[l * 2 + 1] = ndist; }
 """

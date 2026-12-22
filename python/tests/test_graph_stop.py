@@ -239,8 +239,11 @@ def test_tune_times_the_rules_against_the_width_and_keeps_the_faster(pick, monke
 def test_index_stop_says_what_calibration_kept(tmp_path):
     x, q = data(12)
     none = build(x, q, "l2", stop="none")
-    assert none.stop == {"choice": "none", "rule": "none", "gamma": None, "patience": None, "depth": None,
-                         "decay": None, "ef": none._ivf.graph.ef}
+    stop = dict(none.stop)
+    gpu = stop.pop("gpu")
+    assert stop == {"choice": "none", "rule": "none", "gamma": None, "patience": None, "depth": None,
+                    "decay": None, "ef": none._ivf.graph.ef}
+    assert gpu is None or (gpu["rule"] == "none" and gpu["width"] == none._ivf.graph.itopk)   # Apple's GPU: its own
     given = build(x, q, "l1", stop={"gamma": 0.3, "patience": 9})
     s = given.stop
     assert s["choice"] == {"gamma": 0.3, "patience": 9} and s["rule"] == "both" and s["patience"] == 9
@@ -292,10 +295,13 @@ def test_a_search_s_rule_is_checked():
                        ({"patience": 0}, "patience"), ("sometimes", "stop must be one of")]:
         with pytest.raises(ValueError, match=match):
             index.search(q, 10, stop=bad)
-    with pytest.raises(ValueError, match="graph's search on the CPU"):
+    with pytest.raises(ValueError, match="the graph's searches, not 'cpu-list'"):
         index.search(q, 10, stop="none", path="cpu-list")
-    with pytest.raises(ValueError, match="graph's search on the CPU"):
-        index.search(q, 10, stop="none", device="gpu")
+    if index._ivf.graph.rules_on_gpu and "gpu-graph" in index.paths:      # Apple's GPU applies them too
+        assert index.search(q, 10, stop="none", device="gpu").indices.shape == (len(q), 10)
+    else:
+        with pytest.raises(ValueError, match="graph's search on the CPU"):
+            index.search(q, 10, stop="none", device="gpu")
     with pytest.raises(ValueError, match="give one"):
         index.search(q, 10, stop="none", nprobe=4)
     with pytest.raises(ValueError, match="needs distances"):

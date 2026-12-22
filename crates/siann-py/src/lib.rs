@@ -1086,6 +1086,7 @@ fn _cpu(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("GRAPH_ENTRIES", siann::graph::ENTRIES)?;
     m.add("GRAPH_FEW_ENTRIES", siann::graph::FEW_ENTRIES)?;
     m.add("GRAPH_CUVS_ENTRIES", siann::graph::CUVS_ENTRIES)?;
+    m.add("GRAPH_STOP_K", siann::graph::STOP_K)?;
     m.add("FORMAT", siann::FORMAT)?;
     m.add("FORMAT_VERSION", siann::FORMAT_VERSION)?;
     m.add_class::<Routes>()?;

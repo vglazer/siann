@@ -42,6 +42,12 @@ serving API) changes only with a new major version. Earlier releases are describ
 - **A merge recalibrates a grown graph's width with the width alone:** it had calibrated it under the rule kept
   before, whose early stops could leave no width reaching the target, so that after `add()` an index with a kept
   rule could end up "kept below the target" at the widest search.
+- **The early-termination rules on Apple's GPU:** siann's Metal search applies Adaptive Beam Search and Terminus as
+  the CPU's search does (from the same starts and width, the same neighbors in the same expansions, query for
+  query), with settings calibration tunes on the GPU (it starts from as many vectors as its width, so the settings
+  that pay can differ from the CPU's); `index.stop["gpu"]` gives them, the plan states them, and `search(...,
+  stop=..., device="gpu")` sets a search's own. Indexes saved before search on the GPU as they did, without rules.
+  NVIDIA's Triton search does not apply them yet.
 - **`entries="cuvs"`: searches from cuVS's starting nodes,** on `siann.Index` and `Index.from_cagra`: siann's CPU,
   Metal and Triton searches start every query from the nodes NVIDIA cuVS's CAGRA search starts from (its single-CTA
   search with its default seeding: round32(width) + the degree nodes, xorshift64(i ^ 0x128394) mod n), for
