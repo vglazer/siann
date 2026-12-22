@@ -190,3 +190,12 @@ def test_a_graph_mlxvs_built_is_served_by_the_crate(metric, tmp_path):
         ids, scores = served.search(q[200:200 + b], 10, "cpu-graph")
         want = index.search(q[200:200 + b], 10, path="cpu-graph")
         assert np.array_equal(ids, want.indices) and np.array_equal(scores, want.scores)
+
+
+@pytest.mark.parametrize("metric", ["l2", "ip"])
+def test_a_graph_searched_from_cuvs_s_nodes_is_served_so(metric, tmp_path):
+    """entries="cuvs" saved and read by the crate: its searches start from cuVS's nodes, as Python's do."""
+    x, q = data(6000, 16, 7), data(300, 16, 8)
+    index = siann.Index(x, metric, recall=0.9, kind="graph", calibration_queries=q[:200], device="cpu",
+                        entries="cuvs")
+    same_as_python(index, tmp_path / "c.siann", q)

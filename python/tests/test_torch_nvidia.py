@@ -179,3 +179,28 @@ def test_read_only_vectors_and_queries_raise_no_warning(kind):
                          encoding="utf-8", check=True)
     assert out.stdout.split()[-1] == "0", out.stdout + out.stderr
     assert "not writable" not in out.stderr
+
+
+@pytest.mark.parametrize("metric", ["l2", "ip"])
+def test_graph_kernel_starts_from_cuvs_s_nodes(metric):
+    """From cuVS's starting nodes (more than the width, the nearest kept), the kernel finds what the CPU's search
+    from them finds; entries past the width are read."""
+    from siann import triton_graph
+
+    import torch
+    rng = np.random.default_rng(13)
+    xb = rng.standard_normal((1500, 12), dtype=np.float32)
+    xq = rng.standard_normal((16, 12), dtype=np.float32)
+    index = siann.Index(xb, metric, recall=0.95, kind="graph", device="cpu", entries="cuvs", stop="none")
+    g = index._ivf.graph
+    dev = torch_backend.device()
+    x, links = torch.from_numpy(xb).to(dev), torch.from_numpy(np.ascontiguousarray(g.links())).to(dev)
+    e = triton_graph.cuvs_entries(len(xb), 40, g.degree, dev)
+    assert len(e) > 40
+    found = triton_graph.search(x, links, e, xq, 10, 40, metric, len(e))
+    cpu = index.search(xq, 10, path="cpu-graph", ef=40).indices
+    assert np.mean([set(a) == set(b) for a, b in zip(found, cpu, strict=True)]) >= 0.9
+    late = torch.cat([torch.full((40,), -1, dtype=torch.int32, device=dev), e])
+    assert (triton_graph.search(x, links, late, xq, 10, 40, metric) == -1).all()
+    read = triton_graph.search(x, links, late, xq, 10, 40, metric, len(late))
+    assert np.mean([len(set(a) & set(b)) / 10 for a, b in zip(read, found, strict=True)]) >= 0.9

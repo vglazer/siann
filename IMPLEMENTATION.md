@@ -294,6 +294,11 @@ of indexes timed alternately in one process), about 16 entry vectors search SIFT
 (single queries and batches of 100 and 9,000), its first 100,000 vectors 1.08-1.13 times and 10,000 1.16-1.17
 times, and Music-100 (inner product) 1.04-1.07 times; GloVe-100 keeps 256 (16 save too little), unchanged
 (`graph_entries.py --ab`, `graph_entries_ab.json`).
+`entries="cuvs"` starts every search, on the CPU and the GPU, from the nodes NVIDIA cuVS's CAGRA search starts from
+instead, for comparisons with cuVS from the same starts: for a search w wide, node i of round32(w) + the degree (w
+rounded up to a multiple of 32, as cuVS rounds its list) is xorshift64(i ^ 0x128394) mod n (cuVS's single-CTA
+search with its default seeding, one node expanded per step, as read in cuVS 26.12), repeats left out, and the
+nearest w begin the search; the GPU searches merge the starts past their width in as they merge an expansion's links.
 Where it pays, the search also stops on distance, by Adaptive Beam Search's condition (Al-Jazzazi et al.): before it
 expands a candidate more than (1 + gamma) times as far as the 10th nearest found so far (the k-th where a search asks
 for more than 10). Al-Jazzazi et al. drop the width and measure against the k-th nearest with gamma tuned for each

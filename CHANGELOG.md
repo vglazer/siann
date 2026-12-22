@@ -42,6 +42,11 @@ serving API) changes only with a new major version. Earlier releases are describ
 - **A merge recalibrates a grown graph's width with the width alone:** it had calibrated it under the rule kept
   before, whose early stops could leave no width reaching the target, so that after `add()` an index with a kept
   rule could end up "kept below the target" at the widest search.
+- **`entries="cuvs"`: searches from cuVS's starting nodes,** on `siann.Index` and `Index.from_cagra`: siann's CPU,
+  Metal and Triton searches start every query from the nodes NVIDIA cuVS's CAGRA search starts from (its single-CTA
+  search with its default seeding: round32(width) + the degree nodes, xorshift64(i ^ 0x128394) mod n), for
+  comparisons with cuVS from the same starts; saved with the index and served from Rust. The default, `"spread"`,
+  is unchanged.
 - **The imports take `require_recall=`** as `siann.Index` does: `Index.from_cagra` and `Index.from_hnsw` with
   `require_recall=False` keep a graph that falls short of the target, at its widest search, with the recall it
   reached (`index.graph_recall`); they refused it, as they still do by default.

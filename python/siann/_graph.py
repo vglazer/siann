@@ -364,32 +364,37 @@ class Graph:
         dev = self._on_device()
         n, d = self.x.shape
         per_query = width * self.degree * d                           # roughly: each expansion's distances
+        cuvs = self.entries == "cuvs"                                 # cuVS's starting nodes, more than the width
         if triton_search(self.gpu):
             from . import triton_graph
-            ent = dev["entries"].get(width)
+            ent = dev["entries"].get((width, cuvs))
             if ent is None:
-                ent = dev["entries"][width] = triton_graph.entries(n, width, dev["x"].device)
+                ent = dev["entries"][(width, cuvs)] = (triton_graph.cuvs_entries(n, width, self.degree, dev["x"].device)
+                                               if cuvs else triton_graph.entries(n, width, dev["x"].device))
+            count = len(ent) if cuvs else None
 
             def call(a, b):
-                return triton_graph.search(dev["x"], dev["links"], ent, q[a:b], k, width, self.metric)
+                return triton_graph.search(dev["x"], dev["links"], ent, q[a:b], k, width, self.metric, count)
         else:
             from . import graph_metal
-            ent = dev["entries"].get(width)
+            ent = dev["entries"].get((width, cuvs))
             if ent is None:
-                e = graph_metal.entries(n, width)
+                e = graph_metal.cuvs_entries(n, width, self.degree) if cuvs else graph_metal.entries(n, width)
                 if self.gpu == "mlx":
                     import mlx.core as mx
                     ent = mx.array(e)
                 else:
                     ent = to_torch(e, "mps")
-                dev["entries"][width] = ent
+                dev["entries"][(width, cuvs)] = ent
+            count = int(ent.shape[0]) if cuvs else None
             if self.gpu == "mlx":
                 def call(a, b):
-                    return graph_metal.mlx_search(dev["x"], dev["links"], ent, q[a:b], k, width, self.metric)
+                    return graph_metal.mlx_search(dev["x"], dev["links"], ent, q[a:b], k, width, self.metric,
+                                                  count=count)
             else:
                 def call(a, b):
                     return graph_metal.torch_search(dev["x"], dev["links"], ent, q[a:b], k, width, self.metric,
-                                                    self.dtype)
+                                                    self.dtype, count=count)
         return np.concatenate(paced((self.gpu, "graph", self.metric), len(q), per_query, 1 << 16, call,
                                     width=width))
 

@@ -407,6 +407,14 @@ class Index:
     step dearer, but a search needs fewer steps; 64, cuVS's default, searched 1.1-1.3 times as fast as 32 at the same
     recall on SIFT1M, GloVe-100 and NYTimes-256 on the CPU. siann's GPU searches (Metal, Triton) take each degree.
 
+    ``entries``: where a graph search starts. "spread" (the default): the vector nearest the mean and others spread
+    evenly through the rows, the same for every query (on the CPU 16 or 256 of them, as calibration finds enough;
+    on the GPU as many as the search's width). "cuvs": the nodes NVIDIA cuVS's CAGRA search starts every query from,
+    for comparisons with cuVS from the same starts: for a search w wide, node i of round32(w) + degree (w rounded up
+    to a multiple of 32, as cuVS rounds its list) is xorshift64(i ^ 0x128394) mod n, cuVS's default seeding with one
+    node expanded per step, repeats left out; the nearest w of them begin the search. Saved with the index. An HNSW
+    graph's searches start where the descent of its upper layers ends, and take neither.
+
     ``tune``: with a recall target, construction calibrates (the search widths that meet the target: counted on the
     calibration queries, not timed) and routes each batch size by siann's defaults: single queries and small
     batches to the CPU, large batches to the GPU, through the graph wherever there is one (the rules:
@@ -445,6 +453,7 @@ class Index:
     _tune = False              # see tune
     _stop_choice = "auto"      # see stop
     _graph_degree = 32         # see graph_degree
+    _entries = "spread"        # see entries
     _graph_reached = None      # a kept graph's recall@10, below the target (require_recall=False)
     _graph_reached_all = None  # and each of its searches' ({"cpu": ..., "gpu-siann": ..., ...})
 
@@ -452,7 +461,8 @@ class Index:
                  backend: str = "auto", kind: str = "auto", nlist: int | None = None,
                  storage: str = "auto", calibration_queries: ArrayLike | None = None, graph_builder: str = "auto",
                  graph_search: str = "siann", require_recall: bool = True, graph_knn_scan: str = "auto",
-                 tune: bool = False, stop: str | dict = "auto", graph_degree: int = 32) -> None:
+                 tune: bool = False, stop: str | dict = "auto", graph_degree: int = 32,
+                 entries: str = "spread") -> None:
         gpu = backend
         if metric not in METRICS:
             raise ValueError(f"metric must be one of {', '.join(METRICS)}, not {metric!r}")
@@ -466,6 +476,8 @@ class Index:
             raise ValueError("require_recall=False keeps a graph that falls short of the target: it needs kind='graph'")
         if storage not in ("auto", "float32", "uint8"):
             raise ValueError(f"storage must be 'auto', 'float32' or 'uint8', not {storage!r}")
+        if entries not in ("spread", "cuvs"):
+            raise ValueError(f"entries must be 'spread' or 'cuvs', not {entries!r}")
         _check_knn_scan(graph_knn_scan, metric, graph_builder)
         _check_device(device)
         x = _as_matrix(xb, "xb")
@@ -483,6 +495,7 @@ class Index:
         self._tune = bool(tune)
         self._stop_choice = stop
         self._graph_degree = getattr(self, "_imported", None) and self._imported.get("degree") or graph_degree
+        self._entries = entries
         if calibration_queries is not None:
             self._cal_given = self._checked_queries(calibration_queries)
         reasons = []
@@ -826,7 +839,9 @@ class Index:
         if tried and tried["choice"] == "given":                 # the rules' settings as given: what they reach
             reached_cpu = tried["tried"]["given"]["recall"]
         if g.layers is None:
-            what, start = f"CAGRA ({g.degree} links per vector)", f"from about {g.entries} entry vectors"
+            what = f"CAGRA ({g.degree} links per vector)"
+            start = ("from cuVS's starting nodes (round32(ef) + the degree)" if g.entries == "cuvs"
+                     else f"from about {g.entries} entry vectors")
         else:
             layers = len(g.layers["widths"])
             what = f"HNSW ({g.links().shape[1]} links per vector on layer 0, searched by siann)"
@@ -895,18 +910,18 @@ class Index:
         """The graph's search widths for the target: on the GPU, by the search that runs there (siann's, or the
         plug-in's that graph_search= names), and on the CPU. Returns their recalls: {search: recall} on the GPU
         (None where it cannot search it), and the CPU's."""
+        from ._cpu import GRAPH_ENTRIES
+        g.entries = "cuvs" if self._entries == "cuvs" and g.layers is None else GRAPH_ENTRIES
         reached_gpu = None
         if g.on_gpu and self._approx_gpu() and dev == "gpu":
             g.itopk, r, _, _ = self._calibrate(self._ivf, self._cal_q, self._cal_ids, k1, self.recall, "gpu",
                                                graph="gpu")
             reached_gpu = {g.gpu_search: r}
-        from ._cpu import GRAPH_ENTRIES
-        g.entries = GRAPH_ENTRIES
         g.stop = g.terminus = None                   # the width alone: a rule kept before (a recalibration, a merge)
         g.ef, reached_cpu, _, _ = self._calibrate(self._ivf, self._cal_q, self._cal_ids, k1, self.recall, dev,
                                                   graph="cpu")
         if reached_cpu >= self.recall:
-            if g.layers is None:                     # HNSW's descent picks each search's one entry
+            if g.layers is None and g.entries != "cuvs":     # HNSW's descent picks each search's one entry
                 reached_cpu = self._fewer_entries(g, k1, dev, reached_cpu)
             reached_cpu = self._stopping_rules(g, k1, reached_cpu)
         return reached_gpu, reached_cpu
@@ -1591,7 +1606,7 @@ class Index:
                                "require_recall": self._require_recall, "graph_knn_scan": self._knn_scan,
                                "tune": self._tune, "stop": self._stop_choice,
                                "graph_builder": self._graph_builder, "graph_search": self._graph_search,
-                               "graph_degree": self._graph_degree},
+                               "graph_degree": self._graph_degree, "entries": self._entries},
                 "tested_n": self._tested_n, "cpu_choices": dict(self._cpu_choices)}
         graph = self._ivf.graph if self._ivf is not None else None
         if graph is not None:
@@ -1636,7 +1651,8 @@ class Index:
     def from_cagra(cls, path: str | os.PathLike[str], metric: str, recall: float, *, xb: ArrayLike | None = None,
                    device: str = "auto", backend: str = "auto", storage: str = "auto",
                    calibration_queries: ArrayLike | None = None, graph_search: str = "siann", stop: str | dict = "auto",
-                   tune: bool = False, graph_degree: int | None = None, require_recall: bool = True) -> Index:
+                   tune: bool = False, graph_degree: int | None = None, require_recall: bool = True,
+                   entries: str = "spread") -> Index:
         """An index over a CAGRA graph built elsewhere: a file cuVS saved (``cuvs.neighbors.cagra.save``, cuVS 25.08 to
         26.12, with or without the vectors; its source indices, where it has them, become the index's ids) or mlxvs
         saved (``mlxvs.CagraIndex.save``), built by L2, inner product or cosine.
@@ -1654,8 +1670,9 @@ class Index:
         the three. The vectors come from the file where it has them, else ``xb``; given both, they must be equal.
         Vectors passed without the file's to compare are checked against the graph (each vector's links must be
         far nearer than other vectors), so that vectors in another order are refused. Vectors added later are linked
-        into the graph by siann's extend, as for any graph; the other arguments (``stop``, ``tune`` and
-        ``require_recall`` among them) are as for ``siann.Index``."""
+        into the graph by siann's extend, as for any graph; the other arguments (``stop``, ``tune``,
+        ``require_recall`` and ``entries``, cuVS's own starting nodes among its choices, among them) are as for
+        ``siann.Index``."""
         from ._cuvs import read_cagra
         from ._graph import DEGREES, check_degree
         from ._graph_build import prune_links
@@ -1706,7 +1723,8 @@ class Index:
                            "made": f"imported from {Path(path).name} ({GRAPH_METRIC[g['metric']]}, {what}) in {seconds:.1f} s"}
         index.__init__(x, metric, recall, device=device, backend=backend, kind="graph",
                        storage=storage, calibration_queries=calibration_queries, graph_builder="siann",
-                       graph_search=graph_search, stop=stop, tune=tune, require_recall=require_recall)
+                       graph_search=graph_search, stop=stop, tune=tune, require_recall=require_recall,
+                       entries=entries)
         return index
 
     @classmethod
@@ -1791,6 +1809,7 @@ class Index:
         self._stop_choice = args.get("stop", "auto")                  # files from before the choice: auto
         # the degree rebuilds take: as given at the build (files from before the choice: the graph's own, else 32)
         self._graph_degree = int(args.get("graph_degree") or (meta.get("graph") or {}).get("degree") or 32)
+        self._entries = args.get("entries", "spread")
         gpu = self._setup(np.ascontiguousarray(data["x"], dtype=np.float32), meta["metric"], meta["recall"], device,
                           gpu,
                           args.get("kind") or ("exact" if given_exact else "auto"), args.get("nlist"),

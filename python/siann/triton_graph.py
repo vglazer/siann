@@ -5,7 +5,8 @@ signed integers (so that inner product's negated similarities order too); below,
 has been expanded and the vector's index. Until every candidate kept has been expanded, it expands the nearest
 unexpanded one: its links gathered, those already kept or repeated dropped, their distances computed a few
 coordinates at a time, each nearer than the worst kept moved in by replacing it (no sort). It starts from
-``width`` entry vectors spread evenly through the base, as siann's CPU graph search does. Nothing beyond the kept
+``width`` entry vectors spread evenly through the base, as siann's CPU graph search does (or from the nearest
+``width`` of cuVS's starting nodes, merged in as an expansion's links are). Nothing beyond the kept
 candidates records what was visited: a vector once dropped is only reached again if it is nearer than the worst
 kept, which it cannot be, so the search ends. The kept set is a power of two wide (Triton's blocks are), the slots
 past ``width`` unused.
@@ -59,7 +60,7 @@ def _key(dist, ids):
 
 
 @triton.jit
-def _beam(q_ptr, x_ptr, links_ptr, entries_ptr, out_ptr, d, width, max_iters,
+def _beam(q_ptr, x_ptr, links_ptr, entries_ptr, out_ptr, d, width, max_iters, count,
           ITOPK: tl.constexpr, DEG: tl.constexpr, K: tl.constexpr, METRIC: tl.constexpr, DCH: tl.constexpr):
     qi = tl.program_id(0)
     slots = tl.arange(0, ITOPK)
@@ -67,13 +68,29 @@ def _beam(q_ptr, x_ptr, links_ptr, entries_ptr, out_ptr, d, width, max_iters,
     flag = tl.full((), 0x80000000, tl.int64)
     big = tl.full((), 0x7FFFFFFFFFFFFFFF, tl.int64)
     small = tl.full((), -0x7FFFFFFFFFFFFFFF - 1, tl.int64)
-    e = tl.load(entries_ptr + slots, mask=active, other=-1)
+    e = tl.load(entries_ptr + slots, mask=active & (slots < count), other=-1)
     de = _dist(q_ptr, x_ptr, qi, e, e >= 0, d, METRIC, DCH)
     buf = tl.where(e >= 0, _key(de, e), big)
+    lanes = tl.arange(0, DEG)
+    for e0 in range(width, count, DEG):              # entries past the width (cuVS's starts): the nearest kept
+        cand = tl.load(entries_ptr + e0 + lanes, mask=e0 + lanes < count, other=-1)
+        kept = (buf & 0x7FFFFFFF).to(tl.int32)
+        in_buf = tl.max((cand[:, None] == kept[None, :]).to(tl.int32), axis=1) > 0
+        valid = (cand >= 0) & (~in_buf)
+        dc = _dist(q_ptr, x_ptr, qi, cand, valid, d, METRIC, DCH)
+        ckey = tl.where(valid, _key(dc, cand), big)
+        worst = tl.max(tl.where(active, buf, small), axis=0)
+        ckey = tl.where(ckey < worst, ckey, big)
+        passes = tl.sum((ckey < big).to(tl.int32), axis=0)
+        for _ in range(passes):
+            c = tl.min(ckey, axis=0)
+            worst = tl.max(tl.where(active, buf, small), axis=0)
+            slot = tl.min(tl.where((buf == worst) & active, slots, ITOPK), axis=0)
+            buf = tl.where((slots == slot) & (c < worst), c, buf)
+            ckey = tl.where(ckey == c, big, ckey)
     unexp = ((buf & flag) == 0) & (buf != big)
     go = tl.sum(unexp.to(tl.int32), axis=0) > 0
     it = 0
-    lanes = tl.arange(0, DEG)
     while go:
         m = tl.min(tl.where(unexp, buf, big), axis=0)               # the nearest unexpanded: expanded now
         parent = (m & 0x7FFFFFFF).to(tl.int32)
@@ -116,15 +133,23 @@ def entries(n: int, width: int, device) -> torch.Tensor:
     return to_torch(graph_entries(n, width, blocks(width)), device)
 
 
+def cuvs_entries(n: int, width: int, degree: int, device) -> torch.Tensor:
+    """cuVS's starting nodes for a search ``width`` wide (siann::graph::cuvs_entries), more than the width: the
+    search starts from the nearest ``width`` of them."""
+    from ._cpu import graph_cuvs_entries
+    return to_torch(graph_cuvs_entries(n, width, degree).astype(np.int32), device)
+
+
 def search(x: torch.Tensor, links: torch.Tensor, ent: torch.Tensor, q: np.ndarray, k: int, width: int,
-           metric: str) -> np.ndarray:
+           metric: str, count: int | None = None) -> np.ndarray:
     """Each query's k nearest rows of x found (int64, nearest first; -1 where fewer were found), searching
-    ``width`` (at least k) candidates wide over the graph's ``links`` (n x degree int32) from ``ent``
-    (``entries``)."""
+    ``width`` (at least k) candidates wide over the graph's ``links`` (n x degree int32) from ``ent``: its first
+    ``count`` (``width`` by default; ``entries``), or more (``cuvs_entries``), the nearest ``width`` of them kept."""
     nq, d = q.shape
     out = torch.empty((nq, k), dtype=torch.int32, device=x.device)
     if nq:
         qt = to_torch(np.ascontiguousarray(q, dtype=np.float32), x.device)
-        _beam[(nq,)](qt, x, links, ent, out, d, width, 10 * blocks(width), ITOPK=blocks(width),
+        _beam[(nq,)](qt, x, links, ent, out, d, width, 10 * blocks(width), width if count is None else count,
+                     ITOPK=blocks(width),
                      DEG=links.shape[1], K=k, METRIC=METRIC_CODES[metric], DCH=DCH, num_warps=WARPS)
     return out.cpu().numpy().astype(np.int64)             # synchronizes: a call's time is its GPU work's

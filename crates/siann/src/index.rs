@@ -278,7 +278,7 @@ impl Index {
     }
 
     /// Adds the graph to the IVF: `links` (n x `degree`, rows or -1), searched `ef` candidates wide by default
-    /// from about `entries` entry vectors; its search reads float16 copies of the rows where `half` (bytes where
+    /// from about `entries` entry vectors (`graph::CUVS_ENTRIES`: cuVS's starting nodes); its search reads float16 copies of the rows where `half` (bytes where
     /// the IVF stores bytes, else f32).
     #[doc(hidden)] // the Python package's: it builds the index from its parts; not part of the crate's API
     pub fn set_graph(
@@ -444,10 +444,15 @@ impl Index {
                     .and_then(Value::as_u64)
                     .ok_or("the graph has no calibrated ef")? as usize;
                 let half = g.get("rows").and_then(Value::as_str) == Some("float16");
-                let entries = g
-                    .get("entries")
-                    .and_then(Value::as_u64)
-                    .map_or(ENTRIES, |e| e as usize);
+                // the entry vectors' number, or cuVS's starting nodes ("cuvs")
+                let entries = match g.get("entries") {
+                    Some(Value::String(s)) if s == "cuvs" => crate::graph::CUVS_ENTRIES,
+                    Some(e) => e
+                        .as_u64()
+                        .ok_or("the graph's entries are a number or \"cuvs\"")?
+                        as usize,
+                    None => ENTRIES,
+                };
                 index.set_graph(&links, degree, ef, half, entries)?;
                 // the search's early termination, as calibration kept it
                 if let Some(f) = g.get("stop").and_then(Value::as_f64) {

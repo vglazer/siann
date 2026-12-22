@@ -97,10 +97,19 @@ def _mlx_kernel(metric: str, spread: bool, in_device: bool = False):
                       f"_{metric}{'_spread' if spread else ''}{'_wide' if in_device else ''}")
 
 
-def mlx_search(x, links, ent, q: np.ndarray, k: int, width: int, metric: str, spread: bool = False) -> np.ndarray:
+def cuvs_entries(n: int, width: int, degree: int) -> np.ndarray:
+    """cuVS's starting nodes for a search ``width`` wide (siann::graph::cuvs_entries), as int32: more than the
+    width; the search starts from the nearest ``width`` of them."""
+    from ._cpu import graph_cuvs_entries
+    return graph_cuvs_entries(n, width, degree).astype(np.int32)
+
+
+def mlx_search(x, links, ent, q: np.ndarray, k: int, width: int, metric: str, spread: bool = False,
+               count: int | None = None) -> np.ndarray:
     """Each query's k nearest rows of x (an MLX array: float32, float16 or uint8) found (int64, nearest first;
     -1 where fewer), ``width`` candidates wide over ``links`` (n x degree, int32; a degree of siann._graph.DEGREES)
-    from ``ent`` (``entries``).
+    from ``ent``: its first ``count`` (``width`` by default; ``entries``), or more (``cuvs_entries``), the nearest
+    ``width`` of them kept.
     ``spread``: the kernel's slower form, for the benchmarks (siann._metal.graph_search)."""
     import mlx.core as mx
 
@@ -117,7 +126,7 @@ def mlx_search(x, links, ent, q: np.ndarray, k: int, width: int, metric: str, sp
         shapes += [(nq * 2 * w,), (nq * 2 * w,), (nq * 2 * w,), (nq * h,)]
         dtypes += [mx.float32, mx.int32, mx.uint8, mx.int32]
     out = _mlx_kernel(metric, spread, big)(inputs=[mx.array(np.ascontiguousarray(q, dtype=np.float32)), x, links,
-                                                   ent, sz(nq, width, 10 * w)],
+                                                   ent, sz(nq, width, 10 * w, width if count is None else count)],
                                            template=[("D", d), ("K", k), ("WMAX", w), ("HS", h),
                                                      ("DEG", links.shape[1])],
                                            grid=(32 * nq, 1, 1), threadgroup=(32, 1, 1), output_shapes=shapes,
@@ -126,7 +135,8 @@ def mlx_search(x, links, ent, q: np.ndarray, k: int, width: int, metric: str, sp
     return np.asarray(out, dtype=np.int64).reshape(nq, k)
 
 
-def torch_search(x, links, ent, q: np.ndarray, k: int, width: int, metric: str, x_type: str) -> np.ndarray:
+def torch_search(x, links, ent, q: np.ndarray, k: int, width: int, metric: str, x_type: str,
+                 count: int | None = None) -> np.ndarray:
     """As ``mlx_search``, through PyTorch's MPS backend (x a tensor stored as ``x_type``)."""
     import torch
 
@@ -146,5 +156,6 @@ def torch_search(x, links, ent, q: np.ndarray, k: int, width: int, metric: str, 
     lib = tk._lib(COMBINE[metric] + LANES[metric] + graph_search(METAL_TYPE[x_type], False, big)
                   .torch_source(), D=d, K=k, WMAX=w, HS=h, DEG=int(links.shape[1]))
     lib.graph_beam(to_torch(np.ascontiguousarray(q, dtype=np.float32), "mps"), x, links, ent,
-                   tk.sz(nq, width, 10 * w), out, *scratch, threads=[32 * nq], group_size=[32])
+                   tk.sz(nq, width, 10 * w, width if count is None else count), out, *scratch, threads=[32 * nq],
+                   group_size=[32])
     return out.cpu().numpy().astype(np.int64).reshape(nq, k)

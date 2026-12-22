@@ -884,6 +884,16 @@ fn graph_entries<'py>(
     Ok(PyArray1::from_vec(py, e))
 }
 
+/// cuVS's starting nodes for a search `width` wide over n vectors of `degree` links (siann::graph::cuvs_entries).
+#[pyfunction]
+fn graph_cuvs_entries(py: Python<'_>, n: usize, width: usize, degree: usize) -> Bound<'_, PyArray1<i64>> {
+    let e: Vec<i64> = siann::graph::cuvs_entries(n, width, degree)
+        .into_iter()
+        .map(i64::from)
+        .collect();
+    PyArray1::from_vec(py, e)
+}
+
 /// Whether siann's Rust code calls a BLAS (Accelerate, on macOS) for exact L2 and inner product.
 #[pyfunction]
 fn blas_available() -> bool {
@@ -1075,10 +1085,12 @@ fn _cpu(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("DEFAULT_ROUTES", routes)?;
     m.add("GRAPH_ENTRIES", siann::graph::ENTRIES)?;
     m.add("GRAPH_FEW_ENTRIES", siann::graph::FEW_ENTRIES)?;
+    m.add("GRAPH_CUVS_ENTRIES", siann::graph::CUVS_ENTRIES)?;
     m.add("FORMAT", siann::FORMAT)?;
     m.add("FORMAT_VERSION", siann::FORMAT_VERSION)?;
     m.add_class::<Routes>()?;
     m.add_function(wrap_pyfunction!(graph_entries, m)?)?;
+    m.add_function(wrap_pyfunction!(graph_cuvs_entries, m)?)?;
     m.add_function(wrap_pyfunction!(write_npz, m)?)?;
     m.add_function(wrap_pyfunction!(ids_in, m)?)?;
     m.add_function(wrap_pyfunction!(unique_ids, m)?)?;

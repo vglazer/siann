@@ -9,6 +9,9 @@ import time
 
 import numpy as np
 
+from ._cpu import (
+    GRAPH_CUVS_ENTRIES as CUVS_ENTRIES,  # the entry count for cuVS's starting nodes
+)
 from ._cpu import NEVER  # a threshold no batch reaches (siann::routes)
 
 CALIBRATION_SAMPLE = 1000
@@ -93,7 +96,7 @@ class IVF:
             g = self._graph
             if need == "graph" and g is not None and st["graph"] != (g, g.cpu_rows, g.entries):
                 c.set_graph(np.ascontiguousarray(g.links(), dtype=np.int64), g.ef or 64, g.cpu_rows == "float16",
-                            g.entries)
+                            CUVS_ENTRIES if g.entries == "cuvs" else g.entries)
                 if g.layers is not None:                       # HNSW's upper layers: a descent to each entry
                     c.set_graph_layers(g.layers["entry"], g.layers["levels"], g.layers["widths"],
                                        g.layers["links"])

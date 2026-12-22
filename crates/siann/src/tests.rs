@@ -759,7 +759,11 @@ fn a_graph_starts_from_the_entry_vectors_it_is_given() {
     assert!((1000 / 4..=1000 / 4 + 1).contains(&count(ENTRIES)));
     assert!((15..=16).contains(&count(FEW_ENTRIES)));
     assert_eq!(count(1), 1);
-    assert!(Graph::new(&x, d, Kind::L2, Rows::F32(x.clone().into()), &links, 4, 0).is_err());
+    // CUVS_ENTRIES: cuVS's starting nodes for the width (32 + the degree, rounded as cuVS rounds its list)
+    assert_eq!(
+        count(super::graph::CUVS_ENTRIES),
+        super::graph::cuvs_entries(n, 1, 4).len()
+    );
 }
 
 #[test]
@@ -867,4 +871,54 @@ fn rules_given_for_a_search_are_the_graphs_rules_for_that_search() {
         terminus: None,
     };
     assert!(ip.search_stats_with(&q2, 10, 64, abs, false).is_err());
+}
+
+#[test]
+fn a_search_can_start_from_cuvs_s_nodes() {
+    // cuVS's seeding (as the Python tests and the CAGRA study's copy compute it); a graph searched from it
+    // computes every start's distance and finds what the search from spread entries finds, nearly
+    let seeds = super::graph::cuvs_entries(1000, 40, 32);
+    assert_eq!(&seeds[..8], &[223, 954, 685, 416, 582, 747, 44, 209]);
+    assert_eq!(seeds.len(), 95);
+    let (n, d, deg) = (1500, 8, 24);
+    let x = data(n, d, 61);
+    let q = data(60, d, 62);
+    let nn = Flat::new(&x, d, Kind::L2)
+        .search(&x, deg + 1, 32, true)
+        .unwrap();
+    let links: Vec<i64> = nn
+        .chunks(deg + 1)
+        .flat_map(|r| r[1..].iter().map(|&i| i as i64))
+        .collect();
+    let make = |entries| {
+        Graph::new(
+            &x,
+            d,
+            Kind::L2,
+            Rows::F32(x.clone().into()),
+            &links,
+            deg,
+            entries,
+        )
+        .unwrap()
+    };
+    let cuvs = make(super::graph::CUVS_ENTRIES);
+    let spread = make(ENTRIES);
+    let from_cuvs = cuvs.search_stats(&q, 10, 64, false).unwrap();
+    let starts = super::graph::cuvs_entries(n, 64, deg).len() as u32;
+    assert!(from_cuvs.distances.iter().all(|&c| c >= starts));
+    let from_spread = spread.search_stats(&q, 10, 64, false).unwrap();
+    let same = from_cuvs
+        .nearest
+        .chunks(10)
+        .zip(from_spread.nearest.chunks(10))
+        .filter(|(a, b)| {
+            let mut a = a.to_vec();
+            let mut b = b.to_vec();
+            a.sort_unstable();
+            b.sort_unstable();
+            a == b
+        })
+        .count();
+    assert!(same >= 55, "{same} of 60");
 }

@@ -114,6 +114,9 @@ build. On a Tesla T4, 200,000 SIFT vectors (`benchmarks/colab/nvidia_cuvs.ipynb`
   search.
 - siann searches with cuVS's `single_cta` algorithm: its `auto` choice depends on the batch size, and a width
   calibrated through it did not hold at another size.
+- **From cuVS's starting nodes:** `entries="cuvs"` (on `siann.Index` and `Index.from_cagra`) starts siann's
+  searches, on the CPU and the GPU, from the nodes cuVS's single-CTA search starts every query from, so that siann's
+  search and cuVS's can be compared on the same graph from the same starts (IMPLEMENTATION, "Searching on the CPU").
 
 ## mlxvs
 

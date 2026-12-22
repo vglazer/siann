@@ -447,7 +447,8 @@ def graph_search(x_type: str, spread: bool = False, wide: bool = False) -> Kerne
     (threadgroup l), its best W candidates kept sorted in threadgroup memory (WMAX at most), the first not yet
     expanded expanded at each step: its DEG links, 32 at a time (one per lane; lanes past DEG idle where it is 16),
     less those computed before (_GRAPH_SEEN), their distances, merged in, all of them before the next step, so that
-    the kept set after a step is the CPU search's whatever the degree. It starts from the W ``entries`` (spread through the base; -1 past them) and stops
+    the kept set after a step is the CPU search's whatever the degree. It starts from the nearest W of the E
+    ``entries`` (W spread through the base, -1 past them; or cuVS's starting nodes, more than W) and stops
     when every kept candidate has been expanded, or after ITERS steps. Writes each query's K nearest found
     (-1 where fewer). ``spread``: the distances by _GRAPH_DIST_SPREAD (for the benchmarks). ``wide``: the kept set,
     the table and the query in device memory (_WIDE), for beams wider than threadgroup memory holds; its scratch
@@ -462,7 +463,7 @@ def graph_search(x_type: str, spread: bool = False, wide: bool = False) -> Kerne
             body = body.replace(a, b)
         body = body.replace("mem_flags::mem_threadgroup", "mem_flags::mem_threadgroup | mem_flags::mem_device")
     return Kernel("graph_beam", [("q", "float"), ("x", x_type), ("links", "int"), ("entries", "int")],
-                  outputs, ("Q", "W", "ITERS"), "group", body)
+                  outputs, ("Q", "W", "ITERS", "E"), "group", body)
 
 
 _GRAPH_BODY_HEAD = """
@@ -482,8 +483,8 @@ _GRAPH_BODY_HEAD = """
     for (uint i = tid; i < W; i += 32) { kd[0][i] = INFINITY; ki[0][i] = 0x7FFFFFFF; kf[0][i] = 1; }
     for (uint h = tid; h < HS; h += 32) atomic_store_explicit(&hs[h], -1, memory_order_relaxed);
     simdgroup_barrier(mem_flags::mem_threadgroup);
-    for (uint e0 = 0; e0 < W; e0 += 32) {                         // the entries, 32 at a time
-        int c = e0 + tid < W ? entries[e0 + tid] : -1;
+    for (uint e0 = 0; e0 < E; e0 += 32) {                         // the E entries, 32 at a time
+        int c = e0 + tid < E ? entries[e0 + tid] : -1;
 """
 _GRAPH_BODY_STEP = """
     }

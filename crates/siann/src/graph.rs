@@ -25,6 +25,32 @@ const SMALL_BATCH: usize = 64;
 pub const ENTRIES: usize = 256;
 /// The fewer entry vectors calibration tries: on a graph that is one connected mass, as many as needed.
 pub const FEW_ENTRIES: usize = 16;
+/// The entry count that asks for cuVS's starting nodes instead ([`cuvs_entries`]).
+pub const CUVS_ENTRIES: usize = 0;
+/// cuVS's default `search_params.rand_xor_mask`.
+pub const CUVS_XOR_MASK: u64 = 0x128394;
+
+/// cuVS's xorshift64 (`neighbors_device_intrinsics.cuh`).
+fn xorshift64(mut u: u64) -> u64 {
+    u ^= u >> 12;
+    u ^= u << 25;
+    u ^= u >> 27;
+    u.wrapping_mul(0x2545_F491_4F6C_DD1D)
+}
+
+/// The nodes cuVS's single-CTA CAGRA search starts every query from (`compute_distance_to_random_nodes`, cuVS
+/// 26.12): for a list `width` wide (cuVS's `itopk_size`, rounded up to a multiple of 32 as cuVS rounds it) and one
+/// node expanded per iteration (`search_width` 1), node i of round32(width) + `degree` is
+/// xorshift64(i ^ 0x128394) mod n (`num_random_samplings` 1); a repeat is left out, as cuVS's visited table leaves
+/// it out, so the rest keep cuVS's order.
+pub fn cuvs_entries(n: usize, width: usize, degree: usize) -> Vec<u32> {
+    let count = width.div_ceil(32) * 32 + degree;
+    let mut seen = std::collections::HashSet::with_capacity(count);
+    (0..count as u64)
+        .map(|i| (xorshift64(i ^ CUVS_XOR_MASK) % n as u64) as u32)
+        .filter(|&e| seen.insert(e))
+        .collect()
+}
 /// Rows a node's neighbors span, at most, for the search to touch every cache line of each before computing
 /// distances: within a first-level data cache (32-128 KB on current processors). Above it (1,536-dimension
 /// float32 rows at 32 links), touching only each row's first line is 1.45 times faster.
@@ -360,7 +386,8 @@ pub struct Graph {
     metric: Kind,
     rows: Rows,
     links: Vec<u32>,
-    /// Where every search starts: the vector nearest the mean, and others spread evenly through the rows.
+    /// Where every search starts: the vector nearest the mean, and others spread evenly through the rows; empty
+    /// where the search starts from cuVS's starting nodes instead ([`cuvs_entries`], by its width).
     entries: Vec<u32>,
     /// HNSW's upper layers, if any: then every search starts where its descent of them ends, not at `entries`.
     layers: Option<Layers>,
@@ -376,8 +403,9 @@ pub struct Graph {
 
 impl Graph {
     /// From the vectors `x` (n rows of `d`, used to find the entries: the vector nearest their mean and every
-    /// ceil(n / (`entries` - 1))-th row, about `entries` in all), the rows the search reads (`rows`: x itself,
-    /// or the same as bytes), and the links (n x `degree`, each below n, or -1 for none).
+    /// ceil(n / (`entries` - 1))-th row, about `entries` in all; [`CUVS_ENTRIES`] for cuVS's starting nodes), the
+    /// rows the search reads (`rows`: x itself, or the same as bytes), and the links (n x `degree`, each below n,
+    /// or -1 for none).
     pub fn new(
         x: &[f32],
         d: usize,
@@ -392,9 +420,6 @@ impl Graph {
             return Err(format!(
                 "links must be (n, degree), n > 0, degree at most {MAX_DEGREE}"
             ));
-        }
-        if entries == 0 {
-            return Err("a graph search needs at least one entry vector".into());
         }
         if links.iter().any(|&l| l < -1 || l >= n as i64) {
             return Err("each link must be -1 or a row of x".into());
@@ -415,26 +440,30 @@ impl Graph {
             }
             _ => {}
         }
-        let mut mean = vec![0.0f64; d];
-        for row in x.chunks_exact(d) {
-            for (m, &v) in mean.iter_mut().zip(row) {
-                *m += f64::from(v);
-            }
-        }
-        let mean: Vec<f32> = mean.iter().map(|&m| (m / n as f64) as f32).collect();
-        let entry = x
-            .par_chunks(d)
-            .enumerate()
-            .map(|(i, row)| Near(row_dist::<super::metric::L2, f32>(&mean, row), i as u32))
-            .min()
-            .map_or(0, |b| b.1);
-        let spread: Vec<u32> = if entries > 1 {
-            let step = n.div_ceil(entries - 1).max(1);
-            (0..n).step_by(step).map(|i| i as u32).collect()
-        } else {
+        let mut entries: Vec<u32> = if entries == CUVS_ENTRIES {
             Vec::new()
+        } else {
+            let mut mean = vec![0.0f64; d];
+            for row in x.chunks_exact(d) {
+                for (m, &v) in mean.iter_mut().zip(row) {
+                    *m += f64::from(v);
+                }
+            }
+            let mean: Vec<f32> = mean.iter().map(|&m| (m / n as f64) as f32).collect();
+            let entry = x
+                .par_chunks(d)
+                .enumerate()
+                .map(|(i, row)| Near(row_dist::<super::metric::L2, f32>(&mean, row), i as u32))
+                .min()
+                .map_or(0, |b| b.1);
+            let spread: Vec<u32> = if entries > 1 {
+                let step = n.div_ceil(entries - 1).max(1);
+                (0..n).step_by(step).map(|i| i as u32).collect()
+            } else {
+                Vec::new()
+            };
+            std::iter::once(entry).chain(spread).collect()
         };
-        let mut entries: Vec<u32> = std::iter::once(entry).chain(spread).collect();
         entries.sort_unstable();
         entries.dedup();
         Ok(Graph {
@@ -681,11 +710,22 @@ impl Graph {
             return Err("need k > 0 and ef >= k".into());
         }
         let nq = xq.len() / self.d;
+        // where the searches start: HNSW's descent, the entry vectors, or cuVS's starting nodes for this width
+        let seeds = if self.entries.is_empty() && self.layers.is_none() {
+            cuvs_entries(self.n, ef, self.degree)
+        } else {
+            Vec::new()
+        };
+        let starts: &[u32] = if seeds.is_empty() {
+            &self.entries
+        } else {
+            &seeds
+        };
         let one = |o: &mut [u32], q: &[f32], c: &mut Counts| {
             with_metric!(self.metric, M => match &self.rows {
-                Rows::F32(r) => self.one::<M, f32, STATS>(r, q, k, ef, rules, o, c),
-                Rows::U8(r) => self.one::<M, u8, STATS>(r, q, k, ef, rules, o, c),
-                Rows::F16(r) => self.one::<M, u16, STATS>(r, q, k, ef, rules, o, c),
+                Rows::F32(r) => self.one::<M, f32, STATS>(r, q, k, ef, rules, starts, o, c),
+                Rows::U8(r) => self.one::<M, u8, STATS>(r, q, k, ef, rules, starts, o, c),
+                Rows::F16(r) => self.one::<M, u16, STATS>(r, q, k, ef, rules, starts, o, c),
             })
         };
         let d = self.d;
@@ -734,6 +774,7 @@ impl Graph {
         k: usize,
         ef: usize,
         rules: Rules,
+        entries: &[u32],
         out: &mut [u32],
         counts: &mut Counts,
     ) {
@@ -815,7 +856,7 @@ impl Graph {
                     descended[0] = l.descend(dist, &mut descent).1;
                     &descended
                 }
-                None => &self.entries,
+                None => entries,
             };
             if STATS {
                 counts.distances += descent;
