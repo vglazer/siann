@@ -244,7 +244,8 @@ A graph index links each vector to some of its near neighbors and searches by wa
 candidates found, so a query touches far fewer vectors than an IVF scans. siann's graphs are CAGRA graphs: one
 level, 32 links per vector by default (`graph_degree=`: 16, 32, 64 or 128, each vector's links pruned from twice as
 many nearest; 64, cuVS's default, searched 1.1-1.3 times as fast as 32 on the CPU on SIFT1M, GloVe-100 and
-NYTimes-256, `graph_degree.py`; siann's GPU searches take each degree, Metal expanding a node's links 32 at a time).
+NYTimes-256, `graph_degree.py`, and on Apple's GPU 1.50-1.52 times on GloVe-100, level on SIFT1M, `metal_degree.py`;
+siann's GPU searches take each degree, Metal expanding a node's links 32 at a time).
 It also searches HNSW graphs FAISS built (below).
 
 **Building.** siann's builder runs wherever siann does, on the CPU or a GPU, for every metric: each vector's 64 nearest, found roughly by the
