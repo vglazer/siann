@@ -384,8 +384,8 @@ class Index:
     ``graph_search`` ("siann", "cuvs" or "mlxvs") what searches it on the GPU. "siann" is siann's own code (its
     builder; its search in Metal on Apple's GPU and in Triton on NVIDIA GPUs). "cuvs" (NVIDIA's cuVS, on PyTorch
     on an NVIDIA GPU) and "mlxvs" (on MLX) are the plug-ins, for L2, cosine and inner product, refused where they
-    cannot run. ``graph_builder="auto"``, the default, builds with the GPU backend's plug-in where it is
-    installed, for its faster builds, else with siann's; ``graph_search`` is siann's search unless it names the
+    cannot run. ``graph_builder="auto"``, the default, builds with siann's builder, whatever is installed,
+    so that the same call gives the same graph everywhere (a plug-in builds faster where named); ``graph_search`` is siann's search unless it names the
     plug-in's, which is then calibrated to the target and routed as siann's would be. Graphs built elsewhere
     become indexes through ``Index.from_cagra`` (cuVS's or mlxvs's CAGRA graphs) and ``Index.from_hnsw`` (FAISS's
     HNSW graphs).

@@ -1,4 +1,4 @@
-"""A graph index alongside the IVF: built by mlxvs where it is installed and by siann's own builder elsewhere,
+"""A graph index alongside the IVF: built by siann's own builder by default, whatever is installed, and by mlxvs where named,
 searched on the GPU by siann's own search and by mlxvs's, calibrated, routed to the batch sizes where it is faster,
 kept through changes, saved and loaded; graph_builder= and graph_search= choosing either, and refused where the
 plug-in cannot run. The tests that need mlxvs or an Apple GPU are skipped without them (as in CI)."""
@@ -31,7 +31,7 @@ def built():
     if not has_mlxvs:
         pytest.skip("mlxvs not available")
     x, q = clustered(30_000, 24, 1), clustered(1_200, 24, 2)
-    index = siann.Index(x, "l2", recall=0.9, kind="graph", calibration_queries=q[:600])
+    index = siann.Index(x, "l2", recall=0.9, kind="graph", calibration_queries=q[:600], graph_builder="mlxvs")
     truth = siann.Index(x, "l2").search(q[600:], 10, device="cpu").indices
     return x, q[600:], index, truth
 
@@ -137,7 +137,7 @@ def test_changes_keep_the_graph(monkeypatch):
     monkeypatch.setattr(_index, "DEAD_MAX", 20)
     x = clustered(12_000, 16, 3, integer=True)
     q = clustered(300, 16, 4, integer=True)
-    index = siann.Index(x[:10_000], "l2", recall=0.9, kind="graph", calibration_queries=q)
+    index = siann.Index(x[:10_000], "l2", recall=0.9, kind="graph", calibration_queries=q, graph_builder="mlxvs")
     index.add(x[10_000:])                                            # a merge: extended by siann's extend
     g = index._ivf.graph
     assert g.links().shape[0] == 12_000 and g.extends == 1 and g.builder.startswith("mlxvs")
@@ -204,7 +204,12 @@ def test_mlxvs_refused_where_it_cannot_run():
 
 
 @needs_mlxvs
-def test_by_default_mlxvs_builds_and_siann_searches(built):
+def test_by_default_siann_builds_whatever_is_installed(built):
+    """With mlxvs installed, the default builder is still siann's (the same graph on every machine); named, mlxvs
+    builds, and siann's search serves its graph."""
+    x, _, _, _ = built
+    default = siann.Index(x[:5_000], "l2", recall=0.9, kind="graph")
+    assert default._ivf.graph.builder == "siann"
     _, q, index, truth = built
     g = index._ivf.graph
     assert g.builder.startswith("mlxvs") and g.gpu_search == "siann" and g.itopk

@@ -223,8 +223,8 @@ class Graph:
     """A CAGRA graph over ``x`` (the IVF's vectors), searched by ``metric`` (any of ALL_METRICS), its rows stored
     as bytes where the IVF's lists are, else as float16 on the GPU and float32 on the CPU. Built (unless ``links``
     (n, degree) are given, as when loading, or ``cagra``, an mlxvs index already built) by the GPU backend's
-    plug-in (``plugin``: cuVS on NVIDIA GPUs, mlxvs on MLX) where ``builder`` names it, or is "auto" and the
-    plug-in can (plugin_missing), otherwise by siann's own builder, which reuses ``ivf`` (the index's IVF over
+    plug-in (``plugin``: cuVS on NVIDIA GPUs, mlxvs on MLX) where ``builder`` names it, otherwise ("auto" or
+    "siann") by siann's own builder, which reuses ``ivf`` (the index's IVF over
     ``x``) for each vector's nearest, on ``gpu`` where given, else on the CPU; ``self.builder`` says which.
     ``gpu`` is also the backend that searches it on the GPU, by siann's search unless ``searcher`` names the
     plug-in. On PyTorch on an NVIDIA GPU
@@ -264,8 +264,8 @@ class Graph:
         self.knn_scan = None                           # siann's build: the scan that found each vector's nearest
         if cagra is None and links is None:
             t = time.perf_counter()
-            by_plugin = self.plugin is not None and (builder == self.plugin or (
-                builder == "auto" and knn_scan in ("auto", "timed") and plugin_missing(self.plugin, metric, gpu) is None))
+            # a plug-in builds only where named: by default siann's builder, the same graph whatever is installed
+            by_plugin = self.plugin is not None and builder == self.plugin
             if by_plugin and self.plugin == "mlxvs":
                 import mlxvs
                 self._cagra = mlxvs.CagraIndex.build(x, graph_degree=self.degree, metric=METRICS[metric],

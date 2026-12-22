@@ -38,9 +38,12 @@ Every choice can be overridden; [IMPLEMENTATION](IMPLEMENTATION.md) explains eac
 Every search runs on siann's own kernels: Rust on the CPU, [Metal](https://developer.apple.com/metal/) on Apple's
 GPU, [Triton](https://triton-lang.org) on NVIDIA's, [Pallas](https://docs.jax.dev/en/latest/pallas/) on Google's TPUs
 (exact search). The Metal kernels run the same under MLX or PyTorch, and `backend="torch"` reaches all three
-accelerators ([BACKENDS](BACKENDS.md)). Every method and metric (L2, cosine, inner product, L1, L-infinity) runs on
-every device: exact search finds the same neighbors on each, up to near-ties, and approximate search reaches the
-same recall target on each, though a GPU's search can return other neighbors than the CPU's. The kernels are where
+accelerators ([BACKENDS](BACKENDS.md)). Every metric (L2, cosine, inner product, L1, L-infinity) runs on every device,
+and every method on the CPU and the GPUs (a TPU runs exact search, the rest on the host's CPU; the exceptions are
+listed in [DEVELOPMENT](DEVELOPMENT.md#consistency)). Exact search finds the same neighbors on each, up to near-ties.
+Approximate search reaches the same recall target on each, but a GPU's search can return other neighbors than the
+CPU's; since by default large batches go to the GPU and small ones to the CPU, an approximate search's neighbors can
+depend on the batch size (`path=` or `device=` fixes one path). The kernels are where
 the speed comes from: with only the
 frameworks' built-in operations, every GPU backend ran slower than FAISS on a CPU.
 

@@ -15,10 +15,11 @@ in place of siann's, where you name it.
 
 ## What siann does with a plug-in
 
-By default (`graph_builder="auto"`), with a plug-in installed for the index's GPU backend and metric, **the plug-in
-builds the graph**: a CAGRA graph like siann's own, at the same degree (`graph_degree=`, 32 by default), built faster. siann's own search serves it,
-on the GPU as everywhere else (`graph_search="siann"`, the default). A plug-in that cannot run there (another
-backend, L1 or L-infinity, no GPU) is left aside and siann's builder builds, the plan saying why.
+**A plug-in builds the graph where named** (`graph_builder="cuvs"` or `"mlxvs"`): a CAGRA graph like siann's own, at
+the same degree (`graph_degree=`, 32 by default), built faster. By default (`graph_builder="auto"`) siann's builder
+builds it whatever is installed, so that the same call gives the same graph on every machine; installing a plug-in
+changes nothing until it is named. siann's own search serves a plug-in's graph, on the GPU as everywhere else
+(`graph_search="siann"`, the default).
 
 **The plug-in's search** serves the graph on the GPU instead where `graph_search=` names it: `"cuvs"` or
 `"mlxvs"`. It is then the index's one GPU graph search ("gpu-graph"), calibrated to the recall target, with its
@@ -32,9 +33,9 @@ mlxvs's is faster in batches of about 100 on some data. To compare the two on yo
 `"mlxvs"`, together or apart:
 
 ```python
-siann.Index(xb, "l2", recall=0.95, backend="torch", graph_search="cuvs")          # cuVS builds and searches
-siann.Index(xb, "l2", recall=0.95, graph_builder="siann", graph_search="mlxvs")   # siann builds, mlxvs searches
-siann.Index(xb, "l2", recall=0.95, graph_builder="siann")                         # siann alone, plug-ins installed
+siann.Index(xb, "l2", recall=0.95, backend="torch", graph_builder="cuvs", graph_search="cuvs")  # cuVS builds and searches
+siann.Index(xb, "l2", recall=0.95, graph_search="mlxvs")       # siann builds, mlxvs searches
+siann.Index(xb, "l2", recall=0.95, graph_builder="mlxvs")      # mlxvs builds, siann searches
 ```
 
 A plug-in is chosen even where it is slower: to compare it with siann's own, to keep a pipeline's graphs as the

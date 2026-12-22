@@ -133,8 +133,7 @@ Where siann differs today:
   exact search alone, by L2, cosine and inner product; a plug-in's own build and search run only where the plug-in
   does; the default routes use a GPU or TPU where one is present, and a GPU's approximate path (its own graph search,
   float16 IVF lists) can return other neighbors than the CPU's at the same recall target.
-- Not yet uniform: the default graph builder is a plug-in's where one is installed for the GPU backend
-  (`graph_builder="auto"`); the default neighbor scan depends on the platform, and the scans find nearly but not
+- Not yet uniform: the default neighbor scan depends on the platform, and the scans find nearly but not
   exactly the same neighbors; `kind="auto"` keeps exact search or the IVF by which is faster on the build machine;
   Apple's GPU graph search takes 32 links per vector (a graph of another `graph_degree` is searched on the CPU there)
   and is left out beyond the widest search its threadgroup memory holds; the GPU searches have no early termination and do not search HNSW graphs.

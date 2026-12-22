@@ -22,6 +22,10 @@ serving API) changes only with a new major version. Earlier releases are describ
   (`"tau"`, `"beta"`, `"epsilon"`), never tried by calibration: they did no better than the depth there. The Rust
   search matches the CAGRA study's offline copy on every query, at depth 10 (Patience in Proximity as 3.3 searched
   it), deeper, and with decaying weights.
+- **What changes for builds with a plug-in installed: siann's builder builds by default** (`graph_builder="auto"`),
+  whatever is installed, so that the same call gives the same graph on every machine; cuVS or mlxvs builds only
+  where named (`graph_builder="cuvs"` or `"mlxvs"`), as before faster. It had built wherever installed for the GPU
+  backend.
 - **`graph_degree=`:** the links per vector of a graph siann builds (or a plug-in builds for it), 16, 32 (the default),
   64 or 128, each vector's pruned from twice as many nearest; 64, cuVS's default, searched 1.1-1.3 times as fast as
   32 on SIFT1M, GloVe-100 and NYTimes-256 on the CPU. Saved, loaded and served from Rust at its degree, and kept by
