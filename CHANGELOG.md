@@ -33,6 +33,10 @@ serving API) changes only with a new major version. Earlier releases are describ
 - **What changes for imported graphs: `Index.from_cagra` keeps a graph's links as built** where their number is one
   of siann's degrees (cuVS's default 64 stays 64; it was pruned to 32), else prunes to the largest below it;
   `graph_degree=32` prunes as before.
+- **Apple's GPU searches graphs at any width and dimension:** a search wider than threadgroup memory holds (more than
+  512 at 1,536 dimensions, any at more than about 4,800) runs the same kernel with its candidates in device memory,
+  finding the same neighbors, where the GPU search had been held to the narrower width and left out where that fell
+  short of the recall target.
 - **`index.calibrate(queries)` recalibrates the graph too:** its search widths and early-termination rule, as at
   the build (`stop` as given there), as TUNING said it did; it had recalibrated only the IVF's nprobe.
 - **A merge recalibrates a grown graph's width with the width alone:** it had calibrated it under the rule kept

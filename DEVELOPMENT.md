@@ -136,7 +136,7 @@ Where siann differs today:
   default neighbor scan is the GPU's where it is faster (NVIDIA; Apple's GPU from 768 dimensions), whose float16 lists
   leave about 0.1% of the links different from the CPU's scan, with the same widths and recall
   (`benchmarks/knn_scan_graphs.py`).
-- Not yet uniform: Apple's GPU graph search is left out beyond the widest search its threadgroup memory holds; the GPU searches have no early termination and do not search HNSW graphs.
+- Not yet uniform: the GPU searches have no early termination and do not search HNSW graphs.
 
 ## Code layout
 

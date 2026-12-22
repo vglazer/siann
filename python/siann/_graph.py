@@ -400,9 +400,8 @@ class Graph:
         using = using or self.gpu_search
         width = itopk or self.itopk or 64
         width = max(int(width), k)
-        if using == "siann":
-            from .graph_metal import max_width
-            return self._search_siann(q, k, min(width, max_width(q.shape[1])) if not triton_search(self.gpu) else width)
+        if using == "siann":                     # Metal: past threadgroup memory, its device-memory form
+            return self._search_siann(q, k, width)
         if using == "cuvs":
             return self._search_cuvs(q, k, width)
         import mlx.core as mx

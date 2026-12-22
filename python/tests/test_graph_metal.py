@@ -108,3 +108,47 @@ def test_empty_link_slots_and_rounds_change_nothing():
         padded[:, :16] = l16
         assert np.array_equal(graph_metal.mlx_search(mx.array(xb), mx.array(padded), mx.array(e), xq, 10, 48, "l2"),
                               want)
+
+
+@pytest.mark.parametrize("metric", ["l2", "ip", "l1"])
+def test_the_device_memory_form_finds_what_the_threadgroup_form_finds(metric, monkeypatch):
+    """The kernel's form for beams wider than threadgroup memory (its kept set, table and query in device memory),
+    forced where the threadgroup form also fits: exactly the same neighbors, on MLX and on PyTorch's MPS."""
+    from siann import graph_metal
+    from siann._graph_build import build_links
+
+    import mlx.core as mx
+    rng = np.random.default_rng(6)
+    xb = rng.standard_normal((3000, 24), dtype=np.float32)
+    xq = rng.standard_normal((80, 24), dtype=np.float32)
+    links, _ = build_links(xb, metric, 64, 128, device="cpu", gpu=None)
+    for width in (48, 200):
+        e = graph_metal.entries(len(xb), width)
+        on_chip = graph_metal.mlx_search(mx.array(xb), mx.array(links), mx.array(e), xq, 10, width, metric)
+        with monkeypatch.context() as m:
+            m.setattr(graph_metal, "wide", lambda w, d: True)
+            in_device = graph_metal.mlx_search(mx.array(xb), mx.array(links), mx.array(e), xq, 10, width, metric)
+            if _backends.get("torch").available() and _backends.get("torch").device() == "mps":
+                import torch
+                dev = [torch.from_numpy(np.array(a)).to("mps") for a in (xb, links, e)]
+                assert np.array_equal(graph_metal.torch_search(*dev, xq, 10, width, metric, "float32"), on_chip)
+        assert np.array_equal(in_device, on_chip)
+
+
+def test_a_beam_wider_than_threadgroup_memory_runs_in_device_memory():
+    """At 2,000 dimensions threadgroup memory holds a kept set of 512 at most: wider searches run in device memory
+    and find what the CPU's search finds at the same width."""
+    from siann import graph_metal
+    from siann._cpu import graph_candidates
+    from siann._graph_build import build_links
+
+    import mlx.core as mx
+    rng = np.random.default_rng(5)
+    xb = rng.standard_normal((3000, 2000), dtype=np.float32)
+    xq = rng.standard_normal((40, 2000), dtype=np.float32)
+    links, _ = build_links(xb, "l2", 32, 64, device="cpu", gpu=None)
+    assert graph_metal.max_width(2000) == 512 and graph_metal.wide(1024, 2000)
+    e = graph_metal.entries(len(xb), 1024)
+    found = graph_metal.mlx_search(mx.array(xb), mx.array(links), mx.array(e), xq, 10, 1024, "l2")
+    cpu = graph_candidates(xb, np.ascontiguousarray(links, dtype=np.int64), "l2", xq, 10, 1024)
+    assert np.mean([set(a) == set(b) for a, b in zip(found, cpu, strict=True)]) >= 0.95

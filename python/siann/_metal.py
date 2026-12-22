@@ -425,16 +425,47 @@ _GRAPH_DIST = """
 """
 
 
-def graph_search(x_type: str, spread: bool = False) -> Kernel:
+# The kernel's form for beams wider than threadgroup memory holds (graph_search's ``wide``): the kept set and the table
+# of computed indices in device memory, each query's own slice of scratch buffers passed as outputs (the kernel
+# initializes them), and the query read where it lies; only the 32 candidates being merged stay in threadgroup
+# memory. Slower per access, but any width up to MAX_WIDTH at any dimension.
+_WIDE = (
+    ("    threadgroup float kd[2][WMAX];\n",
+     "    device float (*kd)[WMAX] = (device float (*)[WMAX])(kept_d + l * 2 * WMAX);\n"),
+    ("    threadgroup int ki[2][WMAX];\n",
+     "    device int (*ki)[WMAX] = (device int (*)[WMAX])(kept_i + l * 2 * WMAX);\n"),
+    ("    threadgroup uchar kf[2][WMAX];\n",
+     "    device uchar (*kf)[WMAX] = (device uchar (*)[WMAX])(kept_f + l * 2 * WMAX);\n"),
+    ("    threadgroup atomic_int hs[HS];\n", "    device atomic_int *hs = (device atomic_int *)(seen_tab + l * HS);\n"),
+    ("    threadgroup float qs[D];\n    for (uint d = tid; d < D; d += 32) qs[d] = q[l * D + d];\n",
+     "    const device float *qs = q + l * D;\n"),
+)
+
+
+def graph_search(x_type: str, spread: bool = False, wide: bool = False) -> Kernel:
     """CAGRA-graph search, siann's beam search (as siann.triton_graph's): one simdgroup of 32 threads per query
     (threadgroup l), its best W candidates kept sorted in threadgroup memory (WMAX at most), the first not yet
     expanded expanded at each step: its DEG links, 32 at a time (one per lane; lanes past DEG idle where it is 16),
     less those computed before (_GRAPH_SEEN), their distances, merged in, all of them before the next step, so that
     the kept set after a step is the CPU search's whatever the degree. It starts from the W ``entries`` (spread through the base; -1 past them) and stops
     when every kept candidate has been expanded, or after ITERS steps. Writes each query's K nearest found
-    (-1 where fewer). ``spread``: the distances by _GRAPH_DIST_SPREAD (for the benchmarks)."""
+    (-1 where fewer). ``spread``: the distances by _GRAPH_DIST_SPREAD (for the benchmarks). ``wide``: the kept set,
+    the table and the query in device memory (_WIDE), for beams wider than threadgroup memory holds; its scratch
+    buffers are the outputs after ``out`` (per query: 2 x WMAX distances, indices and flags, HS table slots)."""
+    outputs = [("out", "int")] + ([("kept_d", "float"), ("kept_i", "int"), ("kept_f", "uchar"), ("seen_tab", "int")]
+                                  if wide else [])
+    body = _GRAPH_BODY_HEAD + _GRAPH_SEEN + (_GRAPH_DIST_SPREAD if spread else _GRAPH_DIST) + _GRAPH_MERGE + \
+        _GRAPH_BODY_STEP + _GRAPH_SEEN + (_GRAPH_DIST_SPREAD if spread else _GRAPH_DIST) + _GRAPH_MERGE + _GRAPH_BODY_TAIL
+    if wide:
+        for a, b in _WIDE:
+            assert body.count(a) == 1, a
+            body = body.replace(a, b)
+        body = body.replace("mem_flags::mem_threadgroup", "mem_flags::mem_threadgroup | mem_flags::mem_device")
     return Kernel("graph_beam", [("q", "float"), ("x", x_type), ("links", "int"), ("entries", "int")],
-                  [("out", "int")], ("Q", "W", "ITERS"), "group", """
+                  outputs, ("Q", "W", "ITERS"), "group", body)
+
+
+_GRAPH_BODY_HEAD = """
     if (l >= Q) return;
     const uint QR = (D + 31) / 32;
     threadgroup float kd[2][WMAX];
@@ -453,7 +484,8 @@ def graph_search(x_type: str, spread: bool = False) -> Kernel:
     simdgroup_barrier(mem_flags::mem_threadgroup);
     for (uint e0 = 0; e0 < W; e0 += 32) {                         // the entries, 32 at a time
         int c = e0 + tid < W ? entries[e0 + tid] : -1;
-""" + _GRAPH_SEEN + (_GRAPH_DIST_SPREAD if spread else _GRAPH_DIST) + _GRAPH_MERGE + """
+"""
+_GRAPH_BODY_STEP = """
     }
     for (uint it = 0; it < ITERS; ++it) {
         uint first = W;
@@ -466,8 +498,9 @@ def graph_search(x_type: str, spread: bool = False) -> Kernel:
         simdgroup_barrier(mem_flags::mem_threadgroup);
         for (uint g0 = 0; g0 < DEG; g0 += 32) {                   // the parent's links, 32 at a time
         int c = g0 + tid < DEG ? links[uint(parent) * DEG + g0 + tid] : -1;
-""" + _GRAPH_SEEN + (_GRAPH_DIST_SPREAD if spread else _GRAPH_DIST) + _GRAPH_MERGE + """
+"""
+_GRAPH_BODY_TAIL = """
         }
     }
     for (uint a = tid; a < K; a += 32) out[l * K + a] = kd[cur][a] < INFINITY ? ki[cur][a] : -1;
-""")
+"""

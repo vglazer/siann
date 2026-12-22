@@ -47,13 +47,26 @@ def min_hs(w: int) -> int:
 
 
 def max_width(d: int) -> int:
-    """The widest search the kernel can run at ``d`` dimensions: MAX_WIDTH, or the widest power of two whose
-    kept set, query and table (at least ``min_hs`` slots) fit in threadgroup memory (1,024 up to 1,472
-    dimensions, 512 up to 4,800; 0 where not even 32 fit)."""
+    """The widest search the kernel's threadgroup form can run at ``d`` dimensions: MAX_WIDTH, or the widest power
+    of two whose kept set, query and table (at least ``min_hs`` slots) fit in threadgroup memory (1,024 up to 1,472
+    dimensions, 512 up to 4,800; 0 where not even 32 fit). Wider searches take the device-memory form (``wide``)."""
     w = MAX_WIDTH
     while w >= 32 and hs(w, d) < min_hs(w):
         w //= 2
     return w if w >= 32 else 0
+
+
+def wide(width: int, d: int) -> bool:
+    """Whether a search ``width`` wide at ``d`` dimensions takes the kernel's device-memory form (its kept set and
+    table do not fit in threadgroup memory beside the query)."""
+    return wmax(width) > max_width(d)
+
+
+def hs_wide(w: int) -> int:
+    """Slots per query in the device-memory form's table: HS_PER_SLOT per kept candidate up to 4,096, and at least
+    min_hs (a power of two)."""
+    h = max(min_hs(w), min(HS_PER_SLOT * w, 4096))
+    return 1 << (h - 1).bit_length()
 
 
 def wmax(width: int) -> int:
@@ -73,15 +86,15 @@ def _check(width: int, k: int, degree: int, d: int) -> None:
     if degree not in DEGREES:
         raise ValueError(f"siann's Metal graph search takes {', '.join(map(str, DEGREES))} links per vector, "
                          f"not {degree}")
-    if not k <= width <= max_width(d):
-        raise ValueError(f"the search width must be from k ({k}) to {max_width(d)} at {d} dimensions, not {width}")
+    if not k <= width <= MAX_WIDTH:
+        raise ValueError(f"the search width must be from k ({k}) to {MAX_WIDTH}, not {width}")
 
 
 @functools.cache
-def _mlx_kernel(metric: str, spread: bool):
+def _mlx_kernel(metric: str, spread: bool, in_device: bool = False):
     from .knn_kernels import mlx_kernel
-    return mlx_kernel(graph_search("float", spread), COMBINE[metric] + LANES[metric],
-                      f"_{metric}{'_spread' if spread else ''}")
+    return mlx_kernel(graph_search("float", spread, in_device), COMBINE[metric] + LANES[metric],
+                      f"_{metric}{'_spread' if spread else ''}{'_wide' if in_device else ''}")
 
 
 def mlx_search(x, links, ent, q: np.ndarray, k: int, width: int, metric: str, spread: bool = False) -> np.ndarray:
@@ -97,11 +110,18 @@ def mlx_search(x, links, ent, q: np.ndarray, k: int, width: int, metric: str, sp
     if nq == 0:
         return np.empty((0, k), dtype=np.int64)
     w = wmax(width)
-    out = _mlx_kernel(metric, spread)(inputs=[mx.array(np.ascontiguousarray(q, dtype=np.float32)), x, links, ent,
-                                      sz(nq, width, 10 * w)],
-                              template=[("D", d), ("K", k), ("WMAX", w), ("HS", hs(w, d)), ("DEG", links.shape[1])],
-                              grid=(32 * nq, 1, 1),
-                              threadgroup=(32, 1, 1), output_shapes=[(nq * k,)], output_dtypes=[mx.int32])[0]
+    big = wide(width, d)
+    h = hs_wide(w) if big else hs(w, d)
+    shapes, dtypes = [(nq * k,)], [mx.int32]
+    if big:                                                       # the device-memory form's scratch buffers
+        shapes += [(nq * 2 * w,), (nq * 2 * w,), (nq * 2 * w,), (nq * h,)]
+        dtypes += [mx.float32, mx.int32, mx.uint8, mx.int32]
+    out = _mlx_kernel(metric, spread, big)(inputs=[mx.array(np.ascontiguousarray(q, dtype=np.float32)), x, links,
+                                                   ent, sz(nq, width, 10 * w)],
+                                           template=[("D", d), ("K", k), ("WMAX", w), ("HS", h),
+                                                     ("DEG", links.shape[1])],
+                                           grid=(32 * nq, 1, 1), threadgroup=(32, 1, 1), output_shapes=shapes,
+                                           output_dtypes=dtypes)[0]
     mx.eval(out)
     return np.asarray(out, dtype=np.int64).reshape(nq, k)
 
@@ -116,9 +136,15 @@ def torch_search(x, links, ent, q: np.ndarray, k: int, width: int, metric: str, 
     if nq == 0:
         return np.empty((0, k), dtype=np.int64)
     w = wmax(width)
+    big = wide(width, d)
+    h = hs_wide(w) if big else hs(w, d)
     out = torch.empty(nq * k, dtype=torch.int32, device="mps")
-    lib = tk._lib(COMBINE[metric] + LANES[metric] + graph_search(METAL_TYPE[x_type]).torch_source(), D=d, K=k, WMAX=w,
-                 HS=hs(w, d), DEG=int(links.shape[1]))
+    scratch = []
+    if big:                                                       # the device-memory form's scratch buffers
+        scratch = [torch.empty(nq * 2 * w, dtype=t, device="mps") for t in (torch.float32, torch.int32, torch.uint8)]
+        scratch.append(torch.empty(nq * h, dtype=torch.int32, device="mps"))
+    lib = tk._lib(COMBINE[metric] + LANES[metric] + graph_search(METAL_TYPE[x_type], False, big)
+                  .torch_source(), D=d, K=k, WMAX=w, HS=h, DEG=int(links.shape[1]))
     lib.graph_beam(to_torch(np.ascontiguousarray(q, dtype=np.float32), "mps"), x, links, ent,
-                   tk.sz(nq, width, 10 * w), out, threads=[32 * nq], group_size=[32])
+                   tk.sz(nq, width, 10 * w), out, *scratch, threads=[32 * nq], group_size=[32])
     return out.cpu().numpy().astype(np.int64).reshape(nq, k)

@@ -1187,9 +1187,8 @@ class Index:
                 f"recall@10 {reached_cpu:.3f}")
 
     def _leave_out_short(self, g, reached_gpu) -> list[str]:
-        """Leaves out the graph's GPU search where its widest search fell short of the target (siann's Metal search
-        is held to a width threadgroup memory allows: 512 at 1,536 dimensions), keeping the CPU's; returns the
-        plan's lines on it."""
+        """Leaves out the graph's GPU search where its widest search (MAX_ITOPK) fell short of the target, keeping
+        the CPU's; returns the plan's lines on it."""
         short = {s: r for s, r in (reached_gpu or {}).items() if r < self.recall}
         if not short:
             return []

@@ -388,8 +388,10 @@ neighbors are the search's; the counting is compiled out of ordinary searches.
 query keeps its best candidates, expands the nearest not yet expanded, and merges in the distances of its links.
 In Metal a query is one group of 32 threads, which take an expanded node's links 32 at a time (two rounds at 64
 links, four at 128, all merged before the next step), its candidates in threadgroup memory with a table of vectors
-already computed; that memory is 32 KB, so the widest search depends on the dimension (1,024 up to 1,472 dimensions, 512
-up to 4,800), and a GPU search that cannot reach the target is left out while the CPU's keeps the graph. Two
+already computed; that memory is 32 KB, which holds a search 1,024 wide up to 1,472 dimensions and 512 up to 4,800.
+A wider search, at any dimension, runs the same kernel with its candidates, table and query in device memory
+instead (the same neighbors, a test checks, at slower access), so the GPU searches as wide as calibration tries
+(1,024); a GPU search that cannot reach the target even then is left out while the CPU's keeps the graph. Two
 choices make it fast, measured on SIFT1M on an M3 Max (`metal_graph.py --dataset sift --spread`, `--slots 2`,
 `--slots 16`; `metal_graph_sift_*.txt`):
 

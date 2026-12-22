@@ -1,7 +1,8 @@
 """The Metal graph search's threadgroup memory (siann.graph_metal): the kept set, the query and the table of
-computed indices within Apple's 32 KB at every width and dimension it runs at; the table as before wherever it
-fitted; a 1,536-dimension search at its widest; and a search short of the target left out, at the build and at
-every merge (run where there is an Apple GPU)."""
+computed indices within Apple's 32 KB at every width and dimension its threadgroup form runs at (wider, its
+device-memory form); the table as before wherever it fitted; a 1,536-dimension search at the threadgroup form's
+widest and wider; and a search short of the target left out, at the build and at every merge (run where there is an
+Apple GPU)."""
 from siann import _backends, graph_metal
 
 import numpy as np
@@ -23,7 +24,7 @@ def test_everything_fits_and_nothing_that_fitted_changed():
 
 
 @pytest.mark.skipif(not _backends.get("mlx").available(), reason="no Apple GPU (MLX)")
-def test_the_widest_search_at_1536_dimensions():
+def test_the_widest_searches_at_1536_dimensions():
     from siann._graph_build import build_links
 
     import mlx.core as mx
@@ -31,19 +32,21 @@ def test_the_widest_search_at_1536_dimensions():
     xb = rng.standard_normal((3000, 1536), dtype=np.float32)
     xq = rng.standard_normal((20, 1536), dtype=np.float32)
     links, _ = build_links(xb, "l2", 32, device="cpu", gpu=None)
-    w = graph_metal.max_width(1536)
-    e = graph_metal.entries(len(xb), w)
-    found = graph_metal.mlx_search(mx.array(xb.astype(np.float16)), mx.array(links), mx.array(e), xq, 10, w, "l2")
     truth = np.argsort(((xq[:, None, :] - xb[None]) ** 2).sum(-1), axis=1)[:, :10]
-    assert np.mean([len(set(a) & set(t)) / 10 for a, t in zip(found, truth, strict=True)]) >= 0.95
+    for w in (graph_metal.max_width(1536), 1024):              # the threadgroup form's widest, then device memory
+        assert graph_metal.wide(w, 1536) == (w > 512)
+        e = graph_metal.entries(len(xb), w)
+        found = graph_metal.mlx_search(mx.array(xb.astype(np.float16)), mx.array(links), mx.array(e), xq, 10, w, "l2")
+        assert np.mean([len(set(a) & set(t)) / 10 for a, t in zip(found, truth, strict=True)]) >= 0.95
 
 
 @pytest.mark.skipif(not _backends.get("mlx").available(), reason="no Apple GPU (MLX)")
 def test_a_gpu_search_short_of_the_target_is_left_out(monkeypatch, tmp_path):
-    """Held to a width too narrow for the target, siann's GPU graph search is left out, said so in the plan; the
-    graph stays, searched on the CPU, and so it loads."""
+    """Held to a width too narrow for the target (calibration's widest GPU search, here made 16), siann's GPU graph
+    search is left out, said so in the plan; the graph stays, searched on the CPU, and so it loads."""
     import siann
-    monkeypatch.setattr(graph_metal, "max_width", lambda d: 32)
+    import siann._graph
+    monkeypatch.setattr(siann._graph, "MAX_ITOPK", 16)
     rng = np.random.default_rng(6)
     x, q = rng.standard_normal((20_000, 32), dtype=np.float32), rng.standard_normal((400, 32), dtype=np.float32)
     index = siann.Index(x, "l2", recall=0.98, kind="graph", graph_builder="siann", graph_search="siann",
