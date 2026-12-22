@@ -1,0 +1,11 @@
+# siann 3.3.0, macOS-15.6.1-arm64-arm-64bit; recall target 0.95
+sift (1,000,000 x 128, l2): nprobe 45 calibrated on the GPU (float16 lists), 45 on the CPU (float32)
+  at nprobe 45, 9,000 held-out queries: 10 nearest differ in 0.00% of queries as sets, 0.00% in order; recall@10 GPU 0.9532, CPU 0.9532
+glove (1,183,514 x 100, cosine): nprobe 368 calibrated on the GPU (float16 lists), 361 on the CPU (float32)
+  at nprobe 368, 9,000 held-out queries: 10 nearest differ in 0.56% of queries as sets, 0.56% in order; recall@10 GPU 0.9472, CPU 0.9476
+  the CPU-calibrated index at nprobe 361: recall@10 0.9466
+music100 (1,000,000 x 100, ip): nprobe 25 calibrated on the GPU (float16 lists), 24 on the CPU (float32)
+  at nprobe 25, 9,000 held-out queries: 10 nearest differ in 0.53% of queries as sets, 0.53% in order; recall@10 GPU 0.9465, CPU 0.9469
+  the CPU-calibrated index at nprobe 24: recall@10 0.9472
+dbpedia (100,000 x 1536, cosine): nprobe 43 calibrated on the GPU (float16 lists), 43 on the CPU (float32)
+  at nprobe 43, 9,000 held-out queries: 10 nearest differ in 0.17% of queries as sets, 0.17% in order; recall@10 GPU 0.9508, CPU 0.9508

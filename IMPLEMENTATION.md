@@ -132,7 +132,9 @@ decisions (the lists, nprobe, the graph, its widths and early-termination rules,
 returns the same neighbors anywhere, and the machine's (the routes, exact search's GPU threshold and the CPU's
 choices: a split query's threads and pieces, the BLAS's batch size), which decide which path a search takes and how
 fast it runs: for exact search, never what it finds; for approximate search, a GPU's path (its own graph search, its
-float16 lists) can return other neighbors than the CPU's, at the same recall target. Where there is a GPU or TPU, the
+float16 lists) can return other neighbors than the CPU's, at the same recall target (the float16 lists change the 10
+nearest for 0-0.6% of queries and recall by at most 0.0004 at recall 0.95 on SIFT1M, GloVe-100, Music-100 and
+DBpedia: `ivf_lists_float16.py`, `ivf_lists_float16_mac.txt`). Where there is a GPU or TPU, the
 default routes use it. The plan names the machine they were measured on; where it is not this one, `index.tune()`
 measures this one. The Rust crate reads the same file, and takes its routes, choices, rules and layers as saved.
 

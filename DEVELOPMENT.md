@@ -132,7 +132,9 @@ Where siann differs today:
 - By design: macOS's wheels call Accelerate for the BLAS, the others a bundled OpenBLAS (rounding only); a TPU runs
   exact search alone, by L2, cosine and inner product; a plug-in's own build and search run only where the plug-in
   does; the default routes use a GPU or TPU where one is present, and a GPU's approximate path (its own graph search,
-  float16 IVF lists) can return other neighbors than the CPU's at the same recall target; the graph builder's
+  float16 IVF lists) can return other neighbors than the CPU's at the same recall target (the float16 lists: the 10
+  nearest differ for 0-0.6% of queries, recall within 0.0004, nprobe the same or 1-2% apart, on SIFT1M, GloVe-100,
+  Music-100 and DBpedia, `benchmarks/ivf_lists_float16.py`); the graph builder's
   default neighbor scan is the GPU's where it is faster (NVIDIA; Apple's GPU from 768 dimensions), whose float16 lists
   leave about 0.1% of the links different from the CPU's scan, with the same widths and recall
   (`benchmarks/knn_scan_graphs.py`).
