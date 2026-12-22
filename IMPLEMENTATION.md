@@ -334,8 +334,13 @@ bookkeeping beside each step, so smaller savings do not pay. At matched held-out
 interleaved rounds, batches of 1,000, single queries within a few percent), Adaptive Beam Search as calibration
 tunes it searches SIFT1M (L2) 1.01 times as fast for 14% fewer distances and GIST-960 1.19 times for 15%, but
 GloVe-100 1.53 times for 36% and NYTimes-256 1.72 times for 47%; on HNSW graphs FAISS built, searched by siann,
-SIFT1M 1.06 times and GloVe-100 1.58 times for 38% fewer. Terminus at depth 10 (Patience in Proximity) gained less (0.94-1.21 times), and
-the two together no more than Adaptive Beam Search alone (`graph_rules.py`, `graph_rules.json`). SIFT1M by L1 and
+SIFT1M 1.06 times and GloVe-100 1.58 times for 38% fewer, and the two rules together no more than Adaptive Beam
+Search alone (`graph_rules.py`, `graph_rules.json`). Terminus, its depth tuned with its patience, gains less:
+GloVe-100 1.19-1.23 times (depth 16), NYTimes-256 1.39-1.41 times (depth 64), FAISS's HNSW of GloVe-100 1.29-1.32
+times (depth 32), GIST-960 1.03-1.09 times (depth 64), and on SIFT1M 0.83-0.93 times, where Adaptive Beam Search is
+kept instead; at depth 10 (Patience in Proximity) it had gained 1.11 times on GloVe-100 and 1.21 on NYTimes-256
+(`graph_rules.json`; Terminus: `graph_rules.py --recalibrate`, `graph_rules_terminus.json`, the same seven
+interleaved rounds). SIFT1M by L1 and
 L-infinity save 11-14% of the distances and search 0.92-1.11 times as fast (`graph_stop.py`,
 `graph_stop_sift_l1_linf.json`). Against FAISS on the CPU, one factor at a time (`faiss_factored.py`, `faiss_factored_*.json`;
 SIFT1M, GloVe-100, NYTimes-256, recall 0.95 held out, single queries and batches of 1,000), FAISS's HNSW built with
