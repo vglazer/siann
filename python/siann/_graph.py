@@ -304,8 +304,9 @@ class Graph:
 
     @property
     def rules_on_gpu(self) -> bool:
-        """Whether siann's GPU search here can apply the early-termination rules: Apple's GPU (Metal)."""
-        return self.siann_gpu and self.gpu_search == "siann" and not triton_search(self.gpu)
+        """Whether siann's GPU search here applies the early-termination rules: its Metal search (Apple's GPU) and
+        its Triton search (NVIDIA's), not a plug-in's."""
+        return self.siann_gpu and self.gpu_search == "siann"
 
     def kept_rules(self) -> tuple | None:
         """The rules the GPU search applies by default, as the core takes them (Adaptive Beam Search's factor,
@@ -315,16 +316,33 @@ class Graph:
         return (self.gpu_stop, terminus_core(self.gpu_terminus))
 
     def search_work(self, q: np.ndarray, k: int, width: int, rules: tuple | None) -> tuple[np.ndarray, np.ndarray]:
-        """siann's search on Apple's GPU in one call, with ``rules`` (as Graph.search takes them; None for none):
-        each query's k nearest rows found and its work, (nq, 2) int64: expansions and distances computed."""
+        """siann's search on the GPU in one call, with ``rules`` (as Graph.search takes them; None for none): each
+        query's k nearest rows found and its work, (nq, 2) int64: expansions and distances computed."""
         from . import graph_metal
         dev = self._on_device()
+        if triton_search(self.gpu):
+            from . import triton_graph
+            ent, count = self._triton_entries(dev, width)
+            return triton_graph.search(dev["x"], dev["links"], ent, q, k, width, self.metric, count, rules=rules,
+                                       work=True)
         ent, count = self._metal_entries(dev, width)
         if self.gpu == "mlx":
             return graph_metal.mlx_search(dev["x"], dev["links"], ent, q, k, width, self.metric, count=count,
                                           rules=rules, work=True)
         return graph_metal.torch_search(dev["x"], dev["links"], ent, q, k, width, self.metric, self.dtype,
                                         count=count, rules=rules, work=True)
+
+    def _triton_entries(self, dev: dict, width: int):
+        """The Triton search's entries for ``width`` on the device (kept), and their count where cuVS's starts are
+        more than the width (None: the width)."""
+        from . import triton_graph
+        cuvs = self.entries == "cuvs"
+        ent = dev["entries"].get((width, cuvs))
+        if ent is None:
+            ent = dev["entries"][(width, cuvs)] = (
+                triton_graph.cuvs_entries(len(self.x), width, self.degree, dev["x"].device) if cuvs
+                else triton_graph.entries(len(self.x), width, dev["x"].device))
+        return ent, (int(ent.shape[0]) if cuvs else None)
 
     def _metal_entries(self, dev: dict, width: int):
         """The Metal search's entries for ``width`` on the device (kept), and their count where cuVS's starts
@@ -405,19 +423,15 @@ class Graph:
         (siann._pace)."""
         from ._pace import paced
         dev = self._on_device()
-        n, d = self.x.shape
+        d = self.x.shape[1]
         per_query = width * self.degree * d                           # roughly: each expansion's distances
-        cuvs = self.entries == "cuvs"                                 # cuVS's starting nodes, more than the width
         if triton_search(self.gpu):
             from . import triton_graph
-            ent = dev["entries"].get((width, cuvs))
-            if ent is None:
-                ent = dev["entries"][(width, cuvs)] = (triton_graph.cuvs_entries(n, width, self.degree, dev["x"].device)
-                                               if cuvs else triton_graph.entries(n, width, dev["x"].device))
-            count = len(ent) if cuvs else None
+            ent, count = self._triton_entries(dev, width)
 
             def call(a, b):
-                return triton_graph.search(dev["x"], dev["links"], ent, q[a:b], k, width, self.metric, count)
+                return triton_graph.search(dev["x"], dev["links"], ent, q[a:b], k, width, self.metric, count,
+                                           rules=rules)
         else:
             from . import graph_metal
             ent, count = self._metal_entries(dev, width)

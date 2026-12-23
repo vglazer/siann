@@ -399,15 +399,14 @@ already computed; that memory is 32 KB, which holds a search 1,024 wide up to 1,
 A wider search, at any dimension, runs the same kernel with its candidates, table and query in device memory
 instead (the same neighbors, a test checks, at slower access), so the GPU searches as wide as calibration tries
 (1,024); a GPU search that cannot reach the target even then is left out while the CPU's keeps the graph. On
-Apple's GPU the search also applies the early-termination rules, checked before each expansion as the CPU's search
-checks them: from the same starts and at the same width, the Metal search and the CPU's find the same neighbors in
-the same number of expansions, query for query, under Adaptive Beam Search and Terminus (a step at any depth, or
-decaying weights; `test_metal_rules.py`). Calibration tunes the GPU's own settings, as it tunes the CPU's, with the
+both GPUs the search also applies the early-termination rules, checked before each expansion as the CPU's search
+checks them: from the same starts and at the same width, the Metal and Triton searches and the CPU's find the same
+neighbors in the same number of expansions, query for query, under Adaptive Beam Search and Terminus (a step at any
+depth, or decaying weights; `test_metal_rules.py`, and `test_torch_nvidia.py` through Triton's interpreter). Calibration tunes the GPU's own settings, as it tunes the CPU's, with the
 GPU's distances counted by its kernel: the GPU's search starts from as many vectors as its width, so the settings
 that pay can differ from the CPU's (on GloVe-100's first 200,000 vectors they nearly coincide, gamma 0.086 on both,
 saving 35% of the GPU's distances against 30% of the CPU's; Terminus, depth 32, patience 78 against 76, 26%
-against 21%; `metal_rules.py`, `metal_rules_mac.txt`). `index.stop["gpu"]` gives them. NVIDIA's Triton
-search does not apply them yet. Two choices make it fast, measured on SIFT1M on an M3 Max (`metal_graph.py --dataset sift --spread`, `--slots 2`,
+against 21%; `metal_rules.py`, `metal_rules_mac.txt`). `index.stop["gpu"]` gives them. Two choices make it fast, measured on SIFT1M on an M3 Max (`metal_graph.py --dataset sift --spread`, `--slots 2`,
 `--slots 16`; `metal_graph_sift_*.txt`):
 
 - **Each lane computes its own candidate's whole distance,** rather than the 32 lanes sharing each candidate's

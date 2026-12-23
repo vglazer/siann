@@ -519,7 +519,7 @@ class Index:
         10th nearest found), ``"patience"`` and ``"depth"`` (Terminus's: after that many expansions in a row that
         changed nothing among the nearest found down to that rank), and ``"decay"`` (Terminus's decaying weights,
         ``{"tau", "beta", "epsilon"}``, where given), None where off; ``"ef"``, the CPU search's width, a cap
-        where a rule is kept; and ``"gpu"``, the same for siann's search on Apple's GPU, tuned there (its own
+        where a rule is kept; and ``"gpu"``, the same for siann's GPU search (Metal or Triton), tuned there (its own
         settings: it starts from as many vectors as its width), with its ``"width"``, or None where the GPU does
         not apply the rules. ``search(..., stop=...)`` and ``graph_stats(..., stop=...)`` set another for one
         search."""
@@ -994,7 +994,7 @@ class Index:
         return self._apply_stop(g)
 
     def _gpu_stopping_rules(self, g, k1: int, reached: float) -> float:
-        """The early-termination rules of siann's search on Apple's GPU, tuned there as the CPU's are on the CPU
+        """The early-termination rules of siann's search on the GPU (Metal, Triton), tuned there as the CPU's are on the CPU
         (_tune_rules: the same choices, the GPU's own settings, its distances counted by its kernel, its width a cap
         where a rule is kept): the GPU's search starts from as many vectors as its width, so the settings that pay
         differ from the CPU's. Records what was tried (self._stop_tried_gpu); returns the recall reached."""
@@ -2061,8 +2061,8 @@ class Index:
         the early-termination rule the index keeps (``stop`` in ``siann.Index``; ``index.stop`` says which), at any
         width, which it then caps; ``stop`` sets this search's instead: "none" (the width alone) or the rules'
         settings (``{"gamma": ...}``, ``{"patience": ..., "depth": ...}`` or both, as for ``siann.Index``), the search then taking
-        the graph on the CPU, or on Apple's GPU where ``device="gpu"`` or ``path="gpu-graph"`` asks (siann's Metal
-        search, which applies the rules too, by default with the settings calibration tuned for it). Searches may run from several threads at once, and
+        the graph on the CPU, or on the GPU where ``device="gpu"`` or ``path="gpu-graph"`` asks (siann's Metal or
+        Triton search, which applies the rules too, by default with the settings calibration tuned for it). Searches may run from several threads at once, and
         alongside changes: each searches the index as it was when it began (with ``stop``, added or removed vectors
         are merged first, as ``graph_stats`` merges them)."""
         rules = self._search_rules(stop)
@@ -2182,14 +2182,14 @@ class Index:
                 raise ValueError(f"ef applies to the graph's paths, not {path!r}")
             if self._ivf is None or self._ivf.graph is None:
                 raise ValueError("ef is a graph search's width, and this index has no graph")
-        if rules is not None:                       # the rules: the CPU's graph search, and Apple's GPU's
+        if rules is not None:                       # the rules: the CPU's graph search, and siann's GPU search
             if nprobe is not None:
                 raise ValueError("stop applies to the graph's search, nprobe to the IVF's: give one")
             on_gpu = self._ivf.graph.rules_on_gpu and "gpu-graph" in self.paths
             if path == "gpu-graph" or (path is None and device == "gpu"):
                 if not on_gpu:
                     raise ValueError("stop applies to the graph's search on the CPU (path='cpu-graph') and to siann's "
-                                     "on Apple's GPU, the searches with the early-termination rules")
+                                     "on the GPU, the searches with the early-termination rules")
                 path = "gpu-graph"
             elif path not in (None, "cpu-graph"):
                 raise ValueError(f"stop applies to the graph's searches, not {path!r}")

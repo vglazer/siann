@@ -194,7 +194,7 @@ def test_graph_kernel_starts_from_cuvs_s_nodes(metric):
     index = siann.Index(xb, metric, recall=0.95, kind="graph", device="cpu", entries="cuvs", stop="none")
     g = index._ivf.graph
     dev = torch_backend.device()
-    x, links = torch.from_numpy(xb).to(dev), torch.from_numpy(np.ascontiguousarray(g.links())).to(dev)
+    x, links = torch.from_numpy(xb).to(dev), torch.from_numpy(np.array(g.links())).to(dev)
     e = triton_graph.cuvs_entries(len(xb), 40, g.degree, dev)
     assert len(e) > 40
     found = triton_graph.search(x, links, e, xq, 10, 40, metric, len(e))
@@ -204,3 +204,51 @@ def test_graph_kernel_starts_from_cuvs_s_nodes(metric):
     assert (triton_graph.search(x, links, late, xq, 10, 40, metric) == -1).all()
     read = triton_graph.search(x, links, late, xq, 10, 40, metric, len(late))
     assert np.mean([len(set(a) & set(b)) / 10 for a, b in zip(read, found, strict=True)]) >= 0.9
+
+
+RULE_CASES = [("abs", ((1.1) ** 2, None), {"gamma": 0.1}),
+              ("step", (None, (16, 5, None)), {"patience": 5, "depth": 16}),
+              ("pip", (None, (10, 2, None)), {"patience": 2}),
+              ("decay", (None, (10, 3, (1.8, 0.5, 0.3))), {"patience": 3, "tau": 1.8, "beta": 0.5, "epsilon": 0.3})]
+
+
+@pytest.mark.parametrize("metric", ["l2", "ip"])
+@pytest.mark.parametrize(("name", "rules", "stop"), RULE_CASES)
+def test_graph_kernel_applies_the_rules_as_the_cpu_does(metric, name, rules, stop):
+    """From the same starts (cuVS's) and width, the Triton kernel under each early-termination rule finds what the
+    CPU's search finds in the same number of expansions, query for query."""
+    from siann import triton_graph
+
+    import torch
+    if metric == "ip" and rules[0] is not None:
+        pytest.skip("the inner product has no Adaptive Beam Search")
+    rng = np.random.default_rng(17)
+    xb = rng.standard_normal((1500, 12), dtype=np.float32)
+    xq = rng.standard_normal((16, 12), dtype=np.float32)
+    index = siann.Index(xb, metric, recall=0.95, kind="graph", device="cpu", entries="cuvs", stop="none")
+    g = index._ivf.graph
+    dev = torch_backend.device()
+    e = triton_graph.cuvs_entries(len(xb), 40, g.degree, dev)
+    x, links = torch.from_numpy(xb).to(dev), torch.from_numpy(np.array(g.links())).to(dev)
+    found, work = triton_graph.search(x, links, e, xq, 10, 40, metric, len(e), rules=rules, work=True)
+    cpu = index.graph_stats(xq, 10, ef=40, stop=stop)
+    assert all(set(a) == set(b) for a, b in zip(found, cpu.indices, strict=True))
+    assert np.array_equal(work[:, 0], cpu.hops)
+
+
+def test_a_graph_index_tunes_the_gpu_s_own_rules(tmp_path):
+    rng = np.random.default_rng(19)
+    xb = rng.standard_normal((3000, 16), dtype=np.float32)
+    xq = rng.standard_normal((300, 16), dtype=np.float32)
+    index = siann.Index(xb, "l2", backend="torch", recall=0.95, kind="graph", calibration_queries=xq[:200],
+                        stop="abs")
+    g = index._ivf.graph
+    if g.itopk is None:
+        pytest.skip("the Triton search does not search this index")
+    gpu = index.stop["gpu"]
+    assert gpu["rule"] == "abs" and gpu["width"] == g.itopk
+    found = index.search(xq[200:], 10, path="gpu-graph").indices
+    index.save(tmp_path / "t.siann")
+    back = siann.Index.load(tmp_path / "t.siann", backend="torch")
+    assert back.stop == index.stop
+    assert np.array_equal(back.search(xq[200:], 10, path="gpu-graph").indices, found)
