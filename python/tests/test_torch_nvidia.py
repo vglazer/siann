@@ -252,3 +252,17 @@ def test_a_graph_index_tunes_the_gpu_s_own_rules(tmp_path):
     back = siann.Index.load(tmp_path / "t.siann", backend="torch")
     assert back.stop == index.stop
     assert np.array_equal(back.search(xq[200:], 10, path="gpu-graph").indices, found)
+
+
+def test_an_hnsw_graph_s_layer_zero_on_the_gpu():
+    """An HNSW graph FAISS built (M 12: 24 links, padded to 32): its layer 0 searched by the Triton kernel from
+    spread starting nodes."""
+    from pathlib import Path
+    files = Path(__file__).parent / "faiss_files"
+    q = np.load(files / "hnsw_search.npz")["queries"]
+    index = siann.Index.from_hnsw(files / "hnsw_l2.faiss", "l2", 0.9, backend="torch", calibration_queries=q[:100],
+                                  stop="none")
+    assert "gpu-graph" in index.paths and index._ivf.graph.gpu_links().shape[1] == 32
+    truth = index.search(q[100:150], 10, path="cpu-exact").indices
+    found = index.search(q[100:150], 10, path="gpu-graph").indices
+    assert np.mean([len(set(a) & set(t)) / 10 for a, t in zip(found, truth, strict=True)]) >= 0.85

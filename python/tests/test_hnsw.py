@@ -11,6 +11,7 @@ from pathlib import Path
 
 import siann
 import siann._graph
+from siann import _backends
 from siann._cpu import Core
 from siann._faiss import read_hnsw
 
@@ -45,7 +46,8 @@ def test_siann_finds_what_faiss_finds_at_the_same_width(metric):
     index = siann.Index.from_hnsw(FILES / f"hnsw_{metric}.faiss", metric, 0.9, calibration_queries=Q[:200],
                                   stop="none")
     g = index._ivf.graph
-    assert g.layers is not None and g.links().shape[1] == 2 * 12 and not g.on_gpu
+    assert g.layers is not None and g.links().shape[1] == 2 * 12
+    assert g.on_gpu == (index._gpu is not None)                    # layer 0 on the GPU, where there is one
     core = index._ivf.core("graph")
     for ef in EFS:
         assert np.array_equal(g.search_cpu(Q, 10, ef), FOUND[f"{metric}_ids{ef}"])
@@ -61,7 +63,8 @@ def test_from_a_file_calibrated_and_planned():
     line = graph_line(index)
     assert line.startswith("graph index: HNSW (24 links per vector on layer 0, searched by siann), imported from "
                            "hnsw_l2.faiss (FAISS's HNSW, ")
-    assert "from where HNSW's greedy descent of its" in line and "the GPU does not search it" in line
+    assert "from where HNSW's greedy descent of its" in line
+    assert ("layer 0 from spread starting nodes" in line) == index._ivf.graph.siann_gpu
     truth = index.search(Q[200:], 10, path="cpu-exact").indices
     assert recall(index.search(Q[200:], 10, path="cpu-graph").indices, truth) >= 0.95 - 0.03
 
@@ -104,7 +107,8 @@ def test_added_vectors_join_layer_zero():
     if index._buf is not None:
         index._merge("test")
     g = index._ivf.graph
-    assert g.layers is not None and len(g.layers["levels"]) == len(X) + len(more) and not g.on_gpu
+    assert g.layers is not None and len(g.layers["levels"]) == len(X) + len(more)
+    assert g.on_gpu == (index._gpu is not None)
     assert (g.layers["levels"][len(X):] == 0).all()
     truth = index.search(Q[200:], 10, path="cpu-exact").indices
     assert recall(index.search(Q[200:], 10, path="cpu-graph").indices, truth) >= 0.85
@@ -308,3 +312,31 @@ def test_from_hnsw_keeps_a_short_graph_on_request(monkeypatch):
     kept = siann.Index.from_hnsw(FILES / "hnsw_l2.faiss", "l2", 0.999, calibration_queries=Q[:200], stop="none",
                                  require_recall=False)
     assert 0 < kept.graph_recall["cpu"] < 0.999
+
+
+
+@pytest.mark.skipif(not _backends.get("mlx").available(), reason="no Apple GPU (MLX)")
+@pytest.mark.parametrize("metric", ["l2", "ip"])
+def test_layer_zero_searched_on_the_gpu(metric, tmp_path):
+    """siann's GPU search takes an HNSW graph's layer 0 from spread starting nodes, its 24 links (M 12) padded to 32
+    with empty slots, which change nothing (64 finds the same); calibrated on its own, saved, loaded."""
+    from siann import graph_metal
+
+    import mlx.core as mx
+    index = siann.Index.from_hnsw(FILES / f"hnsw_{metric}.faiss", metric, 0.95, calibration_queries=Q[:200])
+    g = index._ivf.graph
+    assert "gpu-graph" in index.paths and g.itopk is not None and "layer 0 from spread starting nodes" in str(index.plan)
+    padded = g.gpu_links()
+    assert padded.shape[1] == 32 and (padded[:, 24:] == -1).all() and np.array_equal(padded[:, :24], g.links())
+    truth = index.search(Q[200:], 10, path="cpu-exact").indices
+    found = index.search(Q[200:], 10, path="gpu-graph").indices
+    assert recall(found, truth) >= 0.9
+    wider = np.concatenate([padded, np.full((len(padded), 32), -1, dtype=padded.dtype)], axis=1)
+    e = mx.array(graph_metal.entries(len(X), g.itopk))
+    x = mx.array(np.asarray(index._x, dtype=np.float32))
+    assert np.array_equal(graph_metal.mlx_search(x, mx.array(padded), e, Q[200:], 10, g.itopk, metric),
+                          graph_metal.mlx_search(x, mx.array(wider), e, Q[200:], 10, g.itopk, metric))
+    index.save(tmp_path / "h.siann")
+    back = siann.Index.load(tmp_path / "h.siann")
+    assert back._ivf.graph.itopk == g.itopk
+    assert np.array_equal(back.search(Q[200:], 10, path="gpu-graph").indices, found)

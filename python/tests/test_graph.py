@@ -292,14 +292,17 @@ def test_graph_degree_builds_saves_loads_and_serves(degree, tmp_path):
             siann.Index(x[:500], "l2", recall=0.9, graph_degree=bad)
 
 
-def test_siann_s_gpu_search_takes_each_of_its_degrees_and_leaves_others_to_the_cpu():
-    """siann's GPU searches (Metal, Triton) take a graph of any of siann's degrees; one imported with another number
-    of links is searched on the CPU."""
+def test_siann_s_gpu_search_takes_any_degree_up_to_128():
+    """siann's GPU searches (Metal, Triton) take a graph of any of siann's degrees, and one imported with another
+    number of links up to 128 (the most a graph holds), padded on the device to the next of them with empty slots."""
     from siann._graph import Graph
     x = clustered(500, 8, 23)
     for degree in (16, 32, 64, 128):
-        assert Graph(x, "l2", "float32", links=np.zeros((500, degree), dtype=np.int32), gpu="mlx").siann_gpu
-    assert not Graph(x, "l2", "float32", links=np.zeros((500, 24), dtype=np.int32), gpu="mlx").siann_gpu
+        g = Graph(x, "l2", "float32", links=np.zeros((500, degree), dtype=np.int32), gpu="mlx")
+        assert g.siann_gpu and g.gpu_links().shape == (500, degree)
+    for degree, padded in ((8, 16), (24, 32), (48, 64), (100, 128)):
+        g = Graph(x, "l2", "float32", links=np.zeros((500, degree), dtype=np.int32), gpu="mlx")
+        assert g.siann_gpu and g.gpu_links().shape == (500, padded) and (g.gpu_links()[:, degree:] == -1).all()
 
 
 @needs_apple_gpu

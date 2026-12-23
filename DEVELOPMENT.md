@@ -138,7 +138,6 @@ Where siann differs today:
   default neighbor scan is the GPU's where it is faster (NVIDIA; Apple's GPU from 768 dimensions), whose float16 lists
   leave about 0.1% of the links different from the CPU's scan, with the same widths and recall
   (`benchmarks/knn_scan_graphs.py`).
-- Not yet uniform: the GPU searches do not search HNSW graphs.
 
 ## Code layout
 

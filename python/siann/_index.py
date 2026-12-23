@@ -856,8 +856,8 @@ class Index:
         else:
             layers = len(g.layers["widths"])
             what = f"HNSW ({g.links().shape[1]} links per vector on layer 0, searched by siann)"
-            start = (f"from where HNSW's greedy descent of its {layers} upper layer{'s' if layers != 1 else ''} ends "
-                     "(the GPU does not search it)")
+            start = (f"from where HNSW's greedy descent of its {layers} upper layer{'s' if layers != 1 else ''} ends"
+                     + (" (the GPU's search: layer 0 from spread starting nodes)" if g.siann_gpu else ""))
         line = (f"graph index: {what}, {made}; {gpu}on the CPU{rows}, ef {g.ef} reaches "
                 f"{reached_cpu:.3f} (target {self.recall}, on the same sample) {start}")
         return line + self._stop_words(g)
@@ -1223,8 +1223,6 @@ class Index:
                 raise RuntimeError(f"kind='graph', but {reason.removeprefix('no graph index: ')}")
             return [reason] if self._ivf.metric in ("l2", "ip") else []
         imported, self._imported = getattr(self, "_imported", None), None     # from_cagra's links, used once
-        if imported is not None and imported.get("layers") is not None:
-            on_gpu = None                            # HNSW's descent: the CPU's search alone
         g = Graph(self._x, self._ivf.metric, self._storage, ivf=self._ivf, gpu=on_gpu, rows=self._graph_rows(),
                   builder=self._graph_builder, searcher=self._graph_search, knn_scan=self._scan_arg(),
                   links=None if imported is None else imported["links"], degree=self._graph_degree)
@@ -1806,8 +1804,9 @@ class Index:
         point, and siann's best-first search runs on layer 0 from where the descent ends, with layer 0's links as
         FAISS built them (2M per vector, nothing pruned). Its width is calibrated to ``recall`` on
         ``calibration_queries`` (or the vectors themselves), the early-termination rules tried as ``stop`` says, as
-        for any graph index; siann's IVF is built beside it. FAISS's own search is not used. The GPU does not search
-        it (the descent runs on the CPU). Saved, loaded and served from Rust as any index; vectors added later are
+        for any graph index; siann's IVF is built beside it. FAISS's own search is not used. siann's GPU search
+        searches layer 0 alone, from spread starting nodes, as a CAGRA graph (the upper layers matter little there),
+        its links padded to one of the GPU's degrees, its width calibrated on its own. Saved, loaded and served from Rust as any index; vectors added later are
         linked into layer 0 by siann's extend, and a rebuild (after removals, or a re-clustering) replaces it by a
         CAGRA graph siann builds. ``stop``, ``tune`` and ``require_recall`` are as for ``siann.Index``. ``metric`` must suit the graph: "l2" from an L2 graph, "ip" from an
         inner-product one, "cosine" from either (the vectors normalized: sensible where they were built so)."""
@@ -1919,8 +1918,6 @@ class Index:
                 from ._graph import Graph
                 on_gpu = self._gpu if gpu and self._approx_gpu() else None
                 hnsw = meta["graph"].get("hnsw")
-                if hnsw:
-                    on_gpu = None                      # HNSW's descent: the CPU's search alone
                 g = Graph(self._x, meta["ivf_metric"], self._storage, links=data["graph"], gpu=on_gpu,
                           rows=self._graph_rows(), builder=self._graph_builder, searcher=self._graph_search)
                 g.short = set(meta["graph"].get("short", ()))
@@ -2477,8 +2474,7 @@ class Index:
                           rows=self._graph_rows(), builder=self._graph_builder, searcher=self._graph_search,
                           knn_scan=self._scan_arg(), degree=self._graph_degree)
             else:                                                       # new rows linked in by siann's extend
-                g = old_graph.grown(self._x, self._storage, None if old_graph.layers is not None else on_gpu,
-                                    self._graph_rows())
+                g = old_graph.grown(self._x, self._storage, on_gpu, self._graph_rows())
             g.cpu_rows = _graph_rows_choice(self._x, self._storage)
             self._ivf.graph = g
             # as at the build; a graph whose CPU search now falls short is kept (an add neither raises nor drops

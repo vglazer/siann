@@ -42,6 +42,11 @@ serving API) changes only with a new major version. Earlier releases are describ
 - **A merge recalibrates a grown graph's width with the width alone:** it had calibrated it under the rule kept
   before, whose early stops could leave no width reaching the target, so that after `add()` an index with a kept
   rule could end up "kept below the target" at the widest search.
+- **HNSW graphs on the GPU:** siann's Metal and Triton searches take an HNSW graph's layer 0 from spread starting
+  nodes, as they take a CAGRA graph, its links padded with empty slots to one of the GPU's degrees (FAISS's default
+  24 links become 32; the padding changes nothing found), width and rules calibrated on the GPU; the CPU's search
+  still descends the upper layers. Before, such a graph was searched on the CPU alone. Any graph of up to 128 links
+  now has a GPU search (a CAGRA graph imported with fewer than 16 links was on the CPU alone too).
 - **The early-termination rules on the GPU:** siann's Metal (Apple) and Triton (NVIDIA) searches apply Adaptive
   Beam Search and Terminus as the CPU's search does (from the same starts and width, the same neighbors in the same
   expansions, query for query), with settings calibration tunes on the GPU (it starts from as many vectors as its width, so the settings

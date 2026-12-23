@@ -286,10 +286,20 @@ class Graph:
 
     @property
     def siann_gpu(self) -> bool:
-        """Whether siann's own search runs on the GPU here: any GPU backend, any metric, a graph of any of DEGREES
-        (Metal and Triton take each; a graph imported with another number of links is searched on the CPU)."""
+        """Whether siann's own search runs on the GPU here: any GPU backend, any metric, a graph of up to the largest
+        of DEGREES links (Metal and Triton take each of them; another number, such as HNSW's 24 at M 12, padded on the
+        device to the next with empty slots, which change nothing found). An HNSW graph is searched there on layer 0
+        alone, from spread starting nodes, its upper layers left to the CPU's search."""
         return (self.gpu is not None and self.searcher == "siann" and "siann" not in self.short
-                and self.degree in DEGREES)
+                and self.degree <= max(DEGREES))
+
+    def gpu_links(self) -> np.ndarray:
+        """The links siann's GPU search reads: padded with empty slots (-1) to the next of DEGREES."""
+        links = self.links()
+        width = min(d for d in DEGREES if d >= links.shape[1])
+        if width == links.shape[1]:
+            return links
+        return np.concatenate([links, np.full((len(links), width - links.shape[1]), -1, dtype=links.dtype)], axis=1)
 
     @property
     def plugin_gpu(self) -> bool:
@@ -403,7 +413,7 @@ class Graph:
                     x = self.x.astype(np.uint8) if self.dtype == "uint8" else self.x.astype(np.float16)
                     if self.gpu == "mlx":
                         import mlx.core as mx
-                        dev = {"x": mx.array(x), "links": mx.array(self.links())}
+                        dev = {"x": mx.array(x), "links": mx.array(self.gpu_links())}
                         mx.eval(dev["x"], dev["links"])
                     else:
 
@@ -413,7 +423,7 @@ class Graph:
                             rows = self._rows()
                         else:
                             rows = _backends.to_torch(np.ascontiguousarray(x), device)
-                        dev = {"x": rows, "links": to_torch(self.links(), device)}
+                        dev = {"x": rows, "links": to_torch(self.gpu_links(), device)}
                     dev["entries"] = {}
                     self._dev = dev
         return self._dev

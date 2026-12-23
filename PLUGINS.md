@@ -163,8 +163,10 @@ index = siann.Index.from_hnsw("graph.faiss", "l2", recall=0.95, calibration_quer
   compressed is refused.
 - **The metric** must suit the graph: `"l2"` from an L2 graph, `"ip"` from an inner-product one, `"cosine"` from
   either (sensible where its vectors were normalized when it was built).
-- **On the CPU only:** the descent runs on the CPU, so the GPU does not search such a graph (it still runs exact
-  search and the IVF). Added vectors join layer 0 by siann's extend; a rebuild (after removals, or a re-clustering)
+- **On the GPU, layer 0 alone:** the descent runs on the CPU; siann's GPU search (Metal, Triton) takes layer 0 as
+  a graph from spread starting nodes, as it takes a CAGRA graph (the upper layers matter little there), its links
+  padded to one of the GPU's degrees (FAISS's default M 12 gives 24, padded to 32 with empty slots, which change
+  nothing found), its width and early-termination rules calibrated on their own. Added vectors join layer 0 by siann's extend; a rebuild (after removals, or a re-clustering)
   replaces the graph by a CAGRA graph siann builds.
 - **No OpenMP on the serving side:** reading the file, loading the siann index and searching it start no OpenMP
   runtime, so a graph FAISS built is served beside PyTorch in one process. Only building it needs FAISS, whose

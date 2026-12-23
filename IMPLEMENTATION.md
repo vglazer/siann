@@ -432,8 +432,10 @@ from where the descent ends, over layer 0's links as FAISS built them (2M per ve
 pruned), its width calibrated and the early-termination rules tried as for a CAGRA graph. On the same graph at the
 same width it returns exactly what FAISS's own search returns, computing one distance more per query (the entry
 point's, which FAISS's statistics leave out; a test checks both, by L2 and inner product). The upper layers are
-saved beside layer 0 and loaded by the Rust crate. The descent runs on the CPU, so the GPU does not search such a
-graph; added vectors join layer 0 by siann's extend, and a rebuild (after removals, or a re-clustering) replaces the
+saved beside layer 0 and loaded by the Rust crate. The descent runs on the CPU; siann's GPU search takes layer 0
+alone, from spread starting nodes, as it takes a CAGRA graph (from spread entries the bottom layer needs the same
+width and distances as with the descent, `graph_entry.py`), its links padded with empty slots to one of the GPU's
+degrees (24 at M 12 become 32); added vectors join layer 0 by siann's extend, and a rebuild (after removals, or a re-clustering) replaces the
 graph by a CAGRA graph siann builds. siann reads FAISS's file format itself (`_faiss.py`, from FAISS's
 `index_write.cpp`: a file needs no FAISS installed; tested on files FAISS 1.7.4, 1.10.0 and 1.16.0 wrote, and
 against FAISS's own reading of them), and an index passed in memory through FAISS's `serialize_index`, read the same
