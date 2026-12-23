@@ -36,6 +36,12 @@ on:
         type: choice
         options: [none, testpypi]
         default: none
+      wheels:
+        description: "all (the release rehearsal: every wheel, the source distribution, the tests) or linux-x86_64
+          (a development build for a Kaggle or Colab notebook: that wheel alone, about 10 minutes)"
+        type: choice
+        options: [all, linux-x86_64]
+        default: all
 
 permissions:
   contents: read
@@ -65,25 +71,28 @@ jobs:
           fi
 
   tests:
+    # the release and its rehearsal; a notebook's development build relies on its commit's CI
+    if: github.event_name == 'release' || inputs.wheels == 'all'
     uses: ./.github/workflows/ci.yml
 
   wheels:
     needs: [check-version, tests]
+    if: >-
+      !cancelled() && needs.check-version.result == 'success'
+      && (needs.tests.result == 'success' || needs.tests.result == 'skipped')
     name: Wheel (${{ matrix.os }}, ${{ matrix.target }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # each wheel is built on a runner of its own architecture, so that it can be smoke-tested there.
-          # x86-64 wheels target x86-64-v3 (AVX2 and FMA: Intel from Haswell, AMD from Excavator), which
-          # makes L1 and L-infinity search 1.5-2.4x faster (x86_bench.yml measures it); siann._build
-          # refuses to load them on older processors, with a message saying to build from source
-          # the Linux and Windows wheels link OpenBLAS, with kernels for these processors chosen at run time
-          - { os: ubuntu-latest, target: x86_64, v3: true, openblas: HASWELL, list: "HASWELL SKYLAKEX ZEN" }
-          - { os: ubuntu-24.04-arm, target: aarch64, openblas: ARMV8, list: "ARMV8 NEOVERSEN1 NEOVERSEV1 NEOVERSEN2" }
-          - { os: macos-latest, target: aarch64 }
-          - { os: windows-latest, target: x64, v3: true, openblas: HASWELL }
+        # each wheel is built on a runner of its own architecture, so that it can be smoke-tested there.
+        # x86-64 wheels target x86-64-v3 (AVX2 and FMA: Intel from Haswell, AMD from Excavator), which
+        # makes L1 and L-infinity search 1.5-2.4x faster (x86_bench.yml measures it); siann._build
+        # refuses to load them on older processors, with a message saying to build from source
+        # the Linux and Windows wheels link OpenBLAS, with kernels for these processors chosen at run time
+        # a notebook's development build (wheels "linux-x86_64"): the first entry alone
+        include: >-
+          ${{ fromJSON(inputs.wheels == 'linux-x86_64' && '[{"os": "ubuntu-latest", "target": "x86_64", "v3": true, "openblas": "HASWELL", "list": "HASWELL SKYLAKEX ZEN"}]' || '[{"os": "ubuntu-latest", "target": "x86_64", "v3": true, "openblas": "HASWELL", "list": "HASWELL SKYLAKEX ZEN"}, {"os": "ubuntu-24.04-arm", "target": "aarch64", "openblas": "ARMV8", "list": "ARMV8 NEOVERSEN1 NEOVERSEV1 NEOVERSEN2"}, {"os": "macos-latest", "target": "aarch64"}, {"os": "windows-latest", "target": "x64", "v3": true, "openblas": "HASWELL"}]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -163,6 +172,7 @@ jobs:
   sdist:
     name: Source distribution
     needs: [check-version, tests]
+    if: github.event_name == 'release' || inputs.wheels == 'all'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -189,7 +199,9 @@ jobs:
 
   publish:
     name: Publish to ${{ github.event_name == 'release' && 'PyPI' || 'TestPyPI' }}
-    if: github.event_name == 'release' || inputs.publish == 'testpypi'
+    if: >-
+      !cancelled() && (github.event_name == 'release' || inputs.publish == 'testpypi')
+      && needs.wheels.result == 'success' && (needs.sdist.result == 'success' || needs.sdist.result == 'skipped')
     needs: [wheels, sdist]
     runs-on: ubuntu-latest
     # must match the environment names in the trusted publisher settings on pypi.org and test.pypi.org
@@ -217,7 +229,7 @@ jobs:
 
   crate-rehearsal:
     name: Package the crate as crates.io would (cargo publish --dry-run)
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.wheels == 'all'
     needs: [wheels, sdist]
     runs-on: ubuntu-latest
     defaults:

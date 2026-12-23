@@ -85,6 +85,7 @@ output of the last step back.
     s.shell("Which GPU", 0, "nvidia-smi --query-gpu=name,memory.total --format=csv")
     s.code("Install siann and cuVS", 2, INSTALL)
     s.write("timing.py", (HERE / "timing.py").read_text(encoding="utf-8"))
+    s.write("provenance.py", (HERE / "provenance.py").read_text(encoding="utf-8"))   # which siann ran
     s.write("nvidia_graph.py", (HERE / "nvidia_graph.py").read_text(encoding="utf-8"))
     s.write("nvidia_cuvs.py", (HERE / "nvidia_cuvs.py").read_text(encoding="utf-8"))
     s.shell("Check and benchmark", 3, f"python -u nvidia_cuvs.py --budget {BUDGET}")

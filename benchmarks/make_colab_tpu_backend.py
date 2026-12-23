@@ -54,6 +54,7 @@ CPU. Copy the output of the last step back.
     s.code("Install TorchTPU", 3, TORCH_INSTALL)
     s.code("TorchTPU's Pallas route", 0, READY)
     s.code("Build and install siann", 6, SIANN_INSTALL)
+    s.write("provenance.py", (HERE / "provenance.py").read_text(encoding="utf-8"))   # which siann ran
     s.write("tpu_backend_check.py", (HERE / "tpu_backend_check.py").read_text(encoding="utf-8"))
     s.shell("Check siann's TPU backend", 4, "python -u tpu_backend_check.py")
     out = HERE / "colab" / "tpu_backend.ipynb"
