@@ -28,6 +28,14 @@ SCRIPTS = ("timing.py", "provenance.py", "nvidia_graph.py", "nvidia_degree_rules
            "cuvs_export.py")
 TESTS = ("test_torch_nvidia.py", "test_cuvs.py", "test_cuvs_entries.py")
 
+SELF_CHECK = '''
+# this notebook is for siann {version}, built from {sha:.12}: an older copy (or one edited by hand) stops here
+if siann.__version__ != {version!r}:
+    raise RuntimeError(f"this notebook expects siann {version} and got {{siann.__version__}}: import the notebook "
+                       "again (benchmarks/colab/nvidia_release.ipynb at the commit it was generated from)")
+print("siann {version} as this notebook expects (built from {sha:.12})", flush=True)
+'''
+
 TESTS_FETCH = '''
 # siann's repository at the build's commit: its tests, and the files they read (docs, examples, benchmarks)
 import io
@@ -84,7 +92,8 @@ Run on Kaggle (Settings, Accelerator, GPU T4; internet on), then Run all: about 
 `cuvs_export.zip` (step "cuVS's own files") from the output panel.
 """)
     s.shell("Which GPU", 0, "nvidia-smi --query-gpu=name,memory.total --format=csv")
-    s.code("Install siann, FAISS and cuVS", 3, install + 'pip("h5py", "pytest")\n' + CUVS)
+    s.code("Install siann, FAISS and cuVS", 3, install + 'pip("h5py", "pytest")\n' + CUVS + SELF_CHECK.format(
+        version=a.siann_test, sha=a.sha))
     s.code("Fetch siann's repository at the build's commit", 0, TESTS_FETCH.format(sha=a.sha))
     s.shell("siann's NVIDIA tests", 5, "python -m pytest -q -p no:cacheprovider "
             + " ".join(f"siann-src/*/python/tests/{t}" for t in TESTS))
@@ -101,6 +110,7 @@ Run on Kaggle (Settings, Accelerator, GPU T4; internet on), then Run all: about 
     s.shell("cuVS's graph: cuVS's search against siann's (GloVe-100)", 10,
             "python -u nvidia_three_way.py --dataset glove --n 1200000 --budget 900")
     s.shell("siann's whole test suite", 15, "python -m pytest -q -p no:cacheprovider siann-src/*/python/tests")
+    s.summary()
     out = HERE / "colab" / "nvidia_release.ipynb"
     out.write_text(json.dumps(notebook(s.cells(), "GPU"), indent=1) + "\n", encoding="utf-8")
     print(out)

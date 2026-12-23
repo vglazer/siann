@@ -7,11 +7,29 @@ starts and when it ends, which step it is out of how many, about how long it tak
     steps.shell("Capabilities", 5, "python -u cuvs_probe.py --capabilities")
     cells = steps.cells()                          # markdown and code cells, numbered
 """
+import ast
 import json
+from pathlib import Path
+
+HERE = Path(__file__).parent
 
 TOTAL = 300          # seconds: every notebook, run with Run All, finishes within this
 # a probe's --budget: what is left of the notebook's TOTAL, less a margin for the steps after it
 BUDGET = "{max(20, int(270 - (__import__('time').time() - NB_START)))}"
+
+
+# The summary step's code (Steps.summary): each step's outcome as its cell recorded it in STEP_RESULTS
+SUMMARY = """
+# Summary: every step's outcome
+_results = globals().get("STEP_RESULTS", {})
+_bad = []
+for _k in range(1, N_STEPS + 1):
+    _title, _how = _results.get(_k, ("?", "not run"))
+    print(f"step {_k}: {_how}: {_title}", flush=True)
+    if _how != "ok":
+        _bad.append(_k)
+print("every step ok" if not _bad else f"FAILED or not run: steps {_bad}", flush=True)
+"""
 
 
 def md(text):
@@ -49,13 +67,42 @@ class Steps:
                 f"print(f\"wrote {name}: {{len(source.splitlines())}} lines\")")
         self._items.append(("step", f"Write {name}", 0, body, False))
 
+    def summary(self):
+        """A last step listing every step's outcome (a shell step by its exit code: a failed script does not stop
+        the notebook, and its error is easy to miss in the output)."""
+        self._items.append(("summary",))
+
+    def check_imports(self):
+        """Refuses a notebook whose embedded scripts import a module of benchmarks/ that it does not write too (as
+        happened with provenance.py): each script's imports, parsed, against the scripts written."""
+        names = {i[1].removeprefix("Write ") for i in self._items if i[0] == "step" and i[1].startswith("Write ")}
+        local = {p.stem for p in HERE.glob("*.py")}
+        missing = {}
+        for name in names:
+            if not name.endswith(".py"):
+                continue
+            tree = ast.parse((HERE / name).read_text(encoding="utf-8"))
+            mods = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+            mods |= {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module
+                     and n.level == 0}
+            need = sorted(m for m in mods & local if f"{m}.py" not in names)
+            if need:
+                missing[name] = need
+        if missing:
+            raise ValueError("the notebook's scripts import modules it does not write: "
+                             + "; ".join(f"{k}: {', '.join(v)}" for k, v in sorted(missing.items())))
+
     def cells(self):
+        self.check_imports()
         steps = [i for i in self._items if i[0] == "step"]
         n = len(steps)
         out, k = [], 0
         for item in self._items:
             if item[0] == "md":
                 out.append(md(item[1]))
+                continue
+            if item[0] == "summary":
+                out.append(_code(SUMMARY.replace("N_STEPS", str(n))))
                 continue
             _, title, minutes, body, optional = item
             k += 1
@@ -69,8 +116,13 @@ class Steps:
                     f"NB_START = globals().get(\"NB_START\", _t0)   # the notebook's clock: {self.total} s in all\n"
                     f"print(f\"step {k} of {n}{tag}: {title}, {took}: started, {{(_t0 - NB_START) / 60:.1f}} min into "
                     f"the notebook's {self.total // 60}\", flush=True)\n")
-            tail = (f"\nprint(f\"step {k} of {n}: {title}: done in {{(__import__('time').time() - _t0) / 60:.1f}} min; "
-                    f"{after}\", flush=True)")
+            shell = body.startswith("!")
+            outcome = ("(\"ok\" if globals().get(\"_exit_code\", 0) == 0 else "
+                       "f\"FAILED (exit code {globals().get('_exit_code')})\")") if shell else "\"ok\""
+            tail = (f"\nSTEP_RESULTS = globals().get(\"STEP_RESULTS\", {{}})\n"
+                    f"STEP_RESULTS[{k}] = ({title!r}, {outcome})\n"
+                    f"print(f\"step {k} of {n}: {title}: {{STEP_RESULTS[{k}][1]}}, done in "
+                    f"{{(__import__('time').time() - _t0) / 60:.1f}} min; {after}\", flush=True)")
             out.append(_code(head + body + tail))
         return out
 

@@ -30,12 +30,16 @@ def recall(found: np.ndarray, truth: np.ndarray) -> float:
     return float(np.mean([len(set(f[f >= 0]) & set(t)) / K for f, t in zip(found, truth, strict=True)]))
 
 
+FAILED = []
+
+
 def check(name: str):
-    """Runs a check, printing its error and going on where it fails."""
+    """Runs a check, printing its error and going on where it fails (the script exits with an error at the end)."""
     def wrap(f):
         try:
             f()
         except Exception:  # noqa: BLE001 (report every failure, keep checking)
+            FAILED.append(name)
             print(f"{name}: FAILED", flush=True)
             traceback.print_exc()
     return wrap
@@ -178,3 +182,5 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+    if FAILED:
+        raise SystemExit(f"{len(FAILED)} check(s) failed: {', '.join(FAILED)}")
