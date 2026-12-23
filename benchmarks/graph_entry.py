@@ -21,6 +21,7 @@ import siann
 
 from datasets import load
 from graph_rules import recall
+from provenance import siann_record
 from timing import interleaved
 
 K = 10
@@ -75,7 +76,7 @@ def main() -> None:
             return float(recall(ix.search(held, K, ef=ef, path="cpu-graph", stop="none").indices, truth).mean())
 
         want = rec(ref, ref._stop_tried["width"])
-        res = {"siann": siann.__version__, "machine": platform.platform(), "dataset": dataset,
+        res = {**siann_record(), "machine": platform.platform(), "dataset": dataset,
                "reference_recall": want, "graphs": {}}
         cands = {}
         for name, ix in graphs.items():

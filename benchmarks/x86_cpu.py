@@ -17,6 +17,7 @@ import time
 import siann
 
 import numpy as np
+from provenance import siann_label
 from timing import interleaved
 
 BATCHES = (1, 10, 100, 1000)
@@ -100,7 +101,7 @@ def main() -> None:
     w = rng.standard_normal((INTRINSIC, a.d), dtype=np.float32)
     centers = 2 * rng.standard_normal((100, INTRINSIC), dtype=np.float32)
     xb, xq, cq = (clustered(n, rng, centers, w) for n in (a.n, 1000, 1000))
-    print(f"{machine()}; siann {siann.__version__}, FAISS {faiss.__version__}")
+    print(f"{machine()}; siann {siann_label()}, FAISS {faiss.__version__}")
     print(f"{a.n:,} x {a.d} clustered vectors, 1,000 queries, k = {K}; queries per second by batch size\n")
 
     faiss_metric = {"l2": faiss.METRIC_L2, "ip": faiss.METRIC_INNER_PRODUCT, "l1": faiss.METRIC_L1,

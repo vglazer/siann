@@ -18,6 +18,7 @@ from siann._graph_build import build_links, prune_links
 import engine
 import numpy as np
 from datasets import load
+from provenance import siann_label
 
 K = 10
 EFS = (10, 12, 14, 16, 20, 24, 28, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 256, 320, 384, 512)
@@ -87,7 +88,7 @@ def main() -> None:
     OUT.joinpath("graph_import.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
     OUT.joinpath("graph_import.txt").write_text(
         f"SIFT's first {n:,}; cuVS's graph from cuvs_export.py (cuVS 26.06, nn_descent, 64 links); siann "
-        f"{siann.__version__}\n" + "".join(f"  {k}: built in {v:.2f} s\n" for k, v in built.items()) +
+        f"{siann_label()}\n" + "".join(f"  {k}: built in {v:.2f} s\n" for k, v in built.items()) +
         "\n".join(lines) + "\n", encoding="utf-8")
 
 

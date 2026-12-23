@@ -41,6 +41,7 @@ import siann
 
 import numpy as np
 from datasets import load
+from provenance import siann_record
 from timing import interleaved
 
 K = 10
@@ -145,7 +146,7 @@ def main() -> None:
     p.add_argument("--cal-rounds", type=int, default=3)
     a = p.parse_args()
     out = RESULTS / f"graph_rules{a.suffix}.json"
-    result = {"siann": siann.__version__, "machine": platform.platform(), "target": TARGET, "cases": {}}
+    result = {**siann_record(), "machine": platform.platform(), "target": TARGET, "cases": {}}
     if out.exists() and not a.force:
         result = json.loads(out.read_text(encoding="utf-8"))
         print(f"resuming {out}: {', '.join(result['cases']) or 'no cases'} done", flush=True)

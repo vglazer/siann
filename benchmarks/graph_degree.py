@@ -28,6 +28,7 @@ import siann
 import numpy as np
 from datasets import load
 from graph_rules import CASES, TARGET, build, recall
+from provenance import siann_record
 from timing import interleaved
 
 K = 10
@@ -95,7 +96,7 @@ def main() -> None:
 
         ref_ix = graphs["CAGRA, 32 links"]
         want = rec(ref_ix, ref_ix._stop_tried["width"], "none")
-        res = {"siann": siann.__version__, "machine": platform.platform(), "dataset": dataset, "metric": metric,
+        res = {**siann_record(), "machine": platform.platform(), "dataset": dataset, "metric": metric,
                "reference_recall": want, "graphs": {}}
         cands = {}
         for name, ix in graphs.items():

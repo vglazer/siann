@@ -15,6 +15,7 @@ import siann
 
 import numpy as np
 from datasets import load
+from provenance import siann_label
 
 METRIC = {"sift": "l2", "glove": "cosine", "music100": "ip", "dbpedia": "cosine"}
 SIZE = {"dbpedia": 100_000}                   # choice_bench.py's DBpedia base
@@ -54,7 +55,7 @@ def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--datasets", default="sift,glove,music100,dbpedia")
     a = p.parse_args()
-    print(f"# siann {siann.__version__}, {platform.platform()}; recall target {TARGET}", flush=True)
+    print(f"# siann {siann_label()}, {platform.platform()}; recall target {TARGET}", flush=True)
     for name in a.datasets.split(","):
         run(name)
 

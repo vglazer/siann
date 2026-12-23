@@ -17,6 +17,7 @@ import siann
 
 import numpy as np
 from datasets import load
+from provenance import siann_label, siann_record
 from timing import interleaved
 
 CASES = {"sift": ("sift", "l2"), "sift-l1": ("sift", "l1"), "sift-linf": ("sift", "linf"),
@@ -37,12 +38,12 @@ def main() -> None:
     tuned = siann.Index(xb, metric)
     t = time.perf_counter()
     tuned.tune(xq[:1000])
-    print(f"{a.case}: {len(xb):,} x {xb.shape[1]}, {metric}; siann {siann.__version__}; tuned in "
+    print(f"{a.case}: {len(xb):,} x {xb.shape[1]}, {metric}; siann {siann_label()}; tuned in "
           f"{time.perf_counter() - t:.1f} s", flush=True)
     print("  tuned: " + next((ln.strip() for ln in str(tuned.plan).splitlines() if "CPU" in ln or "cpu" in ln), ""),
           flush=True)
     shift = len(xq) // max(a.rounds, 1)
-    out = {"case": a.case, "metric": metric, "siann": siann.__version__, "rounds": a.rounds, "rates": {}}
+    out = {"case": a.case, "metric": metric, **siann_record(), "rounds": a.rounds, "rates": {}}
     for b, n in ((1, SINGLE), (BATCH, BATCH * CALLS), (LARGE, LARGE)):
         def timer(index, b=b, n=n):
             def run(r):

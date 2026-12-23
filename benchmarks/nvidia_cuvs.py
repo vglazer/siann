@@ -24,6 +24,7 @@ import siann
 
 import numpy as np
 from nvidia_graph import Deadline, compare, load_sift, recall
+from provenance import siann_label
 
 K = 10
 
@@ -59,7 +60,7 @@ def main() -> None:
     from siann._cuvs import cuvs_version
 
     import torch
-    print(f"{torch.cuda.get_device_name()}: siann {siann.__version__}, cuVS {cuvs_version()}", flush=True)
+    print(f"{torch.cuda.get_device_name()}: siann {siann_label()}, cuVS {cuvs_version()}", flush=True)
     if cuvs_version() is None:
         print("  cuVS not available: nothing to measure", flush=True)
         return

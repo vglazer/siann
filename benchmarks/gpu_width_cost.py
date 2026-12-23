@@ -11,6 +11,7 @@ import siann
 
 import numpy as np
 from datasets import load
+from provenance import siann_label
 
 
 def main() -> None:
@@ -21,7 +22,7 @@ def main() -> None:
     if not g.on_gpu:
         raise SystemExit("the graph is not searched on the GPU here")
     q = np.ascontiguousarray(xq[1000:2000], dtype=np.float32)
-    print(f"siann {siann.__version__}, GPU backend {g.gpu}; SIFT's first 200,000, {len(q):,} queries")
+    print(f"siann {siann_label()}, GPU backend {g.gpu}; SIFT's first 200,000, {len(q):,} queries")
     for w in (64, 128, 256, 512, 1024):
         g._search_siann(q[:16], 10, w)                       # warm-up at this width
         t = time.perf_counter()

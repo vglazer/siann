@@ -23,6 +23,7 @@ from siann._graph_build import build_links, extend_links, prune_links
 import engine
 import numpy as np
 from datasets import load
+from provenance import siann_label
 
 K = 10
 EFS = (10, 12, 14, 16, 20, 24, 28, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 256, 320, 384, 512)
@@ -88,7 +89,7 @@ def main() -> None:
     exact = siann.Index(x, "l2", device="cpu")
     truth_cal = exact.search(cal, K, path="cpu-exact").indices
     truth_test = exact.search(test, K, path="cpu-exact").indices
-    say(f"SIFT's first {BASE:,} grown to {end:,} by {args.rounds} merges of {args.step:,}; siann {siann.__version__}")
+    say(f"SIFT's first {BASE:,} grown to {end:,} by {args.rounds} merges of {args.step:,}; siann {siann_label()}")
     out = {"base": BASE, "rounds": args.rounds, "step": args.step, "graphs": {}}
 
     t = time.perf_counter()

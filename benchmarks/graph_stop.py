@@ -34,6 +34,7 @@ import siann
 
 import numpy as np
 from datasets import load
+from provenance import siann_record
 from timing import interleaved
 
 K = 10
@@ -66,7 +67,7 @@ def main() -> None:
         raise SystemExit(f"{out} exists; pass --force to recompute")
     end = time.perf_counter() + a.budget
     a.dir.mkdir(parents=True, exist_ok=True)
-    result = {"siann": siann.__version__, "machine": platform.platform(), "target": TARGET, "cases": {}}
+    result = {**siann_record(), "machine": platform.platform(), "target": TARGET, "cases": {}}
     for name in a.cases:
         dataset, metric = CASES[name]
         xb, xq = load(dataset, 10_000)

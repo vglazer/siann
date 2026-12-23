@@ -24,6 +24,7 @@ import urllib.request
 import siann
 
 import numpy as np
+from provenance import siann_label
 from timing import interleaved
 
 K = 10
@@ -141,7 +142,7 @@ def main() -> None:
     import torch
     name = torch.cuda.get_device_name() if torch.cuda.is_available() else "PyTorch's CPU device"
     print(f"{name}: {'Gaussian' if args.gaussian else 'SIFT'}'s first {len(xb):,} vectors, {len(test):,} test "
-          f"queries, {len(cal):,} for calibration; siann {siann.__version__} "
+          f"queries, {len(cal):,} for calibration; siann {siann_label()} "
           f"({time.perf_counter() - t0:.0f} s so far)", flush=True)
     exact = siann.Index(xb, "l2", backend="torch")
     if not args.untuned:                            # timed below: exact search measures only when asked

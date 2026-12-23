@@ -21,6 +21,7 @@ import siann
 
 import numpy as np
 from datasets import load
+from provenance import siann_label
 from timing import interleaved
 
 K = 10
@@ -49,7 +50,7 @@ def main() -> None:
     p.add_argument("--rounds", type=int, default=7)
     a = p.parse_args()
     a.dir.mkdir(parents=True, exist_ok=True)
-    print(f"# siann {siann.__version__}, {platform.platform()}", flush=True)
+    print(f"# siann {siann_label()}, {platform.platform()}", flush=True)
     for dataset in a.datasets:
         xb, xq = load(dataset, 10_000)
         graphs = {d: build(dataset, d, xb, xq, a.dir)._ivf.graph for d in (32, 64)}

@@ -4,7 +4,9 @@ These scripts produce every measurement in siann's docs: [BENCHMARKS.md](../BENC
 and the measurements behind [TUNING.md](../TUNING.md), [IMPLEMENTATION.md](../IMPLEMENTATION.md),
 [PLUGINS.md](../PLUGINS.md) and [DATASETS.md](../DATASETS.md). Their raw output is in [results/](results/). Run them from this folder
 after `uv sync --group bench` (from the top of the repository), as `uv run --group bench python <script>`;
-`--help` lists each one's options. The datasets go in `../data` ([DATASETS.md](../DATASETS.md)).
+`--help` lists each one's options. The datasets go in `../data` ([DATASETS.md](../DATASETS.md)). Each result
+records the siann that produced it: its version and, run from this checkout, its commit (`provenance.py`; "-dirty"
+where siann's sources had uncommitted changes), since the version stays the last release's while the next is made.
 
 Times are for an Apple M3 Max, where the Mac numbers were measured; the NVIDIA numbers come from the notebooks in
 [colab/](colab/), run on a T4 on Kaggle or Colab, and the Linux numbers from `x86_cpu.py` on GitHub's runners
@@ -28,6 +30,8 @@ siann against FAISS, and siann's own measurements beside the features they descr
 | `route_defaults.py` | Routing's defaults (no timing) scored against the fastest path measured at each batch size, on every pinned measurement in the results | TUNING, Approximate search; CHANGELOG, 2.5.0 (`route_defaults.txt`, `routing_2.5.0_*.txt`) |
 | `knn_scans.py` | The graph build's first step (each vector's 64 nearest) by each scan, interleaved, and whether `fastest_path` picks the fastest | `fastest_path`'s docstring (`knn_scans_linux.txt`, `knn_scans_mac.txt`) |
 | `knn_scan_graphs.py` | Whether the build's first step changes the graph: graphs built with the CPU's scan and the GPU's (float16 lists) compared, links, widths, held-out recall and distances | IMPLEMENTATION, Graph; DEVELOPMENT, Consistency (`knn_scan_graphs_mac.txt`) |
+| `ivf_lists_float16.py` | Whether the GPU's float16 IVF lists change what an IVF index finds: the nprobe calibrated on the GPU and on the CPU, the share of queries whose 10 nearest differ, recall (counts, no timing) | IMPLEMENTATION, Saving and loading; DEVELOPMENT, Consistency (`ivf_lists_float16_mac.txt`) |
+| `metal_rules.py` | The early-termination rules tuned for siann's GPU search against the CPU's: settings kept, distances saved, held-out recall, on GloVe-100's first 200,000 (counts, no timing) | IMPLEMENTATION, Searching on the GPU (`metal_rules_mac.txt`) |
 | `release_compare.py` | siann's releases against each other on one machine (each from PyPI, or a wheel built there, in its own environment): the build, and every CPU path and routing at 1, 100 and 1,000 queries; run before a release that changes a library or backend under siann; `--paths` times only some (paths timed in one process affect one another) | CHANGELOG, 2.3.1 (`release_compare_linux.txt`, `release_compare_mac.txt`) and 2.4.0 (`release_compare_2.4.0_*.txt`) |
 | `mac_exact.py` | Exact search against FAISS on a Mac, every path pinned (siann's CPU and GPU, FAISS's CPU and Metal GPU), at 1 query, 100 and 10,000, for L2, cosine, inner product, L1 and L-infinity | BENCHMARKS, Exact search on a Mac; README, How it compares |
 | `mac_faiss.py` | siann alone against FAISS on a Mac, every path pinned, recall 0.95 and 0.99: FAISS's HNSW on the CPU and its IVF on the GPU (Metal, in a process of its own), timed interleaved | BENCHMARKS, Approximate search on a Mac; README, How it compares |

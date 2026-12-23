@@ -36,6 +36,7 @@ import faiss
 import numpy as np
 from datasets import load
 from graph_rules import CASES, TARGET, build, recall
+from provenance import siann_record
 from timing import interleaved
 
 K = 10
@@ -76,7 +77,7 @@ def main() -> None:
     a = p.parse_args()
     no_torch("at the start")
     out = RESULTS / f"faiss_hnsw_rules{a.suffix}.json"
-    result = {"siann": siann.__version__, "faiss": faiss.__version__, "machine": platform.platform(),
+    result = {**siann_record(), "faiss": faiss.__version__, "machine": platform.platform(),
               "target": TARGET, "cases": {}}
     if out.exists() and not a.force:
         result = json.loads(out.read_text(encoding="utf-8"))

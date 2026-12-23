@@ -13,13 +13,14 @@ from siann import _threads
 from siann._cpu_choices import measure_blas_from
 
 import numpy as np
+from provenance import siann_label
 
 rng = np.random.default_rng(0)
 xb = rng.standard_normal((50_000, 64), dtype=np.float32)
 xq = rng.standard_normal((500, 64), dtype=np.float32)
 exact = siann.Index(xb, "l2", kind="exact", device="cpu")
 ivf = siann.Index(xb, "l2", recall=0.9, kind="ivf", device="cpu")
-print(f"siann {siann.__version__}; threads: {_threads.THREADS or 'rayon default (one per core or RAYON_NUM_THREADS)'}")
+print(f"siann {siann_label()}; threads: {_threads.THREADS or 'rayon default (one per core or RAYON_NUM_THREADS)'}")
 
 
 def show(when: str) -> None:

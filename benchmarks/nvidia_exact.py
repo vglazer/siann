@@ -18,6 +18,7 @@ import siann
 from siann import _backends
 
 import numpy as np
+from provenance import siann_label
 from timing import interleaved
 
 K = 10
@@ -107,7 +108,7 @@ def main() -> None:
     backend = _backends.get("torch")
     import torch
     name = torch.cuda.get_device_name() if torch.cuda.is_available() else backend.device()
-    print(f"siann {siann.__version__}, {backend.label} on {name}; {a.n:,} Gaussian vectors, {a.d} dimensions, "
+    print(f"siann {siann_label()}, {backend.label} on {name}; {a.n:,} Gaussian vectors, {a.d} dimensions, "
           f"k = {K}", flush=True)
 
     indexes = {}

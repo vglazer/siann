@@ -11,6 +11,7 @@ from siann import _pace
 
 import numpy as np
 from datasets import load
+from provenance import siann_label
 from timing import interleaved
 
 ROUNDS = 15
@@ -19,7 +20,7 @@ index = siann.Index(np.ascontiguousarray(xb[:200_000]), "l2", recall=0.95, kind=
                     calibration_queries=xq[:1000])
 g = index._ivf.graph
 WIDTH = g.ef
-print(f"siann {siann.__version__}, GPU backend {g.gpu}; SIFT's first 200,000, width {WIDTH}; "
+print(f"siann {siann_label()}, GPU backend {g.gpu}; SIFT's first 200,000, width {WIDTH}; "
       f"median [min, max] over {ROUNDS} rounds")
 real, threshold = _pace.settle, _pace.SETTLE_FROM
 setups = {"every call": (real, 0.0), f"from {threshold} s": (real, threshold), "never": (lambda: None, threshold)}

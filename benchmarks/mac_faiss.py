@@ -30,6 +30,7 @@ import faiss
 import numpy as np
 from backends import agreement
 from datasets import load
+from provenance import siann_label
 from timing import interleaved
 
 K = 10
@@ -379,7 +380,7 @@ def main() -> None:
     cal, test = xq[:1000], xq[1000:10_000]
     n, d = xb.shape
     print(f"{a.dataset}, {metric}: {n:,} vectors, {d} dimensions; 1,000 calibration queries, {len(test):,} test "
-          f"queries; siann {siann.__version__}, FAISS {faiss.__version__}; {a.rounds} rounds; "
+          f"queries; siann {siann_label()}, FAISS {faiss.__version__}; {a.rounds} rounds; "
           f"{'untuned' if a.untuned else 'tuned'}" + (f"; re-timing {len(chosen)} of siann's rows" if chosen else ""),
           flush=True)
     truth_file = None if cache is None else cache / f"truth_{tag}_{a.queries}.npy"

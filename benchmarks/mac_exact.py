@@ -28,6 +28,7 @@ import numpy as np
 from backends import agreement
 from datasets import load
 from faiss_metal import MAX_DISTANCES, MIN_FREE_GB, free_gb
+from provenance import siann_label
 from timing import interleaved
 
 K = 10
@@ -90,7 +91,7 @@ def main() -> None:
         xb, xq = load(dataset, LARGE)
     xb, xq = np.ascontiguousarray(xb, dtype=np.float32), np.ascontiguousarray(xq, dtype=np.float32)
     n, d = xb.shape
-    print(f"{a.case}: {n:,} x {d}, {metric}; siann {siann.__version__}, FAISS {faiss.__version__}; "
+    print(f"{a.case}: {n:,} x {d}, {metric}; siann {siann_label()}, FAISS {faiss.__version__}; "
           f"timing {a.sides}", flush=True)
     path = Path(__file__).with_name("results") / f"mac_exact_{a.case}{'_untuned' if a.untuned else ''}.json"
     out = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}

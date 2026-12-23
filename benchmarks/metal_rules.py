@@ -11,10 +11,11 @@ import siann
 
 import numpy as np
 from datasets import load
+from provenance import siann_label
 
 
 def main() -> None:
-    print(f"# siann {siann.__version__}, {platform.platform()}", flush=True)
+    print(f"# siann {siann_label()}, {platform.platform()}", flush=True)
     xb, xq = load("glove", 3000)
     xb = np.ascontiguousarray(xb[:200_000], dtype=np.float32)
     cal, held = xq[:1000], xq[1000:3000]

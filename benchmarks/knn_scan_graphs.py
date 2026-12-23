@@ -14,6 +14,7 @@ import siann
 
 import numpy as np
 from datasets import load
+from provenance import siann_label
 
 CASES = (("dbpedia", 200_000), ("glove", None))
 
@@ -23,7 +24,7 @@ def recall(found: np.ndarray, truth: np.ndarray) -> float:
 
 
 def main() -> None:
-    print(f"# siann {siann.__version__}, {platform.platform()}", flush=True)
+    print(f"# siann {siann_label()}, {platform.platform()}", flush=True)
     for name, n in CASES:
         xb, xq = load(name, 10_000)
         xb = np.ascontiguousarray(xb[:n] if n else xb, dtype=np.float32)

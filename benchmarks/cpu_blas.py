@@ -21,13 +21,13 @@ NUMPY_FIRST = "numpy" in sys.modules
 if not NUMPY_FIRST:
     os.environ.setdefault("OPENBLAS_THREAD_TIMEOUT", "4")       # read once, when NumPy's OpenBLAS loads
 
-import siann
 from siann._cpu import blas_available, exact_blas, sq_norms
 
 import engine
 import numpy as np
 from datasets import load
 from numpy_blas import default_tiles, siann_l2
+from provenance import siann_label
 
 K = 10
 
@@ -53,7 +53,7 @@ def main() -> None:
     xb, xq = load("sift", 10_000)
     xb = np.ascontiguousarray(xb[:args.n], dtype=np.float32)
     xq = np.ascontiguousarray(xq, dtype=np.float32)
-    print(f"siann {siann.__version__}, NumPy {np.__version__}, {platform.system()} {platform.machine()}: SIFT's "
+    print(f"siann {siann_label()}, NumPy {np.__version__}, {platform.system()} {platform.machine()}: SIFT's "
           f"first {len(xb):,}, k = {K}; {'NumPy imported first' if numpy_first else 'siann imported first'}"
           f"{', so OpenBLAS spins' if spins else ''}",
           flush=True)

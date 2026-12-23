@@ -45,6 +45,7 @@ import faiss
 import numpy as np
 from datasets import load
 from graph_rules import CASES, TARGET, build, recall
+from provenance import siann_record
 from timing import interleaved
 
 K = 10
@@ -113,7 +114,7 @@ def main() -> None:
         unit = (lambda v: v / np.linalg.norm(v, axis=1, keepdims=True)) if metric == "cosine" else (lambda v: v)
         fq = np.ascontiguousarray(unit(xq), dtype=np.float32)
         tune_fq, held_fq = fq[:1000], fq[1000:]
-        res = {"siann": siann.__version__, "faiss": faiss.__version__, "machine": platform.platform(),
+        res = {**siann_record(), "faiss": faiss.__version__, "machine": platform.platform(),
                "dataset": dataset, "metric": metric, "target": TARGET, "held_out": len(held_q)}
 
         # siann's CAGRA graph, as it runs by default (graph_rules.py's saved index, or built the same way)

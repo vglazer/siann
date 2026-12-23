@@ -43,6 +43,7 @@ import siann
 
 import numpy as np
 from datasets import load
+from provenance import siann_record
 
 K = 10
 CASES = (("sift-10k", "sift", 10_000, "l2"), ("sift-100k", "sift", 100_000, "l2"), ("sift-1m", "sift", None, "l2"),
@@ -104,7 +105,7 @@ def qps(index, xq, ef, batch):
 def time_label(label: str, directory: Path, fresh: bool = False) -> None:
     path = RESULTS / f"graph_entries_{label}.json"
     out = resumed(path, fresh, label=label, directory=str(directory)) or {
-        "label": label, "directory": str(directory), "siann": siann.__version__, "machine": platform.platform(),
+        "label": label, "directory": str(directory), **siann_record(), "machine": platform.platform(),
         "processor": platform.processor(), "cases": {}}
     RESULTS.mkdir(exist_ok=True)
     for name, dataset, n, metric in CASES:
@@ -136,7 +137,7 @@ def time_ab(dir_a: Path, dir_b: Path, passes: int = 5, fresh: bool = False) -> N
     ``passes`` each: machine drift (5% between runs an hour apart) falls on both alike."""
     path = RESULTS / "graph_entries_ab.json"
     out = resumed(path, fresh, a=str(dir_a), b=str(dir_b), passes=passes) or {
-        "siann": siann.__version__, "machine": platform.platform(), "processor": platform.processor(),
+        **siann_record(), "machine": platform.platform(), "processor": platform.processor(),
         "a": str(dir_a), "b": str(dir_b), "passes": passes, "cases": {}}
     RESULTS.mkdir(exist_ok=True)
     for name, dataset, n, metric in CASES:

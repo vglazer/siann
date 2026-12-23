@@ -20,6 +20,7 @@ from siann._cpu import Core
 
 import numpy as np
 from datasets import load
+from provenance import siann_label
 
 K = 10
 ROOT = Path(__file__).parent.parent
@@ -82,7 +83,7 @@ def main() -> None:
     t = time.perf_counter()
     index = siann.Index.from_cagra(GRAPH, "l2", 0.95, calibration_queries=cal,
                                    graph_search="siann")                # siann alone, mlxvs installed or not
-    say(f"siann {siann.__version__}: imported and built in {time.perf_counter() - t:.1f} s")
+    say(f"siann {siann_label()}: imported and built in {time.perf_counter() - t:.1f} s")
     say(str(index.plan))
     x = _cuvs.read_cagra(GRAPH)["vectors"]
     report(index, x, test, "sift_200k_imported.siann", say)

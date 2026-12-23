@@ -77,7 +77,9 @@ def main() -> None:
         emulate()
     import siann
     from siann import _backends
-    print(f"siann {siann.__version__}; PyTorch's device: {_backends.get('torch').device()}; "
+
+    from provenance import siann_label
+    print(f"siann {siann_label()}; PyTorch's device: {_backends.get('torch').device()}; "
           f"{a.n:,} x {a.d} Gaussian vectors{' (emulated TPU)' if a.emulate else ''}", flush=True)
     rng = np.random.default_rng(0)
     xb = rng.standard_normal((a.n, a.d), dtype=np.float32)

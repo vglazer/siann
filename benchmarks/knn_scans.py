@@ -23,9 +23,10 @@ METRICS = {"sift": "l2", "music100": "ip", "glove": "l2", "dbpedia": "l2"}
 
 
 def main() -> None:
-    import siann
     from siann import _graph_build as gb
     from siann._ivf import IVF, clear_gpu_cache, default_nlist, default_storage
+
+    from provenance import siann_label
 
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--dataset", default="sift", choices=sorted(METRICS))
@@ -40,7 +41,7 @@ def main() -> None:
     t = time.perf_counter()
     storage = "uint8" if default_storage(x) == "uint8" else "float"
     ivf = IVF(x, metric, default_nlist(len(x)), storage, "gpu" if on_gpu else "cpu", gpu="mlx" if on_gpu else None)
-    print(f"{a.dataset} ({metric}), {len(x):,} vectors; siann {siann.__version__}; IVF of {ivf.nlist:,} lists "
+    print(f"{a.dataset} ({metric}), {len(x):,} vectors; siann {siann_label()}; IVF of {ivf.nlist:,} lists "
           f"built in {time.perf_counter() - t:.1f} s", flush=True)
     kk, probes = gb.KNN_K + 1, min(gb.KNN_NPROBE, ivf.nlist)
     scans = ["cpu-query"] + (["cpu-query-blas"] if ivf.metric in ("l2", "ip") else []) + (

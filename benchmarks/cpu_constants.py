@@ -21,6 +21,7 @@ import time
 import siann
 from siann import _cpu
 
+from provenance import siann_label
 from timing import interleaved
 
 SPLITS = [(4, 4), (4, 8), (4, 16), (4, 32), (8, 8), (8, 16), (8, 32), (2, 8), (2, 16)]   # (threads, pieces)
@@ -93,6 +94,6 @@ if __name__ == "__main__":
     import os
     import platform
     synthetic = "--synthetic" in sys.argv
-    print(f"siann {siann.__version__}; {platform.machine()}, {os.cpu_count()} CPUs, {_cpu.cpu_threads()} threads"
+    print(f"siann {siann_label()}; {platform.machine()}, {os.cpu_count()} CPUs, {_cpu.cpu_threads()} threads"
           + ("; synthetic data" if synthetic else ""), flush=True)
     {"split": split, "blas-from": blas_from}[sys.argv[1]](synthetic)

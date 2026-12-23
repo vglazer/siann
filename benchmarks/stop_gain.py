@@ -22,6 +22,7 @@ import siann
 
 from datasets import load
 from graph_rules import recall
+from provenance import siann_record
 from timing import interleaved
 
 K = 10
@@ -54,7 +55,7 @@ def main() -> None:
     out = RESULTS / f"stop_gain{a.suffix}.json"
     if out.exists() and not a.force:
         raise SystemExit(f"{out} exists; pass --force to recompute")
-    result = {"siann": siann.__version__, "machine": platform.platform(), "graphs": {}}
+    result = {**siann_record(), "machine": platform.platform(), "graphs": {}}
     for name in a.graphs:
         dataset, file, force32 = GRAPHS[name]
         path = a.dir / f"{file}.siann"
