@@ -294,7 +294,9 @@ def test_faiss_reads_and_searches_what_to_hnsw_writes(source, tmp_path):
         return
     r = faiss_search(tmp_path / "f.faiss", Q[200:], 0, tmp_path)
     if index._ivf.graph.layers is None:                              # a CAGRA graph: IndexHNSWCagra, layer 0 alone
-        assert r["kind"] == "IndexHNSWCagra" and r["base"]
+        # a FAISS build whose Python wrapper lacks IndexHNSWCagra (FAISS 1.14.1's GPU wheels on PyPI, from
+        # faiss-gpu-wheels) gives its parent class, and no base_level_only to read; the recall below still holds
+        assert (r["kind"] == "IndexHNSWCagra" and r["base"]) or r["kind"] == "IndexHNSW"
     else:                                                            # an HNSW graph: IndexHNSWFlat with its layers
         assert r["kind"] == "IndexHNSWFlat"
     truth = index.search(Q[200:], 10, path="cpu-exact").indices

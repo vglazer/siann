@@ -30,7 +30,8 @@ serving API) changes only with a new major version. Earlier releases are describ
   16, 32, 64 or 128, each vector's links pruned from twice as many nearest. Against 32, 64 searched 1.1-1.3 times as
   fast on SIFT1M, GloVe-100 and NYTimes-256 on the CPU (1.5 times on GloVe-100 on Apple's GPU), at a calibrated width
   with room where 32 needed nearly the widest search, and built in 0.95-1.47 times the time with 0-18% more peak
-  memory and 11-49% larger saved files (`degree_cost.py`). A graph is saved, loaded and served from Rust at its
+  memory and 11-49% larger saved files (`degree_cost.py`); on an NVIDIA T4, 1.09-1.15 times as fast in single queries
+  and batches of 100, level at 1,000, 0.96-0.97 times at 4,000, built in about twice the time (`nvidia_degree_rules.py`). A graph is saved, loaded and served from Rust at its
   degree, and rebuilds keep it (indexes saved before 4.0.0 keep 32). siann's GPU searches take each degree (Apple's
   Metal search expands a node's links 32 at a time).
 - **What changes for imported graphs: `Index.from_cagra` keeps a graph's links as built** where their number is one

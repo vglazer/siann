@@ -18,7 +18,6 @@ import argparse
 import os
 import tempfile
 import traceback
-import urllib.request
 
 import siann
 
@@ -59,7 +58,11 @@ def sift(n: int) -> tuple[np.ndarray, np.ndarray]:
     import h5py
     path = "sift-128-euclidean.hdf5"
     if not os.path.exists(path):
-        urllib.request.urlretrieve("http://ann-benchmarks.com/sift-128-euclidean.hdf5", path)
+        from nvidia_graph import (  # with the request headers ann-benchmarks wants
+            SIFT_URL,
+            download,
+        )
+        download(SIFT_URL, path)
     with h5py.File(path, "r") as f:
         return np.ascontiguousarray(f["train"][:n], dtype=np.float32), np.ascontiguousarray(f["test"][:1300],
                                                                                             dtype=np.float32)
@@ -156,8 +159,11 @@ def main() -> None:
         wrote = index.to_hnsw(path)
         f = faiss.read_index(path)
         _, found = f.search(test, K)
-        print(f"FAISS reads siann's graph ({wrote['format']}, efSearch {wrote['ef_search']}): recall@10 "
-              f"{recall(found, truth):.3f}", flush=True)
+        seen = faiss.downcast_index(f)
+        print(f"FAISS {faiss.__version__} reads siann's graph ({wrote['format']}, efSearch {wrote['ef_search']}) as "
+              f"{type(seen).__name__} (base_level_only {getattr(seen, 'base_level_only', 'not visible')}; the "
+              f"wrapper has IndexHNSWCagra: {hasattr(faiss, 'IndexHNSWCagra')}): recall@10 {recall(found, truth):.3f}",
+              flush=True)
 
     @check("FAISS reads its own graph written back by siann")
     def _():

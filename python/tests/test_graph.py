@@ -121,7 +121,7 @@ def test_siann_builds_its_own_graph_without_mlxvs(metric, tmp_path, monkeypatch)
     assert g is not None and g.builder == "siann" and "by siann" in str(index.plan)
     assert g.searcher == "siann"                                       # siann's own search on the GPU
     if siann.gpu_available():
-        assert g.gpu_search == "siann" and "siann's Metal search width" in str(index.plan)
+        assert g.gpu_search == "siann" and f"{g.gpu_label} width" in str(index.plan)   # Metal or Triton
         truth = siann.Index(x, metric).search(q[200:], 10, device="cpu").indices
         assert recall(index.search(q[200:], 10, device="gpu").indices, truth) >= 0.85
     truth = siann.Index(x, metric).search(q[200:], 10, device="cpu").indices

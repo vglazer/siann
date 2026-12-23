@@ -1,5 +1,5 @@
 """siann's k-means and the IVF's shared lists: the same lists for every backend."""
-import siann
+from siann import _backends
 from siann._cpu import Core
 from siann.ivf_build import assign_metric, build_lists, nearest
 from siann.kmeans import kmeans
@@ -10,7 +10,8 @@ import pytest
 RNG = np.random.default_rng(5)
 X = RNG.standard_normal((4000, 24), dtype=np.float32)
 Q = RNG.standard_normal((30, 24), dtype=np.float32)
-DEVICES = ["cpu"] + (["gpu"] if siann.gpu_available() else [])
+# "gpu" is the build's MLX device (Apple's GPU); NVIDIA's ("torch") is tested through backend="torch" elsewhere
+DEVICES = ["cpu"] + (["gpu"] if _backends.get("mlx").available() else [])
 
 
 @pytest.mark.parametrize("device", DEVICES)

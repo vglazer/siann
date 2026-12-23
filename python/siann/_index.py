@@ -406,8 +406,9 @@ class Index:
     from twice as many nearest: 16, 32, 64 (the default, as cuVS's) or 128. More links cost memory and build time and
     make each step dearer, but a search needs fewer steps: against 32, 64 searched 1.1-1.3 times as fast at the same
     recall on SIFT1M, GloVe-100 and NYTimes-256 on the CPU (1.5 times on GloVe on Apple's GPU), and built in 0.95-1.47
-    times the time, with 0-18% more peak memory and 11-49% larger saved files (``degree_cost.py``). siann's GPU searches
-    (Metal, Triton) take each degree.
+    times the time, with 0-18% more peak memory and 11-49% larger saved files (``degree_cost.py``); on an NVIDIA T4,
+    1.09-1.15 times as fast in small batches, level at 1,000 queries and 0.96-0.97 times at 4,000, built in about twice
+    the time (``nvidia_degree_rules.py``). siann's GPU searches (Metal, Triton) take each degree.
 
     ``entries``: where a graph search starts. "spread" (the default): the vector nearest the mean and others spread
     evenly through the rows, the same for every query (on the CPU 16 or 256 of them, as calibration finds enough;

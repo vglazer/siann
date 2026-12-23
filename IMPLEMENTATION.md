@@ -251,8 +251,11 @@ and left the calibrated width room where 32 needed nearly the widest search sian
 1,023, NYTimes-256 524 against 1,024); it costs build time and memory, less than the doubled links suggest, because
 calibration at the narrower width offsets part of the slower build: the whole build 1.47, 1.17 and 0.95 times as long
 (SIFT1M, GloVe-100, NYTimes-256), peak memory 0-18% more, the saved index 11-49% larger (the links are a small part of
-it where the vectors are large; `degree_cost.py`, three builds a side, `degree_cost_mac.txt`). siann's GPU searches
-take each degree, Metal expanding a node's links 32 at a time.
+it where the vectors are large; `degree_cost.py`, three builds a side, `degree_cost_mac.txt`). On an NVIDIA T4, 64 links
+on SIFT1M searched 1.12-1.15 times as fast as 32 in single queries and 1.09-1.10 in batches of 100, level in batches
+of 1,000 and 0.96-0.97 times in batches of 4,000, at the same recall, and built in about twice the time (72-91 s
+against 34-36 s; `nvidia_degree_rules.py`, two builds a side, `nvidia_release_t4.txt`). siann's GPU searches take each
+degree, Metal expanding a node's links 32 at a time.
 It also searches HNSW graphs FAISS built (below).
 
 **Building.** siann's builder runs wherever siann does, on the CPU or a GPU, for every metric: each vector's nearest (twice the degree: 128 by default), found roughly by the

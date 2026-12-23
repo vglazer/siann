@@ -1,0 +1,48 @@
+Kaggle, Tesla T4, 2026-12-23: benchmarks/colab/nvidia_release.ipynb (siann 4.0.0.dev33 from TestPyPI, built from
+4819d87; cuVS 26.06.00; FAISS 1.14.1 from faiss-gpu-cu12; Python 3.13). The notebook run was the copy generated with a
+placeholder version, its two settings edited by hand, which left out provenance.py: steps 13-16 failed on that import,
+and step 13 was rerun at the end with provenance.py fetched; step 11's SIFT, HNSW and FAISS checks stopped on a refused
+download (fixed since) and were not rerun; steps 14-16 (the cuVS three-way comparison, GloVe-100) were not rerun.
+
+step 4: siann's NVIDIA tests (test_torch_nvidia.py, test_cuvs.py, test_cuvs_entries.py)
+76 passed, 5 skipped in 129.09s (0:02:09)
+
+step 11: siann's graphs read by cuVS and FAISS
+siann 4.0.0.dev33; cuVS 26.06.00, its format 5
+cuVS reads siann's l2 graph (format 5, degree 64): links as siann wrote them; cuVS's search at width 40: recall@10 0.967; siann's at its own: 0.963
+cuVS reads siann's ip graph (format 5, degree 64): links as siann wrote them; cuVS's search at width 48: recall@10 0.955; siann's at its own: 0.956
+cuVS reads siann's cosine graph (format 5, degree 64): links as siann wrote them; cuVS's search at width 32: recall@10 0.950; siann's at its own: 0.953
+cuVS returns siann's ids (source indices): all among the ids True, recall@10 0.989
+(then: urllib.error.HTTPError: HTTP Error 403: Forbidden, downloading SIFT from ann-benchmarks without its headers)
+
+step 12: cuVS's own files (cuvs_export.py): cuVS 26.06.00 writes format 5, as the committed fixtures (cuVS 26.06,
+written on a T4); its default build fails on SIFT's raw values (float16 overflow in IVF-PQ: "Could not generate an
+intermediate CAGRA graph"), nn_descent instead. Not kept: the same format and version as the fixtures.
+
+step 13 (rerun): Triton at 32 and 64 links, with and without the rules (nvidia_degree_rules.py --n 1000000)
+siann 4.0.0.dev33; Tesla T4
+SIFT: 1,000,000 x 128, l2; 9,000 test queries
+  32 links, width alone, build 1: built in 36.1 s; GPU width 44, rule none; recall@10 0.9570
+  64 links, width alone, build 1: built in 74.4 s; GPU width 23, rule none; recall@10 0.9576
+  64 links, rules for the GPU, build 1: built in 91.3 s; GPU width 23, rule none; recall@10 0.9576
+  64 links, rules for the GPU, build 2: built in 82.9 s; GPU width 23, rule none; recall@10 0.9576
+  64 links, width alone, build 2: built in 72.1 s; GPU width 23, rule none; recall@10 0.9576
+  32 links, width alone, build 2: built in 34.4 s; GPU width 44, rule none; recall@10 0.9570
+  queries per second, gpu-graph (median of the interleaved rounds):
+                                               1         100       1,000       4,000
+  32 links, width alone #1                 1,437      37,204     107,974     126,443
+  64 links, width alone #1                 1,632      41,023     106,555     121,581
+  64 links, rules for the GPU #1           1,635      40,650     106,451     122,909
+  64 links, rules for the GPU #2           1,655      40,782     107,279     121,985
+  64 links, width alone #2                 1,662      40,662     107,423     121,780
+  32 links, width alone #2                 1,472      37,150     105,985     125,583
+
+step 17: siann's whole test suite (the repository's python/tests alone was fetched)
+16 failed, 496 passed, 87 skipped in 699.03s (0:11:39)
+  6 for files the notebook did not fetch (docs/api.md, benchmarks/, examples/): test_api_docs.py (2),
+    test_benchmark_timing.py::test_lists_are_disjoint_and_exist, test_quickstart.py (3)
+  6 that took "a GPU" for MLX: test_ivf_build.py::test_kmeans[gpu], ::test_nearest_agrees_across_devices (4),
+    test_memory.py::test_the_cache_cap_keeps_a_lower_one_of_the_programs
+  3 that expected the Metal search's name in the plan: test_graph.py::test_siann_builds_its_own_graph_without_mlxvs (3)
+  1 where FAISS 1.14.1 (faiss-gpu-cu12) reported siann's IndexHNSWCagra file as IndexHNSW, without base_level_only
+    visible: test_hnsw.py::test_faiss_reads_and_searches_what_to_hnsw_writes[siann] (before its recall check)

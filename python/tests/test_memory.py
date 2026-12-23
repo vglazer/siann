@@ -2,12 +2,13 @@
 budget return exactly what one call returns, MLX's cache cap leaves a lower cap of the program's own, and the engine
 reads the index's vectors in place."""
 import siann
-from siann import _index, _ivf, _memory
+from siann import _backends, _index, _ivf, _memory
 
 import numpy as np
 import pytest
 
 gpu_only = pytest.mark.skipif(not siann.gpu_available(), reason="no GPU available")
+mlx_only = pytest.mark.skipif(not _backends.get("mlx").available(), reason="no Apple GPU (MLX)")
 
 
 def clustered(n, d, seed):
@@ -96,7 +97,7 @@ def test_budget_follows_the_working_set(monkeypatch):
     assert _memory.budget("mlx") == _memory.GPU_BUDGET and _memory.fits(1 << 50, "mlx")
 
 
-@gpu_only
+@mlx_only
 def test_the_cache_cap_keeps_a_lower_one_of_the_programs():
     import mlx.core as mx
     previous = mx.set_cache_limit(1 << 20)                            # the program's own, lower
