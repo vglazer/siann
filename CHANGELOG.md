@@ -26,10 +26,13 @@ serving API) changes only with a new major version. Earlier releases are describ
   whatever is installed, so that the same call gives the same graph on every machine; cuVS or mlxvs builds only
   where named (`graph_builder="cuvs"` or `"mlxvs"`), as before faster. It had built wherever installed for the GPU
   backend.
-- **`graph_degree=`:** the links per vector of a graph siann builds (or a plug-in builds for it), 16, 32 (the default),
-  64 or 128, each vector's pruned from twice as many nearest; 64, cuVS's default, searched 1.1-1.3 times as fast as
-  32 on SIFT1M, GloVe-100 and NYTimes-256 on the CPU. Saved, loaded and served from Rust at its degree, and kept by
-  rebuilds. siann's GPU searches take each degree (Apple's Metal search expands a node's links 32 at a time).
+- **What changes for new graphs: 64 links per vector by default** (it was 32), as cuVS's; `graph_degree=` sets
+  16, 32, 64 or 128, each vector's links pruned from twice as many nearest. Against 32, 64 searched 1.1-1.3 times as
+  fast on SIFT1M, GloVe-100 and NYTimes-256 on the CPU (1.5 times on GloVe-100 on Apple's GPU), at a calibrated width
+  with room where 32 needed nearly the widest search, and built in 0.95-1.47 times the time with 0-18% more peak
+  memory and 11-49% larger saved files (`degree_cost.py`). A graph is saved, loaded and served from Rust at its
+  degree, and rebuilds keep it (indexes saved before 4.0.0 keep 32). siann's GPU searches take each degree (Apple's
+  Metal search expands a node's links 32 at a time).
 - **What changes for imported graphs: `Index.from_cagra` keeps a graph's links as built** where their number is one
   of siann's degrees (cuVS's default 64 stays 64; it was pruned to 32), else prunes to the largest below it;
   `graph_degree=32` prunes as before.

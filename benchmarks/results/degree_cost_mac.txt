@@ -1,0 +1,31 @@
+# siann 3.3.0 (commit bc4e5c8d5d2f), macOS-15.6.1-arm64-arm-64bit
+sift round 1, 32 links: built in 14.5 s (graph 9.2 s), peak 6.38 GiB, links 122 MiB, saved 250 MiB, ef 43, itopk 44, rule none
+sift round 1, 64 links: built in 21.1 s (graph 15.9 s), peak 7.43 GiB, links 244 MiB, saved 372 MiB, ef 23, itopk 23, rule none
+sift round 2, 64 links: built in 21.2 s (graph 16.1 s), peak 7.42 GiB, links 244 MiB, saved 372 MiB, ef 23, itopk 23, rule none
+sift round 2, 32 links: built in 14.5 s (graph 9.4 s), peak 6.37 GiB, links 122 MiB, saved 250 MiB, ef 43, itopk 44, rule none
+sift round 3, 32 links: built in 14.3 s (graph 9.4 s), peak 6.34 GiB, links 122 MiB, saved 250 MiB, ef 43, itopk 44, rule none
+sift round 3, 64 links: built in 21.2 s (graph 16.2 s), peak 6.52 GiB, links 244 MiB, saved 372 MiB, ef 23, itopk 23, rule none
+sift seconds: 32 links 14.45 (14.3-14.5); 64 links 21.19 (21.1-21.2); 64 / 32 1.47
+sift graph_seconds: 32 links 9.36 (9.2-9.4); 64 links 16.14 (15.9-16.2); 64 / 32 1.72
+sift peak_footprint_gib: 32 links 6.37 (6.3-6.4); 64 links 7.42 (6.5-7.4); 64 / 32 1.17
+sift saved_mib: 32 links 250.40 (250.4-250.4); 64 links 372.47 (372.5-372.5); 64 / 32 1.49
+glove round 1, 32 links: built in 35.5 s (graph 24.4 s), peak 6.40 GiB, links 144 MiB, saved 603 MiB, ef 1023, itopk 1024, rule abs
+glove round 1, 64 links: built in 42.0 s (graph 31.6 s), peak 7.87 GiB, links 289 MiB, saved 747 MiB, ef 479, itopk 480, rule abs
+glove round 2, 64 links: built in 41.5 s (graph 31.5 s), peak 7.88 GiB, links 289 MiB, saved 747 MiB, ef 479, itopk 480, rule abs
+glove round 2, 32 links: built in 35.5 s (graph 24.4 s), peak 6.68 GiB, links 144 MiB, saved 603 MiB, ef 1023, itopk 1024, rule abs
+glove round 3, 32 links: built in 35.7 s (graph 24.7 s), peak 6.77 GiB, links 144 MiB, saved 603 MiB, ef 1023, itopk 1024, rule abs
+glove round 3, 64 links: built in 41.6 s (graph 31.7 s), peak 7.90 GiB, links 289 MiB, saved 747 MiB, ef 479, itopk 480, rule abs
+glove seconds: 32 links 35.54 (35.5-35.7); 64 links 41.60 (41.5-42.0); 64 / 32 1.17
+glove graph_seconds: 32 links 24.42 (24.4-24.7); 64 links 31.59 (31.5-31.7); 64 / 32 1.29
+glove peak_footprint_gib: 32 links 6.68 (6.4-6.8); 64 links 7.88 (7.9-7.9); 64 / 32 1.18
+glove saved_mib: 32 links 602.51 (602.5-602.5); 64 links 746.98 (747.0-747.0); 64 / 32 1.24
+nytimes round 1, 32 links: built in 18.6 s (graph 7.4 s), peak 5.52 GiB, links 35 MiB, saved 323 MiB, ef 1024, itopk 1024, rule abs
+nytimes round 1, 64 links: built in 18.4 s (graph 8.8 s), peak 5.53 GiB, links 71 MiB, saved 358 MiB, ef 524, itopk 522, rule abs
+nytimes round 2, 64 links: built in 17.6 s (graph 8.8 s), peak 5.52 GiB, links 71 MiB, saved 358 MiB, ef 524, itopk 522, rule abs
+nytimes round 2, 32 links: built in 18.6 s (graph 7.4 s), peak 5.52 GiB, links 35 MiB, saved 323 MiB, ef 1024, itopk 1024, rule abs
+nytimes round 3, 32 links: built in 18.5 s (graph 7.4 s), peak 5.52 GiB, links 35 MiB, saved 323 MiB, ef 1024, itopk 1024, rule abs
+nytimes round 3, 64 links: built in 17.8 s (graph 8.8 s), peak 5.52 GiB, links 71 MiB, saved 358 MiB, ef 524, itopk 522, rule abs
+nytimes seconds: 32 links 18.61 (18.5-18.6); 64 links 17.75 (17.6-18.4); 64 / 32 0.95
+nytimes graph_seconds: 32 links 7.39 (7.4-7.4); 64 links 8.80 (8.8-8.8); 64 / 32 1.19
+nytimes peak_footprint_gib: 32 links 5.52 (5.5-5.5); 64 links 5.52 (5.5-5.5); 64 / 32 1.00
+nytimes saved_mib: 32 links 322.53 (322.5-322.5); 64 links 357.90 (357.9-357.9); 64 / 32 1.11

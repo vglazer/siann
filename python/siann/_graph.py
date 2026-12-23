@@ -1,4 +1,4 @@
-"""A graph index: a CAGRA graph (NVIDIA cuVS's graph, 32 links per vector by default, ``graph_degree=``), built by
+"""A graph index: a CAGRA graph (NVIDIA cuVS's graph, 64 links per vector by default, ``graph_degree=``), built by
 siann's own builder (siann._graph_build: on any machine, by default) or, where ``graph_builder=`` names it, by the
 GPU backend's plug-in (cuVS on NVIDIA GPUs, mlxvs on MLX, for its faster builds), or imported, searched on the GPU by siann's own beam search
 (siann.graph_metal on Apple's GPU, siann.triton_graph on NVIDIA GPUs) or, where ``graph_search=`` names it, by
@@ -15,8 +15,8 @@ import numpy as np
 
 from ._backends import to_torch
 
-DEGREE = 32              # links per vector by default (graph_degree=), each pruned from twice as many candidates
-INTERMEDIATE = 64        # the candidates at the default degree (2 * DEGREE), as cuVS's and mlxvs's builds take them
+DEGREE = 64              # links per vector by default (graph_degree=), each pruned from twice as many candidates
+INTERMEDIATE = 128       # the candidates at the default degree (2 * DEGREE), as cuVS's and mlxvs's builds take them
 # graph_degree=: powers of two, which every search of siann's takes (Triton's lanes; Apple's Metal search, 32 links a
 # round), up to the CPU search's 128
 DEGREES = (16, 32, 64, 128)

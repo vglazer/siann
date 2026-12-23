@@ -18,9 +18,9 @@ def clustered(n, d, seed):
     return c[rng.integers(0, 60, n)] + 0.3 * rng.standard_normal((n, d), dtype=np.float32)
 
 
-def build(x, q):
+def build(x, q, **kw):
     return siann.Index(x, "l2", recall=0.9, kind="graph", calibration_queries=q, graph_builder="siann",
-                       device="cpu")
+                       device="cpu", **kw)
 
 
 def recall(found, truth):
@@ -50,8 +50,10 @@ def test_one_connected_mass_is_searched_from_fewer_entry_vectors(tmp_path):
 
 
 def test_separate_clusters_keep_the_default_number():
+    """At 32 links these 60 clusters stay apart, and from 16 entry vectors most have none: calibration keeps 256 (at
+    64 links the graph joins them, and 16 suffice)."""
     x, q = clustered(5000, 16, 1), clustered(600, 16, 2)
-    index = build(x, q)
+    index = build(x, q, graph_degree=32)
     assert index._ivf.graph.entries == GRAPH_ENTRIES
     assert f"from about {GRAPH_ENTRIES} entry vectors" in str(index.plan)
 

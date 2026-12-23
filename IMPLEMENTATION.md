@@ -45,7 +45,7 @@ flowchart TB
     build(["siann.Index(xb, metric, recall=?)"]) --> target{"recall<br/>target?"}
     target -- no --> exact["exact search"]
     target -- yes --> ivf["IVF: siann's k-means lists,<br/>nprobe calibrated to the target"]
-    ivf --> cagra["graph: 32 links per vector (graph_degree=),<br/>search widths calibrated to the target"]
+    ivf --> cagra["graph: 64 links per vector (graph_degree=),<br/>search widths calibrated to the target"]
     cagra --> table["every path timed at 1 to 4,096 queries:<br/>a table of the fastest at each batch size"]
     table --> everywhere{"exact search the fastest<br/>at every size?"}
     everywhere -- yes --> exact
@@ -244,14 +244,19 @@ data whose coordinates are integers from 0 to 255 (lossless).
 
 A graph index links each vector to some of its near neighbors and searches by walking the links, keeping the best
 candidates found, so a query touches far fewer vectors than an IVF scans. siann's graphs are CAGRA graphs: one
-level, 32 links per vector by default (`graph_degree=`: 16, 32, 64 or 128, each vector's links pruned from twice as
-many nearest; 64, cuVS's default, searched 1.1-1.3 times as fast as 32 on the CPU on SIFT1M, GloVe-100 and
-NYTimes-256, `graph_degree.py`, and on Apple's GPU 1.50-1.52 times on GloVe-100, level on SIFT1M, `metal_degree.py`;
-siann's GPU searches take each degree, Metal expanding a node's links 32 at a time).
+level, 64 links per vector by default, as cuVS's (`graph_degree=`: 16, 32, 64 or 128, each vector's links pruned
+from twice as many nearest). Against 32, 64 searched 1.1-1.3 times as fast on the CPU on SIFT1M, GloVe-100 and
+NYTimes-256 (`graph_degree.py`) and on Apple's GPU 1.50-1.52 times on GloVe-100, level on SIFT1M (`metal_degree.py`),
+and left the calibrated width room where 32 needed nearly the widest search siann tries (GloVe-100 479 against
+1,023, NYTimes-256 524 against 1,024); it costs build time and memory, less than the doubled links suggest, because
+calibration at the narrower width offsets part of the slower build: the whole build 1.47, 1.17 and 0.95 times as long
+(SIFT1M, GloVe-100, NYTimes-256), peak memory 0-18% more, the saved index 11-49% larger (the links are a small part of
+it where the vectors are large; `degree_cost.py`, three builds a side, `degree_cost_mac.txt`). siann's GPU searches
+take each degree, Metal expanding a node's links 32 at a time.
 It also searches HNSW graphs FAISS built (below).
 
-**Building.** siann's builder runs wherever siann does, on the CPU or a GPU, for every metric: each vector's 64 nearest, found roughly by the
-index's own IVF, then CAGRA's pruning in Rust, which keeps the 32 links with the fewest detours (other links that
+**Building.** siann's builder runs wherever siann does, on the CPU or a GPU, for every metric: each vector's nearest (twice the degree: 128 by default), found roughly by the
+index's own IVF, then CAGRA's pruning in Rust, which keeps the links with the fewest detours (other links that
 reach the same vector through a shorter path) and gives half of each list to reverse links, so that every vector
 can be reached. Ranks decide, not distances, so one builder serves every metric. On an M3 Max it builds SIFT1M's
 graph in 10.9 s and Music-100's and GloVe's in 16.3 and 16.8 s, most of it finding each vector's 64 nearest; on 4
@@ -291,7 +296,8 @@ its entry vectors before its first step. By default there are about 256; calibra
 them where they reach the recall target with at least 10% fewer distances on the calibration sample, as on a graph
 that is one connected mass, and the saved index keeps the choice (files from before it start from 256). A graph of
 separate clusters keeps 256: from 16, most clusters would have no entry vector and their queries no way in (recall
-0.28 against a target of 0.9 on 60 clusters, where 256 reach 1.0). At recall 0.95, on a Mac (M3 Max, the two sets
+0.28 against a target of 0.9 on 60 clusters at 32 links, where 256 reach 1.0; at 64 links the graph joins those
+clusters, and 16 suffice). At recall 0.95, on a Mac (M3 Max, the two sets
 of indexes timed alternately in one process), about 16 entry vectors search SIFT1M 1.07-1.08 times as fast as 256
 (single queries and batches of 100 and 9,000), its first 100,000 vectors 1.08-1.13 times and 10,000 1.16-1.17
 times, and Music-100 (inner product) 1.04-1.07 times; GloVe-100 keeps 256 (16 save too little), unchanged

@@ -97,8 +97,9 @@ def test_a_merge_extends_the_graph_and_removals_rebuild_it(tmp_path, monkeypatch
     before = again._ivf.graph.links()
     again.add(x[5_000:6_000])                                         # merged: the graph extended
     g = again._ivf.graph
-    assert g.builder == "siann" and g.extends == 1 and g.links().shape == (6_000, 32)
-    assert np.array_equal(g.links()[:5_000, :16], before[:, :16])
+    half = _graph.DEGREE // 2                                          # the forward links; the rest are reverse
+    assert g.builder == "siann" and g.extends == 1 and g.links().shape == (6_000, _graph.DEGREE)
+    assert np.array_equal(g.links()[:5_000, :half], before[:, :half])
     assert "extended by siann at 1 merge" in str(again.plan)
     truth = siann.Index(x[:6_000], "l2").search(q, 10, device="cpu").indices
     assert recall(again.search(q, 10).indices, truth) >= 0.85
@@ -106,7 +107,7 @@ def test_a_merge_extends_the_graph_and_removals_rebuild_it(tmp_path, monkeypatch
     assert again._ivf.graph.extends == 2 and "extended by siann at 2 merges" in str(again.plan)
     again.remove(again.search(x[:30], 1).indices[:, 0])               # past DEAD_MAX: compacted, graph rebuilt
     g = again._ivf.graph
-    assert g.extends == 0 and g.links().shape == (6_370, 32) and "extended by siann" not in str(again.plan)
+    assert g.extends == 0 and g.links().shape == (6_370, _graph.DEGREE) and "extended by siann" not in str(again.plan)
     again.recluster()                                                 # re-clustered: rebuilt
     assert again._ivf.graph.extends == 0
 
@@ -262,7 +263,7 @@ def test_kind_graph_stays_on_the_graph_when_its_gpu_search_is_left_out(monkeypat
     x = far[rng.integers(0, 200, 20_000)] + 0.3 * rng.standard_normal((20_000, 32), dtype=np.float32)
     q = far[rng.integers(0, 200, 300)] + 0.3 * rng.standard_normal((300, 32), dtype=np.float32)
     index = siann.Index(x, "l2", recall=0.95, kind="graph", calibration_queries=q, graph_builder="siann",
-                        require_recall=False)
+                        require_recall=False, graph_degree=32)    # 32 links: these clusters stay apart
     g = index._ivf.graph
     assert g.ef > 512 and not g.on_gpu                           # the state: wide on the CPU, left out on the GPU
     assert {index._ivf_path(b, None) for b in (1, 16, 256, 4096)} == {"cpu-graph"}

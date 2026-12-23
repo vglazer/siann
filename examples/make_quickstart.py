@@ -253,7 +253,7 @@ stepping to whichever linked vector is nearer the query, holding on to the best 
 
 - **HNSW** (FAISS's graph index, on the CPU) is layered like a road map: a few long links on top cross the
   collection in a few steps, and each level below refines with shorter ones.
-- **CAGRA** (the graph siann builds) has one level. Every vector has exactly 32 links, chosen to point in
+- **CAGRA** (the graph siann builds) has one level. Every vector has the same number of links (64 by default), chosen to point in
   different directions and each given a return link, so that the graph neither tangles in clusters nor leaves a
   vector hard to reach. A search starts from many vectors at once; with every vector linked alike, a GPU searches
   thousands of queries at once, and on the CPU it searches as fast as HNSW does.

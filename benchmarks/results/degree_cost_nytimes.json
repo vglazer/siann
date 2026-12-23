@@ -1,0 +1,97 @@
+{
+ "siann": "3.3.0",
+ "siann_commit": "bc4e5c8d5d2f",
+ "machine": "macOS-15.6.1-arm64-arm-64bit",
+ "dataset": "nytimes",
+ "rounds": 3,
+ "builds": {
+  "32": [
+   {
+    "degree": 32,
+    "seconds": 18.609320082934573,
+    "graph_seconds": 7.384685792028904,
+    "peak_footprint_gib": 5.516225457191467,
+    "links_mib": 35.3712158203125,
+    "saved_mib": 322.52992057800293,
+    "ef": 1024,
+    "itopk": 1024,
+    "rule": "abs",
+    "scan": "cpu-blas",
+    "n": 289761,
+    "d": 256
+   },
+   {
+    "degree": 32,
+    "seconds": 18.60644354193937,
+    "graph_seconds": 7.386280499980785,
+    "peak_footprint_gib": 5.517003834247589,
+    "links_mib": 35.3712158203125,
+    "saved_mib": 322.52992057800293,
+    "ef": 1024,
+    "itopk": 1024,
+    "rule": "abs",
+    "scan": "cpu-blas",
+    "n": 289761,
+    "d": 256
+   },
+   {
+    "degree": 32,
+    "seconds": 18.5381292499369,
+    "graph_seconds": 7.3907829590607435,
+    "peak_footprint_gib": 5.515569567680359,
+    "links_mib": 35.3712158203125,
+    "saved_mib": 322.52992057800293,
+    "ef": 1024,
+    "itopk": 1024,
+    "rule": "abs",
+    "scan": "cpu-blas",
+    "n": 289761,
+    "d": 256
+   }
+  ],
+  "64": [
+   {
+    "degree": 64,
+    "seconds": 18.392516124993563,
+    "graph_seconds": 8.798958625062369,
+    "peak_footprint_gib": 5.525030314922333,
+    "links_mib": 70.742431640625,
+    "saved_mib": 357.9011344909668,
+    "ef": 524,
+    "itopk": 522,
+    "rule": "abs",
+    "scan": "cpu-blas",
+    "n": 289761,
+    "d": 256
+   },
+   {
+    "degree": 64,
+    "seconds": 17.630222833016887,
+    "graph_seconds": 8.797842541942373,
+    "peak_footprint_gib": 5.516302406787872,
+    "links_mib": 70.742431640625,
+    "saved_mib": 357.9011344909668,
+    "ef": 524,
+    "itopk": 522,
+    "rule": "abs",
+    "scan": "cpu-blas",
+    "n": 289761,
+    "d": 256
+   },
+   {
+    "degree": 64,
+    "seconds": 17.754819124937057,
+    "graph_seconds": 8.768422666937113,
+    "peak_footprint_gib": 5.519369304180145,
+    "links_mib": 70.742431640625,
+    "saved_mib": 357.9011344909668,
+    "ef": 524,
+    "itopk": 522,
+    "rule": "abs",
+    "scan": "cpu-blas",
+    "n": 289761,
+    "d": 256
+   }
+  ]
+ }
+}

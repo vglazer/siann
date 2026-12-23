@@ -1,0 +1,97 @@
+{
+ "siann": "3.3.0",
+ "siann_commit": "bc4e5c8d5d2f",
+ "machine": "macOS-15.6.1-arm64-arm-64bit",
+ "dataset": "sift",
+ "rounds": 3,
+ "builds": {
+  "32": [
+   {
+    "degree": 32,
+    "seconds": 14.480319292051718,
+    "graph_seconds": 9.172110999934375,
+    "peak_footprint_gib": 6.377192854881287,
+    "links_mib": 122.0703125,
+    "saved_mib": 250.40168857574463,
+    "ef": 43,
+    "itopk": 44,
+    "rule": "none",
+    "scan": "cpu-blas",
+    "n": 1000000,
+    "d": 128
+   },
+   {
+    "degree": 32,
+    "seconds": 14.451968166045845,
+    "graph_seconds": 9.442639125045389,
+    "peak_footprint_gib": 6.367091476917267,
+    "links_mib": 122.0703125,
+    "saved_mib": 250.40168857574463,
+    "ef": 43,
+    "itopk": 44,
+    "rule": "none",
+    "scan": "cpu-blas",
+    "n": 1000000,
+    "d": 128
+   },
+   {
+    "degree": 32,
+    "seconds": 14.31372954195831,
+    "graph_seconds": 9.35650637501385,
+    "peak_footprint_gib": 6.336955547332764,
+    "links_mib": 122.0703125,
+    "saved_mib": 250.40168857574463,
+    "ef": 43,
+    "itopk": 44,
+    "rule": "none",
+    "scan": "cpu-blas",
+    "n": 1000000,
+    "d": 128
+   }
+  ],
+  "64": [
+   {
+    "degree": 64,
+    "seconds": 21.082530457992107,
+    "graph_seconds": 15.864589916076511,
+    "peak_footprint_gib": 7.425962150096893,
+    "links_mib": 244.140625,
+    "saved_mib": 372.47199535369873,
+    "ef": 23,
+    "itopk": 23,
+    "rule": "none",
+    "scan": "cpu-blas",
+    "n": 1000000,
+    "d": 128
+   },
+   {
+    "degree": 64,
+    "seconds": 21.214476624969393,
+    "graph_seconds": 16.13725799997337,
+    "peak_footprint_gib": 7.420682668685913,
+    "links_mib": 244.140625,
+    "saved_mib": 372.47199535369873,
+    "ef": 23,
+    "itopk": 23,
+    "rule": "none",
+    "scan": "cpu-blas",
+    "n": 1000000,
+    "d": 128
+   },
+   {
+    "degree": 64,
+    "seconds": 21.193061625002883,
+    "graph_seconds": 16.20291004201863,
+    "peak_footprint_gib": 6.5248695611953735,
+    "links_mib": 244.140625,
+    "saved_mib": 372.47199535369873,
+    "ef": 23,
+    "itopk": 23,
+    "rule": "none",
+    "scan": "cpu-blas",
+    "n": 1000000,
+    "d": 128
+   }
+  ]
+ }
+}

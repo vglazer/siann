@@ -16,7 +16,7 @@ in place of siann's, where you name it.
 ## What siann does with a plug-in
 
 **A plug-in builds the graph where named** (`graph_builder="cuvs"` or `"mlxvs"`): a CAGRA graph like siann's own, at
-the same degree (`graph_degree=`, 32 by default), built faster. By default (`graph_builder="auto"`) siann's builder
+the same degree (`graph_degree=`, 64 by default, as cuVS's), built faster. By default (`graph_builder="auto"`) siann's builder
 builds it whatever is installed, so that the same call gives the same graph on every machine; installing a plug-in
 changes nothing until it is named. siann's own search serves a plug-in's graph, on the GPU as everywhere else
 (`graph_search="siann"`, the default).

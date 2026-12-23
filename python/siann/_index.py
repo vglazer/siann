@@ -403,9 +403,11 @@ class Index:
     siann's builder. The plan and the saved index record the scan used.
 
     ``graph_degree``: the links per vector of a graph siann builds (or a plug-in builds for it), each vector's pruned
-    from twice as many nearest: 16, 32 (the default), 64 or 128. More links cost memory and build time and make each
-    step dearer, but a search needs fewer steps; 64, cuVS's default, searched 1.1-1.3 times as fast as 32 at the same
-    recall on SIFT1M, GloVe-100 and NYTimes-256 on the CPU. siann's GPU searches (Metal, Triton) take each degree.
+    from twice as many nearest: 16, 32, 64 (the default, as cuVS's) or 128. More links cost memory and build time and
+    make each step dearer, but a search needs fewer steps: against 32, 64 searched 1.1-1.3 times as fast at the same
+    recall on SIFT1M, GloVe-100 and NYTimes-256 on the CPU (1.5 times on GloVe on Apple's GPU), and built in 0.95-1.47
+    times the time, with 0-18% more peak memory and 11-49% larger saved files (``degree_cost.py``). siann's GPU searches
+    (Metal, Triton) take each degree.
 
     ``entries``: where a graph search starts. "spread" (the default): the vector nearest the mean and others spread
     evenly through the rows, the same for every query (on the CPU 16 or 256 of them, as calibration finds enough;
@@ -452,7 +454,7 @@ class Index:
     _knn_scan = "auto"         # see graph_knn_scan
     _tune = False              # see tune
     _stop_choice = "auto"      # see stop
-    _graph_degree = 32         # see graph_degree
+    _graph_degree = 64         # see graph_degree
     _entries = "spread"        # see entries
     _graph_reached = None      # a kept graph's recall@10, below the target (require_recall=False)
     _graph_reached_all = None  # and each of its searches' ({"cpu": ..., "gpu-siann": ..., ...})
@@ -461,7 +463,7 @@ class Index:
                  backend: str = "auto", kind: str = "auto", nlist: int | None = None,
                  storage: str = "auto", calibration_queries: ArrayLike | None = None, graph_builder: str = "auto",
                  graph_search: str = "siann", require_recall: bool = True, graph_knn_scan: str = "auto",
-                 tune: bool = False, stop: str | dict = "auto", graph_degree: int = 32,
+                 tune: bool = False, stop: str | dict = "auto", graph_degree: int = 64,
                  entries: str = "spread") -> None:
         gpu = backend
         if metric not in METRICS:
@@ -1872,7 +1874,7 @@ class Index:
         self._tune = bool(args.get("tune", not meta["routes"].get("defaults", False)))
         self._stop_choice = args.get("stop", "auto")                  # files from before the choice: auto
         # the degree rebuilds take: as given at the build (files from before the choice: the graph's own, else 32)
-        self._graph_degree = int(args.get("graph_degree") or (meta.get("graph") or {}).get("degree") or 32)
+        self._graph_degree = int(args.get("graph_degree") or (meta.get("graph") or {}).get("degree") or 32)   # older files: 32
         self._entries = args.get("entries", "spread")
         gpu = self._setup(np.ascontiguousarray(data["x"], dtype=np.float32), meta["metric"], meta["recall"], device,
                           gpu,
