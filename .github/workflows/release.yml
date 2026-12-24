@@ -71,9 +71,13 @@ jobs:
           fi
 
   tests:
-    # the release and its rehearsal; a notebook's development build relies on its commit's CI
+    # the release and its rehearsal (the Triton job in the rehearsal); a notebook's development build relies on its commit's CI
     if: github.event_name == 'release' || inputs.wheels == 'all'
     uses: ./.github/workflows/ci.yml
+    with:
+      # the Triton job (about an hour) once per release: in the full rehearsal; the release, cut from the rehearsed
+      # commit, does not run it again
+      triton: ${{ github.event_name == 'workflow_dispatch' }}
 
   wheels:
     needs: [check-version, tests]

@@ -10,7 +10,7 @@ on:
         description: also run the Triton job (NVIDIA's code path), whatever changed
         type: boolean
         default: true
-  # the release workflow runs these tests first; the Triton job only if it asks (each push to main ran it where needed)
+  # the release workflow runs these tests first, the Triton job with them in its rehearsal
   workflow_call:
     inputs:
       triton:
@@ -26,42 +26,22 @@ env:
 
 jobs:
   changes:
-    name: What changed
-    # the Triton job takes about an hour (Triton's interpreter on the CPU), and most changes cannot affect what it
-    # tests: it runs when NVIDIA's code path, the modules every GPU path goes through, the TPU path, its tests, CI or
-    # the dependencies changed, or when asked (input triton: on by default when CI is started by hand, off for a
-    # release, whose commits ran it on their way to main)
+    name: Whether to run the Triton job
+    # the Triton job takes about an hour (Triton's interpreter on the CPU): it runs once per release, in the release
+    # workflow's rehearsal, and when asked (input triton, on by default when CI is started by hand), never for a push
+    # or a pull request
     runs-on: ubuntu-latest
     outputs:
       triton: ${{ steps.decide.outputs.triton }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
       - id: decide
         env:
           FORCE: ${{ inputs.triton }}
-          EVENT: ${{ github.event_name }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-          PUSH_BEFORE: ${{ github.event.before }}
         run: |
-          paths='^(python/siann/(triton_|ivf_triton|_backends|_graph|_index|_ivf|_memory|_pace|torch_kernels|exact|tpu|pallas_kernels)|python/tests/(test_backends|test_torch_nvidia|test_tpu)\.py|\.github/workflows/ci\.yml|pyproject\.toml|uv\.lock)'
           if [ "$FORCE" = "true" ]; then
-            echo "triton=true" >> "$GITHUB_OUTPUT"; echo "asked for"; exit 0
-          fi
-          case "$EVENT" in
-            pull_request) base="$PR_BASE" ;;
-            push) base="$PUSH_BEFORE" ;;
-            *) echo "triton=false" >> "$GITHUB_OUTPUT"; echo "not asked for"; exit 0 ;;
-          esac
-          if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
-            echo "triton=true" >> "$GITHUB_OUTPUT"; echo "no base commit to compare with: running it"; exit 0
-          fi
-          changed=$(git diff --name-only "$base" "$GITHUB_SHA")
-          if echo "$changed" | grep -Eq "$paths"; then
-            echo "triton=true" >> "$GITHUB_OUTPUT"; echo "needed for:"; echo "$changed" | grep -E "$paths"
+            echo "triton=true" >> "$GITHUB_OUTPUT"; echo "asked for"
           else
-            echo "triton=false" >> "$GITHUB_OUTPUT"; echo "nothing it tests changed"
+            echo "triton=false" >> "$GITHUB_OUTPUT"; echo "not asked for: it runs before a release, or by hand"
           fi
 
   lint:
