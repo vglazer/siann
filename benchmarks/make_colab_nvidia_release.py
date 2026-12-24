@@ -5,7 +5,7 @@ package and cuVS (where missing); then:
 
 1. siann's tests that need an NVIDIA GPU or cuVS (test_torch_nvidia.py, test_cuvs.py, test_cuvs_entries.py), then
    its whole test suite, from the repository at the build's commit (--sha), fetched whole (the tests read its docs,
-   examples and benchmarks);
+   examples and benchmarks; the whole suite runs after the release's short checks);
 2. siann's graphs carried to cuVS and FAISS, read and searched there (nvidia_files.py);
 3. the early-termination rules on Triton, timed, where calibration keeps one: GloVe-100 (nvidia_degree_rules.py;
    SIFT1M, which keeps none, was timed on 2026-12-23, nvidia_release_t4.txt);
@@ -92,27 +92,30 @@ def main() -> None:
     s.md(f"""
 # siann {a.siann_test} on an NVIDIA GPU: tests, files carried to cuVS and FAISS, the rules timed, cuVS, format 6
 
-Run on Kaggle (Settings, Accelerator, GPU T4; internet on), then Run all: about 70 minutes, every step needed. Each
-step prints as it goes, and the last one lists every step's outcome: copy the whole output back, and download
-`cuvs_format6.zip` (step "cuVS's format 6") from the output panel where that step made it.
+Run on Kaggle (Settings, Accelerator, GPU T4; internet on), then Run all: about 45-50 minutes (at most about 70:
+the timed steps stop themselves within their budgets), every step needed, in order of what a session cut short would
+lose. Each step prints as it goes, and the last one lists every step's outcome: copy the whole output back, and
+download `cuvs_format6.zip` (step "cuVS's format 6") from the output panel where that step made it.
 """)
     s.shell("Which GPU", 0, "nvidia-smi --query-gpu=name,memory.total --format=csv")
     s.code("Install siann, FAISS and cuVS", 3, install + 'pip("h5py", "pytest")\n' + CUVS + SELF_CHECK.format(
         version=a.siann_test, sha=a.sha))
     s.code("Fetch siann's repository at the build's commit", 0, TESTS_FETCH.format(sha=a.sha))
-    s.shell("siann's NVIDIA tests", 3, "python -m pytest -q -p no:cacheprovider "
+    s.shell("siann's NVIDIA tests", 2, "python -m pytest -q -p no:cacheprovider "
             + " ".join(f"siann-src/*/python/tests/{t}" for t in TESTS))
-    s.shell("siann's whole test suite", 12, "python -m pytest -q -p no:cacheprovider siann-src/*/python/tests")
     for name in SCRIPTS:
         s.write(name, (HERE / name).read_text(encoding="utf-8"))
-    s.shell("siann's graphs read by cuVS and FAISS", 4, "python -u nvidia_files.py --n 200000")
-    s.shell("The rules on Triton, timed (GloVe-100)", 20,
+    # in order of what a session cut short would lose: the release's short checks first, then its long ones, then
+    # the paper's measurements
+    s.shell("siann's graphs read by cuVS and FAISS", 3, "python -u nvidia_files.py --n 200000")
+    s.shell("cuVS's format 6, against a newer cuVS installed apart", 4, "python -u nvidia_format6.py")
+    s.shell("The rules on Triton, timed (GloVe-100)", 10,
             "python -u nvidia_degree_rules.py --dataset glove --n 1200000 --budget 1200")
-    s.shell("cuVS's graph: cuVS's search against siann's (SIFT1M)", 8,
+    s.shell("siann's whole test suite", 12, "python -m pytest -q -p no:cacheprovider siann-src/*/python/tests")
+    s.shell("cuVS's graph: cuVS's search against siann's (SIFT1M)", 5,
             "python -u nvidia_three_way.py --n 1000000 --budget 600")
-    s.shell("cuVS's graph: cuVS's search against siann's (GloVe-100)", 13,
+    s.shell("cuVS's graph: cuVS's search against siann's (GloVe-100)", 8,
             "python -u nvidia_three_way.py --dataset glove --n 1200000 --budget 900")
-    s.shell("cuVS's format 6, against a newer cuVS installed apart", 5, "python -u nvidia_format6.py")
     s.summary()
     out = HERE / "colab" / "nvidia_release.ipynb"
     out.write_text(json.dumps(notebook(s.cells(), "GPU"), indent=1) + "\n", encoding="utf-8")
