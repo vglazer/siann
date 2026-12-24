@@ -3,13 +3,17 @@ checks and measurements, in order of what the release needs, each step reporting
 short keeps what finished. siann from TestPyPI (--siann-test, a development build such as 4.0.0.dev3), FAISS's GPU
 package and cuVS (where missing); then:
 
-1. siann's tests that need an NVIDIA GPU or cuVS (test_torch_nvidia.py, test_cuvs.py, test_cuvs_entries.py), from
-   the repository at the build's commit (--sha), fetched whole (the tests read its docs, examples and benchmarks);
+1. siann's tests that need an NVIDIA GPU or cuVS (test_torch_nvidia.py, test_cuvs.py, test_cuvs_entries.py), then
+   its whole test suite, from the repository at the build's commit (--sha), fetched whole (the tests read its docs,
+   examples and benchmarks);
 2. siann's graphs carried to cuVS and FAISS, read and searched there (nvidia_files.py);
-3. graphs cuVS writes itself, for siann's test fixtures (cuvs_export.py; cuvs_export.zip, to download);
-4. Triton at 32 and 64 links, and with the rules against without, timed (nvidia_degree_rules.py);
-5. cuVS's graph searched by cuVS and by siann, from cuVS's starting nodes, timed (nvidia_three_way.py);
-6. 4 and 5 on GloVe-100 too, and siann's whole test suite.
+3. the early-termination rules on Triton, timed, where calibration keeps one: GloVe-100 (nvidia_degree_rules.py;
+   SIFT1M, which keeps none, was timed on 2026-12-23, nvidia_release_t4.txt);
+4. cuVS's graph searched by cuVS and by siann, from cuVS's starting nodes, timed, on SIFT1M and GloVe-100
+   (nvidia_three_way.py);
+5. cuVS's file format 6 against a real cuVS (26.08 on), installed apart from the session's (nvidia_format6.py;
+   cuvs_format6.zip, siann's fixtures for it, to download).
+A last step lists every step's outcome.
 
 The scripts are embedded, so that the notebook and the scripts cannot drift apart.
 
@@ -24,8 +28,8 @@ from make_colab_nvidia import INSTALL
 from make_colab_nvidia_all import CUVS
 
 HERE = Path(__file__).parent
-SCRIPTS = ("timing.py", "provenance.py", "nvidia_graph.py", "nvidia_degree_rules.py", "nvidia_three_way.py", "nvidia_files.py",
-           "cuvs_export.py")
+SCRIPTS = ("timing.py", "provenance.py", "nvidia_graph.py", "nvidia_degree_rules.py", "nvidia_three_way.py",
+           "nvidia_files.py", "nvidia_format6.py")
 TESTS = ("test_torch_nvidia.py", "test_cuvs.py", "test_cuvs_entries.py")
 
 SELF_CHECK = '''
@@ -86,30 +90,29 @@ def main() -> None:
     assert install != INSTALL
     s = Steps(60 * 60)
     s.md(f"""
-# siann {a.siann_test} on an NVIDIA GPU: tests, files carried to cuVS and FAISS, degree, rules, cuVS
+# siann {a.siann_test} on an NVIDIA GPU: tests, files carried to cuVS and FAISS, the rules timed, cuVS, format 6
 
-Run on Kaggle (Settings, Accelerator, GPU T4; internet on), then Run all: about 65 minutes, every step needed. Each step prints as it goes: copy the whole output back, and download
-`cuvs_export.zip` (step "cuVS's own files") from the output panel.
+Run on Kaggle (Settings, Accelerator, GPU T4; internet on), then Run all: about 70 minutes, every step needed. Each
+step prints as it goes, and the last one lists every step's outcome: copy the whole output back, and download
+`cuvs_format6.zip` (step "cuVS's format 6") from the output panel where that step made it.
 """)
     s.shell("Which GPU", 0, "nvidia-smi --query-gpu=name,memory.total --format=csv")
     s.code("Install siann, FAISS and cuVS", 3, install + 'pip("h5py", "pytest")\n' + CUVS + SELF_CHECK.format(
         version=a.siann_test, sha=a.sha))
     s.code("Fetch siann's repository at the build's commit", 0, TESTS_FETCH.format(sha=a.sha))
-    s.shell("siann's NVIDIA tests", 5, "python -m pytest -q -p no:cacheprovider "
+    s.shell("siann's NVIDIA tests", 3, "python -m pytest -q -p no:cacheprovider "
             + " ".join(f"siann-src/*/python/tests/{t}" for t in TESTS))
+    s.shell("siann's whole test suite", 12, "python -m pytest -q -p no:cacheprovider siann-src/*/python/tests")
     for name in SCRIPTS:
         s.write(name, (HERE / name).read_text(encoding="utf-8"))
     s.shell("siann's graphs read by cuVS and FAISS", 4, "python -u nvidia_files.py --n 200000")
-    s.shell("cuVS's own files, for siann's fixtures", 5, "python -u cuvs_export.py --n 200000")
-    s.shell("Triton at 32 and 64 links, with and without the rules (SIFT1M)", 8,
-            "python -u nvidia_degree_rules.py --n 1000000 --budget 720")
-    s.shell("cuVS's graph: cuVS's search against siann's (SIFT1M)", 6,
+    s.shell("The rules on Triton, timed (GloVe-100)", 20,
+            "python -u nvidia_degree_rules.py --dataset glove --n 1200000 --budget 1200")
+    s.shell("cuVS's graph: cuVS's search against siann's (SIFT1M)", 8,
             "python -u nvidia_three_way.py --n 1000000 --budget 600")
-    s.shell("Triton at 32 and 64 links, with and without the rules (GloVe-100)", 12,
-            "python -u nvidia_degree_rules.py --dataset glove --n 1200000 --budget 900")
-    s.shell("cuVS's graph: cuVS's search against siann's (GloVe-100)", 10,
+    s.shell("cuVS's graph: cuVS's search against siann's (GloVe-100)", 13,
             "python -u nvidia_three_way.py --dataset glove --n 1200000 --budget 900")
-    s.shell("siann's whole test suite", 15, "python -m pytest -q -p no:cacheprovider siann-src/*/python/tests")
+    s.shell("cuVS's format 6, against a newer cuVS installed apart", 5, "python -u nvidia_format6.py")
     s.summary()
     out = HERE / "colab" / "nvidia_release.ipynb"
     out.write_text(json.dumps(notebook(s.cells(), "GPU"), indent=1) + "\n", encoding="utf-8")

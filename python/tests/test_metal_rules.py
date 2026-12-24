@@ -116,3 +116,26 @@ def test_a_gpu_search_sets_its_own_rules():
     assert not np.array_equal(a, b)
     with pytest.raises(ValueError, match="not 'gpu-query'"):
         index.search(q[500:], 10, path="gpu-query", stop="none")
+
+
+def test_the_gpu_s_rules_do_not_depend_on_its_kernel_s_distance_count(monkeypatch):
+    """The GPU's rules are tuned on its starting vectors plus its expansions times the degree, which the Metal and
+    the Triton search share exactly, not on the distances each kernel computes (they differ: Metal's table of computed
+    vectors saves some): a kernel counting three times the distances keeps the same rules."""
+    from siann._graph import Graph
+    x, q = hard()
+    build = dict(recall=0.95, kind="graph", calibration_queries=q[:500], stop="auto")
+    first = siann.Index(x, "l2", **build)
+    if not first._ivf.graph.rules_on_gpu or first._ivf.graph.itopk is None:
+        pytest.skip("siann's Metal search does not search this index")
+    real = Graph.search_work
+
+    def counted_otherwise(self, *args, **kwargs):
+        found, work = real(self, *args, **kwargs)
+        work = work.copy()
+        work[:, 1] *= 3
+        return found, work
+    monkeypatch.setattr(Graph, "search_work", counted_otherwise)
+    second = siann.Index(x, "l2", **build)
+    assert second.stop["gpu"] == first.stop["gpu"]
+    assert second._stop_tried_gpu == first._stop_tried_gpu

@@ -998,9 +998,12 @@ class Index:
 
     def _gpu_stopping_rules(self, g, k1: int, reached: float) -> float:
         """The early-termination rules of siann's search on the GPU (Metal, Triton), tuned there as the CPU's are on the CPU
-        (_tune_rules: the same choices, the GPU's own settings, its distances counted by its kernel, its width a cap
-        where a rule is kept): the GPU's search starts from as many vectors as its width, so the settings that pay
-        differ from the CPU's. Records what was tried (self._stop_tried_gpu); returns the recall reached."""
+        (_tune_rules: the same choices, the GPU's own settings, its width a cap where a rule is kept): the GPU's search
+        starts from as many vectors as its width, so the settings that pay can differ from the CPU's. Its work is
+        counted as its starting vectors plus its expansions times the degree, which the Metal and the Triton search
+        share exactly (each expands as the CPU's does), not the distances each kernel computes (Metal's table of
+        computed vectors saves some recomputing, Triton has none): so every GPU keeps the same rules for the same data.
+        Records what was tried (self._stop_tried_gpu); returns the recall reached."""
         from ._graph import STOP_METRICS, stop_gain, terminus_core
         self._stop_tried_gpu = None
         g.gpu_stop = g.gpu_terminus = None
@@ -1009,7 +1012,7 @@ class Index:
 
         def search(ef: int, factor: float | None, terminus: dict | None):
             found, work = g.search_work(self._cal_q, k1, ef, (factor, terminus_core(terminus)))
-            return found, float(work[:, 1].mean())
+            return found, float(g.gpu_starts(ef) + work[:, 0].mean() * g.degree)
 
         tried = self._tune_rules(search, g.itopk, reached, k1, stop_gain("bytes" if self._storage == "uint8" else
                                                                           "float16"),

@@ -411,11 +411,14 @@ instead (the same neighbors, a test checks, at slower access), so the GPU search
 both GPUs the search also applies the early-termination rules, checked before each expansion as the CPU's search
 checks them: from the same starts and at the same width, the Metal and Triton searches and the CPU's find the same
 neighbors in the same number of expansions, query for query, under Adaptive Beam Search and Terminus (a step at any
-depth, or decaying weights; `test_metal_rules.py`, and `test_torch_nvidia.py` through Triton's interpreter). Calibration tunes the GPU's own settings, as it tunes the CPU's, with the
-GPU's distances counted by its kernel: the GPU's search starts from as many vectors as its width, so the settings
-that pay can differ from the CPU's (on GloVe-100's first 200,000 vectors they nearly coincide, gamma 0.086 on both,
-saving 35% of the GPU's distances against 30% of the CPU's; Terminus, depth 32, patience 78 against 76, 26%
-against 21%; `metal_rules.py`, `metal_rules_mac.txt`). `index.stop["gpu"]` gives them. Two choices make it fast, measured on SIFT1M on an M3 Max (`metal_graph.py --dataset sift --spread`, `--slots 2`,
+depth, or decaying weights; `test_metal_rules.py`, and `test_torch_nvidia.py` through Triton's interpreter). Calibration tunes the GPU's own settings, as it tunes the CPU's: the
+GPU's search starts from as many vectors as its width, so the settings that pay can differ from the CPU's. Its work
+is counted as its starting vectors plus its expansions times the degree, which the Metal and the Triton search share
+exactly (not the distances each kernel computes: Metal's table of computed vectors saves some recomputing, Triton has
+none), so every GPU keeps the same rules for the same data. On GloVe-100's first 200,000 vectors the two tunings
+nearly coincide: gamma 0.066 on both, saving 37% of the GPU's work against 23% of the CPU's distances; Terminus at
+depth 64, patience 23 on both, 28% against 14% (`metal_rules.py`, `metal_rules_mac.txt`). `index.stop["gpu"]` gives
+them. Two choices make it fast, measured on SIFT1M on an M3 Max (`metal_graph.py --dataset sift --spread`, `--slots 2`,
 `--slots 16`; `metal_graph_sift_*.txt`):
 
 - **Each lane computes its own candidate's whole distance,** rather than the 32 lanes sharing each candidate's

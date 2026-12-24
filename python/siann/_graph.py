@@ -342,6 +342,14 @@ class Graph:
         return graph_metal.torch_search(dev["x"], dev["links"], ent, q, k, width, self.metric, self.dtype,
                                         count=count, rules=rules, work=True)
 
+    def gpu_starts(self, width: int) -> int:
+        """How many vectors siann's GPU search starts from at ``width``: as many as the width (spread; fewer where n is
+        smaller), or cuVS's starting nodes for it."""
+        if self.entries == "cuvs":
+            from ._cpu import graph_cuvs_entries
+            return len(graph_cuvs_entries(len(self.x), width, self.degree))
+        return min(width, len(self.x))
+
     def _triton_entries(self, dev: dict, width: int):
         """The Triton search's entries for ``width`` on the device (kept), and their count where cuVS's starts are
         more than the width (None: the width)."""
