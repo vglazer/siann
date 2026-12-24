@@ -74,6 +74,8 @@ NOT_CONVERTED = {
 OTHERWISE = {
     "degree_cost.py": "by hand, as interleaved does: each build in a process of its own, for its memory peak",
     "nvidia_cuvs.py": "through nvidia_graph.compare, which calls interleaved",
+    "nvidia_degree_rules.py": "through nvidia_graph.compare, which calls interleaved",
+    "nvidia_three_way.py": "through nvidia_graph.compare, which calls interleaved",
     "torchtpu_pallas_probe.py": "by hand, as interleaved does: run alone in a notebook, without timing.py",
     "tpu_backend_check.py": "by hand, as interleaved does: run alone in a notebook, without timing.py",
 }
