@@ -78,7 +78,7 @@ def _below_lanes(vals, aux, lanes, N: tl.constexpr):
     tl.store(aux + lanes, vals.to(tl.int64))
     tl.debug_barrier()
     r = tl.zeros((N,), tl.int32)
-    for j in tl.static_range(N):
+    for j in range(N):
         vj = tl.load(aux + j)
         r += ((vj < vals) | ((vj == vals) & (j < lanes))).to(tl.int32)
     tl.debug_barrier()
@@ -91,7 +91,7 @@ def _match_below(vals, aux, lanes, N: tl.constexpr):
     tl.store(aux + lanes, vals.to(tl.int64))
     tl.debug_barrier()
     hits = tl.zeros((N,), tl.int32)
-    for j in tl.static_range(N):
+    for j in range(N):
         vj = tl.load(aux + j)
         hits += ((vj == vals) & (vj >= 0) & (j < lanes)).to(tl.int32)
     tl.debug_barrier()
@@ -275,7 +275,7 @@ def _beam(q_ptr, x_ptr, links_ptr, entries_ptr, out_ptr, work_ptr, scratch_ptr, 
                 earlier = tl.zeros((CH,), tl.int32)               # lanes before it whose key is below its own
                 tl.store(aux + lanes, ckey)
                 tl.debug_barrier()
-                for jj in tl.static_range(CH):
+                for jj in range(CH):
                     vj = tl.load(aux + jj)
                     earlier += ((vj < ckey) & (vj < big) & (jj < lanes)).to(tl.int32)
                 tl.debug_barrier()
