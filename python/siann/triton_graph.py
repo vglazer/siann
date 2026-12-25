@@ -99,7 +99,7 @@ def _match_below(vals, aux, lanes, N: tl.constexpr):
 
 
 @triton.jit
-def _fresh(tab, cand, valid, aux, HS: tl.constexpr, N: tl.constexpr):
+def _fresh(tab, cand, valid, aux, dbg, HS: tl.constexpr, N: tl.constexpr, DUMP: tl.constexpr):
     """Which of ``cand`` (N lanes, where ``valid``) are not yet in this query's table of computed vectors ``tab``
     (HS slots, open addressing as Metal's, siann._metal's _GRAPH_SEEN), inserting them. A query's program owns its
     table, so plain loads and stores serve, no atomics: a vector repeated within ``cand`` is fresh at its first lane;
@@ -109,7 +109,10 @@ def _fresh(tab, cand, valid, aux, HS: tl.constexpr, N: tl.constexpr):
     pending = valid & (~rep)
     fresh = valid & (lanes < 0)
     h = ((cand.to(tl.int64) * 2654435761) & (HS - 1)).to(tl.int32)
-    while tl.sum(pending.to(tl.int32), axis=0) > 0:
+    rounds = tl.full((), 0, tl.int32)
+    at = tl.zeros((N,), tl.int32) - 3
+    while (tl.sum(pending.to(tl.int32), axis=0) > 0) & (rounds < HS + N):   # bounded: each round settles a lane
+        rounds += 1
         at = tl.load(tab + h, mask=pending, other=-2)
         seen = pending & (at == cand)
         empty = pending & (at == -1)
@@ -120,11 +123,20 @@ def _fresh(tab, cand, valid, aux, HS: tl.constexpr, N: tl.constexpr):
         fresh = fresh | win
         pending = pending & (~seen) & (~win)
         h = tl.where(pending & (~empty), (h + 1) & (HS - 1), h)   # occupied: probe on; lost a clash: look again
+    stuck = tl.sum(pending.to(tl.int32), axis=0)
+    if DUMP:                                  # a probe past its bound: each lane's state written (row 3 marked)
+        every = (tl.zeros((N,), tl.int32) + stuck) > 0
+        tl.store(dbg + lanes, cand.to(tl.int64), mask=every)
+        tl.store(dbg + N + lanes, h.to(tl.int64), mask=every)
+        tl.store(dbg + 2 * N + lanes, at.to(tl.int64), mask=every)
+        tl.store(dbg + 3 * N + lanes, 1_000_000 + pending.to(tl.int64), mask=every)
+    tl.device_assert(stuck == 0, "probe past its bound")
     return fresh
 
 
 @triton.jit
-def _refill(tab, buf, big, kept, aux, width, HS: tl.constexpr, ITOPK: tl.constexpr, CH: tl.constexpr):
+def _refill(tab, buf, big, kept, aux, dbg, width, HS: tl.constexpr, ITOPK: tl.constexpr, CH: tl.constexpr,
+            DUMP: tl.constexpr):
     """The table cleared and refilled with the kept candidates (Metal's, when three quarters full), CH at a time
     through ``kept`` in scratch memory, so that an insertion compares CH lanes pairwise, never the kept set's."""
     tl.store(tab + tl.arange(0, HS), tl.full((HS,), -1, tl.int32))
@@ -132,7 +144,7 @@ def _refill(tab, buf, big, kept, aux, width, HS: tl.constexpr, ITOPK: tl.constex
     tl.debug_barrier()
     for c0 in range(0, width, CH):
         chunk = tl.load(kept + c0 + tl.arange(0, CH), mask=c0 + tl.arange(0, CH) < width, other=big)
-        _fresh(tab, (chunk & 0x7FFFFFFF).to(tl.int32), chunk != big, aux, HS, CH)
+        _fresh(tab, (chunk & 0x7FFFFFFF).to(tl.int32), chunk != big, aux, dbg, HS, CH, DUMP)
     tl.debug_barrier()
 
 
@@ -220,9 +232,9 @@ def _beam(q_ptr, x_ptr, links_ptr, entries_ptr, out_ptr, work_ptr, scratch_ptr, 
     for e0 in range(0, count, CH):                   # the entries, CH at a time, the nearest width kept (Metal's)
         cand = tl.load(entries_ptr + e0 + lanes, mask=e0 + lanes < count, other=-1)
         if seen + CH > limit:
-            _refill(tab, buf, big, kept, aux, width, HS, ITOPK, CH)
+            _refill(tab, buf, big, kept, aux, dbg, width, HS, ITOPK, CH, DUMP)
             seen = width
-        valid = _fresh(tab, cand, cand >= 0, aux, HS, CH)
+        valid = _fresh(tab, cand, cand >= 0, aux, dbg, HS, CH, DUMP)
         seen += tl.sum(valid.to(tl.int32), axis=0)
         dc = _dist(q_ptr, x_ptr, qi, cand, valid, d, METRIC, DCH)
         ndist += tl.sum(valid.to(tl.int32), axis=0)
@@ -255,10 +267,10 @@ def _beam(q_ptr, x_ptr, links_ptr, entries_ptr, out_ptr, work_ptr, scratch_ptr, 
             cand = tl.load(links_ptr + parent.to(tl.int64) * DEG + g0 + lanes)
             cand = tl.where(halt, -1, cand)                          # halted: nothing expanded
             if seen + CH > limit:
-                _refill(tab, buf, big, kept, aux, width, HS, ITOPK, CH)
+                _refill(tab, buf, big, kept, aux, dbg, width, HS, ITOPK, CH, DUMP)
                 seen = width
             tl.device_assert((cand < 0) | (cand < n), "link out of range")
-            valid = _fresh(tab, cand, cand >= 0, aux, HS, CH)             # computed before, or repeated: dropped
+            valid = _fresh(tab, cand, cand >= 0, aux, dbg, HS, CH, DUMP)             # computed before, or repeated: dropped
             seen += tl.sum(valid.to(tl.int32), axis=0)
             dc = _dist(q_ptr, x_ptr, qi, cand, valid, d, METRIC, DCH)
             ndist += tl.sum(valid.to(tl.int32), axis=0)
@@ -373,7 +385,13 @@ def search(x: torch.Tensor, links: torch.Tensor, ent: torch.Tensor, q: np.ndarra
     found = out.cpu().numpy().astype(np.int64)             # synchronizes: a call's time is its GPU work's
     if nq and dump:                                        # the first program's chunk that came out of order
         rows = dbg.cpu().numpy().reshape(-1, 4, ch)
-        hit = np.flatnonzero(rows[:, 1].any(axis=1) | rows[:, 0].any(axis=1))
+        probe = np.flatnonzero(rows[:, 3, 0] >= 1_000_000)
+        if len(probe):
+            r = rows[probe[0]]
+            print(f"PROBE DUMP width {width}: program {probe[0]} of {len(probe)} with a probe past its bound", flush=True)
+            for name, row in (("cand", r[0]), ("h", r[1]), ("at", r[2]), ("pending", r[3] - 1_000_000)):
+                print(f"  {name:8}: " + " ".join(str(v) for v in row), flush=True)
+        hit = np.setdiff1d(np.flatnonzero(rows[:, 1].any(axis=1) | rows[:, 0].any(axis=1)), probe)
         if len(hit):
             r = rows[hit[0]]
             print(f"DUMP width {width}: program {hit[0]} of {len(hit)} with a chunk out of order; nok {r[3, 0]}", flush=True)
