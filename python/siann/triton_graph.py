@@ -128,25 +128,31 @@ def _below(arr, n, v, LOG: tl.constexpr):
 def _merge(buf, ckey, kept, cs, width, slots, lanes, big, flag, ITOPK: tl.constexpr, CH: tl.constexpr,
            LOG_I: tl.constexpr, LOG_C: tl.constexpr):
     """The kept set ``buf`` (sorted by key, flags aside) with the candidates ``ckey`` (nearer than its worst, big
-    elsewhere, none kept already) merged in, the nearest ``width`` kept: the candidates sorted, each kept and new
-    key placed at its index plus the number of the other set's keys below it (Metal's merge, siann._metal's
-    _GRAPH_MERGE), through ``kept`` (2 x ITOPK keys) and ``cs`` (CH keys) in scratch memory."""
+    elsewhere, none kept already) merged in, the nearest ``width`` kept: each new key placed at its rank among the
+    candidates plus the number of kept keys below it, each kept key at its index plus the number of new keys below
+    it (Metal's merge, siann._metal's _GRAPH_MERGE), through ``kept`` (2 x ITOPK keys) and ``cs`` (CH keys) in
+    scratch memory."""
     clean = tl.where(buf != big, buf & ~flag, big)
-    srt = tl.sort(ckey)
-    nok = tl.sum((srt < big).to(tl.int32), axis=0)
-    tl.store(cs + lanes, srt)
+    # each candidate's rank among the chunk (ties by lane), so that it is written straight to its sorted place:
+    # tl.sort is not relied on (on an NVIDIA GPU it returned an unsorted int64 block, 2026-12-25)
+    ok = ckey < big
+    rank = tl.sum(((ckey[None, :] < ckey[:, None]) | ((ckey[None, :] == ckey[:, None]) & (lanes[None, :] < lanes[:, None])))
+                  .to(tl.int32), axis=1)
+    nok = tl.sum(ok.to(tl.int32), axis=0)
+    tl.store(cs + rank, ckey)
     tl.store(kept + slots, clean)
     out = kept + ITOPK
     tl.store(out + slots, tl.full((ITOPK,), -1, tl.int64), mask=slots < width)   # a hole left would read -1
     tl.debug_barrier()
+    srt = tl.load(cs + lanes)
     nxt_c = tl.load(cs + lanes + 1, mask=lanes + 1 < CH, other=big)
     tl.device_assert(srt <= nxt_c, "candidates not sorted")
     nxt_k = tl.load(kept + slots + 1, mask=slots + 1 < width, other=big)
     tl.device_assert((slots >= width) | (clean <= nxt_k), "kept set not sorted")
-    pos_c = lanes + _below(kept, width, srt, LOG_I)
+    pos_c = rank + _below(kept, width, ckey, LOG_I)
     pos_k = slots + _below(cs, nok, clean, LOG_C)
     tl.store(out + pos_k, buf, mask=(slots < width) & (pos_k < width))
-    tl.store(out + pos_c, srt, mask=(lanes < nok) & (pos_c < width))
+    tl.store(out + pos_c, ckey, mask=ok & (pos_c < width))
     tl.debug_barrier()
     merged = tl.load(out + slots, mask=slots < width, other=big)
     tl.device_assert((slots >= width) | (merged != -1), "merge hole")
