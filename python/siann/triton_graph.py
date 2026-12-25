@@ -71,13 +71,41 @@ def _score(key):
 
 
 @triton.jit
-def _fresh(tab, cand, valid, HS: tl.constexpr, N: tl.constexpr):
+def _below_lanes(vals, aux, lanes, N: tl.constexpr):
+    """For each lane, how many lanes hold a smaller value, or an equal one at a lower lane: ``vals`` stored to ``aux``
+    and read back one lane at a time. A comparison matrix reduced over a lane axis counted one too many for a lane
+    on an NVIDIA GPU within this kernel (the T4, 2026-12-25), where these plain loads count right."""
+    tl.store(aux + lanes, vals.to(tl.int64))
+    tl.debug_barrier()
+    r = tl.zeros((N,), tl.int32)
+    for j in tl.static_range(N):
+        vj = tl.load(aux + j)
+        r += ((vj < vals) | ((vj == vals) & (j < lanes))).to(tl.int32)
+    tl.debug_barrier()
+    return r
+
+
+@triton.jit
+def _match_below(vals, aux, lanes, N: tl.constexpr):
+    """For each lane, whether a lower lane holds the same value (values below 0: none), through ``aux`` as above."""
+    tl.store(aux + lanes, vals.to(tl.int64))
+    tl.debug_barrier()
+    hits = tl.zeros((N,), tl.int32)
+    for j in tl.static_range(N):
+        vj = tl.load(aux + j)
+        hits += ((vj == vals) & (vj >= 0) & (j < lanes)).to(tl.int32)
+    tl.debug_barrier()
+    return hits > 0
+
+
+@triton.jit
+def _fresh(tab, cand, valid, aux, HS: tl.constexpr, N: tl.constexpr):
     """Which of ``cand`` (N lanes, where ``valid``) are not yet in this query's table of computed vectors ``tab``
     (HS slots, open addressing as Metal's, siann._metal's _GRAPH_SEEN), inserting them. A query's program owns its
     table, so plain loads and stores serve, no atomics: a vector repeated within ``cand`` is fresh at its first lane;
     lanes probing the same empty slot in a round leave it to the lowest, the others looking again in the next."""
     lanes = tl.arange(0, N)
-    rep = tl.max(((cand[:, None] == cand[None, :]) & (lanes[None, :] < lanes[:, None])).to(tl.int32), axis=1) > 0
+    rep = _match_below(tl.where(valid, cand, -1), aux, lanes, N)
     pending = valid & (~rep)
     fresh = valid & (lanes < 0)
     h = ((cand.to(tl.int64) * 2654435761) & (HS - 1)).to(tl.int32)
@@ -85,8 +113,7 @@ def _fresh(tab, cand, valid, HS: tl.constexpr, N: tl.constexpr):
         at = tl.load(tab + h, mask=pending, other=-2)
         seen = pending & (at == cand)
         empty = pending & (at == -1)
-        clash = tl.max((empty[None, :] & (h[None, :] == h[:, None]) & (lanes[None, :] < lanes[:, None])).to(tl.int32),
-                       axis=1) > 0
+        clash = empty & _match_below(tl.where(empty, h, -1), aux, lanes, N)
         win = empty & (~clash)
         tl.store(tab + h, cand, mask=win)
         tl.debug_barrier()
@@ -97,7 +124,7 @@ def _fresh(tab, cand, valid, HS: tl.constexpr, N: tl.constexpr):
 
 
 @triton.jit
-def _refill(tab, buf, big, kept, width, HS: tl.constexpr, ITOPK: tl.constexpr, CH: tl.constexpr):
+def _refill(tab, buf, big, kept, aux, width, HS: tl.constexpr, ITOPK: tl.constexpr, CH: tl.constexpr):
     """The table cleared and refilled with the kept candidates (Metal's, when three quarters full), CH at a time
     through ``kept`` in scratch memory, so that an insertion compares CH lanes pairwise, never the kept set's."""
     tl.store(tab + tl.arange(0, HS), tl.full((HS,), -1, tl.int32))
@@ -105,7 +132,7 @@ def _refill(tab, buf, big, kept, width, HS: tl.constexpr, ITOPK: tl.constexpr, C
     tl.debug_barrier()
     for c0 in range(0, width, CH):
         chunk = tl.load(kept + c0 + tl.arange(0, CH), mask=c0 + tl.arange(0, CH) < width, other=big)
-        _fresh(tab, (chunk & 0x7FFFFFFF).to(tl.int32), chunk != big, HS, CH)
+        _fresh(tab, (chunk & 0x7FFFFFFF).to(tl.int32), chunk != big, aux, HS, CH)
     tl.debug_barrier()
 
 
@@ -125,7 +152,7 @@ def _below(arr, n, v, LOG: tl.constexpr):
 
 
 @triton.jit
-def _merge(buf, ckey, kept, cs, width, slots, lanes, big, flag, ITOPK: tl.constexpr, CH: tl.constexpr,
+def _merge(buf, ckey, kept, cs, aux, width, slots, lanes, big, flag, ITOPK: tl.constexpr, CH: tl.constexpr,
            LOG_I: tl.constexpr, LOG_C: tl.constexpr, dbg=None, DUMP: tl.constexpr = False):
     """The kept set ``buf`` (sorted by key, flags aside) with the candidates ``ckey`` (nearer than its worst, big
     elsewhere, none kept already) merged in, the nearest ``width`` kept: each new key placed at its rank among the
@@ -133,11 +160,9 @@ def _merge(buf, ckey, kept, cs, width, slots, lanes, big, flag, ITOPK: tl.conste
     it (Metal's merge, siann._metal's _GRAPH_MERGE), through ``kept`` (2 x ITOPK keys) and ``cs`` (CH keys) in
     scratch memory."""
     clean = tl.where(buf != big, buf & ~flag, big)
-    # each candidate's rank among the chunk (ties by lane), so that it is written straight to its sorted place:
-    # tl.sort is not relied on (on an NVIDIA GPU it returned an unsorted int64 block, 2026-12-25)
+    # each candidate's rank among the chunk (ties by lane), so that it is written straight to its sorted place
     ok = ckey < big
-    rank = tl.sum(((ckey[None, :] < ckey[:, None]) | ((ckey[None, :] == ckey[:, None]) & (lanes[None, :] < lanes[:, None])))
-                  .to(tl.int32), axis=1)
+    rank = _below_lanes(ckey, aux, lanes, CH)
     nok = tl.sum(ok.to(tl.int32), axis=0)
     tl.store(cs + rank, ckey)
     tl.store(kept + slots, clean)
@@ -176,8 +201,9 @@ def _beam(q_ptr, x_ptr, links_ptr, entries_ptr, out_ptr, work_ptr, scratch_ptr, 
           DUMP: tl.constexpr):
     qi = tl.program_id(0)
     dbg = dbg_ptr + qi.to(tl.int64) * (4 * CH)
-    kept = scratch_ptr + qi.to(tl.int64) * (2 * ITOPK + CH)       # this query's merge buffers
+    kept = scratch_ptr + qi.to(tl.int64) * (2 * ITOPK + 2 * CH)   # this query's merge buffers
     cs = kept + 2 * ITOPK
+    aux = cs + CH                                                 # and a chunk's own exchange
     tab = table_ptr + qi.to(tl.int64) * HS                        # and its table of computed vectors
     tl.store(tab + tl.arange(0, HS), tl.full((HS,), -1, tl.int32))
     tl.debug_barrier()
@@ -194,9 +220,9 @@ def _beam(q_ptr, x_ptr, links_ptr, entries_ptr, out_ptr, work_ptr, scratch_ptr, 
     for e0 in range(0, count, CH):                   # the entries, CH at a time, the nearest width kept (Metal's)
         cand = tl.load(entries_ptr + e0 + lanes, mask=e0 + lanes < count, other=-1)
         if seen + CH > limit:
-            _refill(tab, buf, big, kept, width, HS, ITOPK, CH)
+            _refill(tab, buf, big, kept, aux, width, HS, ITOPK, CH)
             seen = width
-        valid = _fresh(tab, cand, cand >= 0, HS, CH)
+        valid = _fresh(tab, cand, cand >= 0, aux, HS, CH)
         seen += tl.sum(valid.to(tl.int32), axis=0)
         dc = _dist(q_ptr, x_ptr, qi, cand, valid, d, METRIC, DCH)
         ndist += tl.sum(valid.to(tl.int32), axis=0)
@@ -204,7 +230,7 @@ def _beam(q_ptr, x_ptr, links_ptr, entries_ptr, out_ptr, work_ptr, scratch_ptr, 
         worst = tl.max(tl.where(active, tl.where(buf != big, buf & ~flag, big), small), axis=0)
         ckey = tl.where(ckey < worst, ckey, big)
         if tl.min(ckey, axis=0) < big:
-            buf = _merge(buf, ckey, kept, cs, width, slots, lanes, big, flag, ITOPK, CH, LOG_I, LOG_C, dbg, DUMP)
+            buf = _merge(buf, ckey, kept, cs, aux, width, slots, lanes, big, flag, ITOPK, CH, LOG_I, LOG_C, dbg, DUMP)
     unexp = ((buf & flag) == 0) & (buf != big)
     go = tl.sum(unexp.to(tl.int32), axis=0) > 0
     it = 0
@@ -229,10 +255,10 @@ def _beam(q_ptr, x_ptr, links_ptr, entries_ptr, out_ptr, work_ptr, scratch_ptr, 
             cand = tl.load(links_ptr + parent.to(tl.int64) * DEG + g0 + lanes)
             cand = tl.where(halt, -1, cand)                          # halted: nothing expanded
             if seen + CH > limit:
-                _refill(tab, buf, big, kept, width, HS, ITOPK, CH)
+                _refill(tab, buf, big, kept, aux, width, HS, ITOPK, CH)
                 seen = width
             tl.device_assert((cand < 0) | (cand < n), "link out of range")
-            valid = _fresh(tab, cand, cand >= 0, HS, CH)             # computed before, or repeated: dropped
+            valid = _fresh(tab, cand, cand >= 0, aux, HS, CH)             # computed before, or repeated: dropped
             seen += tl.sum(valid.to(tl.int32), axis=0)
             dc = _dist(q_ptr, x_ptr, qi, cand, valid, d, METRIC, DCH)
             ndist += tl.sum(valid.to(tl.int32), axis=0)
@@ -246,9 +272,14 @@ def _beam(q_ptr, x_ptr, links_ptr, entries_ptr, out_ptr, work_ptr, scratch_ptr, 
                 ok = ckey < big
                 tl.store(kept + slots, clean)
                 tl.debug_barrier()
-                r = _below(kept, width, ckey, LOG_I) + tl.sum(
-                    ((ckey[None, :] < ckey[:, None]) & ok[None, :] & (lanes[None, :] < lanes[:, None])).to(tl.int32),
-                    axis=1)
+                earlier = tl.zeros((CH,), tl.int32)               # lanes before it whose key is below its own
+                tl.store(aux + lanes, ckey)
+                tl.debug_barrier()
+                for jj in tl.static_range(CH):
+                    vj = tl.load(aux + jj)
+                    earlier += ((vj < ckey) & (vj < big) & (jj < lanes)).to(tl.int32)
+                tl.debug_barrier()
+                r = _below(kept, width, ckey, LOG_I) + earlier
                 tl.debug_barrier()
                 rf = r.to(tl.float32)
                 w = tl.where(rf > 0.0, tl.exp(-tl.exp(beta * tl.log(tl.maximum(rf, 1e-30) / tau))), 1.0)
@@ -258,7 +289,7 @@ def _beam(q_ptr, x_ptr, links_ptr, entries_ptr, out_ptr, work_ptr, scratch_ptr, 
                 rank = tl.sum((clean < cmin).to(tl.int32), axis=0)
                 progress = progress | ((cmin < big) & (rank < tl.minimum(tl.maximum(depth, K), width)))
             if tl.min(ckey, axis=0) < big:
-                buf = _merge(buf, ckey, kept, cs, width, slots, lanes, big, flag, ITOPK, CH, LOG_I, LOG_C, dbg, DUMP)
+                buf = _merge(buf, ckey, kept, cs, aux, width, slots, lanes, big, flag, ITOPK, CH, LOG_I, LOG_C, dbg, DUMP)
         if DECAY:
             progress = util > eps
         stalled = tl.where(halt, stalled, tl.where(progress, 0, stalled + 1))
@@ -325,8 +356,8 @@ def search(x: torch.Tensor, links: torch.Tensor, ent: torch.Tensor, q: np.ndarra
         w, deg = blocks(width), int(links.shape[1])
         ch = min(LANES, deg)
         hs = table_slots(width, ch)
-        chunk = max(1, min(nq, SCRATCH_BYTES // (8 * (2 * w + ch) + 4 * hs)))
-        scratch = torch.empty(chunk * (2 * w + ch), dtype=torch.int64, device=x.device)
+        chunk = max(1, min(nq, SCRATCH_BYTES // (8 * (2 * w + 2 * ch) + 4 * hs)))
+        scratch = torch.empty(chunk * (2 * w + 2 * ch), dtype=torch.int64, device=x.device)
         table = torch.empty(chunk * hs, dtype=torch.int32, device=x.device)
         dump = bool(__import__('os').environ.get('SIANN_TRITON_DUMP'))
         dbg = torch.zeros(chunk * 4 * ch if dump else 1, dtype=torch.int64, device=x.device)
