@@ -48,7 +48,7 @@ its progress every few minutes. Copy the whole output back. Risks named: the Glo
     s.code("Install siann, FAISS and cuVS", 3, install + 'pip("h5py", "pytest")\n' + CUVS + SELF_CHECK.format(
         version=a.siann_test, sha=a.sha))
     s.code("Fetch siann's repository at the build's commit", 0, TESTS_FETCH.format(sha=a.sha))
-    s.shell("siann's NVIDIA tests", 4, "python -m pytest -q -p no:cacheprovider "
+    s.shell("siann's NVIDIA tests", 4, "python -m pytest -v -p no:cacheprovider "
             + " ".join(f"siann-src/*/python/tests/{t}" for t in TESTS))
     for name in SCRIPTS:
         s.write(name, (HERE / name).read_text(encoding="utf-8"))

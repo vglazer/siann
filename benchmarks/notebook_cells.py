@@ -63,6 +63,9 @@ class Steps:
     def shell(self, title, minutes, command, optional=False):
         """A step running one shell command (unbuffered Python, so its lines appear as they come), through
         notebook_run.run: the platforms' known noise left out, the exit code recorded."""
+        # notebook_run reads a line at a time: pytest's quiet dots stay unseen until a line of them ends
+        if "pytest" in command and " -v" not in command:
+            raise ValueError(f"step {title!r}: pytest in a notebook runs with -v (a line per test, seen as it ends)")
         # IPython's "!" expanded {expressions} in a command (BUDGET's); an f-string expands them alike
         text = f'f"""{command}"""' if "{" in command else repr(command)
         assert '"""' not in command

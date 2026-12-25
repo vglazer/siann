@@ -101,7 +101,7 @@ download `cuvs_format6.zip` (step "cuVS's format 6") from the output panel where
     s.code("Install siann, FAISS and cuVS", 3, install + 'pip("h5py", "pytest")\n' + CUVS + SELF_CHECK.format(
         version=a.siann_test, sha=a.sha))
     s.code("Fetch siann's repository at the build's commit", 0, TESTS_FETCH.format(sha=a.sha))
-    s.shell("siann's NVIDIA tests", 2, "python -m pytest -q -p no:cacheprovider "
+    s.shell("siann's NVIDIA tests", 2, "python -m pytest -v -p no:cacheprovider "
             + " ".join(f"siann-src/*/python/tests/{t}" for t in TESTS))
     for name in SCRIPTS:
         s.write(name, (HERE / name).read_text(encoding="utf-8"))
@@ -111,7 +111,7 @@ download `cuvs_format6.zip` (step "cuVS's format 6") from the output panel where
     s.shell("cuVS's format 6, against a newer cuVS installed apart", 4, "python -u nvidia_format6.py")
     s.shell("The rules on Triton, timed (GloVe-100)", 10,
             "python -u nvidia_degree_rules.py --dataset glove --n 1200000 --budget 1200")
-    s.shell("siann's whole test suite", 12, "python -m pytest -q -p no:cacheprovider siann-src/*/python/tests")
+    s.shell("siann's whole test suite", 12, "python -m pytest -v -p no:cacheprovider siann-src/*/python/tests")
     s.shell("cuVS's graph: cuVS's search against siann's (SIFT1M)", 5,
             "python -u nvidia_three_way.py --n 1000000 --budget 600")
     s.shell("cuVS's graph: cuVS's search against siann's (GloVe-100)", 8,

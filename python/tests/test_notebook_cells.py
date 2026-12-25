@@ -120,3 +120,11 @@ def test_a_patch_cell_reports_its_start_and_end(capsys):
     out = capsys.readouterr().out
     assert out.startswith("patch: rerun, about 1 min: started ") and re.search(r"^\d\d:\d\d:\d\d hi$", out, re.MULTILINE)
     assert "patch: rerun: ok, done in " in out
+
+
+def test_a_quiet_pytest_step_is_refused():
+    """The runner reads a line at a time, so pytest's dots would show only once a line of them ends."""
+    s = notebook_cells.Steps()
+    with pytest.raises(ValueError, match="-v"):
+        s.shell("Tests", 2, "python -m pytest -q tests")
+    s.shell("Tests", 2, "python -m pytest -v tests")
