@@ -421,7 +421,10 @@ Triton scans it), so a wider cap can cost more than the rule saves, where on the
 GloVe-100 at 64 links, a cap of 1.5 ran at 0.70-0.82 of the width alone's speed on an NVIDIA T4 (`nvidia_degree_rules.py
 --rows rules`, `nvidia_release_t4_2.txt`) and at 0.70-1.49 on Apple's M3 Max by batch size; at the GPU's own width
 Adaptive Beam Search ran 1.00-1.17 times as fast as the width alone on the M3 Max, at the same recall
-(`metal_rules_timing.py`, `metal_rules_timing_mac.txt`). On GloVe-100's first 200,000 vectors the GPU keeps gamma
+(`metal_rules_timing.py`, `metal_rules_timing_mac.txt`); on NYTimes-256 1.00-1.38 times, at recall 0.9436 against
+0.9441; and Terminus, on Music-100 by inner product, 1.04-1.24 times, though at held-out recall 0.9434 against the
+width alone's 0.9504, below the target its calibration reached (`metal_rules_timing_nytimes_mac.txt`,
+`metal_rules_timing_music100_mac.txt`; at batches of 100 every rule ran level with the width alone). On GloVe-100's first 200,000 vectors the GPU keeps gamma
 0.079, saving 28% of its work, against the CPU's 0.065 saving 23% of its distances; Terminus at depth 64, patience 42
 against the CPU's 23, 19% against 14% (`metal_rules.py`, `metal_rules_mac.txt`). `index.stop["gpu"]` gives them.
 Triton's search is slow at wide beams (about 140 queries per second at width 329 on the T4), which its next kernel

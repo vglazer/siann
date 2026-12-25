@@ -1,0 +1,17 @@
+# siann 4.0.0 (commit 25df465fa425), macOS-15.6.1-arm64-arm-64bit; started 01:54:51 UTC
+nytimes: cosine
+  build 1, own width: GPU rule abs gamma 0.137, width 348 (alone 348)
+  build 1: built in 18 s (the same graph: True); recall@10 width alone #1 0.9441, rules, own width #1 0.9436; 01:55:10 UTC
+  build 2, own width: GPU rule abs gamma 0.137, width 348 (alone 348)
+  build 2: built in 18 s (the same graph: True); recall@10 width alone #2 0.9441, rules, own width #2 0.9436; 01:55:28 UTC
+  batch 1: width alone #1 176; rules, own width #1 220; width alone #2 176; rules, own width #2 220 q/s (01:55:40 UTC)
+  batch 100: width alone #1 12,499; rules, own width #1 12,464; width alone #2 12,091; rules, own width #2 12,522 q/s (01:55:52 UTC)
+  batch 1,000: width alone #1 36,436; rules, own width #1 50,169; width alone #2 36,406; rules, own width #2 50,231 q/s (01:56:05 UTC)
+  batch 9,000: width alone #1 31,433; rules, own width #1 42,952; width alone #2 31,405; rules, own width #2 42,764 q/s (01:56:26 UTC)
+queries per second, Metal (median of the interleaved rounds [lowest, highest]):
+                                                 1                     100                   1,000                   9,000
+width alone #1                       176 [172-177]    12,499 [10,764-12,527]    36,436 [35,415-36,790]    31,433 [31,374-31,684]
+rules, own width #1                  220 [211-243]    12,464 [9,963-12,552]    50,169 [49,123-50,236]    42,952 [42,637-43,267]
+width alone #2                       176 [172-177]    12,091 [11,744-12,528]    36,406 [35,835-38,438]    31,405 [31,182-31,625]
+rules, own width #2                  220 [212-243]    12,522 [12,495-12,540]    50,231 [49,419-50,429]    42,764 [42,530-43,161]
+# done 01:56:26 UTC

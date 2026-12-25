@@ -1,14 +1,17 @@
-"""The early-termination rules on Apple's GPU, timed: GloVe-100 (all of it, cosine) at 64 links, recall target 0.95
+"""The early-termination rules on Apple's GPU, timed: GloVe-100 (all of it, cosine; or NYTimes-256, cosine, or
+Music-100, inner product: --dataset) at 64 links, recall target 0.95
 (calibration on test queries 0-999, recall@10 on 1,000-9,999), siann's Metal search through MLX. Per build, two
 indexes over the same vectors (the same graph: siann's build is repeatable here, and the script checks the links
 match): the GPU's rules tuned with its width a cap of 1.5 times the width alone (`siann._graph.GPU_STOP_CAP`, as
 calibration did before 2026-12-25), and tuned at the GPU's own width (cap 1.0, the default since). Three rows a build, timed together (timing.interleaved,
 --rounds rounds, the order reversed every other round, the test queries rotated alike for every row): the width alone
 (its rules off), the rules with the 1.5 cap, and the rules at the GPU's own width. Each build and each batch size
-prints as it finishes, with the time of day. Writes `results/metal_rules_timing_mac.txt` through `tee`.
+prints as it finishes, with the time of day. With --variants own (the default since 2026-12-25), the width alone against the rules at the GPU's own width alone,
+one index a build. Writes `results/metal_rules_timing_<dataset>_mac.txt` through `tee` (GloVe's first run, with both
+variants: `metal_rules_timing_mac.txt`).
 Run on mains power, nothing else heavy running.
 
-    uv run --group bench python metal_rules_timing.py | tee results/metal_rules_timing_mac.txt
+    uv run --group bench python metal_rules_timing.py --dataset nytimes | tee results/metal_rules_timing_nytimes_mac.txt
 """
 import argparse
 import platform
@@ -46,43 +49,55 @@ def rate(call, q: np.ndarray, b: int, seconds: float) -> float:
     return done / (time.perf_counter() - start)
 
 
-def build(xb, cal, cap: float):
+METRIC = {"glove": "cosine", "nytimes": "cosine", "music100": "ip"}
+
+
+def build(xb, cal, cap: float, metric: str):
     default = siann._graph.GPU_STOP_CAP
     siann._graph.GPU_STOP_CAP = cap
     try:
-        return siann.Index(xb, "cosine", recall=TARGET, kind="graph", calibration_queries=cal, graph_degree=64)
+        return siann.Index(xb, metric, recall=TARGET, kind="graph", calibration_queries=cal, graph_degree=64)
     finally:
         siann._graph.GPU_STOP_CAP = default
 
 
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("--n", type=int, default=None, help="GloVe's first n vectors (all by default; fewer to try it)")
+    p.add_argument("--dataset", choices=tuple(METRIC), default="glove",
+                   help="GloVe-100 or NYTimes-256 (cosine), or Music-100 (inner product: Terminus alone applies)")
+    p.add_argument("--variants", choices=("own", "both"), default="own",
+                   help="own: the width alone against the rules at the GPU's own width; both: also the cap of 1.5")
+    p.add_argument("--n", type=int, default=None, help="the first n vectors (all by default; fewer to try it)")
     p.add_argument("--builds", type=int, default=2)
     p.add_argument("--rounds", type=int, default=5)
     p.add_argument("--seconds", type=float, default=0.5, help="timed seconds per measurement")
     p.add_argument("--batches", type=int, nargs="+", default=[1, 100, 1000, 9000])
     a = p.parse_args()
     print(f"# siann {siann_label()}, {platform.platform()}; started {now()}", flush=True)
-    xb, xq = load("glove", 10_000)
+    metric = METRIC[a.dataset]
+    print(f"{a.dataset}: {metric}", flush=True)
+    xb, xq = load(a.dataset, 10_000)
     xb = np.ascontiguousarray(xb[:a.n] if a.n else xb, dtype=np.float32)
     cal, test = xq[:1000], np.ascontiguousarray(xq[1000:10_000])
-    truth = siann.Index(xb, "cosine").search(test, K).indices
+    truth = siann.Index(xb, metric).search(test, K).indices
     rows = {}
     for b in range(a.builds):
         t = time.perf_counter()
-        capped, own = build(xb, cal, 1.5), build(xb, cal, 1.0)
-        same = np.array_equal(capped._ivf.graph.links(), own._ivf.graph.links())
+        own = build(xb, cal, 1.0, metric)
+        capped = build(xb, cal, 1.5, metric) if a.variants == "both" else None
+        same = capped is None or np.array_equal(capped._ivf.graph.links(), own._ivf.graph.links())
         for label, index in (("cap 1.5", capped), ("own width", own)):
+            if index is None:
+                continue
             g, tried = index._ivf.graph, getattr(index, "_stop_tried_gpu", None) or {}
             gpu = index.stop["gpu"] or {}
             setting = (f" gamma {gpu['gamma']:.3f}" if gpu.get("gamma") is not None else "") + (
                 f" depth {gpu['depth']} patience {gpu['patience']}" if gpu.get("patience") else "")
             print(f"  build {b + 1}, {label}: GPU rule {gpu.get('rule', 'none')}{setting}, width {g.itopk} "
                   f"(alone {tried.get('width', g.itopk)})", flush=True)
-        alone_w = int((capped._stop_tried_gpu or {}).get("width", capped._ivf.graph.itopk))
+        alone_w = int((own._stop_tried_gpu or {}).get("width", own._ivf.graph.itopk))
 
-        def width_alone(qq, index=capped, w=alone_w):
+        def width_alone(qq, index=own, w=alone_w):
             return index._ivf.search(qq, K, index.nprobe, "gpu-graph", width=w, rules=(None, None))
 
         def rules_capped(qq, index=capped):
@@ -90,10 +105,12 @@ def main() -> None:
 
         def rules_own(qq, index=own):
             return index._ivf.search(qq, K, index.nprobe, "gpu-graph")
-        for label, call in (("width alone", width_alone), ("rules, cap 1.5", rules_capped),
-                            ("rules, own width", rules_own)):
+        calls = [("width alone", width_alone), ("rules, own width", rules_own)]
+        if capped is not None:
+            calls.insert(1, ("rules, cap 1.5", rules_capped))
+        for label, call in calls:
             rows[f"{label} #{b + 1}"] = (call, recall(call(test), truth))
-        print(f"  build {b + 1}: two indexes in {time.perf_counter() - t:.0f} s (the same graph: {same}); recall@10 "
+        print(f"  build {b + 1}: built in {time.perf_counter() - t:.0f} s (the same graph: {same}); recall@10 "
               + ", ".join(f"{k} {v[1]:.4f}" for k, v in rows.items() if k.endswith(f"#{b + 1}")) + f"; {now()}",
               flush=True)
     shift = len(test) // a.rounds
