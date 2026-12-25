@@ -1,17 +1,17 @@
-"""Writes benchmarks/colab/nvidia_cuvs_export.ipynb, for Kaggle or Colab with a T4 GPU: graphs built by cuVS alone,
+"""Writes benchmarks/notebooks/nvidia_cuvs_export.ipynb, for Kaggle or Colab with a T4 GPU: graphs built by cuVS alone,
 without siann, saved as cuVS saves them (cuvs_export.py, embedded here, so that the notebook and the script cannot
 drift apart), for siann's import of outside graphs. cuVS is installed where missing (Kaggle's and Colab's images
 come with it). About 5 minutes; the output to keep is cuvs_export.zip. With --glove, nvidia_cuvs_glove.ipynb
 instead: cuVS's graph of all of GloVe-100 (normalized, by L2), saved without the vectors, in cuvs_glove.zip.
 
-    python make_colab_nvidia_cuvs_export.py
-    python make_colab_nvidia_cuvs_export.py --glove
+    python make_notebook_nvidia_cuvs_export.py
+    python make_notebook_nvidia_cuvs_export.py --glove
 """
 import argparse
 import json
 from pathlib import Path
 
-from colab_cells import Steps, notebook
+from notebook_cells import Steps, notebook
 
 HERE = Path(__file__).parent
 
@@ -61,7 +61,7 @@ def main() -> None:
                '"pip", "install", "-q", "h5py"], check=False, timeout=120)\n')
         s.write("cuvs_export.py", (HERE / "cuvs_export.py").read_text(encoding="utf-8"))
         s.shell("Build and save GloVe's graph", 8, "python -u cuvs_export.py --glove")
-        out = HERE / "colab" / "nvidia_cuvs_glove.ipynb"
+        out = HERE / "notebooks" / "nvidia_cuvs_glove.ipynb"
         out.write_text(json.dumps(notebook(s.cells(), "GPU"), indent=1) + "\n", encoding="utf-8")
         print(out)
         return
@@ -78,7 +78,7 @@ the last step back, and download `cuvs_export.zip` (Kaggle: the Output panel, /k
     s.code("Check cuVS", 1, INSTALL)
     s.write("cuvs_export.py", (HERE / "cuvs_export.py").read_text(encoding="utf-8"))
     s.shell("Build and save the graphs", 3, "python -u cuvs_export.py --n 200000")
-    out = HERE / "colab" / "nvidia_cuvs_export.ipynb"
+    out = HERE / "notebooks" / "nvidia_cuvs_export.ipynb"
     out.write_text(json.dumps(notebook(s.cells(), "GPU"), indent=1) + "\n", encoding="utf-8")
     print(out)
 

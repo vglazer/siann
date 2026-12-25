@@ -1,15 +1,15 @@
-"""Writes benchmarks/colab/triton_graph.ipynb, for Kaggle or Colab with a T4 GPU, finishing within 5 minutes when run
+"""Writes benchmarks/notebooks/triton_graph.ipynb, for Kaggle or Colab with a T4 GPU, finishing within 5 minutes when run
 with Run All: siann's latest release installed, then triton_graph_probe.py (embedded here, so that the notebook and
 the script cannot drift apart): its check on small data, then the benchmark on SIFT's first 200,000 vectors, a
 CAGRA graph built there and searched by a beam search in Triton, against siann's exact search on the GPU and
 siann's graph search on the CPU, and where cuVS is installed, against cuVS's CAGRA on the same vectors.
 
-    python make_colab_graph.py
+    python make_notebook_graph.py
 """
 import json
 from pathlib import Path
 
-from colab_cells import BUDGET, Steps, notebook
+from notebook_cells import BUDGET, Steps, notebook
 
 HERE = Path(__file__).parent
 
@@ -67,7 +67,7 @@ output of the last two steps back.
     s.write("triton_graph_probe.py", (HERE / "triton_graph_probe.py").read_text(encoding="utf-8"))
     s.shell("Check on small data", 0, "python -u triton_graph_probe.py --check")
     s.shell("Benchmark on SIFT", 3, f"python -u triton_graph_probe.py --bench --budget {BUDGET}")
-    out = HERE / "colab" / "triton_graph.ipynb"
+    out = HERE / "notebooks" / "triton_graph.ipynb"
     out.write_text(json.dumps(notebook(s.cells(), "GPU"), indent=1) + "\n", encoding="utf-8")
     print(out)
 

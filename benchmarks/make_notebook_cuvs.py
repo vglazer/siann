@@ -1,14 +1,14 @@
 """Writes two notebooks to run on Colab or Kaggle with an NVIDIA GPU (a T4 or newer), each installing cuVS and
 writing out cuvs_probe.py (embedded here, so the notebooks and the script cannot drift apart):
-benchmarks/colab/cuvs_capabilities.ipynb checks which metrics and data types cuVS's brute force, IVF-Flat and
-CAGRA accept; benchmarks/colab/cuvs_cagra.ipynb builds a CAGRA graph on SIFT1M and saves it for siann to read.
+benchmarks/notebooks/cuvs_capabilities.ipynb checks which metrics and data types cuVS's brute force, IVF-Flat and
+CAGRA accept; benchmarks/notebooks/cuvs_cagra.ipynb builds a CAGRA graph on SIFT1M and saves it for siann to read.
 
-    python make_colab_cuvs.py
+    python make_notebook_cuvs.py
 """
 import json
 from pathlib import Path
 
-from colab_cells import BUDGET, notebook, numbered
+from notebook_cells import BUDGET, notebook, numbered
 
 HERE = Path(__file__).parent
 
@@ -66,7 +66,7 @@ print("cuVS", "works" if works("from cuvs.neighbors import brute_force, cagra, i
 def write(name, intro, cells, plan):
     nb = notebook(numbered([md(intro)] + shared() + cells, [("Which GPU", 0), ("Install cuVS where missing", 1),
                                                              ("Write cuvs_probe.py", 0)] + plan), "GPU")
-    out = HERE / "colab" / name
+    out = HERE / "notebooks" / name
     out.write_text(json.dumps(nb, indent=1) + "\n", encoding="utf-8")
     print(out)
 

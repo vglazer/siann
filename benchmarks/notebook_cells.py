@@ -1,4 +1,4 @@
-"""Cells for the notebooks the user runs on Colab or Kaggle (make_colab_*.py): every code cell says, when it
+"""Cells for the notebooks the user runs on Colab or Kaggle (make_notebook_*.py): every code cell says, when it
 starts and when it ends, which step it is out of how many, about how long it takes, and what to run next.
 
     steps = Steps()

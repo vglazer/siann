@@ -3,7 +3,7 @@ siann's own CPU search (through siann._cpu.Core) at a range of search widths (ef
 and queries per second on a batch of test queries (all cores, a thread per query), and the width and speed at
 which each graph reaches the recall target. siann's graph: each vector's 64 nearest by siann's IVF searching the
 base vectors (on the GPU), then CAGRA's optimization in Rust (siann._graph_build). mlxvs's: mlxvs.CagraIndex's
-default build. cuVS's: the links a Kaggle T4 built (benchmarks/colab/cuvs_cagra.ipynb; SIFT1M only), read from
+default build. cuVS's: the links a Kaggle T4 built (benchmarks/notebooks/cuvs_cagra.ipynb; SIFT1M only), read from
 ../cagra_sift_links.npy where present. Also the rough graph's own quality: the share of each vector's true 64
 nearest it holds, on a sample.
 

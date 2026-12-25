@@ -1,17 +1,17 @@
-"""Writes benchmarks/colab/torchtpu_pallas.ipynb, for Colab with a TPU, finishing within 10 minutes when run with
+"""Writes benchmarks/notebooks/torchtpu_pallas.ipynb, for Colab with a TPU, finishing within 10 minutes when run with
 Run All: TorchTPU installed and checked (the device "tpu", ``torch.tpu.pallas.jax_op``, JAX beside it), then
 torchtpu_pallas_probe.py (siann's Pallas kernels from tpu_select_probe.py, run from PyTorch through ``jax_op``,
 against PyTorch's own exact search on the TPU), then tpu_select_probe.py (the same kernels from JAX itself, in its
 own process, for what the PyTorch route costs). Both scripts are embedded here, so the notebook and the scripts
 cannot drift apart.
 
-    python make_colab_torchtpu_pallas.py
+    python make_notebook_torchtpu_pallas.py
 """
 import json
 from pathlib import Path
 
-from colab_cells import Steps, notebook
-from make_colab_tpu import TORCH_INSTALL, WHICH_TPU
+from make_notebook_tpu import TORCH_INSTALL, WHICH_TPU
+from notebook_cells import Steps, notebook
 
 HERE = Path(__file__).parent
 TOTAL = 600
@@ -63,7 +63,7 @@ Copy the output of the last two steps back.
     s.write("torchtpu_pallas_probe.py", (HERE / "torchtpu_pallas_probe.py").read_text(encoding="utf-8"))
     s.shell("siann's Pallas kernels from PyTorch", 4, f"python -u torchtpu_pallas_probe.py --budget {budget(420)}")
     s.shell("The same kernels from JAX", 2, f"python -u tpu_select_probe.py --budget {budget(570)}")
-    out = HERE / "colab" / "torchtpu_pallas.ipynb"
+    out = HERE / "notebooks" / "torchtpu_pallas.ipynb"
     out.write_text(json.dumps(notebook(s.cells(), "TPU"), indent=1) + "\n", encoding="utf-8")
     print(out)
 

@@ -1,16 +1,16 @@
-"""Writes benchmarks/colab/tpu_backend.ipynb, for Colab with a TPU, finishing within 15 minutes when run with Run All:
+"""Writes benchmarks/notebooks/tpu_backend.ipynb, for Colab with a TPU, finishing within 15 minutes when run with Run All:
 TorchTPU installed and checked, siann built from a branch of its repository (its TPU backend is not yet released;
 Rust is installed for the build), then tpu_backend_check.py (embedded here, so the notebook and the script cannot
 drift apart): siann's TPU backend checked, each check PASS or FAIL, and timed against the CPU.
 
-    python make_colab_tpu_backend.py
+    python make_notebook_tpu_backend.py
 """
 import json
 from pathlib import Path
 
-from colab_cells import Steps, notebook
-from make_colab_torchtpu_pallas import READY
-from make_colab_tpu import TORCH_INSTALL, WHICH_TPU
+from make_notebook_torchtpu_pallas import READY
+from make_notebook_tpu import TORCH_INSTALL, WHICH_TPU
+from notebook_cells import Steps, notebook
 
 HERE = Path(__file__).parent
 TOTAL = 900
@@ -57,7 +57,7 @@ CPU. Copy the output of the last step back.
     s.write("provenance.py", (HERE / "provenance.py").read_text(encoding="utf-8"))   # which siann ran
     s.write("tpu_backend_check.py", (HERE / "tpu_backend_check.py").read_text(encoding="utf-8"))
     s.shell("Check siann's TPU backend", 4, "python -u tpu_backend_check.py")
-    out = HERE / "colab" / "tpu_backend.ipynb"
+    out = HERE / "notebooks" / "tpu_backend.ipynb"
     out.write_text(json.dumps(notebook(s.cells(), "TPU"), indent=1) + "\n", encoding="utf-8")
     print(out)
 

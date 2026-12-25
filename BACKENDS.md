@@ -144,7 +144,7 @@ https://download.pytorch.org/whl/cpu`.
   times; and batches of 10,000 over a million vectors, whose distance matrix PyTorch's search cannot fit in the
   TPU's 16 GB.
 - **What has been checked:** on a TPU v5e (Colab), siann's TPU backend passes every check of
-  `benchmarks/tpu_backend_check.py` (`benchmarks/colab/tpu_backend.ipynb`, `tpu_backend_check_v5e.txt`): exact search
+  `benchmarks/tpu_backend_check.py` (`benchmarks/notebooks/tpu_backend.ipynb`, `tpu_backend_check_v5e.txt`): exact search
   there finds the CPU's neighbors by L2, cosine and inner product, at k = 1, 10 and 100 and batches of 1 to 5,000;
   L1 and k above 128 run on the CPU; an IVF index keeps approximate search on the CPU. Over 200,000 vectors of 128
   dimensions it searched 48,000-144,000 queries per second in batches of 100-4,096. In CI it runs on PyTorch's CPU

@@ -1,16 +1,16 @@
-"""Writes benchmarks/colab/nvidia_cuvs.ipynb, for Kaggle or Colab with a T4 GPU, finishing within 5 minutes when
+"""Writes benchmarks/notebooks/nvidia_cuvs.ipynb, for Kaggle or Colab with a T4 GPU, finishing within 5 minutes when
 run with Run All: siann installed as for nvidia_exact.ipynb (its latest wheel, the main branch's Python files laid
 over it), cuVS where missing (Colab comes with it), then nvidia_cuvs.py and nvidia_graph.py, whose helpers it
 uses (embedded here, so that the notebook and the scripts cannot drift apart): cuVS as siann's plug-in, building
 and searching graphs through siann.Index, against siann's own builder and Triton search.
 
-    python make_colab_nvidia_cuvs.py
+    python make_notebook_nvidia_cuvs.py
 """
 import json
 from pathlib import Path
 
-from colab_cells import BUDGET, Steps, notebook
-from make_colab_nvidia import FILES
+from make_notebook_nvidia import FILES
+from notebook_cells import BUDGET, Steps, notebook
 
 HERE = Path(__file__).parent
 
@@ -89,7 +89,7 @@ output of the last step back.
     s.write("nvidia_graph.py", (HERE / "nvidia_graph.py").read_text(encoding="utf-8"))
     s.write("nvidia_cuvs.py", (HERE / "nvidia_cuvs.py").read_text(encoding="utf-8"))
     s.shell("Check and benchmark", 3, f"python -u nvidia_cuvs.py --budget {BUDGET}")
-    out = HERE / "colab" / "nvidia_cuvs.ipynb"
+    out = HERE / "notebooks" / "nvidia_cuvs.ipynb"
     out.write_text(json.dumps(notebook(s.cells(), "GPU"), indent=1) + "\n", encoding="utf-8")
     print(out)
 

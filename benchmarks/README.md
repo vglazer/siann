@@ -9,7 +9,7 @@ records the siann that produced it: its version and, run from this checkout, its
 where siann's sources had uncommitted changes), since the version stays the last release's while the next is made.
 
 Times are for an Apple M3 Max, where the Mac numbers were measured; the NVIDIA numbers come from the notebooks in
-[colab/](colab/), run on a T4 on Kaggle or Colab, and the Linux numbers from `x86_cpu.py` on GitHub's runners
+[notebooks/](notebooks/), run on a T4 on Kaggle or Colab, and the Linux numbers from `x86_cpu.py` on GitHub's runners
 (`x86_bench.yml`). Runs on the full datasets take from a few minutes to about an hour; the options to run on fewer vectors (`--base`) or queries (`--queries`) are in
 each script's `--help`.
 
@@ -37,7 +37,7 @@ siann against FAISS, and siann's own measurements beside the features they descr
 | `mac_exact.py` | Exact search against FAISS on a Mac, every path pinned (siann's CPU and GPU, FAISS's CPU and Metal GPU), at 1 query, 100 and 10,000, for L2, cosine, inner product, L1 and L-infinity | BENCHMARKS, Exact search on a Mac; README, How it compares |
 | `mac_faiss.py` | siann alone against FAISS on a Mac, every path pinned, recall 0.95 and 0.99: FAISS's HNSW on the CPU and its IVF on the GPU (Metal, in a process of its own), timed interleaved | BENCHMARKS, Approximate search on a Mac; README, How it compares |
 | `index_recall.py` | `siann.Index(recall=)` on the full datasets: recall on the real queries, what it chose, speed by batch size; `--gpu torch` on PyTorch | not in the docs (a design measurement) |
-| `nvidia_cuvs.py` | cuVS as siann's plug-in on an NVIDIA GPU: cuVS's and siann's graphs, searched by cuVS and by siann's Triton search, each pinned; cuVS's search algorithms; run by `colab/nvidia_cuvs.ipynb` and `colab/nvidia_all.ipynb` | PLUGINS, cuVS; README, How it compares |
+| `nvidia_cuvs.py` | cuVS as siann's plug-in on an NVIDIA GPU: cuVS's and siann's graphs, searched by cuVS and by siann's Triton search, each pinned; cuVS's search algorithms; run by `notebooks/nvidia_cuvs.ipynb` and `notebooks/nvidia_all.ipynb` | PLUGINS, cuVS; README, How it compares |
 | `cpu_blas.py` | Exact L2 on the CPU: siann's Rust kernel, NumPy's BLAS with Rust's ranking, and the BLAS called from Rust; with siann or NumPy imported first | IMPLEMENTATION, On the CPU |
 | `metal_graph.py` | siann's graph search on Apple's GPU against mlxvs's, on the same graph and rows, at the same widths; `--spread` and `--slots` for the kernel's design choices | PLUGINS, mlxvs; IMPLEMENTATION, Graph |
 | `metal_degree.py` | siann's Metal graph search over graphs of 32 and 64 links (`graph_degree=`), at matched held-out recall, interleaved | IMPLEMENTATION, Graph (`metal_degree_mac.txt`) |
@@ -50,10 +50,10 @@ siann against FAISS, and siann's own measurements beside the features they descr
 | `graph_entry.py` | HNSW's hierarchy against its construction: FAISS's HNSW graph searched by siann with the descent and from spread entry vectors with the upper layers off, beside siann's degree-64 CAGRA graph, at matched recall | IMPLEMENTATION, Graph |
 | `graph_import.py` | cuVS's 64-link graph searched as built, pruned to 32 by siann, and cut to 32, against siann's own graph, by siann's Rust search at matched recall | not in the docs (the pruning decision) |
 | `mlxvs_export.py` | Graphs built by mlxvs alone (no siann) and saved as mlxvs saves them, by L2, inner product (float16) and cosine (64 links), over the cuVS fixtures' vectors: the test fixtures in `python/tests/mlxvs_files` | not in the docs (files for importing outside graphs) |
-| `cuvs_export.py` | Graphs built by cuVS alone (no siann) on an NVIDIA GPU and saved as cuVS saves them: SIFT's first 200,000 by L2 with cuVS's defaults, and small Gaussian fixtures for each metric and degree, with and without the vectors; each file read back record by record; run by `colab/nvidia_cuvs_export.ipynb` | not in the docs (files for importing outside graphs) |
-| `nvidia_exact.py` | Exact search on an NVIDIA GPU (`backend="torch"`), checked against the CPU, against FAISS's GPU brute force; run by `colab/nvidia_exact.ipynb` and `colab/nvidia_all.ipynb` | Exact search on NVIDIA GPUs |
-| `nvidia_ivf.py` | The IVF on an NVIDIA GPU: siann's Triton scan and a scan in PyTorch's built-in operations, against siann's CPU IVF and FAISS's GPU IVF at the same recall; run by `colab/nvidia_ivf.ipynb` and `colab/nvidia_all.ipynb` | The IVF on NVIDIA GPUs; IMPLEMENTATION, On the GPU and Graph |
-| `nvidia_graph.py` | `siann.Index`'s graph on an NVIDIA GPU, on the GPU and the CPU, against FAISS's GPU IVF at the same recall; run by `colab/nvidia_graph.ipynb` and `colab/nvidia_all.ipynb` | Graphs on NVIDIA GPUs |
+| `cuvs_export.py` | Graphs built by cuVS alone (no siann) on an NVIDIA GPU and saved as cuVS saves them: SIFT's first 200,000 by L2 with cuVS's defaults, and small Gaussian fixtures for each metric and degree, with and without the vectors; each file read back record by record; run by `notebooks/nvidia_cuvs_export.ipynb` | not in the docs (files for importing outside graphs) |
+| `nvidia_exact.py` | Exact search on an NVIDIA GPU (`backend="torch"`), checked against the CPU, against FAISS's GPU brute force; run by `notebooks/nvidia_exact.ipynb` and `notebooks/nvidia_all.ipynb` | Exact search on NVIDIA GPUs |
+| `nvidia_ivf.py` | The IVF on an NVIDIA GPU: siann's Triton scan and a scan in PyTorch's built-in operations, against siann's CPU IVF and FAISS's GPU IVF at the same recall; run by `notebooks/nvidia_ivf.ipynb` and `notebooks/nvidia_all.ipynb` | The IVF on NVIDIA GPUs; IMPLEMENTATION, On the GPU and Graph |
+| `nvidia_graph.py` | `siann.Index`'s graph on an NVIDIA GPU, on the GPU and the CPU, against FAISS's GPU IVF at the same recall; run by `notebooks/nvidia_graph.ipynb` and `notebooks/nvidia_all.ipynb` | Graphs on NVIDIA GPUs |
 | `graph_build.py` | Graph builds: siann's, mlxvs's and cuVS's graphs over the same vectors, the width each needs for recall 0.95 and its speed there; `--metric l1|linf --ivf` against siann's IVF; `--only-siann` without a GPU; `--knn-nprobe` for the first step | IMPLEMENTATION, Graph; PLUGINS, mlxvs |
 | `graph_calibration.py` | How a target calibrated on 1,000 queries holds on 9,000 others, for the IVF and the graph on each device | TUNING, Calibration |
 | `cpu_graph.py` | siann's CPU graph against FAISS's HNSW, on a Mac or on Linux (`--build-index` builds there) | BENCHMARKS, The graph on Linux CPUs |
@@ -109,7 +109,7 @@ Ideas measured and not kept; each script's docstring says what it found.
 | `dataset_stats.py` | The facts DATASETS.md states about each dataset |
 | `choice_bench.py` | How close siann's own choices (method, device, scan, by batch size) come to the best path found by trying them all, at recall targets 0.90, 0.95 and 0.99; checkpointed (about 1.5-2 hours for all four datasets) |
 | `cuvs_import.py`, `mlxvs_import.py` | IVF-Flat indexes built by cuVS and by mlxvs, read into siann's file format, loaded and searched |
-| `make_colab_*.py` | Write the notebooks in `colab/` (each finishing within 5 minutes with Run All, but `nvidia_all.ipynb`: the four NVIDIA notebooks in one, for a release candidate on TestPyPI, about 15-20 minutes), embedding the scripts they run so that the two cannot drift apart; `colab_cells.py` holds their shared cells |
+| `make_notebook_*.py` | Write the notebooks in `notebooks/` (each finishing within 5 minutes with Run All, but `nvidia_all.ipynb`: the four NVIDIA notebooks in one, for a release candidate on TestPyPI, about 15-20 minutes), embedding the scripts they run so that the two cannot drift apart; `notebook_cells.py` holds their shared cells |
 | `datasets.py` | Loads the datasets (shared) |
 | `exact.py` | FAISS's exact search and the MLX exact path, shared by the comparisons |
 | `engine.py` | siann's engine (`siann._cpu.Core`) as the benchmarks call it: exact search, an IVF over given lists, a graph over given links, each by one pinned CPU path (shared) |

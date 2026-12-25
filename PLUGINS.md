@@ -105,7 +105,7 @@ Two things to know when building with cuVS directly:
 ## cuVS
 
 cuVS is NVIDIA's GPU library for vector search; CAGRA is its graph index. siann uses it through PyTorch's CUDA
-build. On a Tesla T4, 200,000 SIFT vectors (`benchmarks/colab/nvidia_cuvs.ipynb`, `nvidia_all_t4_3.2.0.txt`):
+build. On a Tesla T4, 200,000 SIFT vectors (`benchmarks/notebooks/nvidia_cuvs.ipynb`, `nvidia_all_t4_3.2.0.txt`):
 
 - **Builds** take 3.9 s, siann's 3.3-3.4 s, and 0.9 s once cuVS is warm in the same process.
 - **Search, on SIFT's first 200,000 (siann 3.2.0, siann's 32-link graph):** siann's Triton search was 2.2-3.3 times

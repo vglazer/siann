@@ -1,4 +1,4 @@
-"""Writes benchmarks/colab/nvidia_hnsw_cuvs.ipynb, for Kaggle with a T4 GPU: FAISS's HNSW graph carried to cuVS by
+"""Writes benchmarks/notebooks/nvidia_hnsw_cuvs.ipynb, for Kaggle with a T4 GPU: FAISS's HNSW graph carried to cuVS by
 siann and searched there by cuVS, against cuVS's own graph of the same vectors (nvidia_hnsw_cuvs.py), on SIFT1M.
 siann from TestPyPI (--siann-test, a development build), FAISS's GPU package and cuVS (where missing); then the
 script's steps, each a few minutes and each saving what it made, the first comparison as soon as one graph of each
@@ -6,16 +6,16 @@ kind exists (a session cut short keeps it), the second builds after. A last step
 
 The scripts are embedded, so that the notebook and the scripts cannot drift apart.
 
-    python make_colab_nvidia_hnsw_cuvs.py --siann-test 4.0.0.dev34 --sha <commit>
+    python make_notebook_nvidia_hnsw_cuvs.py --siann-test 4.0.0.dev34 --sha <commit>
 """
 import argparse
 import json
 from pathlib import Path
 
-from colab_cells import Steps, notebook
-from make_colab_nvidia import INSTALL
-from make_colab_nvidia_all import CUVS
-from make_colab_nvidia_release import SELF_CHECK, check_build
+from make_notebook_nvidia import INSTALL
+from make_notebook_nvidia_all import CUVS
+from make_notebook_nvidia_release import SELF_CHECK, check_build
+from notebook_cells import Steps, notebook
 
 HERE = Path(__file__).parent
 SCRIPTS = ("timing.py", "provenance.py", "nvidia_graph.py", "nvidia_hnsw_cuvs.py")
@@ -49,7 +49,7 @@ of each kind exists; the second builds follow, then the comparison of all four. 
     s.shell("FAISS's HNSW, build 2, carried to cuVS by siann", 4, "python -u nvidia_hnsw_cuvs.py faiss 2")
     s.shell("cuVS's search of all four graphs", 4, "python -u nvidia_hnsw_cuvs.py compare --budget 400")
     s.summary()
-    out = HERE / "colab" / "nvidia_hnsw_cuvs.ipynb"
+    out = HERE / "notebooks" / "nvidia_hnsw_cuvs.ipynb"
     out.write_text(json.dumps(notebook(s.cells(), "GPU"), indent=1) + "\n", encoding="utf-8")
     print(out)
 

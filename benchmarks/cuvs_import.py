@@ -2,7 +2,7 @@
 4, as `cuvs.neighbors.ivf_flat.save` writes it) parsed, its centroids and each vector's list written into a siann
 index file, loaded with siann.Index.load and searched on this machine, CPU and GPU.
 
-The file to read is written by benchmarks/colab/triton_probe.ipynb's last cell (100,000 Gaussian vectors from
+The file to read is written by benchmarks/notebooks/triton_probe.ipynb's last cell (100,000 Gaussian vectors from
 NumPy's default_rng(0), which this script regenerates, 316 lists, squared L2). Checks that every id appears once,
 that each list's vectors, de-interleaved from cuVS's layout, are exactly the regenerated ones, and that recall
 against exact search rises with nprobe as it does for siann's own IVF on the same data.

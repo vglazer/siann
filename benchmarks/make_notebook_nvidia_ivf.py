@@ -1,17 +1,17 @@
-"""Writes benchmarks/colab/nvidia_ivf.ipynb, for Kaggle or Colab with a T4 GPU, finishing within 5 minutes when
+"""Writes benchmarks/notebooks/nvidia_ivf.ipynb, for Kaggle or Colab with a T4 GPU, finishing within 5 minutes when
 run with Run All: siann installed as for nvidia_exact.ipynb (its latest wheel, the main branch's Python files laid
 over it; FAISS's GPU package), then nvidia_ivf.py and nvidia_graph.py, whose helpers it uses (embedded here, so
 that the notebook and the scripts cannot drift apart): siann's IVF on the GPU, by its Triton scan and by PyTorch's
 built-in operations, checked against its CPU IVF, then timed on SIFT's first 200,000 vectors against FAISS's GPU
 IVF at the same recall.
 
-    python make_colab_nvidia_ivf.py
+    python make_notebook_nvidia_ivf.py
 """
 import json
 from pathlib import Path
 
-from colab_cells import BUDGET, Steps, notebook
-from make_colab_nvidia import INSTALL
+from make_notebook_nvidia import INSTALL
+from notebook_cells import BUDGET, Steps, notebook
 
 HERE = Path(__file__).parent
 
@@ -36,7 +36,7 @@ vector's 64 nearest) by the IVF against exact search. Copy the output of the las
     s.write("nvidia_graph.py", (HERE / "nvidia_graph.py").read_text(encoding="utf-8"))
     s.write("nvidia_ivf.py", (HERE / "nvidia_ivf.py").read_text(encoding="utf-8"))
     s.shell("Check and benchmark", 3, f"python -u nvidia_ivf.py --budget {BUDGET}")
-    out = HERE / "colab" / "nvidia_ivf.ipynb"
+    out = HERE / "notebooks" / "nvidia_ivf.ipynb"
     out.write_text(json.dumps(notebook(s.cells(), "GPU"), indent=1) + "\n", encoding="utf-8")
     print(out)
 

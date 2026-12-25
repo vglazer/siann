@@ -1,17 +1,17 @@
-"""Writes benchmarks/colab/nvidia_exact.ipynb, for Kaggle or Colab with a T4 GPU, finishing within 5 minutes when
+"""Writes benchmarks/notebooks/nvidia_exact.ipynb, for Kaggle or Colab with a T4 GPU, finishing within 5 minutes when
 run with Run All: siann's latest release installed from PyPI with the Python files of the repository's main
 branch laid over it (its wheel serves while the Rust engine is unchanged since that release; building siann
 there would take most of the 5 minutes), FAISS's GPU package installed, then nvidia_exact.py (embedded here, so that the notebook and the
 script cannot drift apart): siann's exact search through backend="torch" on CUDA, checked against its CPU and timed
 against FAISS's GPU brute force.
 
-    python make_colab_nvidia.py
+    python make_notebook_nvidia.py
 """
 import json
 import subprocess
 from pathlib import Path
 
-from colab_cells import BUDGET, Steps, notebook
+from notebook_cells import BUDGET, Steps, notebook
 
 HERE = Path(__file__).parent
 FILES = sorted(Path(f).name for f in subprocess.run(
@@ -81,7 +81,7 @@ vectors. Copy the output of the last step back.
     s.write("provenance.py", (HERE / "provenance.py").read_text(encoding="utf-8"))   # which siann ran
     s.write("nvidia_exact.py", (HERE / "nvidia_exact.py").read_text(encoding="utf-8"))
     s.shell("Check and benchmark", 3, f"python -u nvidia_exact.py --budget {BUDGET}")
-    out = HERE / "colab" / "nvidia_exact.ipynb"
+    out = HERE / "notebooks" / "nvidia_exact.ipynb"
     out.write_text(json.dumps(notebook(s.cells(), "GPU"), indent=1) + "\n", encoding="utf-8")
     print(out)
 

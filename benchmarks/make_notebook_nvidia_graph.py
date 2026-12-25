@@ -1,16 +1,16 @@
-"""Writes benchmarks/colab/nvidia_graph.ipynb, for Kaggle or Colab with a T4 GPU, finishing within 5 minutes when
+"""Writes benchmarks/notebooks/nvidia_graph.ipynb, for Kaggle or Colab with a T4 GPU, finishing within 5 minutes when
 run with Run All: siann installed as for nvidia_exact.ipynb (its latest wheel, the main branch's Python files laid
 over it; FAISS's GPU package), then nvidia_graph.py (embedded here, so that the notebook and the script cannot
 drift apart): siann.Index's graph index on SIFT's first 200,000 vectors, built and calibrated on the GPU, searched
 there by siann's Triton kernel and on the CPU, against FAISS's GPU IVF at the same recall.
 
-    python make_colab_nvidia_graph.py
+    python make_notebook_nvidia_graph.py
 """
 import json
 from pathlib import Path
 
-from colab_cells import BUDGET, Steps, notebook
-from make_colab_nvidia import INSTALL
+from make_notebook_nvidia import INSTALL
+from notebook_cells import BUDGET, Steps, notebook
 
 HERE = Path(__file__).parent
 
@@ -34,7 +34,7 @@ at single queries and batches of 100 and 1,000. Copy the output of the last step
     s.write("provenance.py", (HERE / "provenance.py").read_text(encoding="utf-8"))   # which siann ran
     s.write("nvidia_graph.py", (HERE / "nvidia_graph.py").read_text(encoding="utf-8"))
     s.shell("Build and benchmark", 3, f"python -u nvidia_graph.py --budget {BUDGET}")
-    out = HERE / "colab" / "nvidia_graph.ipynb"
+    out = HERE / "notebooks" / "nvidia_graph.ipynb"
     out.write_text(json.dumps(notebook(s.cells(), "GPU"), indent=1) + "\n", encoding="utf-8")
     print(out)
 

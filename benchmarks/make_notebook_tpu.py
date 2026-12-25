@@ -1,19 +1,19 @@
 """Writes two notebooks for Colab (or Kaggle) with a TPU, each finishing within 5 minutes when run with Run All,
 and each writing out its probe (embedded here, so the notebooks and the scripts cannot drift apart):
 
-benchmarks/colab/tpu_probe.ipynb: JAX (jax_probe.py), which TPU runtimes come with: exact search through JAX's
+benchmarks/notebooks/tpu_probe.ipynb: JAX (jax_probe.py), which TPU runtimes come with: exact search through JAX's
 built-in operations, and L1 through siann's kernel in Pallas, checked first against exact search.
-benchmarks/colab/torchtpu_probe.ipynb: PyTorch (tpu_probe.py): TorchTPU installed (or PyTorch/XLA where TorchTPU
+benchmarks/notebooks/torchtpu_probe.ipynb: PyTorch (tpu_probe.py): TorchTPU installed (or PyTorch/XLA where TorchTPU
 cannot run), then exact search through PyTorch's built-in operations.
 
 Each probe's budget is what is left of the notebook's 5 minutes when it starts.
 
-    python make_colab_tpu.py
+    python make_notebook_tpu.py
 """
 import json
 from pathlib import Path
 
-from colab_cells import BUDGET, Steps, notebook
+from notebook_cells import BUDGET, Steps, notebook
 
 HERE = Path(__file__).parent
 
@@ -68,7 +68,7 @@ if not ok:
 
 
 def save(name, steps):
-    out = HERE / "colab" / name
+    out = HERE / "notebooks" / name
     out.write_text(json.dumps(notebook(steps.cells(), "TPU"), indent=1) + "\n", encoding="utf-8")
     print(out)
 

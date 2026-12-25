@@ -216,7 +216,7 @@ fastest in bold, and siann's against FAISS's on the same device (`mac_exact_*.tx
 
 ## On NVIDIA GPUs
 
-*Reproduce with `benchmarks/colab/nvidia_all.ipynb` (Kaggle or Colab, a T4), which embeds `nvidia_exact.py`,
+*Reproduce with `benchmarks/notebooks/nvidia_all.ipynb` (Kaggle or Colab, a T4), which embeds `nvidia_exact.py`,
 `nvidia_ivf.py` and `nvidia_graph.py`.*
 
 `backend="torch"` on a Tesla T4 (Kaggle), against FAISS 1.14 on the GPU, k = 10, queries per second, distinct
@@ -354,4 +354,4 @@ uv run --group bench python mac_faiss.py --dataset sift         # approximate se
 
 uv rebuilds the extension when its Rust sources change. FAISS and PyTorch cannot share a process on macOS, so the
 scripts that use both run each in a process of its own. The NVIDIA runs are notebooks for Kaggle or Colab
-(`benchmarks/colab/`), the Linux runs a GitHub workflow.
+(`benchmarks/notebooks/`), the Linux runs a GitHub workflow.

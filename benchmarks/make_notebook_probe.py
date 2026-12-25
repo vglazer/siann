@@ -1,20 +1,20 @@
 """Writes two notebooks for Colab with a T4 GPU, each finishing within 5 minutes when run with Run All, and each
 writing out triton_probe.py (embedded here, so the notebooks and the script cannot drift apart):
 
-benchmarks/colab/triton_probe.ipynb: siann's exact L1 kernels in Triton (the in-kernel merge, and the 2D-tile
+benchmarks/notebooks/triton_probe.ipynb: siann's exact L1 kernels in Triton (the in-kernel merge, and the 2D-tile
 kernel) against cuVS's brute force, with the memory each takes; Colab comes with cuVS, so almost nothing is
-installed. benchmarks/colab/triton_faiss.ipynb: FAISS's GPU package installed, then the merge kernel against FAISS
+installed. benchmarks/notebooks/triton_faiss.ipynb: FAISS's GPU package installed, then the merge kernel against FAISS
 and cuVS, and the check that siann's neighbors are FAISS's.
 
 Each probe's budget is what is left of the notebook's 5 minutes when it starts. The kernels' check against exact
 search and the tuning of all 24 configurations stay in the script (--check, --tune), for runs of their own.
 
-    python make_colab_probe.py
+    python make_notebook_probe.py
 """
 import json
 from pathlib import Path
 
-from colab_cells import BUDGET, Steps, notebook
+from notebook_cells import BUDGET, Steps, notebook
 
 HERE = Path(__file__).parent
 
@@ -66,7 +66,7 @@ def write(name: str, intro: str, faiss: bool) -> None:
     s.write("triton_probe.py", (HERE / "triton_probe.py").read_text(encoding="utf-8"))
     s.shell("Benchmark against FAISS and cuVS" if faiss else "Benchmark against cuVS", 3,
             f"python -u triton_probe.py --bench {'--lean ' if faiss else ''}--budget {BUDGET}")
-    out = HERE / "colab" / name
+    out = HERE / "notebooks" / name
     out.write_text(json.dumps(notebook(s.cells(), "GPU"), indent=1) + "\n", encoding="utf-8")
     print(out)
 

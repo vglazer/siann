@@ -1,4 +1,4 @@
-"""Writes benchmarks/colab/nvidia_release.ipynb, for Kaggle with a T4 GPU (or Colab): a release candidate's NVIDIA
+"""Writes benchmarks/notebooks/nvidia_release.ipynb, for Kaggle with a T4 GPU (or Colab): a release candidate's NVIDIA
 checks and measurements, in order of what the release needs, each step reporting as it goes so that a session cut
 short keeps what finished. siann from TestPyPI (--siann-test, a development build such as 4.0.0.dev3), FAISS's GPU
 package and cuVS (where missing); then:
@@ -17,15 +17,15 @@ A last step lists every step's outcome.
 
 The scripts are embedded, so that the notebook and the scripts cannot drift apart.
 
-    python make_colab_nvidia_release.py --siann-test 4.0.0.dev3 --sha <commit>
+    python make_notebook_nvidia_release.py --siann-test 4.0.0.dev3 --sha <commit>
 """
 import argparse
 import json
 from pathlib import Path
 
-from colab_cells import Steps, notebook
-from make_colab_nvidia import INSTALL
-from make_colab_nvidia_all import CUVS
+from make_notebook_nvidia import INSTALL
+from make_notebook_nvidia_all import CUVS
+from notebook_cells import Steps, notebook
 
 HERE = Path(__file__).parent
 SCRIPTS = ("timing.py", "provenance.py", "nvidia_graph.py", "nvidia_degree_rules.py", "nvidia_three_way.py",
@@ -36,7 +36,7 @@ SELF_CHECK = '''
 # this notebook is for siann {version}, built from {sha:.12}: an older copy (or one edited by hand) stops here
 if siann.__version__ != {version!r}:
     raise RuntimeError(f"this notebook expects siann {version} and got {{siann.__version__}}: import the notebook "
-                       "again (benchmarks/colab/nvidia_release.ipynb at the commit it was generated from)")
+                       "again (benchmarks/notebooks/nvidia_release.ipynb at the commit it was generated from)")
 print("siann {version} as this notebook expects (built from {sha:.12})", flush=True)
 '''
 
@@ -117,7 +117,7 @@ download `cuvs_format6.zip` (step "cuVS's format 6") from the output panel where
     s.shell("cuVS's graph: cuVS's search against siann's (GloVe-100)", 8,
             "python -u nvidia_three_way.py --dataset glove --n 1200000 --budget 900")
     s.summary()
-    out = HERE / "colab" / "nvidia_release.ipynb"
+    out = HERE / "notebooks" / "nvidia_release.ipynb"
     out.write_text(json.dumps(notebook(s.cells(), "GPU"), indent=1) + "\n", encoding="utf-8")
     print(out)
 
