@@ -5,17 +5,8 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
-    inputs:
-      triton:
-        description: also run the Triton job (NVIDIA's code path), whatever changed
-        type: boolean
-        default: true
-  # the release workflow runs these tests first, the Triton job with them in its rehearsal
+  # the release workflow runs these tests first
   workflow_call:
-    inputs:
-      triton:
-        type: boolean
-        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -25,25 +16,6 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  changes:
-    name: Whether to run the Triton job
-    # the Triton job takes about an hour (Triton's interpreter on the CPU): it runs once per release, in the release
-    # workflow's rehearsal, and when asked (input triton, on by default when CI is started by hand), never for a push
-    # or a pull request
-    runs-on: ubuntu-latest
-    outputs:
-      triton: ${{ steps.decide.outputs.triton }}
-    steps:
-      - id: decide
-        env:
-          FORCE: ${{ inputs.triton }}
-        run: |
-          if [ "$FORCE" = "true" ]; then
-            echo "triton=true" >> "$GITHUB_OUTPUT"; echo "asked for"
-          else
-            echo "triton=false" >> "$GITHUB_OUTPUT"; echo "not asked for: it runs before a release, or by hand"
-          fi
-
   lint:
     name: Lint (Python)
     runs-on: ubuntu-latest
@@ -126,12 +98,11 @@ jobs:
           uv pip install faiss-cpu
           uv run --no-sync python -X warn_default_encoding -m pytest -v -W error::EncodingWarning python/tests/test_hnsw.py -k "read_as_faiss or faiss_reads_and_searches"
 
-  triton:
-    name: Triton (NVIDIA's code path, through its interpreter)
-    needs: changes
-    if: needs.changes.outputs.triton == 'true'
-    # no NVIDIA GPU on GitHub's runners: PyTorch's CPU device stands in, the Triton kernels run on it through
-    # Triton's interpreter, and siann's gpu="torch" takes that device (SIANN_TORCH_DEVICE)
+  interpreters:
+    name: PyTorch's and the TPU's code paths (on the CPU, through their interpreters)
+    # no NVIDIA GPU or TPU on GitHub's runners: PyTorch's CPU device stands in (SIANN_TORCH_DEVICE), Triton's and
+    # Pallas's kernels run on it through their interpreters. A sanity check only: the NVIDIA graph search is
+    # confirmed on a real GPU (a Kaggle correctness run), the interpreters having missed what only a GPU shows
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -153,4 +124,4 @@ jobs:
         env:
           SIANN_TORCH_DEVICE: cpu
           TRITON_INTERPRET: "1"
-        run: uv run --no-sync python -X warn_default_encoding -m pytest -v -W error::EncodingWarning python/tests/test_backends.py python/tests/test_torch_nvidia.py python/tests/test_tpu.py
+        run: uv run --no-sync python -X warn_default_encoding -m pytest -v -W error::EncodingWarning python/tests/test_backends.py python/tests/test_tpu.py
