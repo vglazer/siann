@@ -136,19 +136,26 @@ def _merge(buf, ckey, kept, cs, width, slots, lanes, big, flag, ITOPK: tl.conste
     nok = tl.sum((srt < big).to(tl.int32), axis=0)
     tl.store(cs + lanes, srt)
     tl.store(kept + slots, clean)
+    out = kept + ITOPK
+    tl.store(out + slots, tl.full((ITOPK,), -1, tl.int64), mask=slots < width)   # a hole left would read -1
     tl.debug_barrier()
+    nxt_c = tl.load(cs + lanes + 1, mask=lanes + 1 < CH, other=big)
+    tl.device_assert(srt <= nxt_c, "candidates not sorted")
+    nxt_k = tl.load(kept + slots + 1, mask=slots + 1 < width, other=big)
+    tl.device_assert((slots >= width) | (clean <= nxt_k), "kept set not sorted")
     pos_c = lanes + _below(kept, width, srt, LOG_I)
     pos_k = slots + _below(cs, nok, clean, LOG_C)
-    out = kept + ITOPK
     tl.store(out + pos_k, buf, mask=(slots < width) & (pos_k < width))
     tl.store(out + pos_c, srt, mask=(lanes < nok) & (pos_c < width))
     tl.debug_barrier()
-    return tl.load(out + slots, mask=slots < width, other=big)
+    merged = tl.load(out + slots, mask=slots < width, other=big)
+    tl.device_assert((slots >= width) | (merged != -1), "merge hole")
+    return merged
 
 
 @triton.jit
 def _beam(q_ptr, x_ptr, links_ptr, entries_ptr, out_ptr, work_ptr, scratch_ptr, table_ptr, d, width, max_iters,
-          count, kr, stopf, pat, depth, tau, beta, eps,
+          count, kr, stopf, pat, depth, tau, beta, eps, n,
           ITOPK: tl.constexpr, DEG: tl.constexpr, K: tl.constexpr, METRIC: tl.constexpr, DCH: tl.constexpr,
           DECAY: tl.constexpr, HS: tl.constexpr, LOG_I: tl.constexpr, CH: tl.constexpr, LOG_C: tl.constexpr):
     qi = tl.program_id(0)
@@ -197,6 +204,7 @@ def _beam(q_ptr, x_ptr, links_ptr, entries_ptr, out_ptr, work_ptr, scratch_ptr, 
         at_zero = tl.sum((real & (sc <= 0.0)).to(tl.int32), axis=0) < kr
         halt = halt | ((stopf > 0.0) & (kr <= width) & beyond & at_zero)
         parent = (m & 0x7FFFFFFF).to(tl.int32)
+        tl.device_assert((parent >= 0) & (parent < n), "expanded node out of range")
         buf = tl.where((buf == m) & (~halt), buf | flag, buf)
         progress = halt & False
         util = tl.full((), 0.0, tl.float32)
@@ -206,6 +214,7 @@ def _beam(q_ptr, x_ptr, links_ptr, entries_ptr, out_ptr, work_ptr, scratch_ptr, 
             if seen + CH > limit:
                 _refill(tab, buf, big, kept, width, HS, ITOPK, CH)
                 seen = width
+            tl.device_assert((cand < 0) | (cand < n), "link out of range")
             valid = _fresh(tab, cand, cand >= 0, HS, CH)             # computed before, or repeated: dropped
             seen += tl.sum(valid.to(tl.int32), axis=0)
             dc = _dist(q_ptr, x_ptr, qi, cand, valid, d, METRIC, DCH)
@@ -307,7 +316,7 @@ def search(x: torch.Tensor, links: torch.Tensor, ent: torch.Tensor, q: np.ndarra
             _beam[(b - a,)](qt[a:b], x, links, ent, out[a:b], done[a:b], scratch, table, d, width, 10 * w,
                             width if count is None else count, max(k, GRAPH_STOP_K),
                             0.0 if factor is None else float(factor), int(patience), int(depth), float(tau),
-                            float(beta), float(eps), ITOPK=w, DEG=deg, K=k, METRIC=METRIC_CODES[metric], DCH=DCH,
+                            float(beta), float(eps), int(x.shape[0]), ITOPK=w, DEG=deg, K=k, METRIC=METRIC_CODES[metric], DCH=DCH,
                             DECAY=weights is not None, HS=hs, LOG_I=w.bit_length() - 1, CH=ch,
                             LOG_C=ch.bit_length() - 1,
                             num_warps=WARPS)
