@@ -26,7 +26,7 @@ from ._backends import to_torch
 
 METRIC_CODES = {"l2": 0, "ip": 1, "l1": 2, "linf": 3}
 DCH = 32                 # coordinates per step of a distance computation
-WARPS = 4
+WARPS = int(__import__('os').environ.get('SIANN_TRITON_GRAPH_WARPS', '1'))   # one warp: a 32-lane chunk has one copy per lane (Metal's simdgroup)
 LANES = 32               # links and entries taken a chunk at a time, each merged, as Metal's 32 lanes take them
 SCRATCH_BYTES = 256 << 20  # scratch memory per call (merge buffers and tables): queries are searched in chunks
 
