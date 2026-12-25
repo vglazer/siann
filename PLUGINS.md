@@ -108,10 +108,14 @@ cuVS is NVIDIA's GPU library for vector search; CAGRA is its graph index. siann 
 build. On a Tesla T4, 200,000 SIFT vectors (`benchmarks/colab/nvidia_cuvs.ipynb`, `nvidia_all_t4_3.2.0.txt`):
 
 - **Builds** take 3.9 s, siann's 3.3-3.4 s, and 0.9 s once cuVS is warm in the same process.
-- **Search:** siann's Triton search is 2.2-3.3 times cuVS's for single queries and 1.7-2.4 times in batches of
-  100; in batches of 1,000 siann's is 2-6% faster at recall 0.95, and cuVS's 4-6% faster at 0.99. With cuVS
-  installed, the largest batches (from 2,048-4,096 queries on a T4, as routing measures at the build) go to its
-  search.
+- **Search, on SIFT's first 200,000 (siann 3.2.0, siann's 32-link graph):** siann's Triton search was 2.2-3.3 times
+  cuVS's for single queries and 1.7-2.4 times in batches of 100; in batches of 1,000 siann's was 2-6% faster at
+  recall 0.95, and cuVS's 4-6% faster at 0.99.
+- **Search, on all of SIFT1M, cuVS's own graph (64 links) from cuVS's starting nodes** (siann 4.0.0.dev34, recall
+  target 0.95, two cuVS builds; `nvidia_three_way.py`, `nvidia_release_t4_2.txt`): siann's Triton search is 1.9
+  times cuVS's for single queries, but cuVS's is 1.6 times siann's in batches of 100 and 1.8-1.9 times in batches of
+  1,000 and 4,000, at held-out recall 0.963 against siann's 0.955-0.958. With cuVS installed, the largest batches
+  (from 2,048-4,096 queries on a T4, as routing measures at the build) go to its search.
 - siann searches with cuVS's `single_cta` algorithm: its `auto` choice depends on the batch size, and a width
   calibrated through it did not hold at another size.
 - **From cuVS's starting nodes:** `entries="cuvs"` (on `siann.Index` and `Index.from_cagra`) starts siann's
@@ -195,7 +199,8 @@ index.to_cagra("graph.cagra")     # cuVS's: cuvs.neighbors.cagra.load reads it, 
   the all-ones id cuVS's search skips; an HNSW graph's upper layers left out, CAGRA having none; the vectors included
   as float32; by L2, inner product or cosine; the index's ids as cuVS's source indices, which its searches return
   (beside the file, `path.ids.npy`, where they do not fit in uint32, or in format 4). Written as cuVS writes: format 5
-  byte for byte the files cuVS 26.06 wrote.
+  byte for byte the files cuVS 26.06 wrote, format 6 those cuVS 26.12 wrote; cuVS 26.06 and 26.12 read siann's files in
+  their formats with every link and the ids (on a T4, `nvidia_files.py`, `nvidia_format6.py`).
 - **What does not travel:** everything but the graph, the vectors, the ids and, for FAISS, one width. Neither has
   siann's early-termination rules, routes or calibration; what was tuned in siann is served as tuned where siann serves it
   (a saved siann index, from Python or from Rust).

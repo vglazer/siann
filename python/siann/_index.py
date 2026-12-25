@@ -1732,7 +1732,8 @@ class Index:
         where their number is one of siann's degrees (16, 32, 64, 128; cuVS builds 64), else is pruned to the largest
         of those below it, as siann's own build prunes its candidates; ``graph_degree`` prunes it to fewer instead
         (32, say, which searched as fast on SIFT at the same recall), and is refused above the links kept. A graph rebuilt later (after removals) takes the
-        degree kept; one kept with fewer than 16 links is searched on the CPU alone. The plan says where the graph came
+        degree kept; one with fewer than 16 links is padded with empty slots on the GPU, to siann's degrees, which change
+        nothing found. The plan says where the graph came
         from.
 
         ``metric`` must suit the graph: "l2" from an L2 graph, "ip" from an inner-product one, "cosine" from any of

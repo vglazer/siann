@@ -1,0 +1,77 @@
+Kaggle, Tesla T4, 2026-12-24: benchmarks/colab/nvidia_release.ipynb generated for siann 4.0.0.dev34 (TestPyPI,
+built from 89b7a4f; cuVS 26.06.00 installed, 26.12.00 installed apart for format 6; FAISS 1.14.1 from faiss-gpu-cu12;
+Python 3.13). Steps 4, 12, 15 and 16 ran as generated. Step 13 (format 6) failed at once (Kaggle's Python makes no
+virtual environments) and was rerun by hand in cells, the fixes now in nvidia_format6.py and nvidia_files.py. Step 14
+(the rules on GloVe-100, all rows) was stopped after its first build (750 s, 32 links: its budget would have skipped
+the timing) and replaced by nvidia_degree_rules.py --rows rules in a cell. Step 17 (cuVS three-way, GloVe-100) not run.
+
+step 4: siann's NVIDIA tests (test_torch_nvidia.py, test_cuvs.py, test_cuvs_entries.py)
+(passed; output not kept)
+
+step 12: siann's graphs read by cuVS and FAISS (nvidia_files.py --n 200000)
+siann 4.0.0.dev34; cuVS 26.06.00, its format 5
+cuVS reads siann's l2 graph (format 5, degree 64): links as siann wrote them; cuVS's search at width 40: recall@10 0.967; siann's at its own: 0.963
+cuVS reads siann's ip graph (format 5, degree 64): links as siann wrote them; cuVS's search at width 48: recall@10 0.955; siann's at its own: 0.956
+cuVS reads siann's cosine graph (format 5, degree 64): links as siann wrote them; cuVS's search at width 32: recall@10 0.950; siann's at its own: 0.953
+cuVS returns siann's ids (source indices): all among the ids True, recall@10 0.989
+cuVS reads siann's SIFT graph (200,000 x 128, degree 64, 146 MiB): width 32 recall@10 0.988; width 64 recall@10 0.999; width 128 recall@10 1.000
+cuVS reads FAISS's HNSW graph through siann (M 16, layer 0: degree 32, upper layers left out): width 64 recall@10 0.985
+FAISS 1.14.1 reads siann's graph (IndexHNSWCagra, efSearch 14) as IndexHNSW (base_level_only not visible; the wrapper has IndexHNSWCagra: True): recall@10 0.952
+FAISS reads its own graph written back by siann (IndexHNSWFlat, efSearch 39): recall@10 0.958
+
+step 13, rerun by hand: cuVS's format 6 against cuVS 26.12.00 (nvidia_format6.py as committed, its last run)
+siann 4.0.0.dev34; cuVS 26.12.00, its format 6
+cuVS reads siann's l2 graph (format 6, degree 64): links as siann wrote them; cuVS's search at width 35: recall@10 0.937
+cuVS reads siann's ip graph (format 6, degree 64): links as siann wrote them; cuVS's search at width 48: recall@10 0.944
+cuVS reads siann's cosine graph (format 6, degree 64): links as siann wrote them; cuVS's search at width 34: recall@10 0.963
+cuVS returns siann's ids: all among the ids True
+siann reads cuvs6_sqeuclidean_data.cagra (769,848 bytes): links as cuVS built them, vectors as given
+siann reads cuvs6_sqeuclidean_nodata.cagra (513,056 bytes): links as cuVS built them, vectors absent
+siann reads cuvs6_inner_product_data.cagra (769,848 bytes): links as cuVS built them, vectors as given
+siann reads cuvs6_inner_product_nodata.cagra (513,056 bytes): links as cuVS built them, vectors absent
+siann reads cuvs6_cosine_data.cagra (769,848 bytes): links as cuVS built them, vectors as given
+siann reads cuvs6_cosine_nodata.cagra (513,056 bytes): links as cuVS built them, vectors absent
+(each imported with 64 links per vector; the files are python/tests/cuvs_files/cuvs6_*, which siann's writer
+reproduces byte for byte)
+
+step 14, replaced: the rules on Triton, GloVe-100 (nvidia_degree_rules.py --dataset glove --n 1200000 --rows rules --builds 2)
+siann 4.0.0.dev34; Tesla T4
+GloVe-100: 1,183,514 x 100, cosine; 9,000 test queries
+  64 links, build 1: built in 372.8 s; GPU rule abs, gamma 0.079, width 494 (a cap), 329 alone
+    width alone: recall@10 0.9507
+    rules for the GPU: recall@10 0.9666
+  64 links, build 2: built in 374.4 s; GPU rule abs, gamma 0.079, width 494 (a cap), 329 alone
+    width alone: recall@10 0.9507
+    rules for the GPU: recall@10 0.9666
+  queries per second, gpu-graph (median of the interleaved rounds):
+                                               1         100       1,000       4,000
+  64 links, width alone #1                    20         138         140         140
+  64 links, rules for the GPU #1              14         113         106         106
+  64 links, width alone #2                    20         141         140         140
+  64 links, rules for the GPU #2              14         113         106         106
+(the stopped first attempt: 32 links, width alone, build 1: built in 750.5 s; GPU width 655; recall@10 0.9472)
+
+step 15: siann's whole test suite (the repository fetched whole)
+1 failed, 618 passed, 92 skipped, 14 warnings in 671.07s (0:11:11)
+  test_quickstart.py::test_quickstart_runs: CUDA out of memory in the quickstart's own kernel (the exact search asked
+  for 2.43 GiB; pytest's process held 11.19 of the T4's 14.56 GiB, 569 MiB free)
+
+step 16: cuVS's graph, cuVS's search against siann's (nvidia_three_way.py --n 1000000)
+siann 4.0.0.dev34; cuVS 26.06.00
+SIFT: 1,000,000 x 128; 9,000 test queries
+  cuVS's build 1: 8.7 s
+    cuVS's search: itopk_size 32; recall@10 0.9626
+    siann's, width alone: width 27, rule none; recall@10 0.9549
+    siann's, rules for the GPU: width 27, rule none; recall@10 0.9549
+  cuVS's build 2: 7.3 s
+    cuVS's search: itopk_size 32; recall@10 0.9629
+    siann's, width alone: width 28, rule none; recall@10 0.9579
+    siann's, rules for the GPU: width 28, rule none; recall@10 0.9579
+  queries per second (median of the interleaved rounds):
+                                                 1         100       1,000       4,000
+  cuVS's search #1                             756      65,653     177,916     207,784
+  siann's, width alone #1                    1,460      40,165      99,085     109,035
+  siann's, rules for the GPU #1              1,458      40,134      99,246     109,524
+  cuVS's search #2                             766      65,698     177,180     207,382
+  siann's, width alone #2                    1,436      40,000      97,642     107,842
+  siann's, rules for the GPU #2              1,438      39,890      99,090     107,997

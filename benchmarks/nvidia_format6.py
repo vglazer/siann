@@ -1,6 +1,7 @@
 """cuVS's CAGRA file format 6 (cuVS 26.08 on) against a real cuVS: a newer cuVS than the one installed (Kaggle's image
-has 26.06, format 5) installed into a virtual environment of its own over the system's packages (so the rest of the
-session keeps its cuVS), then, there:
+has 26.06, format 5) installed into a folder of its own (pip install --target; Kaggle's Python cannot make virtual
+environments), its copy of NumPy left out so that the system's serves, and the checks run in a Python that finds that
+folder first (so the rest of the session keeps its cuVS); there:
 
 - cuVS reads siann's files: graphs siann built, written by index.to_cagra in this cuVS's format (6), loaded by
   cuvs.neighbors.cagra.load and searched by cuVS (the links as loaded against siann's; recall@10), by L2, inner
@@ -23,12 +24,17 @@ import zipfile
 
 import numpy as np
 
-VENV = "cuvs-newer"
+TARGET = "cuvs-newer"
+# cuVS's harmless messages on Kaggle, left out of the output (its logger's level is set only from C++): the shared
+# memory policy the container refuses, and a dataset-size note from building its own graphs; GPUDirect Storage's
+# fallback warning is avoided instead (KVIKIO_COMPAT_MODE: KvikIO reads files the ordinary way from the start)
+QUIET = ("get_mempolicy: Operation not permitted", "does not match the index dimension (0)", "GDS is unavailable",
+         "Further GDS fallback warnings are suppressed")          # the newer cuVS, installed into a folder of its own (Kaggle's Python has no venv)
 WANT = "26.08"
 
 
 def outer() -> int:
-    """Installs a newer cuVS into VENV and runs the checks there."""
+    """Installs a newer cuVS into TARGET and runs the checks with it found first."""
     try:
         import torch
         cuda = torch.version.cuda
@@ -38,12 +44,9 @@ def outer() -> int:
         print("NOT TESTED: no CUDA build of PyTorch here", flush=True)
         return 0
     major = cuda.split(".")[0]
-    py = os.path.join(VENV, "bin", "python")
-    if not os.path.exists(py):
-        subprocess.run([sys.executable, "-m", "venv", "--system-site-packages", VENV], check=True)
     try:
-        r = subprocess.run([py, "-m", "pip", "install", "-q", f"cuvs-cu{major}>={WANT}"], check=False,
-                           capture_output=True, text=True, timeout=600)
+        r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--target", TARGET,
+                            f"cuvs-cu{major}>={WANT}"], check=False, capture_output=True, text=True, timeout=600)
     except subprocess.TimeoutExpired:
         print(f"NOT TESTED: cuvs-cu{major}>={WANT} did not install within 10 minutes", flush=True)
         return 0
@@ -51,11 +54,26 @@ def outer() -> int:
         print(f"NOT TESTED: cuvs-cu{major}>={WANT} did not install: "
               + (r.stderr.strip().splitlines() or ["?"])[-1], flush=True)
         return 0
-    return subprocess.run([py, "-u", __file__, "--inner"], check=False).returncode
+    import glob
+    import shutil
+    for stale in glob.glob(os.path.join(TARGET, "numpy*")):      # the system's NumPy serves (PyTorch's, siann's)
+        shutil.rmtree(stale, ignore_errors=True)
+    target = os.path.abspath(TARGET)
+    # its native libraries where the loader looks (pip --target leaves them where cuVS's own loading misses them)
+    libs = sorted({os.path.dirname(p) for p in glob.glob(os.path.join(target, "**", "*.so*"), recursive=True)})
+    env = dict(os.environ, KVIKIO_COMPAT_MODE="ON",
+               PYTHONPATH=os.pathsep.join(filter(None, [target, os.environ.get("PYTHONPATH")])),
+               LD_LIBRARY_PATH=os.pathsep.join(filter(None, [*libs, os.environ.get("LD_LIBRARY_PATH")])))
+    with subprocess.Popen([sys.executable, "-u", __file__, "--inner"], env=env, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, text=True) as p:
+        for line in p.stdout:
+            if not any(q in line for q in QUIET):
+                print(line, end="", flush=True)
+    return p.returncode
 
 
 def inner() -> int:
-    """The checks, in VENV's Python with the newer cuVS."""
+    """The checks, with the newer cuVS found first (TARGET on PYTHONPATH)."""
     import siann
     from siann._cuvs import cuvs_version, format_for
 
@@ -63,9 +81,15 @@ def inner() -> int:
     version = cuvs_version()
     fmt = format_for(version)
     print(f"siann {siann.__version__}; cuVS {version}, its format {fmt}", flush=True)
-    if version is None:
-        print("NOT TESTED: no working cuVS here (it needs CuPy and an NVIDIA GPU)", flush=True)
-        return 0
+    if version is None:                            # installed but not importing: say why, as a failure
+        import traceback
+        try:
+            import cupy  # noqa: F401
+            from cuvs.neighbors import cagra  # noqa: F401
+        except Exception:  # noqa: BLE001 (its reason is the report)
+            traceback.print_exc()
+        print("FAILED: the newer cuVS does not import (above)", flush=True)
+        return 1
     if fmt < 6:
         print(f"NOT TESTED: cuVS {version} writes format {fmt}, not 6", flush=True)
         return 0

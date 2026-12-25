@@ -418,7 +418,11 @@ exactly (not the distances each kernel computes: Metal's table of computed vecto
 none), so every GPU keeps the same rules for the same data. On GloVe-100's first 200,000 vectors the two tunings
 nearly coincide: gamma 0.066 on both, saving 37% of the GPU's work against 23% of the CPU's distances; Terminus at
 depth 64, patience 23 on both, 28% against 14% (`metal_rules.py`, `metal_rules_mac.txt`). `index.stop["gpu"]` gives
-them. Two choices make it fast, measured on SIFT1M on an M3 Max (`metal_graph.py --dataset sift --spread`, `--slots 2`,
+them. Timed on an NVIDIA T4, they do not yet pay: on GloVe-100 at 64 links Adaptive Beam Search as calibrated for the
+GPU (its width a cap of 494, against 329 alone) ran at 0.70-0.82 of the width alone's speed, at held-out recall 0.967
+against 0.951 (`nvidia_degree_rules.py --rows rules`, `nvidia_release_t4_2.txt`): the GPU kernels' cost per expansion
+grows with the width, which the cap widens, and Triton's search is slow at such widths (about 140 queries per second
+at width 329). Two choices make it fast, measured on SIFT1M on an M3 Max (`metal_graph.py --dataset sift --spread`, `--slots 2`,
 `--slots 16`; `metal_graph_sift_*.txt`):
 
 - **Each lane computes its own candidate's whole distance,** rather than the 32 lanes sharing each candidate's
@@ -458,7 +462,7 @@ says FAISS searches layer 0 alone from random entries; siann starts from its spr
 format (`_faiss.hnsw_bytes`): a CAGRA graph as an `IndexHNSWCagra` (layer 0 alone, M half the degree, FAISS's level
 probabilities as FAISS computes them), an imported HNSW graph as an `IndexHNSWFlat` with its layers, which FAISS reads
 back byte for byte as it wrote it but for efConstruction and efSearch. `index.to_cagra` writes cuVS's CAGRA format
-(`_cuvs.cagra_bytes`, formats 4 to 6 from cuVS's serializer; format 5 byte for byte as cuVS 26.06 writes it), the
+(`_cuvs.cagra_bytes`, formats 4 to 6 from cuVS's serializer; format 5 byte for byte as cuVS 26.06 writes it, format 6 as cuVS 26.12 does, which reads siann's files with every link), the
 graph as it is, empty slots as the all-ones id cuVS's search skips.
 
 ## The kernels

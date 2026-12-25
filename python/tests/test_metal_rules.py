@@ -124,7 +124,7 @@ def test_the_gpu_s_rules_do_not_depend_on_its_kernel_s_distance_count(monkeypatc
     vectors saves some): a kernel counting three times the distances keeps the same rules."""
     from siann._graph import Graph
     x, q = hard()
-    build = dict(recall=0.95, kind="graph", calibration_queries=q[:500], stop="auto")
+    build = {"recall": 0.95, "kind": "graph", "calibration_queries": q[:500], "stop": "auto"}
     first = siann.Index(x, "l2", **build)
     if not first._ivf.graph.rules_on_gpu or first._ivf.graph.itopk is None:
         pytest.skip("siann's Metal search does not search this index")

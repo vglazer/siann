@@ -3,9 +3,11 @@ lists as cuVS's empty slots; files cuVS 26.06 wrote, with and without their vect
 graph_builder= / graph_search= "cuvs" refused, with the reason, where cuVS cannot run. cuVS's own build and search
 run on an NVIDIA GPU only (benchmarks/nvidia_cuvs.py).
 
-The files in cuvs_files/ were written by cuVS 26.06 alone on a T4 (benchmarks/cuvs_export.py): CAGRA graphs over
-fixture_x.npy, 2,000 Gaussian vectors of 32 dimensions; by L2 at cuVS's default degree (64) with the vectors, by
-inner product at degree 32 without them, by cosine at degree 64 without them."""
+The fixture_* files in cuvs_files/ were written by cuVS 26.06 alone on a T4 (benchmarks/cuvs_export.py; format 5):
+CAGRA graphs over fixture_x.npy, 2,000 Gaussian vectors of 32 dimensions; by L2 at cuVS's default degree (64) with
+the vectors, by inner product at degree 32 without them, by cosine at degree 64 without them. The cuvs6_* files were
+written by cuVS 26.12 on a T4 (benchmarks/nvidia_format6.py; format 6): by L2, inner product and cosine at cuVS's
+default degree, each with and without its vectors (cuvs6_<metric>_x.npy, 2,000 Gaussian vectors of 32 dimensions)."""
 from pathlib import Path
 
 import siann
@@ -287,3 +289,26 @@ def test_imports_keep_a_short_graph_on_request(monkeypatch):
     kept = siann.Index.from_cagra(path, "l2", 0.999, device="cpu", calibration_queries=q, stop="none",
                                   require_recall=False)
     assert 0 < kept.graph_recall["cpu"] < 0.999
+
+
+FORMAT6 = [(name, kind) for name in ("sqeuclidean", "inner_product", "cosine") for kind in ("data", "nodata")]
+
+
+@pytest.mark.parametrize(("name", "kind"), FORMAT6)
+def test_files_cuvs_26_12_wrote_in_format_6(name, kind):
+    """Format 6, as cuVS 26.12 wrote it on a T4 (benchmarks/nvidia_format6.py, 2026-12-24: 2,000 Gaussian vectors of
+    32 dimensions, cuVS's defaults, saved with and without the vectors): siann reads every link and vector as cuVS
+    saved them, and its writer gives the same file byte for byte."""
+    path = FILES / f"cuvs6_{name}_{kind}.cagra"
+    x = np.load(FILES / f"cuvs6_{name}_x.npy")
+    g = _cuvs.read_cagra(path)
+    assert g["version"] == 6 and g["links"].shape == (len(x), 64)
+    assert {"sqeuclidean": "l2", "inner_product": "ip", "cosine": "cosine"}[name] == g["metric"]
+    assert (g["vectors"] is None) if kind == "nodata" else np.array_equal(g["vectors"], x)
+    data = _cuvs.cagra_bytes(g["links"], g["d"], g["metric"], g["dtype"], version=6, vectors=g["vectors"])
+    assert data == path.read_bytes()
+    public = siann.read_cagra(path)
+    assert np.array_equal(public.links, g["links"])
+    metric = {"sqeuclidean": "l2", "inner_product": "ip", "cosine": "cosine"}[name]
+    index = siann.Index.from_cagra(path, metric, 0.9, xb=None if kind == "data" else x, device="cpu")
+    assert index._ivf.graph.links().shape == (len(x), 64)

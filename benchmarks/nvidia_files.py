@@ -49,7 +49,11 @@ def cuvs_search(path: str, q: np.ndarray, width: int, metric: str) -> tuple[np.n
     """cuVS's own reading and search of a file: cagra.load, then cagra.search ``width`` wide."""
     import cupy as cp
     from cuvs.neighbors import cagra
-    index = cagra.load(path)
+    try:
+        index = cagra.load(path)                   # cuVS before 26.12: the file's index, its vectors included
+    except TypeError:                              # 26.12: load(index, filename, out_dataset) fills one given
+        index = cagra.Index()
+        cagra.load(index, path, cagra.Dataset())
     qs = q / np.linalg.norm(q, axis=1, keepdims=True) if metric == "cosine" else q
     _, found = cagra.search(cagra.SearchParams(itopk_size=int(width)), index,
                             cp.asarray(np.ascontiguousarray(qs, dtype=np.float32)), K)

@@ -2,7 +2,10 @@
 against without, through siann.Index (backend="torch", kind="graph", siann's builder): on SIFT's first --n vectors
 (or GloVe-100's, --dataset glove), recall target 0.95, calibration on 1,000 queries apart from the test queries. Rows:
 32 links, width alone; 64 links, width alone; 64 links, the rules calibration tunes for the GPU (stop="auto");
-each built --builds times (a build varies), the builds alternated. For each row its GPU width, the rule kept and
+each built --builds times (a build varies), the builds alternated. With --rows rules, one 64-link graph a build
+(stop="auto"), timed with its rules for the GPU and with its width alone (the width calibrated without them): the
+rules' effect on one graph, no rebuild between the two. The timing has its own allowance (--timing-budget), so that
+builds that run long cannot leave it skipped. For each row its GPU width, the rule kept and
 recall@10 on the test queries; then queries per second through the pinned path "gpu-graph", every row timed
 together (nvidia_graph.compare: timing.interleaved, ROUNDS rounds, the order reversed every other round).
 
@@ -42,6 +45,34 @@ def run(name: str, xb: np.ndarray, xq: np.ndarray, metric: str, a, deadline: Dea
     print(f"{name}: {len(xb):,} x {xb.shape[1]}, {metric}; {len(test):,} test queries", flush=True)
     rows = []
     for b in range(a.builds):
+        if a.rows == "rules":                      # one graph: its rules for the GPU, and its width alone
+            if deadline.over(f"{name} build {b + 1}"):
+                continue
+            t = time.perf_counter()
+            index = siann.Index(xb, metric, recall=TARGET, kind="graph", calibration_queries=cal, backend="torch",
+                                graph_builder="siann", graph_degree=64, stop="auto")
+            g = index._ivf.graph
+            if "gpu-graph" not in index.paths:
+                print(f"  build {b + 1}: no GPU search ({index.plan})", flush=True)
+                continue
+            tried = getattr(index, "_stop_tried_gpu", None) or {}
+            alone = int(tried.get("width", g.itopk))
+            gpu = index.stop["gpu"] or {}
+            setting = (f", gamma {gpu['gamma']:.3f}" if gpu.get("gamma") is not None else "") + (
+                f", depth {gpu['depth']}, patience {gpu['patience']}" if gpu.get("patience") else "")
+
+            def with_rules(qq, index=index):
+                return index._ivf.search(qq, K, index.nprobe, "gpu-graph")
+
+            def width_alone(qq, index=index, alone=alone):
+                return index._ivf.search(qq, K, index.nprobe, "gpu-graph", width=alone, rules=(None, None))
+            print(f"  64 links, build {b + 1}: built in {time.perf_counter() - t:.1f} s; GPU rule "
+                  f"{gpu.get('rule', 'none')}{setting}, width {g.itopk} (a cap), {alone} alone", flush=True)
+            for label, call in (("width alone", width_alone), ("rules for the GPU", with_rules)):
+                found = call(test)
+                print(f"    {label}: recall@10 {recall(found, truth):.4f}", flush=True)
+                rows.append((f"64 links, {label} #{b + 1}", call, found))
+            continue
         for label, degree, stop in (ROWS if b % 2 == 0 else ROWS[::-1]):
             if deadline.over(f"{name} build {b + 1}, {label}"):
                 continue
@@ -65,7 +96,7 @@ def run(name: str, xb: np.ndarray, xq: np.ndarray, metric: str, a, deadline: Dea
             rows.append((f"{label} #{b + 1}", call, found))
     if not rows:
         return
-    cells = compare(rows, test, a.batches, deadline)
+    cells = compare(rows, test, a.batches, Deadline(a.timing_budget))   # its own allowance: never skipped by the builds
     print("  queries per second, gpu-graph (median of the interleaved rounds):", flush=True)
     print("  " + " " * 34 + "".join(f"{b:>12,}" for b in a.batches), flush=True)
     for label, rates in cells.items():
@@ -78,6 +109,10 @@ def main() -> None:
     p.add_argument("--queries", type=int, default=10_000, help="test queries plus the calibration's")
     p.add_argument("--calibration", type=int, default=1000, help="calibration queries (fewer for a dry run)")
     p.add_argument("--builds", type=int, default=2)
+    p.add_argument("--rows", choices=("all", "rules"), default="all",
+                   help="all: 32 and 64 links, width alone and with the rules (a graph each); rules: one 64-link graph "
+                        "a build, timed with its rules for the GPU and with its width alone")
+    p.add_argument("--timing-budget", type=float, default=600, help="seconds for the timing, apart from the builds")
     p.add_argument("--batches", type=int, nargs="+", default=[1, 100, 1000, 4000])
     p.add_argument("--dataset", choices=("sift", "glove"), default="sift",
                    help="SIFT1M (L2), or GloVe-100 (cosine; about 460 MB)")
