@@ -1,5 +1,6 @@
 """How a notebook's shell steps run their commands (notebook_cells.Steps writes this file into every notebook, and
-each shell step calls ``run``): the command's output passed through line by line as it comes, less the known noise
+each shell step calls ``run``): the command's output passed through line by line as it comes, each line stamped with
+the time of day (UTC), less the known noise
 of the platforms' libraries, its exit code returned. Only named, known noise is left out; errors and every other
 line pass through.
 
@@ -8,6 +9,7 @@ line pass through.
 """
 import subprocess
 import sys
+import time
 
 # Messages harmless on the platforms (each seen in a session), left out wherever they appear in a line: cuVS's
 # shared memory policy the container refuses, a dataset-size note from building its own graphs, GPUDirect Storage's
@@ -28,7 +30,7 @@ class Quiet:
         self.out, self.held, self.after = out or sys.stdout, None, False     # the stdout of the moment (IPython's)
 
     def _emit(self, line):
-        self.out.write(line)
+        self.out.write(time.strftime("%H:%M:%S ", time.gmtime()) + line)    # each line with the time of day (UTC)
         self.out.flush()
 
     def feed(self, line):

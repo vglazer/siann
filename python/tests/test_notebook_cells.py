@@ -2,6 +2,7 @@
 (benchmarks/notebook_run.py): shell steps run through the runner, which leaves out the platforms' known noise and
 nothing else; generating a notebook fails where a script would write a cuVS file without naming its format."""
 import io
+import re
 import sys
 from pathlib import Path
 
@@ -24,13 +25,23 @@ TypeError: 'NoneType' object is not callable
 """
 
 
+STAMP = re.compile(r"^\d\d:\d\d:\d\d ", re.MULTILINE)
+
+
+def unstamped(text):
+    """The output without the time of day each line starts with (checked: every line has one)."""
+    lines = text.splitlines()
+    assert all(STAMP.match(line) for line in lines), text
+    return STAMP.sub("", text)
+
+
 def filtered(text):
     out = io.StringIO()
     q = notebook_run.Quiet(out)
     for line in text.splitlines(keepends=True):
         q.feed(line)
     q.end()
-    return out.getvalue()
+    return unstamped(out.getvalue())
 
 
 def test_cuvs_s_shutdown_errors_are_left_out():
@@ -53,7 +64,7 @@ def test_run_passes_the_output_through_and_returns_the_exit_code(capsys):
     code = notebook_run.run(f"{sys.executable} -u -c \"import sys; print('a'); print('GDS is unavailable'); "
                             f"print('b', file=sys.stderr); sys.exit(3)\"")
     assert code == 3
-    assert capsys.readouterr().out == "a\nb\n"
+    assert unstamped(capsys.readouterr().out) == "a\nb\n"
 
 
 def test_shell_steps_run_through_the_runner_which_the_notebook_writes_first():
@@ -68,6 +79,8 @@ def test_shell_steps_run_through_the_runner_which_the_notebook_writes_first():
     assert "from notebook_run import run\n\n_exit_code = run('python -u x.py --budget 10')" in sources[2]
     for t in sources:                                 # every cell is valid Python (no IPython "!")
         compile(t, "cell", "exec")
+    assert "started {__import__('time').strftime('%H:%M:%S UTC'" in sources[2]     # the time of day, start and end
+    assert "done {__import__('time').strftime('%H:%M:%S UTC'" in sources[2]
 
 
 def test_a_command_s_expressions_are_expanded_as_ipython_did():
@@ -105,5 +118,5 @@ def test_a_patch_cell_reports_its_start_and_end(capsys):
     sys.path.insert(0, str(BENCHMARKS))
     exec(compile(cell, "patch", "exec"), {})  # noqa: S102 - the cell as the notebook runs it
     out = capsys.readouterr().out
-    assert out.startswith("patch: rerun, about 1 min: started ") and "hi\n" in out
+    assert out.startswith("patch: rerun, about 1 min: started ") and re.search(r"^\d\d:\d\d:\d\d hi$", out, re.MULTILINE)
     assert "patch: rerun: ok, done in " in out

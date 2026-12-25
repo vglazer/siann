@@ -156,14 +156,16 @@ class Steps:
             head = (f"# Step {k} of {n}{tag}: {title} ({took})\n"
                     f"_t0 = __import__(\"time\").time()\n"
                     f"NB_START = globals().get(\"NB_START\", _t0)   # the notebook's clock: {self.total} s in all\n"
-                    f"print(f\"step {k} of {n}{tag}: {title}, {took}: started, {{(_t0 - NB_START) / 60:.1f}} min into "
-                    f"the notebook's {self.total // 60}\", flush=True)\n")
+                    f"print(f\"step {k} of {n}{tag}: {title}, {took}: started "
+                    f"{{__import__('time').strftime('%H:%M:%S UTC', __import__('time').gmtime(_t0))}} "
+                    f"({{(_t0 - NB_START) / 60:.1f}} min into the notebook's {self.total // 60})\", flush=True)\n")
             shell = body.startswith(SHELL)
             outcome = ("(\"ok\" if globals().get(\"_exit_code\", 0) == 0 else "
                        "f\"FAILED (exit code {globals().get('_exit_code')})\")") if shell else "\"ok\""
             tail = (f"\nSTEP_RESULTS = globals().get(\"STEP_RESULTS\", {{}})\n"
                     f"STEP_RESULTS[{k}] = ({title!r}, {outcome})\n"
-                    f"print(f\"step {k} of {n}: {title}: {{STEP_RESULTS[{k}][1]}}, done in "
+                    f"print(f\"step {k} of {n}: {title}: {{STEP_RESULTS[{k}][1]}}, done "
+                    f"{{__import__('time').strftime('%H:%M:%S UTC', __import__('time').gmtime())}} in "
                     f"{{(__import__('time').time() - _t0) / 60:.1f}} min; {after}\", flush=True)")
             out.append(_code(head + body + tail))
         return out
@@ -174,7 +176,7 @@ def patch_cell(title, minutes, body="", command=None):
     starts, with its expected duration and the time of day, and its outcome and duration when it ends. ``command``:
     a shell command run through notebook_run.run (after ``body``, if any), its exit code the outcome."""
     took = "seconds" if minutes == 0 else f"about {minutes} min"
-    run = f"\nfrom notebook_run import run\n_rc = run({command!r})" if command else "\n_rc = 0"
+    run = f"\nfrom notebook_run import run\n\n_rc = run({command!r})" if command else "\n_rc = 0"
     return (f"# patch: {title} ({took})\n"
             f"import time as _time\n"
             f"_p0 = _time.time()\n"

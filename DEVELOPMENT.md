@@ -34,7 +34,12 @@ only on Apple silicon and GitHub's Mac runners may lack a usable GPU, so the GPU
 locally on a Mac before each release. A further job runs NVIDIA's code path (and the TPU path) on PyTorch's CPU
 device through Triton's interpreter; it takes about an hour, so it runs once per release (the release workflow runs
 it in the rehearsal on TestPyPI; the release, cut from the rehearsed commit, does not run it again) and when CI is
-started by hand (Actions, CI, Run workflow, with "triton" ticked), not for each push or pull request. The encoding flags make any text read or written
+started by hand (Actions, CI, Run workflow, with "triton" ticked), not for each push or pull request. On a Mac,
+the same tests run through Triton's interpreter in a Linux container (Triton publishes Linux wheels alone) with
+`scripts/container_tests.sh --minutes N [-n W] [pytest arguments]`: the tests spread over the container's cores, each
+line stamped with the time of day, a timeout of three times the estimate applied inside the container, the
+container's view of the checkout and its build of siann checked first (its header says how to set the container up).
+The interpreter is slow: run the tests a change touches (`-k`), not the whole file. The encoding flags make any text read or written
 without a named encoding an error, so always pass `encoding="utf-8"`.
 
 After any change to a kernel, also run every kernel and index against NumPy's exact search:
