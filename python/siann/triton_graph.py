@@ -126,7 +126,7 @@ def _below(arr, n, v, LOG: tl.constexpr):
 
 @triton.jit
 def _merge(buf, ckey, kept, cs, width, slots, lanes, big, flag, ITOPK: tl.constexpr, CH: tl.constexpr,
-           LOG_I: tl.constexpr, LOG_C: tl.constexpr):
+           LOG_I: tl.constexpr, LOG_C: tl.constexpr, dbg=None, DUMP: tl.constexpr = False):
     """The kept set ``buf`` (sorted by key, flags aside) with the candidates ``ckey`` (nearer than its worst, big
     elsewhere, none kept already) merged in, the nearest ``width`` kept: each new key placed at its rank among the
     candidates plus the number of kept keys below it, each kept key at its index plus the number of new keys below
@@ -146,6 +146,13 @@ def _merge(buf, ckey, kept, cs, width, slots, lanes, big, flag, ITOPK: tl.conste
     tl.debug_barrier()
     srt = tl.load(cs + lanes)
     nxt_c = tl.load(cs + lanes + 1, mask=lanes + 1 < CH, other=big)
+    if DUMP:                                  # a chunk out of order: its keys, ranks and read-back written, skipped
+        nbad = tl.max((srt > nxt_c).to(tl.int32), axis=0)
+        every = (tl.zeros((CH,), tl.int32) + nbad) > 0
+        tl.store(dbg + lanes, ckey, mask=every)
+        tl.store(dbg + CH + lanes, rank.to(tl.int64), mask=every)
+        tl.store(dbg + 2 * CH + lanes, srt, mask=every)
+        tl.store(dbg + 3 * CH + lanes, tl.zeros((CH,), tl.int64) + nok, mask=every)
     tl.device_assert(srt <= nxt_c, "candidates not sorted")
     nxt_k = tl.load(kept + slots + 1, mask=slots + 1 < width, other=big)
     tl.device_assert((slots >= width) | (clean <= nxt_k), "kept set not sorted")
@@ -155,16 +162,20 @@ def _merge(buf, ckey, kept, cs, width, slots, lanes, big, flag, ITOPK: tl.conste
     tl.store(out + pos_c, ckey, mask=ok & (pos_c < width))
     tl.debug_barrier()
     merged = tl.load(out + slots, mask=slots < width, other=big)
+    if DUMP:
+        merged = tl.where((tl.zeros((ITOPK,), tl.int32) + nbad) > 0, buf, merged)
     tl.device_assert((slots >= width) | (merged != -1), "merge hole")
     return merged
 
 
 @triton.jit
 def _beam(q_ptr, x_ptr, links_ptr, entries_ptr, out_ptr, work_ptr, scratch_ptr, table_ptr, d, width, max_iters,
-          count, kr, stopf, pat, depth, tau, beta, eps, n,
+          count, kr, stopf, pat, depth, tau, beta, eps, n, dbg_ptr,
           ITOPK: tl.constexpr, DEG: tl.constexpr, K: tl.constexpr, METRIC: tl.constexpr, DCH: tl.constexpr,
-          DECAY: tl.constexpr, HS: tl.constexpr, LOG_I: tl.constexpr, CH: tl.constexpr, LOG_C: tl.constexpr):
+          DECAY: tl.constexpr, HS: tl.constexpr, LOG_I: tl.constexpr, CH: tl.constexpr, LOG_C: tl.constexpr,
+          DUMP: tl.constexpr):
     qi = tl.program_id(0)
+    dbg = dbg_ptr + qi.to(tl.int64) * (4 * CH)
     kept = scratch_ptr + qi.to(tl.int64) * (2 * ITOPK + CH)       # this query's merge buffers
     cs = kept + 2 * ITOPK
     tab = table_ptr + qi.to(tl.int64) * HS                        # and its table of computed vectors
@@ -193,7 +204,7 @@ def _beam(q_ptr, x_ptr, links_ptr, entries_ptr, out_ptr, work_ptr, scratch_ptr, 
         worst = tl.max(tl.where(active, tl.where(buf != big, buf & ~flag, big), small), axis=0)
         ckey = tl.where(ckey < worst, ckey, big)
         if tl.min(ckey, axis=0) < big:
-            buf = _merge(buf, ckey, kept, cs, width, slots, lanes, big, flag, ITOPK, CH, LOG_I, LOG_C)
+            buf = _merge(buf, ckey, kept, cs, width, slots, lanes, big, flag, ITOPK, CH, LOG_I, LOG_C, dbg, DUMP)
     unexp = ((buf & flag) == 0) & (buf != big)
     go = tl.sum(unexp.to(tl.int32), axis=0) > 0
     it = 0
@@ -247,7 +258,7 @@ def _beam(q_ptr, x_ptr, links_ptr, entries_ptr, out_ptr, work_ptr, scratch_ptr, 
                 rank = tl.sum((clean < cmin).to(tl.int32), axis=0)
                 progress = progress | ((cmin < big) & (rank < tl.minimum(tl.maximum(depth, K), width)))
             if tl.min(ckey, axis=0) < big:
-                buf = _merge(buf, ckey, kept, cs, width, slots, lanes, big, flag, ITOPK, CH, LOG_I, LOG_C)
+                buf = _merge(buf, ckey, kept, cs, width, slots, lanes, big, flag, ITOPK, CH, LOG_I, LOG_C, dbg, DUMP)
         if DECAY:
             progress = util > eps
         stalled = tl.where(halt, stalled, tl.where(progress, 0, stalled + 1))
@@ -317,14 +328,24 @@ def search(x: torch.Tensor, links: torch.Tensor, ent: torch.Tensor, q: np.ndarra
         chunk = max(1, min(nq, SCRATCH_BYTES // (8 * (2 * w + ch) + 4 * hs)))
         scratch = torch.empty(chunk * (2 * w + ch), dtype=torch.int64, device=x.device)
         table = torch.empty(chunk * hs, dtype=torch.int32, device=x.device)
+        dump = bool(__import__('os').environ.get('SIANN_TRITON_DUMP'))
+        dbg = torch.zeros(chunk * 4 * ch if dump else 1, dtype=torch.int64, device=x.device)
         for a in range(0, nq, chunk):
             b = min(nq, a + chunk)
             _beam[(b - a,)](qt[a:b], x, links, ent, out[a:b], done[a:b], scratch, table, d, width, 10 * w,
                             width if count is None else count, max(k, GRAPH_STOP_K),
                             0.0 if factor is None else float(factor), int(patience), int(depth), float(tau),
-                            float(beta), float(eps), int(x.shape[0]), ITOPK=w, DEG=deg, K=k, METRIC=METRIC_CODES[metric], DCH=DCH,
+                            float(beta), float(eps), int(x.shape[0]), dbg, ITOPK=w, DEG=deg, K=k, METRIC=METRIC_CODES[metric], DCH=DCH,
                             DECAY=weights is not None, HS=hs, LOG_I=w.bit_length() - 1, CH=ch,
-                            LOG_C=ch.bit_length() - 1,
+                            LOG_C=ch.bit_length() - 1, DUMP=dump,
                             num_warps=WARPS)
     found = out.cpu().numpy().astype(np.int64)             # synchronizes: a call's time is its GPU work's
+    if nq and dump:                                        # the first program's chunk that came out of order
+        rows = dbg.cpu().numpy().reshape(-1, 4, ch)
+        hit = np.flatnonzero(rows[:, 1].any(axis=1) | rows[:, 0].any(axis=1))
+        if len(hit):
+            r = rows[hit[0]]
+            print(f"DUMP width {width}: program {hit[0]} of {len(hit)} with a chunk out of order; nok {r[3, 0]}", flush=True)
+            for name, row in (("keys", r[0]), ("ranks", r[1]), ("read back", r[2])):
+                print(f"  {name:9}: " + " ".join(f"{v:x}" if name != "ranks" else str(v) for v in row), flush=True)
     return (found, done.cpu().numpy().astype(np.int64)) if work else found
