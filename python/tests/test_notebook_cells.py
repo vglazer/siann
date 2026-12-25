@@ -65,7 +65,7 @@ def test_shell_steps_run_through_the_runner_which_the_notebook_writes_first():
     sources = ["".join(c["source"]) for c in cells]
     assert "Write notebook_run.py" in sources[1] and "Run (" in sources[2]
     assert sum(t.startswith("# Step") and ": Write notebook_run.py (" in t.splitlines()[0] for t in sources) == 1
-    assert "from notebook_run import run\n_exit_code = run('python -u x.py --budget 10')" in sources[2]
+    assert "from notebook_run import run\n\n_exit_code = run('python -u x.py --budget 10')" in sources[2]
     for t in sources:                                 # every cell is valid Python (no IPython "!")
         compile(t, "cell", "exec")
 

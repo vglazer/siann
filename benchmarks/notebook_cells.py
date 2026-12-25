@@ -17,7 +17,7 @@ from pathlib import Path
 
 HERE = Path(__file__).parent
 
-SHELL = "from notebook_run import run\n_exit_code = run("     # how a shell step's body starts
+SHELL = "from notebook_run import run\n\n_exit_code = run("     # how a shell step's body starts
 TOTAL = 300          # seconds: every notebook, run with Run All, finishes within this
 # a probe's --budget: what is left of the notebook's TOTAL, less a margin for the steps after it
 BUDGET = "{max(20, int(270 - (__import__('time').time() - NB_START)))}"

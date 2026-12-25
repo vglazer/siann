@@ -109,6 +109,8 @@ def compare(rows, test, batches, deadline):
                                                          MIN_TIMED / ROUNDS)) for label, call, _ in rows}
         for label, st in interleaved(cases, ROUNDS).items():
             cells[label].append(st.median)
+        print(f"    batch {b:,}: " + ", ".join(f"{label} {c[-1]:,.0f}" for label, c in cells.items())
+              + f" q/s ({time.strftime('%H:%M:%S UTC', time.gmtime())})", flush=True)
     return cells
 
 
