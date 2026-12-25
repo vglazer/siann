@@ -254,7 +254,7 @@ def test_graph_kernel_at_a_wide_search_finds_what_the_cpu_does(degree):
     x, links = torch.from_numpy(xb).to(dev), torch.from_numpy(np.array(g.links())).to(dev)
     found, work = triton_graph.search(x, links, e, xq, 10, 600, "l2", len(e), work=True)
     cpu = index.graph_stats(xq, 10, ef=600, stop="none")
-    assert triton_graph.blocks(600) == 1024 and work[:, 1].min() > triton_graph.table_slots(600, degree) // 4 * 3
+    assert triton_graph.blocks(600) == 1024 and work[:, 1].min() > triton_graph.table_slots(600, 32) // 4 * 3
     assert all(set(a) == set(b) for a, b in zip(found, cpu.indices, strict=True))
     assert np.array_equal(work[:, 0], cpu.hops)
 
