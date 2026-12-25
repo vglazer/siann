@@ -86,7 +86,8 @@ def faiss_build(work: Path, b: int) -> None:
     t = time.perf_counter()
     index = siann.Index.from_hnsw(path, "l2", TARGET, device="cpu", calibration_queries=xq[:CALIBRATION],
                                   stop="none")
-    wrote = index.to_cagra(work / f"faiss{b}.cagra")
+    from siann._cuvs import cuvs_version, format_for
+    wrote = index.to_cagra(work / f"faiss{b}.cagra", version=format_for(cuvs_version()))   # this cuVS's format
     empty = float((np.asarray(index._ivf.graph.links()) < 0).sum(axis=1).mean())    # HNSW leaves slots empty
     print(f"  carried to cuVS by siann (from_hnsw, to_cagra) in {time.perf_counter() - t:.0f} s: format "
           f"{wrote['version']}, {wrote['degree']} slots per vector, upper layers: {wrote['upper_layers']}; "

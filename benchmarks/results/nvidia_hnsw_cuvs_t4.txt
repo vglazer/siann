@@ -1,0 +1,33 @@
+# nvidia_hnsw_cuvs.py on Kaggle, Tesla T4, 2026-12-25: siann 4.0.0.dev34 (89b7a4f), cuVS 26.06.00 (Kaggle's own)
+# Steps 8-12 and the comparison as the notebook printed them (step 7, the data and exact neighbors, not kept).
+# Step 10 failed: the script wrote FAISS's graphs in cuVS format 6, which cuVS 26.06 does not read ("serialization
+# version mismatch, expected 5, got 6"); they were rewritten in format 5 by siann (read_cagra, write_cagra, links and
+# vectors unchanged) and the comparison run on all four graphs. The script now writes the installed cuVS's format.
+# cuVS's index objects printed "Exception ignored in ... __dealloc__" errors at interpreter shutdown after the table
+# (harmless; left out here, and by the notebooks' runner since).
+
+# cuvs 1: started 15:36:05 UTC
+cuVS's graph, build 1: 11 s, 64 links per vector; saved (15:36:23 UTC)
+# faiss 1: started 15:36:24 UTC
+FAISS's HNSW, build 1: 448 s on 4 threads, M 32 (15:44:03 UTC)
+  carried to cuVS by siann (from_hnsw, to_cagra) in 85 s: format 6, 64 slots per vector, upper layers: left out; 34.0 slots empty per vector on average (15:45:28 UTC)
+# cuvs 2: started 16:23:15 UTC
+cuVS's graph, build 2: 8 s, 64 links per vector; saved (16:23:31 UTC)
+# faiss 2: started 16:25:14 UTC
+FAISS's HNSW, build 2: 452 s on 4 threads, M 32 (16:32:52 UTC)
+  carried to cuVS by siann (from_hnsw, to_cagra) in 84 s: format 6, 64 slots per vector, upper layers: left out; 34.0 slots empty per vector on average (16:34:15 UTC)
+hnsw_cuvs/faiss1.cagra: format 6 -> 5
+hnsw_cuvs/faiss2.cagra: format 6 -> 5
+# compare: started 16:36:36 UTC
+siann 4.0.0.dev34; cuVS 26.06.00; 9,000 test queries
+  cuVS's graph #1: itopk_size 32 (calibration: 32 0.955); recall@10 0.9646 (16:36:45 UTC)
+  cuVS's graph #2: itopk_size 32 (calibration: 32 0.954); recall@10 0.9623 (16:36:46 UTC)
+  FAISS's HNSW via siann #1: itopk_size 64 (calibration: 32 0.927, 64 0.980); recall@10 0.9831 (16:36:47 UTC)
+  FAISS's HNSW via siann #2: itopk_size 64 (calibration: 32 0.928, 64 0.979); recall@10 0.9833 (16:36:47 UTC)
+  queries per second (median of the interleaved rounds):
+                                                     1         100       1,000       4,000
+  cuVS's graph #1, itopk 32                        768      66,497     179,668     208,884
+  cuVS's graph #2, itopk 32                        777      66,104     179,886     209,095
+  FAISS's HNSW via siann #1, itopk 64              687      60,859     169,660     194,692
+  FAISS's HNSW via siann #2, itopk 64              685      60,820     170,671     194,399
+# done 16:36:59 UTC

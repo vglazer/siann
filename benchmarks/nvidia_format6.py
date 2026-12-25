@@ -23,13 +23,12 @@ import tempfile
 import zipfile
 
 import numpy as np
+from notebook_run import NOISE
 
-TARGET = "cuvs-newer"
-# cuVS's harmless messages on Kaggle, left out of the output (its logger's level is set only from C++): the shared
-# memory policy the container refuses, and a dataset-size note from building its own graphs; GPUDirect Storage's
-# fallback warning is avoided instead (KVIKIO_COMPAT_MODE: KvikIO reads files the ordinary way from the start)
-QUIET = ("get_mempolicy: Operation not permitted", "does not match the index dimension (0)", "GDS is unavailable",
-         "Further GDS fallback warnings are suppressed")          # the newer cuVS, installed into a folder of its own (Kaggle's Python has no venv)
+TARGET = "cuvs-newer"     # the newer cuVS, installed into a folder of its own (Kaggle's Python has no venv)
+# cuVS's harmless messages, left out of its inner run's output: notebook_run's list (one list for every notebook);
+# GPUDirect Storage's fallback warning is avoided instead (KVIKIO_COMPAT_MODE: KvikIO reads files the ordinary way)
+QUIET = NOISE
 WANT = "26.08"
 
 

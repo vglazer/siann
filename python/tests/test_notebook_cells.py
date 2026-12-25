@@ -1,0 +1,109 @@
+"""The notebooks' generator (benchmarks/notebook_cells.py) and the runner it writes into them
+(benchmarks/notebook_run.py): shell steps run through the runner, which leaves out the platforms' known noise and
+nothing else; generating a notebook fails where a script would write a cuVS file without naming its format."""
+import io
+import sys
+from pathlib import Path
+
+import pytest
+
+BENCHMARKS = Path(__file__).resolve().parents[2] / "benchmarks"
+sys.path.insert(0, str(BENCHMARKS))
+
+import notebook_cells
+import notebook_run
+
+# what cuVS 26.06 printed on Kaggle after a clean comparison (2026-12-25), four indexes freed at shutdown
+SHUTDOWN = """# done 16:36:59 UTC
+TypeError: 'NoneType' object is not callable
+Exception ignored in: 'cuvs.neighbors.cagra.cagra.Index.__dealloc__'
+TypeError: 'NoneType' object is not callable
+TypeError: 'NoneType' object is not callable
+Exception ignored in: 'cuvs.neighbors.cagra.cagra.Index.__dealloc__'
+TypeError: 'NoneType' object is not callable
+"""
+
+
+def filtered(text):
+    out = io.StringIO()
+    q = notebook_run.Quiet(out)
+    for line in text.splitlines(keepends=True):
+        q.feed(line)
+    q.end()
+    return out.getvalue()
+
+
+def test_cuvs_s_shutdown_errors_are_left_out():
+    assert filtered(SHUTDOWN) == "# done 16:36:59 UTC\n"
+
+
+def test_a_real_type_error_is_kept():
+    real = ("Traceback (most recent call last):\n  File \"x.py\", line 1, in <module>\n"
+            "TypeError: 'NoneType' object is not callable\n")
+    assert filtered(real) == real
+    assert filtered(real + SHUTDOWN) == real + "# done 16:36:59 UTC\n"
+
+
+def test_the_named_noise_is_left_out_and_nothing_else():
+    text = "start\nwarning: get_mempolicy: Operation not permitted\nresult 0.95\nGDS is unavailable here\nend\n"
+    assert filtered(text) == "start\nresult 0.95\nend\n"
+
+
+def test_run_passes_the_output_through_and_returns_the_exit_code(capsys):
+    code = notebook_run.run(f"{sys.executable} -u -c \"import sys; print('a'); print('GDS is unavailable'); "
+                            f"print('b', file=sys.stderr); sys.exit(3)\"")
+    assert code == 3
+    assert capsys.readouterr().out == "a\nb\n"
+
+
+def test_shell_steps_run_through_the_runner_which_the_notebook_writes_first():
+    s = notebook_cells.Steps()
+    s.code("Install", 1, "print('installed')")
+    s.shell("Run", 2, "python -u x.py --budget 10")
+    s.shell("Again", 2, "echo again")
+    cells = [c for c in s.cells() if c["cell_type"] == "code"]
+    sources = ["".join(c["source"]) for c in cells]
+    assert "Write notebook_run.py" in sources[1] and "Run (" in sources[2]
+    assert sum(t.startswith("# Step") and ": Write notebook_run.py (" in t.splitlines()[0] for t in sources) == 1
+    assert "from notebook_run import run\n_exit_code = run('python -u x.py --budget 10')" in sources[2]
+    for t in sources:                                 # every cell is valid Python (no IPython "!")
+        compile(t, "cell", "exec")
+
+
+def test_a_command_s_expressions_are_expanded_as_ipython_did():
+    s = notebook_cells.Steps()
+    s.shell("Budget", 1, f"python -u x.py --budget {notebook_cells.BUDGET}")
+    body = next(b for _, title, _, b, _ in (i for i in s._items if i[0] == "step") if title == "Budget")
+    assert body.startswith(notebook_cells.SHELL + 'f"""')
+    compile(body, "cell", "exec")
+
+
+def test_a_cuvs_file_without_its_format_is_refused(tmp_path, monkeypatch):
+    (tmp_path / "bad.py").write_text("index.to_cagra(path)\n", encoding="utf-8")
+    (tmp_path / "good.py").write_text("index.to_cagra(path, version=fmt)\nwrite_cagra(p, l, 4, 'l2', version=5)\n",
+                                      encoding="utf-8")
+    monkeypatch.setattr(notebook_cells, "HERE", tmp_path)
+    s = notebook_cells.Steps()
+    s.write("good.py", "")
+    s.check_cuvs_files()
+    s.write("bad.py", "")
+    with pytest.raises(ValueError, match=r"bad\.py:1 to_cagra"):
+        s.check_cuvs_files()
+
+
+def test_every_notebook_script_names_its_cuvs_format():
+    """The benchmarks' own scripts pass the check (a notebook embedding any of them can be generated)."""
+    s = notebook_cells.Steps()
+    for p in sorted(BENCHMARKS.glob("*.py")):
+        if not p.name.startswith("make_notebook_"):
+            s.write(p.name, "")
+    s.check_cuvs_files()
+
+
+def test_a_patch_cell_reports_its_start_and_end(capsys):
+    cell = notebook_cells.patch_cell("rerun", 1, "x = 1", command=f"{sys.executable} -c \"print('hi')\"")
+    sys.path.insert(0, str(BENCHMARKS))
+    exec(compile(cell, "patch", "exec"), {})  # noqa: S102 - the cell as the notebook runs it
+    out = capsys.readouterr().out
+    assert out.startswith("patch: rerun, about 1 min: started ") and "hi\n" in out
+    assert "patch: rerun: ok, done in " in out

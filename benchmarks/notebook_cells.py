@@ -6,6 +6,10 @@ starts and when it ends, which step it is out of how many, about how long it tak
     steps.write("cuvs_probe.py", source)          # a script written to disk, reported (not %%writefile)
     steps.shell("Capabilities", 5, "python -u cuvs_probe.py --capabilities")
     cells = steps.cells()                          # markdown and code cells, numbered
+
+Shell steps run through notebook_run.run (written into the notebook before the first of them), which leaves out the
+platforms' known noise; generating a notebook fails where its scripts would write a cuVS file in a format the
+session's cuVS may not read. ``patch_cell`` makes a cell to hand over during a session, reporting as steps do.
 """
 import ast
 import json
@@ -13,6 +17,7 @@ from pathlib import Path
 
 HERE = Path(__file__).parent
 
+SHELL = "from notebook_run import run\n_exit_code = run("     # how a shell step's body starts
 TOTAL = 300          # seconds: every notebook, run with Run All, finishes within this
 # a probe's --budget: what is left of the notebook's TOTAL, less a margin for the steps after it
 BUDGET = "{max(20, int(270 - (__import__('time').time() - NB_START)))}"
@@ -56,8 +61,12 @@ class Steps:
         self._items.append(("step", title, minutes, body.strip(), optional))
 
     def shell(self, title, minutes, command, optional=False):
-        """A step running one shell command (unbuffered Python, so its lines appear as they come)."""
-        self._items.append(("step", title, minutes, "!" + command, optional))
+        """A step running one shell command (unbuffered Python, so its lines appear as they come), through
+        notebook_run.run: the platforms' known noise left out, the exit code recorded."""
+        # IPython's "!" expanded {expressions} in a command (BUDGET's); an f-string expands them alike
+        text = f'f"""{command}"""' if "{" in command else repr(command)
+        assert '"""' not in command
+        self._items.append(("step", title, minutes, f"{SHELL}{text})", optional))
 
     def write(self, name, source):
         """A step writing a script to disk, with its size reported."""
@@ -75,7 +84,7 @@ class Steps:
     def check_imports(self):
         """Refuses a notebook whose embedded scripts import a module of benchmarks/ that it does not write too (as
         happened with provenance.py): each script's imports, parsed, against the scripts written."""
-        names = {i[1].removeprefix("Write ") for i in self._items if i[0] == "step" and i[1].startswith("Write ")}
+        names = self._written()
         local = {p.stem for p in HERE.glob("*.py")}
         missing = {}
         for name in names:
@@ -92,8 +101,41 @@ class Steps:
             raise ValueError("the notebook's scripts import modules it does not write: "
                              + "; ".join(f"{k}: {', '.join(v)}" for k, v in sorted(missing.items())))
 
+    def check_cuvs_files(self):
+        """Refuses a notebook whose scripts write a cuVS file without naming its format (``to_cagra`` or
+        ``write_cagra`` without ``version=``): each cuVS reads its own format alone, and the platform's may not be
+        the newest (Kaggle's 26.06 reads format 5; a script that wrote siann's default, 6, failed there)."""
+        bad = []
+        for name in self._written():
+            if not name.endswith(".py"):
+                continue
+            tree = ast.parse((HERE / name).read_text(encoding="utf-8"))
+            for n in ast.walk(tree):
+                if isinstance(n, ast.Call):
+                    f = n.func
+                    called = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else None
+                    if called in ("to_cagra", "write_cagra") and not any(k.arg == "version" for k in n.keywords):
+                        bad.append(f"{name}:{n.lineno} {called}")
+        if bad:
+            raise ValueError("cuVS files written without naming their format (pass version=format_for(cuvs_version()), "
+                             "siann._cuvs): " + ", ".join(bad))
+
+    def _written(self):
+        return {i[1].removeprefix("Write ") for i in self._items if i[0] == "step" and i[1].startswith("Write ")}
+
+    def _with_runner(self):
+        """The items with notebook_run.py written before the first shell step (where there is one)."""
+        first = next((k for k, i in enumerate(self._items) if i[0] == "step" and i[3].startswith(SHELL)), None)
+        if first is None or "notebook_run.py" in self._written():
+            return
+        source = (HERE / "notebook_run.py").read_text(encoding="utf-8")
+        self.write("notebook_run.py", source)
+        self._items.insert(first, self._items.pop())
+
     def cells(self):
+        self._with_runner()
         self.check_imports()
+        self.check_cuvs_files()
         steps = [i for i in self._items if i[0] == "step"]
         n = len(steps)
         out, k = [], 0
@@ -116,7 +158,7 @@ class Steps:
                     f"NB_START = globals().get(\"NB_START\", _t0)   # the notebook's clock: {self.total} s in all\n"
                     f"print(f\"step {k} of {n}{tag}: {title}, {took}: started, {{(_t0 - NB_START) / 60:.1f}} min into "
                     f"the notebook's {self.total // 60}\", flush=True)\n")
-            shell = body.startswith("!")
+            shell = body.startswith(SHELL)
             outcome = ("(\"ok\" if globals().get(\"_exit_code\", 0) == 0 else "
                        "f\"FAILED (exit code {globals().get('_exit_code')})\")") if shell else "\"ok\""
             tail = (f"\nSTEP_RESULTS = globals().get(\"STEP_RESULTS\", {{}})\n"
@@ -125,6 +167,23 @@ class Steps:
                     f"{{(__import__('time').time() - _t0) / 60:.1f}} min; {after}\", flush=True)")
             out.append(_code(head + body + tail))
         return out
+
+
+def patch_cell(title, minutes, body="", command=None):
+    """A cell to hand over during a session (a fix, a rerun), reporting as the generated steps do: a line when it
+    starts, with its expected duration and the time of day, and its outcome and duration when it ends. ``command``:
+    a shell command run through notebook_run.run (after ``body``, if any), its exit code the outcome."""
+    took = "seconds" if minutes == 0 else f"about {minutes} min"
+    run = f"\nfrom notebook_run import run\n_rc = run({command!r})" if command else "\n_rc = 0"
+    return (f"# patch: {title} ({took})\n"
+            f"import time as _time\n"
+            f"_p0 = _time.time()\n"
+            f"print(f\"patch: {title}, {took}: started {{_time.strftime('%H:%M:%S UTC', _time.gmtime())}}\", "
+            f"flush=True)\n"
+            f"{body.strip()}{run}\n"
+            f"print(f\"patch: {title}: {{'ok' if _rc == 0 else f'FAILED (exit code {{_rc}})'}}, done in "
+            f"{{(_time.time() - _p0) / 60:.1f}} min ({{_time.strftime('%H:%M:%S UTC', _time.gmtime())}})\", "
+            f"flush=True)\n")
 
 
 def notebook(cells, accelerator):
@@ -148,7 +207,9 @@ def numbered(cells, plan):
             continue
         title, minutes, *opt = next(it)
         optional = bool(opt)
-        if text.startswith("%%writefile "):
+        if text.startswith("!"):
+            steps.shell(title, minutes, text[1:].strip(), optional)
+        elif text.startswith("%%writefile "):
             name, _, source = text.partition("\n")
             steps.write(name.split(maxsplit=1)[1].strip(), source if source.endswith("\n") else source + "\n")
             steps._items[-1] = ("step", title, minutes, steps._items[-1][3], optional)
