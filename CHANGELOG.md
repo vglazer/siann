@@ -51,6 +51,11 @@ serving API) changes only with a new major version. Earlier releases are describ
   24 links become 32; the padding changes nothing found), width and rules calibrated on the GPU; the CPU's search
   still descends the upper layers. Before, such a graph was searched on the CPU alone. Any graph of up to 128 links
   now has a GPU search (a CAGRA graph imported with fewer than 16 links was on the CPU alone too).
+- **A rule's setting is kept only where it reaches the target on each half of the calibration sample too**
+  (alternate queries; within a half's standard error of the target, or of the width alone where the width alone
+  falls short there), not only on the whole sample, so that a rule's recall on other queries stays with the width
+  alone's: Terminus on Music-100 had kept a patience reaching 0.9434 on held-out queries against the width alone's
+  0.9504; now 0.9466 (`rules_calibration_check.py`). A rule may now be kept looser than before, saving a little less.
 - **The early-termination rules on the GPU:** siann's Metal (Apple) and Triton (NVIDIA) searches apply Adaptive
   Beam Search and Terminus as the CPU's search does (from the same starts and width, the same neighbors in the same
   expansions, query for query), with settings calibration tunes on the GPU (it starts from as many vectors as its width, so the settings

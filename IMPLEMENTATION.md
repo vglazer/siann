@@ -347,8 +347,15 @@ on its float32 rows and 1.11-1.17 times on GIST-960's, `stop_gain.py`, `stop_gai
 or both; depth 10 if not given) keeps the settings given, whatever recall they reach, the plan stating it. With `tune=True` or `index.tune()`, `"auto"` instead times each option that
 reaches the target against the width alone on the calibration queries (interleaved, five rounds) and keeps a rule
 only where it is measurably faster on this machine (the margin routing uses), since what the bookkeeping costs differs
-by machine and dimension. A rule is tuned on the calibration sample, like the width, so on other queries its recall
-varies about the target as the width's does, without a margin (a test checks it within sampling error). The saved
+by machine and dimension. A rule is tuned on the calibration sample, like the width, but a setting counts as reaching the
+target only where the whole sample does and each half of it (alternate queries) reaches the target or, where the
+width alone falls short of it on that half, the width alone's recall there, within one standard error of a half's
+recall (sqrt(t (1 - t) / (n k)): about 0.003 for halves of 500 queries at k 10). The whole sample alone let a rule
+spend the sample's luck: Terminus on Music-100 kept a patience that reached 0.95 there and 0.9434 on held-out
+queries, against the width alone's 0.9504; with the halves, 0.9466, and Adaptive Beam Search within 0.001 of the
+width alone on GloVe-100 and NYTimes-256 on the CPU and the GPU (`rules_calibration_check.py`,
+`rules_calibration_check_mac.txt`). So on other queries a rule's recall varies about the width alone's, without a
+margin (a test checks it within sampling error). The saved
 index keeps the choice, the plan says what was tried and decided, and `index.stop` gives the kept rule's settings
 (the Rust crate's `Index::graph_rules`). One search can apply another, `search(..., stop=...)` or
 `graph_stats(..., stop=...)` ("none" or settings), passed with that call to the search rather than set on the
@@ -422,8 +429,8 @@ GloVe-100 at 64 links, a cap of 1.5 ran at 0.70-0.82 of the width alone's speed 
 --rows rules`, `nvidia_release_t4_2.txt`) and at 0.70-1.49 on Apple's M3 Max by batch size; at the GPU's own width
 Adaptive Beam Search ran 1.00-1.17 times as fast as the width alone on the M3 Max, at the same recall
 (`metal_rules_timing.py`, `metal_rules_timing_mac.txt`); on NYTimes-256 1.00-1.38 times, at recall 0.9436 against
-0.9441; and Terminus, on Music-100 by inner product, 1.04-1.24 times, though at held-out recall 0.9434 against the
-width alone's 0.9504, below the target its calibration reached (`metal_rules_timing_nytimes_mac.txt`,
+0.9441; and Terminus, on Music-100 by inner product, 1.02-1.14 times, at held-out recall 0.9466 against the width
+alone's 0.9504 (`metal_rules_timing_nytimes_mac.txt`,
 `metal_rules_timing_music100_mac.txt`; at batches of 100 every rule ran level with the width alone). On GloVe-100's first 200,000 vectors the GPU keeps gamma
 0.079, saving 28% of its work, against the CPU's 0.065 saving 23% of its distances; Terminus at depth 64, patience 42
 against the CPU's 23, 19% against 14% (`metal_rules.py`, `metal_rules_mac.txt`). `index.stop["gpu"]` gives them.

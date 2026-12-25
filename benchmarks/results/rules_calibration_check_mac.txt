@@ -1,0 +1,10 @@
+# siann 4.0.0 (commit 1eb11997f4c6-dirty), macOS-15.6.1-arm64-arm-64bit; 02:30:33 UTC
+glove (1,183,514 x 100, cosine): built in 43 s
+  CPU: abs (gamma 0.078), 33% less distances; held-out recall@10 with it 0.9481, width alone 0.9490
+  GPU: abs (gamma 0.137), 17% less work; held-out recall@10 with it 0.9488, width alone 0.9489
+nytimes (289,761 x 256, cosine): built in 18 s
+  CPU: abs (gamma 0.058), 47% less distances; held-out recall@10 with it 0.9436, width alone 0.9442
+  GPU: abs (gamma 0.137), 31% less work; held-out recall@10 with it 0.9436, width alone 0.9441
+music100 (1,000,000 x 100, ip): built in 26 s
+  CPU: no rule kept; held-out recall@10 with it 0.9485, width alone 0.9485
+  GPU: terminus (depth 16 patience 18), 15% less work; held-out recall@10 with it 0.9466, width alone 0.9504

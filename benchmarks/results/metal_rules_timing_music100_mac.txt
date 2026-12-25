@@ -1,17 +1,17 @@
-# siann 4.0.0 (commit 25df465fa425), macOS-15.6.1-arm64-arm-64bit; started 01:56:26 UTC
+# siann 4.0.0 (commit 1eb11997f4c6-dirty), macOS-15.6.1-arm64-arm-64bit; started 02:37:19 UTC
 music100: ip
-  build 1, own width: GPU rule terminus depth 16 patience 15, width 29 (alone 29)
-  build 1: built in 26 s (the same graph: True); recall@10 width alone #1 0.9504, rules, own width #1 0.9434; 01:56:52 UTC
-  build 2, own width: GPU rule terminus depth 16 patience 15, width 29 (alone 29)
-  build 2: built in 27 s (the same graph: True); recall@10 width alone #2 0.9504, rules, own width #2 0.9434; 01:57:20 UTC
-  batch 1: width alone #1 1,475; rules, own width #1 1,687; width alone #2 1,472; rules, own width #2 1,694 q/s (01:57:32 UTC)
-  batch 100: width alone #1 105,678; rules, own width #1 110,127; width alone #2 105,994; rules, own width #2 110,028 q/s (01:57:44 UTC)
-  batch 1,000: width alone #1 611,482; rules, own width #1 680,940; width alone #2 599,657; rules, own width #2 683,066 q/s (01:57:56 UTC)
-  batch 9,000: width alone #1 806,855; rules, own width #1 975,921; width alone #2 795,698; rules, own width #2 985,181 q/s (01:58:09 UTC)
+  build 1, own width: GPU rule terminus depth 16 patience 18, width 29 (alone 29)
+  build 1: built in 26 s (the same graph: True); recall@10 width alone #1 0.9504, rules, own width #1 0.9466; 02:37:46 UTC
+  build 2, own width: GPU rule terminus depth 16 patience 18, width 29 (alone 29)
+  build 2: built in 26 s (the same graph: True); recall@10 width alone #2 0.9504, rules, own width #2 0.9466; 02:38:12 UTC
+  batch 1: width alone #1 1,428; rules, own width #1 1,548; width alone #2 1,413; rules, own width #2 1,555 q/s (02:38:24 UTC)
+  batch 100: width alone #1 106,251; rules, own width #1 108,372; width alone #2 105,998; rules, own width #2 108,706 q/s (02:38:36 UTC)
+  batch 1,000: width alone #1 666,724; rules, own width #1 712,550; width alone #2 671,199; rules, own width #2 712,136 q/s (02:38:48 UTC)
+  batch 9,000: width alone #1 1,083,894; rules, own width #1 1,236,891; width alone #2 1,082,539; rules, own width #2 1,238,210 q/s (02:39:01 UTC)
 queries per second, Metal (median of the interleaved rounds [lowest, highest]):
                                                  1                     100                   1,000                   9,000
-width alone #1                 1,475 [1,459-1,491]   105,678 [105,564-105,712]   611,482 [594,842-614,235]   806,855 [789,329-820,749]
-rules, own width #1            1,687 [1,669-1,723]   110,127 [110,024-110,231]   680,940 [673,526-687,732]   975,921 [968,966-988,616]
-width alone #2                 1,472 [1,461-1,492]   105,994 [105,522-106,161]   599,657 [592,596-609,086]   795,698 [782,224-811,225]
-rules, own width #2            1,694 [1,681-1,725]   110,028 [108,662-110,317]   683,066 [672,716-686,681]   985,181 [979,040-1,001,371]
-# done 01:58:09 UTC
+width alone #1                 1,428 [1,409-1,437]   106,251 [105,759-106,660]   666,724 [664,245-673,293] 1,083,894 [1,074,160-1,092,116]
+rules, own width #1            1,548 [1,536-1,568]   108,372 [107,941-108,860]   712,550 [698,083-718,826] 1,236,891 [1,218,354-1,244,014]
+width alone #2                 1,413 [1,401-1,414]   105,998 [105,681-112,802]   671,199 [660,984-676,549] 1,082,539 [1,077,775-1,095,056]
+rules, own width #2            1,555 [1,537-1,577]   108,706 [106,846-115,750]   712,136 [707,581-713,157] 1,238,210 [1,212,567-1,245,089]
+# done 02:39:01 UTC

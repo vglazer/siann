@@ -25,6 +25,7 @@ SINGLE = {
     "graph_optimize_time.py": "one function's time, with a fingerprint of its output",
     "lsh_l1.py": "recall against the share re-ranked; the exact scan's time only as a reference",
     "add_remove.py": "the cost of each change to an index (adding, removing, searching after), one at a time",
+    "rules_calibration_check.py": "held-out recall with each rule; the build's time only for the log",
 }
 
 # Comparisons written before timing.interleaved: their numbers predate the rule; convert before rerunning them.

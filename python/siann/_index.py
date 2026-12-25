@@ -1034,7 +1034,11 @@ class Index:
         """The tuning behind _stopping_rules, for a search ``search(ef, factor, terminus) -> (rows found on the
         calibration sample, mean distances per query)`` calibrated alone to ``width`` (recall ``reached``): the
         width a cap of ``cap_scale`` (STOP_CAP by default) times it, each rule the ``stop`` choice allows tuned and the kept one chosen as
-        _stopping_rules says. Returns what was tried (the form self._stop_tried takes)."""
+        _stopping_rules says. A setting reaches the target only where the whole calibration sample does and each half
+        of it (its even and its odd queries) holds it, or what the width alone reaches there at the cap where that is
+        lower, within a half's standard error (`reaches`), so that the target holds on queries calibration did not
+        see. Returns what was tried (the form
+        self._stop_tried takes)."""
         from ._cpu import without_own
         from ._graph import MAX_EF, PATIENCE_MAX, STOP_CAP, TERMINUS_DEPTHS, terminus_of
         from ._ivf import CALIBRATION_K, recall_of
@@ -1056,12 +1060,36 @@ class Index:
         def factor(gamma: float) -> float:
             return float((1 + gamma) ** 2 if square else 1 + gamma)
 
-        def run(ef: int, gamma: float | None, terminus: dict | None) -> tuple[float, float]:
+        def evaluate(ef: int, gamma: float | None, terminus: dict | None):
+            """Recall on the whole sample, on each half (its even and its odd queries), and the work."""
             found, work = search(ef, None if gamma is None else factor(gamma), terminus)
             if ids is not None:
                 found = without_own(np.ascontiguousarray(found, dtype=np.int64),
                                     np.ascontiguousarray(ids, dtype=np.int64), CALIBRATION_K)
-            return recall_of(found, kth, self._scores(q, found), larger), work
+            sc = self._scores(q, found)
+            halves = [recall_of(found[h::2], kth[h::2], sc[h::2], larger) for h in (0, 1)]
+            return recall_of(found, kth, sc, larger), halves, work
+
+        def run(ef: int, gamma: float | None, terminus: dict | None) -> tuple[float, float]:
+            r, _, work = evaluate(ef, gamma, terminus)
+            return r, work
+
+        floor = []
+
+        def reaches(ef: int, gamma: float | None, terminus: dict | None) -> bool:
+            """Whether a setting reaches the target on the whole sample and holds it on each half (its even and its
+            odd queries): there, the target or what the width alone reaches at the cap, whichever is lower, within
+            one standard error of a half's recall (sqrt(t (1 - t) / (n k)): about 0.003 for halves of 500 queries at
+            0.95), so that a half's sampling noise alone does not reject a setting. A setting tuned to the edge of
+            one sample's estimate lands below the target on other queries (held out, 0.005-0.008 below at 0.95); one
+            that holds on both halves holds on queries neither saw, and is never asked to beat the width alone on a
+            half."""
+            if not floor:
+                _, base, _ = evaluate(cap, None, None)
+                se = float(np.sqrt(self.recall * (1 - self.recall) / (max(1, len(q) // 2) * CALIBRATION_K)))
+                floor.extend(min(self.recall, b) - se for b in base)
+            whole, halves, _ = evaluate(ef, gamma, terminus)
+            return whole >= self.recall and all(h >= f for h, f in zip(halves, floor, strict=True))
 
         def steps(depth: int, patience: int) -> dict:
             return {"depth": int(depth), "patience": int(patience), "decay": None}
@@ -1070,11 +1098,11 @@ class Index:
         cap = min(MAX_EF, max(width, int(np.ceil((STOP_CAP if cap_scale is None else cap_scale) * width))))
         def tune_gamma(terminus: dict | None):
             lo, hi = 0.0, 1.0
-            if run(cap, hi, terminus)[0] < self.recall:
+            if not reaches(cap, hi, terminus):
                 return None
             for _ in range(16):
                 mid = (lo + hi) / 2
-                lo, hi = (lo, mid) if run(cap, mid, terminus)[0] >= self.recall else (mid, hi)
+                lo, hi = (lo, mid) if reaches(cap, mid, terminus) else (mid, hi)
             r, w = run(cap, hi, terminus)
             return {"gamma": hi, "terminus": terminus, "recall": r, "work": w}
 
@@ -1085,11 +1113,11 @@ class Index:
             lo = 1
             if hi is None:
                 hi = PATIENCE_MAX
-                if run(cap, None, steps(depth, hi))[0] < self.recall:
+                if not reaches(cap, None, steps(depth, hi)):
                     return None
             while lo < hi:
                 mid = (lo + hi) // 2
-                lo, hi = (lo, mid) if run(cap, None, steps(depth, mid))[0] >= self.recall else (mid + 1, hi)
+                lo, hi = (lo, mid) if reaches(cap, None, steps(depth, mid)) else (mid + 1, hi)
             r, w = run(cap, None, steps(depth, hi))
             return {"gamma": None, "terminus": steps(depth, hi), "recall": r, "work": w}
 
