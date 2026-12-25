@@ -1,0 +1,20 @@
+# siann 4.0.0 (commit 8f737aebe6c9-dirty), macOS-15.6.1-arm64-arm-64bit; started 01:34:02 UTC
+  build 1, cap 1.5: GPU rule abs gamma 0.078, width 480 (alone 320)
+  build 1, own width: GPU rule abs gamma 0.137, width 320 (alone 320)
+  build 1: two indexes in 84 s (the same graph: True); recall@10 width alone #1 0.9489, rules, cap 1.5 #1 0.9468, rules, own width #1 0.9488; 01:35:27 UTC
+  build 2, cap 1.5: GPU rule abs gamma 0.078, width 480 (alone 320)
+  build 2, own width: GPU rule abs gamma 0.137, width 320 (alone 320)
+  build 2: two indexes in 84 s (the same graph: True); recall@10 width alone #2 0.9489, rules, cap 1.5 #2 0.9468, rules, own width #2 0.9488; 01:36:51 UTC
+  batch 1: width alone #1 177; rules, cap 1.5 #1 233; rules, own width #1 202; width alone #2 178; rules, cap 1.5 #2 234; rules, own width #2 202 q/s (01:37:10 UTC)
+  batch 100: width alone #1 12,131; rules, cap 1.5 #1 8,618; rules, own width #1 12,253; width alone #2 12,244; rules, cap 1.5 #2 8,557; rules, own width #2 12,264 q/s (01:37:29 UTC)
+  batch 1,000: width alone #1 46,971; rules, cap 1.5 #1 51,547; rules, own width #1 54,613; width alone #2 46,699; rules, cap 1.5 #2 51,887; rules, own width #2 54,430 q/s (01:37:48 UTC)
+  batch 9,000: width alone #1 44,914; rules, cap 1.5 #1 66,863; rules, own width #1 52,472; width alone #2 44,779; rules, cap 1.5 #2 66,650; rules, own width #2 52,636 q/s (01:38:15 UTC)
+queries per second, Metal (median of the interleaved rounds [lowest, highest]):
+                                                 1                     100                   1,000                   9,000
+width alone #1                       177 [176-179]    12,131 [11,848-12,486]    46,971 [46,762-47,629]    44,914 [44,843-45,052]
+rules, cap 1.5 #1                    233 [219-244]     8,618 [8,426-8,724]    51,547 [49,928-51,695]    66,863 [66,542-67,409]
+rules, own width #1                  202 [196-204]    12,253 [12,103-12,357]    54,613 [53,253-55,004]    52,472 [52,404-52,689]
+width alone #2                       178 [176-178]    12,244 [11,995-12,446]    46,699 [45,765-47,348]    44,779 [44,180-44,974]
+rules, cap 1.5 #2                    234 [219-244]     8,557 [8,398-8,645]    51,887 [47,662-52,802]    66,650 [65,778-67,321]
+rules, own width #2                  202 [196-204]    12,264 [11,972-12,490]    54,430 [53,811-55,051]    52,636 [52,248-53,079]
+# done 01:38:15 UTC

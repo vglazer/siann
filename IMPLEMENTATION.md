@@ -415,14 +415,17 @@ depth, or decaying weights; `test_metal_rules.py`, and `test_torch_nvidia.py` th
 GPU's search starts from as many vectors as its width, so the settings that pay can differ from the CPU's. Its work
 is counted as its starting vectors plus its expansions times the degree, which the Metal and the Triton search share
 exactly (not the distances each kernel computes: Metal's table of computed vectors saves some recomputing, Triton has
-none), so every GPU keeps the same rules for the same data. On GloVe-100's first 200,000 vectors the two tunings
-nearly coincide: gamma 0.066 on both, saving 37% of the GPU's work against 23% of the CPU's distances; Terminus at
-depth 64, patience 23 on both, 28% against 14% (`metal_rules.py`, `metal_rules_mac.txt`). `index.stop["gpu"]` gives
-them. Timed on an NVIDIA T4, they do not yet pay: on GloVe-100 at 64 links Adaptive Beam Search as calibrated for the
-GPU (its width a cap of 494, against 329 alone) ran at 0.70-0.82 of the width alone's speed, at held-out recall 0.967
-against 0.951 (`nvidia_degree_rules.py --rows rules`, `nvidia_release_t4_2.txt`): the GPU kernels' cost per expansion
-grows with the width, which the cap widens, and Triton's search is slow at such widths (about 140 queries per second
-at width 329). Two choices make it fast, measured on SIFT1M on an M3 Max (`metal_graph.py --dataset sift --spread`, `--slots 2`,
+none), so every GPU keeps the same rules for the same data. They are tuned at the GPU's own width, not with the
+CPU's cap of 1.5 times it: a GPU kernel's cost per expansion grows with the width (Metal merges into a sorted list,
+Triton scans it), so a wider cap can cost more than the rule saves, where on the CPU it costs a heap operation. On
+GloVe-100 at 64 links, a cap of 1.5 ran at 0.70-0.82 of the width alone's speed on an NVIDIA T4 (`nvidia_degree_rules.py
+--rows rules`, `nvidia_release_t4_2.txt`) and at 0.70-1.49 on Apple's M3 Max by batch size; at the GPU's own width
+Adaptive Beam Search ran 1.00-1.17 times as fast as the width alone on the M3 Max, at the same recall
+(`metal_rules_timing.py`, `metal_rules_timing_mac.txt`). On GloVe-100's first 200,000 vectors the GPU keeps gamma
+0.079, saving 28% of its work, against the CPU's 0.065 saving 23% of its distances; Terminus at depth 64, patience 42
+against the CPU's 23, 19% against 14% (`metal_rules.py`, `metal_rules_mac.txt`). `index.stop["gpu"]` gives them.
+Triton's search is slow at wide beams (about 140 queries per second at width 329 on the T4), which its next kernel
+changes address. Two choices make it fast, measured on SIFT1M on an M3 Max (`metal_graph.py --dataset sift --spread`, `--slots 2`,
 `--slots 16`; `metal_graph_sift_*.txt`):
 
 - **Each lane computes its own candidate's whole distance,** rather than the 32 lanes sharing each candidate's

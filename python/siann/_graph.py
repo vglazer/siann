@@ -49,6 +49,11 @@ def stop_gain(rows: str) -> float:
     or "float32")."""
     return STOP_GAIN if rows == "bytes" else STOP_GAIN_FLOAT
 STOP_CAP = 1.5
+# The GPU search's cap where a rule is kept, as a multiple of its width alone: 1, its own width. A GPU kernel's cost
+# per expansion grows with the width, so a wider cap can cost more than the rule saves (GloVe-100 at 64 links: a cap
+# of 1.5 ran 0.70-0.82x on a T4, 0.70-1.49x on an M3 Max by batch size); at its own width a rule only ends searches
+# earlier at the same cost per step (1.00-1.17x on the M3 Max, at the width alone's recall; metal_rules_timing.py)
+GPU_STOP_CAP = 1.0
 # With tune, the rules calibration tuned are timed against the width alone instead (Index._time_stop): STOP_ROUNDS
 # rounds, interleaved, the calibration batch searched for at least STOP_SECONDS in each
 STOP_ROUNDS = 5

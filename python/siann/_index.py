@@ -522,8 +522,8 @@ class Index:
         10th nearest found), ``"patience"`` and ``"depth"`` (Terminus's: after that many expansions in a row that
         changed nothing among the nearest found down to that rank), and ``"decay"`` (Terminus's decaying weights,
         ``{"tau", "beta", "epsilon"}``, where given), None where off; ``"ef"``, the CPU search's width, a cap
-        where a rule is kept; and ``"gpu"``, the same for siann's GPU search (Metal or Triton), tuned there (its own
-        settings: it starts from as many vectors as its width), with its ``"width"``, or None where the GPU does
+        where a rule is kept; and ``"gpu"``, the same for siann's GPU search (Metal or Triton), tuned there at its own
+        width with settings of its own (it starts from as many vectors as its width), with its ``"width"``, or None where the GPU does
         not apply the rules. ``search(..., stop=...)`` and ``graph_stats(..., stop=...)`` set another for one
         search."""
         g = None if self._ivf is None else self._ivf.graph
@@ -998,12 +998,13 @@ class Index:
 
     def _gpu_stopping_rules(self, g, k1: int, reached: float) -> float:
         """The early-termination rules of siann's search on the GPU (Metal, Triton), tuned there as the CPU's are on the CPU
-        (_tune_rules: the same choices, the GPU's own settings, its width a cap where a rule is kept): the GPU's search
+        (_tune_rules: the same choices, the GPU's own settings, at its own width: GPU_STOP_CAP): the GPU's search
         starts from as many vectors as its width, so the settings that pay can differ from the CPU's. Its work is
         counted as its starting vectors plus its expansions times the degree, which the Metal and the Triton search
         share exactly (each expands as the CPU's does), not the distances each kernel computes (Metal's table of
         computed vectors saves some recomputing, Triton has none): so every GPU keeps the same rules for the same data.
         Records what was tried (self._stop_tried_gpu); returns the recall reached."""
+        from . import _graph
         from ._graph import STOP_METRICS, stop_gain, terminus_core
         self._stop_tried_gpu = None
         g.gpu_stop = g.gpu_terminus = None
@@ -1016,7 +1017,7 @@ class Index:
 
         tried = self._tune_rules(search, g.itopk, reached, k1, stop_gain("bytes" if self._storage == "uint8" else
                                                                           "float16"),
-                                 g.metric in STOP_METRICS or self._ivf.metric in STOP_METRICS)
+                                 g.metric in STOP_METRICS or self._ivf.metric in STOP_METRICS, _graph.GPU_STOP_CAP)
         self._stop_tried_gpu = tried
         name = tried["kept"]
         if name is None:
@@ -1028,10 +1029,11 @@ class Index:
         g.itopk = tried["cap"]
         return tried["width_recall"] if name == "given" else kept["recall"]
 
-    def _tune_rules(self, search, width: int, reached: float, k1: int, gain: float, distances: bool) -> dict:
+    def _tune_rules(self, search, width: int, reached: float, k1: int, gain: float, distances: bool,
+                    cap_scale: float | None = None) -> dict:
         """The tuning behind _stopping_rules, for a search ``search(ef, factor, terminus) -> (rows found on the
         calibration sample, mean distances per query)`` calibrated alone to ``width`` (recall ``reached``): the
-        width a cap of STOP_CAP times it, each rule the ``stop`` choice allows tuned and the kept one chosen as
+        width a cap of ``cap_scale`` (STOP_CAP by default) times it, each rule the ``stop`` choice allows tuned and the kept one chosen as
         _stopping_rules says. Returns what was tried (the form self._stop_tried takes)."""
         from ._cpu import without_own
         from ._graph import MAX_EF, PATIENCE_MAX, STOP_CAP, TERMINUS_DEPTHS, terminus_of
@@ -1065,7 +1067,7 @@ class Index:
             return {"depth": int(depth), "patience": int(patience), "decay": None}
 
         _, fixed_work = run(width, None, None)
-        cap = min(MAX_EF, max(width, int(np.ceil(STOP_CAP * width))))
+        cap = min(MAX_EF, max(width, int(np.ceil((STOP_CAP if cap_scale is None else cap_scale) * width))))
         def tune_gamma(terminus: dict | None):
             lo, hi = 0.0, 1.0
             if run(cap, hi, terminus)[0] < self.recall:

@@ -54,8 +54,9 @@ serving API) changes only with a new major version. Earlier releases are describ
 - **The early-termination rules on the GPU:** siann's Metal (Apple) and Triton (NVIDIA) searches apply Adaptive
   Beam Search and Terminus as the CPU's search does (from the same starts and width, the same neighbors in the same
   expansions, query for query), with settings calibration tunes on the GPU (it starts from as many vectors as its width, so the settings
-  that pay can differ from the CPU's), on work counted alike by both GPU searches, so that every GPU keeps the same
-  rules for the same data; `index.stop["gpu"]` gives them, the plan states them, and `search(...,
+  that pay can differ from the CPU's), at the GPU's own width (a wider cap, as the CPU's, cost more on the GPU than
+  the rule saved), on work counted alike by both GPU searches, so that every GPU keeps the same rules for the same
+  data (on Apple's M3 Max, GloVe-100: 1.00-1.17 times as fast as the width alone, at its recall); `index.stop["gpu"]` gives them, the plan states them, and `search(...,
   stop=..., device="gpu")` sets a search's own. Indexes saved before search on the GPU as they did, without rules.
 - **`entries="cuvs"`: searches from cuVS's starting nodes,** on `siann.Index` and `Index.from_cagra`: siann's CPU,
   Metal and Triton searches start every query from the nodes NVIDIA cuVS's CAGRA search starts from (its single-CTA

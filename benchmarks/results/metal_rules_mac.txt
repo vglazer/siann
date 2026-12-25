@@ -1,9 +1,9 @@
-# siann 4.0.0 (commit 97830c0543b1-dirty), macOS-15.6.1-arm64-arm-64bit
-stop='auto': CPU abs (gamma 0.0652008056640625, depth None, patience None), ef 231; GPU {'rule': 'abs', 'gamma': 0.0655517578125, 'patience': None, 'depth': None, 'decay': None, 'width': 242}
+# siann 4.0.0 (commit 8f737aebe6c9-dirty), macOS-15.6.1-arm64-arm-64bit
+stop='auto': CPU abs (gamma 0.0652008056640625, depth None, patience None), ef 231; GPU {'rule': 'abs', 'gamma': 0.07867431640625, 'patience': None, 'depth': None, 'decay': None, 'width': 161}
   CPU: 23% fewer distances than its width alone (4,433 against 5,759 per calibration query)
-  GPU: 37% less work (starting vectors plus expansions x degree) than its width alone (6,746 against 10,682 per calibration query)
-  held-out recall@10: GPU 0.9450, CPU 0.9443
-stop='terminus': CPU terminus (gamma None, depth 64, patience 23), ef 231; GPU {'rule': 'terminus', 'gamma': None, 'patience': 23, 'depth': 64, 'decay': None, 'width': 242}
+  GPU: 28% less work (starting vectors plus expansions x degree) than its width alone (7,640 against 10,682 per calibration query)
+  held-out recall@10: GPU 0.9440, CPU 0.9443
+stop='terminus': CPU terminus (gamma None, depth 64, patience 23), ef 231; GPU {'rule': 'terminus', 'gamma': None, 'patience': 42, 'depth': 64, 'decay': None, 'width': 161}
   CPU: 14% fewer distances than its width alone (4,935 against 5,759 per calibration query)
-  GPU: 28% less work (starting vectors plus expansions x degree) than its width alone (7,644 against 10,682 per calibration query)
-  held-out recall@10: GPU 0.9458, CPU 0.9461
+  GPU: 19% less work (starting vectors plus expansions x degree) than its width alone (8,653 against 10,682 per calibration query)
+  held-out recall@10: GPU 0.9446, CPU 0.9461
