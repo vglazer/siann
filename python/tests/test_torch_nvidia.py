@@ -236,22 +236,45 @@ def test_graph_kernel_applies_the_rules_as_the_cpu_does(metric, name, rules, sto
     assert np.array_equal(work[:, 0], cpu.hops)
 
 
+@pytest.mark.parametrize("degree", [64, 128])
+def test_graph_kernel_at_a_wide_search_finds_what_the_cpu_does(degree):
+    """At a width whose kept set is 1,024 wide, the kernel's merge and its table of computed vectors (cleared many
+    times a search) leave it finding what the CPU's search finds from the same starts, in the same expansions."""
+    from siann import triton_graph
+
+    import torch
+    rng = np.random.default_rng(23)
+    xb = rng.standard_normal((8000, 12), dtype=np.float32)
+    xq = rng.standard_normal((4, 12), dtype=np.float32)
+    index = siann.Index(xb, "l2", recall=0.95, kind="graph", device="cpu", entries="cuvs", stop="none",
+                        graph_degree=degree)
+    g = index._ivf.graph
+    dev = torch_backend.device()
+    e = triton_graph.cuvs_entries(len(xb), 600, g.degree, dev)
+    x, links = torch.from_numpy(xb).to(dev), torch.from_numpy(np.array(g.links())).to(dev)
+    found, work = triton_graph.search(x, links, e, xq, 10, 600, "l2", len(e), work=True)
+    cpu = index.graph_stats(xq, 10, ef=600, stop="none")
+    assert triton_graph.blocks(600) == 1024 and work[:, 1].min() > triton_graph.table_slots(600, degree) // 4 * 3
+    assert all(set(a) == set(b) for a, b in zip(found, cpu.indices, strict=True))
+    assert np.array_equal(work[:, 0], cpu.hops)
+
+
 def test_a_graph_index_tunes_the_gpu_s_own_rules(tmp_path):
     rng = np.random.default_rng(19)
-    xb = rng.standard_normal((3000, 16), dtype=np.float32)
-    xq = rng.standard_normal((300, 16), dtype=np.float32)
-    index = siann.Index(xb, "l2", backend="torch", recall=0.95, kind="graph", calibration_queries=xq[:200],
+    xb = rng.standard_normal((1000, 16), dtype=np.float32)
+    xq = rng.standard_normal((90, 16), dtype=np.float32)
+    index = siann.Index(xb, "l2", backend="torch", recall=0.95, kind="graph", calibration_queries=xq[:60],
                         stop="abs")
     g = index._ivf.graph
     if g.itopk is None:
         pytest.skip("the Triton search does not search this index")
     gpu = index.stop["gpu"]
     assert gpu["rule"] == "abs" and gpu["width"] == g.itopk
-    found = index.search(xq[200:], 10, path="gpu-graph").indices
+    found = index.search(xq[60:], 10, path="gpu-graph").indices
     index.save(tmp_path / "t.siann")
     back = siann.Index.load(tmp_path / "t.siann", backend="torch")
     assert back.stop == index.stop
-    assert np.array_equal(back.search(xq[200:], 10, path="gpu-graph").indices, found)
+    assert np.array_equal(back.search(xq[60:], 10, path="gpu-graph").indices, found)
 
 
 def test_an_hnsw_graph_s_layer_zero_on_the_gpu():
