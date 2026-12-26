@@ -37,6 +37,19 @@ print("every step ok" if not _bad else f"FAILED or not run: steps {_bad}", flush
 """
 
 
+# The resume cell (before the summary): every step not yet run, in order, run as its own cell runs it. Kaggle's Run
+# all can stop queueing cells after a long one (2026-12-25); this one cell then runs the rest.
+RESUME = """
+# Resume: the steps not yet run, in order (Kaggle's Run all can stop after a long step: run this cell then)
+_STEPS = STEPS_JSON
+_done = globals().get("STEP_RESULTS", {})
+_left = [s for s in _STEPS if s[0] not in _done]
+print(f"resume: {len(_left)} of {len(_STEPS)} steps not yet run" + (f": steps {[s[0] for s in _left]}" if _left else ""), flush=True)
+for _k, _t, _src in _left:
+    exec(compile(_src, f"step {_k}: {_t}", "exec"), globals())
+"""
+
+
 def md(text):
     return {"cell_type": "markdown", "metadata": {}, "source": text.strip().splitlines(keepends=True)}
 
@@ -151,11 +164,13 @@ class Steps:
         steps = [i for i in self._items if i[0] == "step"]
         n = len(steps)
         out, k = [], 0
+        sources, resume_at = [], None
         for item in self._items:
             if item[0] == "md":
                 out.append(md(item[1]))
                 continue
             if item[0] == "summary":
+                resume_at = len(out)                   # the resume cell goes just before the summary
                 out.append(_code(SUMMARY.replace("N_STEPS", str(n))))
                 continue
             _, title, minutes, body, optional = item
@@ -180,6 +195,9 @@ class Steps:
                     f"{{__import__('time').strftime('%H:%M:%S UTC', __import__('time').gmtime())}} in "
                     f"{{(__import__('time').time() - _t0) / 60:.1f}} min; {after}\", flush=True)")
             out.append(_code(head + body + tail))
+            sources.append([k, title, head + body + tail])
+        if sources and resume_at is not None:
+            out.insert(resume_at, _code(RESUME.replace("STEPS_JSON", json.dumps(sources))))
         return out
 
 

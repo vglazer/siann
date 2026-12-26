@@ -171,3 +171,20 @@ def test_steps_and_patch_cells_start_no_threads_of_their_own():
         s.cells()
     with pytest.raises(ValueError, match="threads"):
         notebook_cells.patch_cell("by hand", 1, "import threading")
+
+
+def test_the_resume_cell_runs_the_steps_not_yet_run(capsys):
+    """Kaggle's Run all can stop after a long cell: the resume cell, before the summary, runs only what is left."""
+    s = notebook_cells.Steps()
+    s.code("First", 0, "MARK = ['first']")
+    s.code("Second", 0, "MARK.append('second')")
+    s.summary()
+    cells = ["".join(c["source"]) for c in s.cells() if c["cell_type"] == "code"]
+    resume = next(c for c in cells if c.startswith("# Resume"))
+    assert cells.index(resume) == len(cells) - 2                    # just before the summary
+    g = {}
+    exec(compile(cells[0], "first", "exec"), g)  # noqa: S102 - the first cell, as Run all ran it
+    exec(compile(resume, "resume", "exec"), g)  # noqa: S102 - then the resume cell
+    assert g["MARK"] == ["first", "second"] and set(g["STEP_RESULTS"]) == {1, 2}
+    exec(compile(resume, "resume", "exec"), g)  # noqa: S102 - again: nothing left
+    assert "resume: 0 of 2 steps not yet run" in capsys.readouterr().out
