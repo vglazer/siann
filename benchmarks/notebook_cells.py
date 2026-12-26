@@ -13,6 +13,7 @@ session's cuVS may not read. ``patch_cell`` makes a cell to hand over during a s
 """
 import ast
 import json
+import re
 from pathlib import Path
 
 HERE = Path(__file__).parent
@@ -59,6 +60,20 @@ def _code(text):
             "source": text.strip().splitlines(keepends=True)}
 
 
+def pytest_flags(command: str, where: str) -> str:
+    """A notebook's pytest command as it must run: refused without -v (notebook_run reads a line at a time, so
+    pytest's quiet dots stay unseen until a line of them ends), and given -ra where it has no -r option of its own, so
+    that the summary names the reason for every test that did not pass, skips included (2026-12-26: 42 GPU tests
+    skipped on a T4 with no reason shown)."""
+    if not re.search(r"(^|[\s;&|/])pytest(\s|$)", command):
+        return command
+    if " -v" not in command:
+        raise ValueError(f"{where}: pytest in a notebook runs with -v (a line per test, seen as it ends)")
+    if not re.search(r"\s-r[a-zA-Z]+", command):
+        command = re.sub(r"(pytest)(\s)", r"\1 -ra\2", command, count=1)
+    return command
+
+
 SUBPROCESS_TEXT = ("run", "Popen", "check_output", "call", "check_call")
 
 
@@ -103,9 +118,7 @@ class Steps:
     def shell(self, title, minutes, command, optional=False):
         """A step running one shell command (unbuffered Python, so its lines appear as they come), through
         notebook_run.run: the platforms' known noise left out, the exit code recorded."""
-        # notebook_run reads a line at a time: pytest's quiet dots stay unseen until a line of them ends
-        if "pytest" in command and " -v" not in command:
-            raise ValueError(f"step {title!r}: pytest in a notebook runs with -v (a line per test, seen as it ends)")
+        command = pytest_flags(command, f"step {title!r}")
         # IPython's "!" expanded {expressions} in a command (BUDGET's); an f-string expands them alike
         text = f'f"""{command}"""' if "{" in command else repr(command)
         assert '"""' not in command
@@ -263,6 +276,8 @@ def patch_cell(title, minutes, body="", command=None):
     if found:
         raise ValueError("a patch cell opens text without its encoding (pass encoding=\"utf-8\"): "
                          + ", ".join(f"line {line} {what}" for line, what in found))
+    if command:
+        command = pytest_flags(command, f"patch cell {title!r}")
     took = "seconds" if minutes == 0 else f"about {minutes} min"
     run = f"\nfrom notebook_run import run\n\n_rc = run({command!r})" if command else "\n_rc = 0"
     return (f"# patch: {title} ({took})\n"
