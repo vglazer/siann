@@ -1,15 +1,26 @@
 """How a notebook's shell steps run their commands (notebook_cells.Steps writes this file into every notebook, and
-each shell step calls ``run``): the command's output passed through line by line as it comes, each line stamped with
-the time of day (UTC), less the known noise
-of the platforms' libraries, its exit code returned. Only named, known noise is left out; errors and every other
-line pass through.
+each shell step and patch cell calls ``run``): the command's output passed through line by line as it comes, each line
+stamped with the time of day (UTC), less the known noise of the platforms' libraries; a heartbeat line whenever the
+command has been silent for HEARTBEAT seconds (elapsed time, the command's CPU use, the GPU's); the diagnostics of
+siann's GPU kernels on (DIAGNOSTICS); the exit code of the whole pipeline (pipefail); the command's processes killed
+with the cell when it is interrupted, so that nothing is left running on the GPU. Only named, known noise is left
+out; errors and every other line pass through.
 
     from notebook_run import run
     _exit_code = run("python -u nvidia_hnsw_cuvs.py compare")
 """
+import os
+import queue
+import signal
 import subprocess
 import sys
+import threading
 import time
+
+HEARTBEAT = 30           # seconds of silence before a heartbeat line
+# set for every command unless already set: siann's GPU kernels count their work and dump a failing state (each
+# costs nothing where nothing fails), and Python prints as it goes
+DIAGNOSTICS = {"SIANN_TRITON_STATS": "1", "SIANN_TRITON_DUMP": "1", "PYTHONUNBUFFERED": "1"}
 
 # Messages harmless on the platforms (each seen in a session), left out wherever they appear in a line: cuVS's
 # shared memory policy the container refuses, a dataset-size note from building its own graphs, GPUDirect Storage's
@@ -60,13 +71,76 @@ class Quiet:
             self.held = None
 
 
-def run(command: str) -> int:
-    """``command`` run by the shell, its output (stderr with stdout, in order) passed through Quiet as it comes;
-    its exit code."""
+def _gpu() -> str:
+    """The GPUs' utilization and memory in use, from nvidia-smi ("-" where there is none)."""
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu,memory.used", "--format=csv,noheader"],
+                             capture_output=True, text=True, timeout=10, check=False).stdout.split("\n")
+    except (OSError, subprocess.SubprocessError):
+        return "-"
+    return " | ".join(line.strip() for line in out if line.strip()) or "-"
+
+
+def _cpu(group: int) -> float | None:
+    """CPU seconds used so far by the processes of process group ``group`` (Linux's /proc; None elsewhere)."""
+    if not os.path.isdir("/proc"):
+        return None
+    tick, total = os.sysconf("SC_CLK_TCK"), 0
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            with open(f"/proc/{pid}/stat") as f:
+                fields = f.read().rsplit(")", 1)[1].split()
+        except OSError:
+            continue
+        if int(fields[2]) == group:                                 # pgrp, then utime and stime at 11 and 12
+            total += int(fields[11]) + int(fields[12])
+    return total / tick
+
+
+def run(command: str, heartbeat: float = HEARTBEAT) -> int:
+    """``command`` run by bash with pipefail in a process group of its own, DIAGNOSTICS in its environment, its output
+    (stderr with stdout, in order) passed through Quiet as it comes, a heartbeat line after each ``heartbeat`` seconds
+    of silence; its exit code. Interrupted (the cell stopped), its processes are killed before the interruption goes
+    on."""
     q = Quiet()
-    with subprocess.Popen(command, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                          bufsize=1, errors="replace") as p:
+    env = dict(os.environ)
+    for k, v in DIAGNOSTICS.items():
+        env.setdefault(k, v)
+    p = subprocess.Popen(["bash", "-o", "pipefail", "-c", command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         text=True, bufsize=1, errors="replace", env=env, start_new_session=True)
+    lines: queue.Queue = queue.Queue()
+
+    def read():
         for line in p.stdout:
+            lines.put(line)
+        lines.put(None)
+    threading.Thread(target=read, daemon=True).start()
+    start = last = time.time()
+    cpu_last = _cpu(p.pid) or 0.0
+    try:
+        while True:
+            try:
+                line = lines.get(timeout=1)
+            except queue.Empty:
+                if time.time() - last >= heartbeat:
+                    cpu = _cpu(p.pid)
+                    used = "" if cpu is None else f"; its CPU {cpu - cpu_last:.0f} s in {time.time() - last:.0f} s"
+                    cpu_last = cpu if cpu is not None else cpu_last
+                    q.feed(f". still running: {(time.time() - start) / 60:.1f} min in, {time.time() - last:.0f} s "
+                           f"without a line{used}; GPU {_gpu()}\n")
+                    last = time.time()
+                continue
+            if line is None:
+                break
             q.feed(line)
-    q.end()
-    return p.returncode
+            last = time.time()
+        q.end()
+        return p.wait()
+    except BaseException:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)                        # nothing left running on the GPU
+        except OSError:
+            pass
+        raise

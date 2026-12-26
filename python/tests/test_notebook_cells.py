@@ -128,3 +128,36 @@ def test_a_quiet_pytest_step_is_refused():
     with pytest.raises(ValueError, match="-v"):
         s.shell("Tests", 2, "python -m pytest -q tests")
     s.shell("Tests", 2, "python -m pytest -v tests")
+
+
+def test_run_reports_the_pipeline_s_failure():
+    """pipefail: a failing command before a pipe is the step's outcome, not the last command's."""
+    assert notebook_run.run("false | cat") == 1
+    assert notebook_run.run("true | cat") == 0
+
+
+def test_run_prints_a_heartbeat_while_a_command_is_silent(capsys):
+    assert notebook_run.run("sleep 3; echo done", heartbeat=1) == 0
+    out = unstamped(capsys.readouterr().out)
+    assert ". still running:" in out and "without a line" in out and out.rstrip().endswith("done")
+
+
+def test_run_turns_the_kernels_diagnostics_on(capsys):
+    """Every command a notebook runs has siann's GPU diagnostics on (unless set otherwise) and unbuffered Python."""
+    assert notebook_run.run("echo $SIANN_TRITON_STATS $SIANN_TRITON_DUMP $PYTHONUNBUFFERED") == 0
+    assert unstamped(capsys.readouterr().out).strip() == "1 1 1"
+
+
+def test_run_leaves_nothing_running_when_interrupted():
+    """A cell stopped mid-command: the command's whole process group is killed, nothing left on the GPU."""
+    import os
+    import signal
+    import threading
+    marker = f"siann-orphan-check-{os.getpid()}"
+    timer = threading.Timer(1.0, lambda: os.kill(os.getpid(), signal.SIGINT))
+    timer.start()
+    with pytest.raises(KeyboardInterrupt):
+        notebook_run.run(f"bash -c 'exec -a {marker} sleep 30'")
+    import subprocess
+    left = subprocess.run(["pgrep", "-f", marker], capture_output=True, text=True, check=False).stdout.strip()
+    assert not left

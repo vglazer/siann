@@ -24,6 +24,7 @@ SINGLE = {
     "gpu_timeout_check.py": "checks that a GPU timeout is retried; the times are for the log",
     "graph_optimize_time.py": "one function's time, with a fingerprint of its output",
     "notebook_cells.py": "writes cells that report their own duration; compares nothing",
+    "notebook_run.py": "runs a notebook's commands, its clock only for their heartbeat; compares nothing",
     "lsh_l1.py": "recall against the share re-ranked; the exact scan's time only as a reference",
     "add_remove.py": "the cost of each change to an index (adding, removing, searching after), one at a time",
     "rules_calibration_check.py": "held-out recall with each rule; the build's time only for the log",
