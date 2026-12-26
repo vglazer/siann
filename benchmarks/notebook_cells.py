@@ -135,10 +135,19 @@ class Steps:
         self.write("notebook_run.py", source)
         self._items.insert(first, self._items.pop())
 
+    def check_no_threads(self):
+        """Refuses a notebook whose steps start threads of their own: a step's heartbeat is notebook_run.run's, which
+        prints only while its command runs; a thread a cell starts outlives the cell and prints on after it ends."""
+        bad = [i[1] for i in self._items if i[0] == "step" and "threading" in i[3]
+               and not i[1].startswith("Write ")]
+        if bad:
+            raise ValueError("steps start threads of their own (use notebook_run.run's heartbeat): " + ", ".join(bad))
+
     def cells(self):
         self._with_runner()
         self.check_imports()
         self.check_cuvs_files()
+        self.check_no_threads()
         steps = [i for i in self._items if i[0] == "step"]
         n = len(steps)
         out, k = [], 0
@@ -178,6 +187,9 @@ def patch_cell(title, minutes, body="", command=None):
     """A cell to hand over during a session (a fix, a rerun), reporting as the generated steps do: a line when it
     starts, with its expected duration and the time of day, and its outcome and duration when it ends. ``command``:
     a shell command run through notebook_run.run (after ``body``, if any), its exit code the outcome."""
+    if "threading" in body:
+        raise ValueError("a patch cell does not start threads of its own: give its command as command=, whose "
+                         "notebook_run.run prints the heartbeat while it runs and stops with it")
     took = "seconds" if minutes == 0 else f"about {minutes} min"
     run = f"\nfrom notebook_run import run\n\n_rc = run({command!r})" if command else "\n_rc = 0"
     return (f"# patch: {title} ({took})\n"

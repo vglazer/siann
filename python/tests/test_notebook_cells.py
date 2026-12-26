@@ -161,3 +161,13 @@ def test_run_leaves_nothing_running_when_interrupted():
     import subprocess
     left = subprocess.run(["pgrep", "-f", marker], capture_output=True, text=True, check=False).stdout.strip()
     assert not left
+
+
+def test_steps_and_patch_cells_start_no_threads_of_their_own():
+    """A thread a cell starts outlives it and prints on after the cell ends (heartbeats did on Kaggle, 2026-12-25)."""
+    s = notebook_cells.Steps()
+    s.code("Heartbeat by hand", 1, "import threading\nthreading.Thread(target=print).start()")
+    with pytest.raises(ValueError, match="threads"):
+        s.cells()
+    with pytest.raises(ValueError, match="threads"):
+        notebook_cells.patch_cell("by hand", 1, "import threading")
