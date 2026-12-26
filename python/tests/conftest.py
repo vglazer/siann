@@ -27,6 +27,9 @@ def pytest_configure(config):
     warnings.filterwarnings("ignore", category=DeprecationWarning, module=r"triton(\.|$)")
     warnings.filterwarnings("ignore", category=EncodingWarning)
     warnings.filterwarnings("error", category=EncodingWarning, module=OWN)
+    # PyTorch warns once per process when handed a read-only NumPy array (siann's builder returns its links so):
+    # siann's own code passes a writable copy, and a test that does not fails rather than printing it
+    warnings.filterwarnings("error", message="The given NumPy array is not writable", category=UserWarning, module=OWN)
     if sys.flags.warn_default_encoding or hasattr(config, "workerinput"):
         return
     main = sys.modules.get("__main__")

@@ -393,6 +393,9 @@ class Graph:
                             rows = self._rows()
                         else:
                             rows = _backends.to_torch(np.ascontiguousarray(x), device)
+                        if triton_search(self.gpu):     # padded once to the kernel's multiple of coordinates
+                            from . import triton_graph
+                            rows = triton_graph.device_rows(rows)
                         dev = {"x": rows, "links": to_torch(self.gpu_links(), device)}
                     dev["entries"] = {}
                     self._dev = dev

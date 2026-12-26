@@ -1,0 +1,27 @@
+Kaggle, Tesla T4 (two in the session), 2026-12-26: the correctness notebook for siann 4.0.0.dev40 (ec20ebe) on the
+version set (Python 3.13.16, PyTorch 2.14.1+cu130, Triton 3.8.0, CuPy 14.0.1, cuVS 26.06), then cells handed over in
+the same session (notebook_cells.patch_cell). Kaggle's preinstalled PyTorch was 2.11.0 (Triton 3.6.0); the notebook
+installed the pinned set.
+
+siann's NVIDIA tests (test_torch_nvidia, test_cuvs, test_cuvs_entries), dev40 as built: 86 passed, 5 skipped (the
+inner product's Adaptive Beam Search; cuVS installed; three Apple-GPU tests).
+
+The Triton graph search against the CPU's, dev40 as built (nvidia_gpu_check.py, 13 widths, 1,000 queries):
+  sift (1,000,000 x 128): 13 of 13 widths pass
+  glove (1,183,514 x 100): 0 of 13: every width "CUDA_ERROR_ILLEGAL_ADDRESS"
+Isolated in the session (one width, 64): GloVe padded with zeros to 128 dimensions runs (recall 0.8354, the CPU's
+0.8345 at that width); at 100 it faults, twice each, with the original kernel; padding to 104 or 112 not tested with
+it. With every load address clamped into its array (branch triton-inbounds-attempt) it faulted at 128 too: not the
+cause. At GloVe's 100 dimensions on Triton 3.8: the IVF scan ran (recall 0.9150), exact L1 and exact L2 returned the
+CPU's ten on 200 of 200 queries: the fault is in the graph kernel alone.
+
+The fix (triton_graph.device_rows: rows padded with zeros to a multiple of DCH = 32, once in the graph index's device
+copy; queries padded to match), its triton_graph.py and _graph.py installed in the session:
+  glove: 13 of 13 widths pass (recall within 0.004 of the CPU's from width 37; equal from 700)
+  GloVe zero-padded to 200 dimensions (the kernel sees 224), width 64: runs, recall 0.8354
+  sift: 13 of 13 widths pass
+  test_torch_nvidia.py, with test_the_graph_kernel_reads_rows_padded_to_its_chunk: 42 passed, 1 skipped
+The fixed triton_graph.py's sha256: f9f693dccde4fb7cd87fe61aff83ddf14adaa84f753ef9babd8cad0758cbd406.
+
+Also run there: siann.cuda_graph (the Metal design in CUDA through NVRTC, branch cuda-graph) on GloVe at 13 widths:
+13 of 13 pass, recall as the CPU's (equal from width 700).

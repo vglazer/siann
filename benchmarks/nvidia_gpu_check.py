@@ -102,7 +102,7 @@ def search_one(name: str, width: int) -> None:
     d = np.load(WORK / f"{name}.npz")
     xb, xq, links, truth, metric = d["xb"], d["xq"], d["links"], d["truth"], str(d["metric"])
     t = time.time()
-    found = tg.search(torch.from_numpy(xb).to(DEVICE), torch.from_numpy(links).to(DEVICE),
+    found = tg.search(torch.from_numpy(np.array(xb)).to(DEVICE), torch.from_numpy(np.array(links)).to(DEVICE),
                       tg.entries(len(xb), width, DEVICE), xq, 10, width, metric)
     seconds = time.time() - t
     cpu = np.asarray(graph_candidates(xb, np.ascontiguousarray(links, dtype=np.int64), metric, xq, 10, width))[:, :10]

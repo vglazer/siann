@@ -78,6 +78,34 @@ def test_selection_kernel_orders_by_distance_then_column(k):
     assert np.array_equal(got, want)
 
 
+def test_the_graph_kernel_reads_rows_padded_to_its_chunk():
+    """The Triton graph kernel never sees a dimension that is not a multiple of its chunk (DCH): on Triton 3.8 it
+    faulted on a T4 at GloVe's 100 dimensions and ran at 128 (2026-12-26). device_rows pads with zeros (no distance
+    changes), a padded index keeps its copy padded, and a search at an odd dimension still finds the CPU's."""
+    from siann import triton_graph
+    from siann._cpu import graph_candidates
+    from siann._graph_build import build_links
+
+    import torch
+    dev = torch_backend.device()
+    for d, want in ((24, 32), (100, 128), (128, 128)):
+        x = torch.zeros((5, d), device=dev)
+        assert triton_graph.device_rows(x).shape == (5, want)
+    x128 = torch.zeros((5, 128), device=dev)
+    assert triton_graph.device_rows(x128) is x128                     # already padded: no copy
+    rng = np.random.default_rng(12)
+    xb = rng.standard_normal((1500, 100), dtype=np.float32)
+    xq = rng.standard_normal((16, 100), dtype=np.float32)
+    links, _ = build_links(xb, "l2", 32, device="cpu", gpu=None)
+    found = triton_graph.search(torch.from_numpy(np.array(xb)).to(dev), torch.from_numpy(np.array(links)).to(dev),
+                                triton_graph.entries(len(xb), 40, dev), xq, 10, 40, "l2")
+    cpu = np.asarray(graph_candidates(xb, np.ascontiguousarray(links, dtype=np.int64), "l2", xq, 10, 40))[:, :10]
+    assert np.mean([len(set(a) & set(b)) / 10 for a, b in zip(found, cpu, strict=True)]) >= 0.95
+    from siann._graph import Graph
+    g = Graph(xb, "l2", "float32", links=links, gpu="torch")          # a graph index's own device copy
+    assert g._on_device()["x"].shape[1] == 128                         # padded once, as the kernel reads it
+
+
 @pytest.mark.parametrize("metric", ["l2", "ip", "l1", "linf"])
 def test_graph_kernel_finds_what_the_cpu_graph_search_finds(metric):
     from siann import triton_graph
@@ -91,7 +119,7 @@ def test_graph_kernel_finds_what_the_cpu_graph_search_finds(metric):
     links, _ = build_links(xb, metric, 32, device="cpu", gpu=None)
     truth = siann.Index(xb, metric).search(xq, 10).indices
     dev = torch_backend.device()
-    found = triton_graph.search(torch.from_numpy(xb).to(dev), torch.from_numpy(links).to(dev),
+    found = triton_graph.search(torch.from_numpy(np.array(xb)).to(dev), torch.from_numpy(np.array(links)).to(dev),
                                 triton_graph.entries(len(xb), 40, dev), xq, 10, 40, metric)
     cpu = graph_candidates(xb, np.ascontiguousarray(links, dtype=np.int64), metric, xq, 10, 40)
 
@@ -194,7 +222,7 @@ def test_graph_kernel_starts_from_cuvs_s_nodes(metric):
     index = siann.Index(xb, metric, recall=0.95, kind="graph", device="cpu", entries="cuvs", stop="none")
     g = index._ivf.graph
     dev = torch_backend.device()
-    x, links = torch.from_numpy(xb).to(dev), torch.from_numpy(np.array(g.links())).to(dev)
+    x, links = torch.from_numpy(np.array(xb)).to(dev), torch.from_numpy(np.array(g.links())).to(dev)
     e = triton_graph.cuvs_entries(len(xb), 40, g.degree, dev)
     assert len(e) > 40
     found = triton_graph.search(x, links, e, xq, 10, 40, metric, len(e))
@@ -229,7 +257,7 @@ def test_graph_kernel_applies_the_rules_as_the_cpu_does(metric, name, rules, sto
     g = index._ivf.graph
     dev = torch_backend.device()
     e = triton_graph.cuvs_entries(len(xb), 40, g.degree, dev)
-    x, links = torch.from_numpy(xb).to(dev), torch.from_numpy(np.array(g.links())).to(dev)
+    x, links = torch.from_numpy(np.array(xb)).to(dev), torch.from_numpy(np.array(g.links())).to(dev)
     found, work = triton_graph.search(x, links, e, xq, 10, 40, metric, len(e), rules=rules, work=True)
     cpu = index.graph_stats(xq, 10, ef=40, stop=stop)
     assert all(set(a) == set(b) for a, b in zip(found, cpu.indices, strict=True))
@@ -251,7 +279,7 @@ def test_graph_kernel_at_a_wide_search_finds_what_the_cpu_does(degree):
     g = index._ivf.graph
     dev = torch_backend.device()
     e = triton_graph.cuvs_entries(len(xb), 600, g.degree, dev)
-    x, links = torch.from_numpy(xb).to(dev), torch.from_numpy(np.array(g.links())).to(dev)
+    x, links = torch.from_numpy(np.array(xb)).to(dev), torch.from_numpy(np.array(g.links())).to(dev)
     found, work = triton_graph.search(x, links, e, xq, 10, 600, "l2", len(e), work=True)
     cpu = index.graph_stats(xq, 10, ef=600, stop="none")
     assert triton_graph.blocks(600) == 1024

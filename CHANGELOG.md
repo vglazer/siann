@@ -16,6 +16,10 @@ serving API) changes only with a new major version. Earlier releases are describ
   `siann.read_cagra` read cuVS's files alone (not mlxvs's safetensors files). siann's own builder and Metal search
   build and search graphs on Apple's GPU; cuVS stays the plug-in for NVIDIA GPUs. Indexes saved before 4.0.0 that
   chose mlxvs, or whose graph mlxvs built, still load, with siann's own code in its place (the plan says so).
+- **NVIDIA's graph search works at any dimension on current Triton:** the Triton graph kernel faulted on a T4 under
+  Triton 3.8 (PyTorch 2.14) where the dimension is not a multiple of 32 (GloVe-100), and now reads its vectors padded
+  with zeros to one (no distance changes), the padded copy kept on the GPU once (GloVe-100: 1.28 times its vectors'
+  memory there). Verified on a T4 at GloVe-100 and SIFT1M, every width against the CPU search.
 - **`siann[torch]` asks for PyTorch 2.14.1 or newer** (it asked for 2.15.0): the newest PyTorch that installs with
   its Triton on Python 3.13 on Linux (PyTorch 2.15 needs Triton 3.9, which has no Python 3.13 wheel), as Kaggle's
   NVIDIA images run; siann's tests pass on it on the Mac (MPS) and on an NVIDIA T4. Older PyTorch is not enough on the
