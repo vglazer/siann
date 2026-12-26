@@ -182,6 +182,12 @@ def test_steps_and_patch_cells_start_no_threads_of_their_own():
         notebook_cells.patch_cell("by hand", 1, "import threading")
 
 
+def test_the_heartbeat_names_each_gpu():
+    """On a machine with several GPUs (Kaggle's two T4s), the heartbeat says which GPU each figure is for."""
+    assert notebook_run.gpu_line("0, 100 %, 2375 MiB\n1, 0 %, 3 MiB\n") == "GPU 0: 100 %, 2375 MiB | GPU 1: 0 %, 3 MiB"
+    assert notebook_run.gpu_line("") == "GPU -"
+
+
 def test_pytest_reports_why_tests_did_not_pass():
     """Every pytest a notebook runs prints the reason for each test that did not pass, skips included (-ra added
     where the command has no -r option of its own): on a T4, 42 GPU tests once skipped with no reason shown."""
