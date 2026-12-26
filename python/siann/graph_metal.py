@@ -92,7 +92,7 @@ def _check(width: int, k: int, degree: int, d: int) -> None:
 
 @functools.cache
 def _mlx_kernel(metric: str, spread: bool, in_device: bool = False):
-    from .knn_kernels import mlx_kernel
+    from .mlx_kernels import mlx_kernel
     return mlx_kernel(graph_search("float", spread, in_device), COMBINE[metric] + LANES[metric],
                       f"_{metric}{'_spread' if spread else ''}{'_wide' if in_device else ''}")
 
@@ -132,7 +132,7 @@ def mlx_search(x, links, ent, q: np.ndarray, k: int, width: int, metric: str, sp
     ``spread``: the kernel's slower form, for the benchmarks (siann._metal.graph_search)."""
     import mlx.core as mx
 
-    from .knn_kernels import sz
+    from .mlx_kernels import sz
     nq, d = q.shape
     _check(width, k, links.shape[1], d)
     if nq == 0:

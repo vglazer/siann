@@ -12,7 +12,7 @@ as distances but not as bytes. Recall at 10 against exact search, counting ties 
 """
 import argparse
 
-from siann.ivf_gpu import GpuIVF
+from siann.ivf_mlx import GpuIVF
 
 import engine
 import faiss

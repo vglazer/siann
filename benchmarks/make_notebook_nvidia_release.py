@@ -111,7 +111,12 @@ download `cuvs_format6.zip` (step "cuVS's format 6") from the output panel where
     s.shell("cuVS's format 6, against a newer cuVS installed apart", 4, "python -u nvidia_format6.py")
     s.shell("The rules on Triton, timed (GloVe-100)", 10,
             "python -u nvidia_degree_rules.py --dataset glove --n 1200000 --budget 1200")
-    s.shell("siann's whole test suite", 12, "python -m pytest -v -p no:cacheprovider siann-src/*/python/tests")
+    # the quickstart in a process of its own: in the suite's process it ran out of GPU memory while pytest held 11 GiB
+    # of the T4's (2026-12-24)
+    s.shell("siann's whole test suite, the quickstart apart", 12, "python -m pytest -v -p no:cacheprovider "
+            "siann-src/*/python/tests -k 'not test_quickstart_runs'")
+    s.shell("The quickstart, in a process of its own", 2, "python -m pytest -v -p no:cacheprovider "
+            "siann-src/*/python/tests/test_quickstart.py::test_quickstart_runs")
     s.shell("cuVS's graph: cuVS's search against siann's (SIFT1M)", 5,
             "python -u nvidia_three_way.py --n 1000000 --budget 600")
     s.shell("cuVS's graph: cuVS's search against siann's (GloVe-100)", 8,

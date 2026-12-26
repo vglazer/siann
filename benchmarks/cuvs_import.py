@@ -7,23 +7,55 @@ NumPy's default_rng(0), which this script regenerates, 316 lists, squared L2). C
 that each list's vectors, de-interleaved from cuVS's layout, are exactly the regenerated ones, and that recall
 against exact search rises with nprobe as it does for siann's own IVF on the same data.
 
-    uv run --group bench python cuvs_import.py ../ivf_flat_gaussian.cuvs
+    uv run --group bench python cuvs_import.py ../data/cuvs/ivf_flat_gaussian.cuvs
 """
 import argparse
 import ast
+import json
 import os
 import struct
 import tempfile
+import time
 
 import siann
+from siann import _index
 from siann._cpu import recall_of, scores
+from siann._ivf import default_storage
 
 import engine
 import numpy as np
-from mlxvs_import import write_siann_file
 
 K = 10
 GROUP = 32                    # cuVS's interleaved groups of vectors (kIndexGroupSize)
+
+
+
+def write_siann_file(path, x, centers, indices, offsets, recall, cal_q, builder):
+    """A siann index file (format 2) holding an IVF whose lists another library built: the vectors, its
+    centroids and each vector's list, the calibration queries; nprobe and routes left for the loading
+    machine (Index.load re-measures routes for a file from elsewhere; index.calibrate sets nprobe)."""
+    n = len(x)
+    nlist = len(centers)
+    assign = np.empty(n, dtype=np.int32)
+    for c in range(nlist):
+        assign[indices[offsets[c]:offsets[c + 1]]] = c
+    sizes = np.diff(offsets)
+    storage = default_storage(x)
+    meta = {
+        "format": _index.FORMAT, "format_version": _index.FORMAT_VERSION, "siann": siann.__version__,
+        "saved": time.strftime("%Y-%m-%d"), "machine": f"built by {builder}", "metric": "l2", "recall": recall,
+        "kind": "ivf", "nprobe": 1, "storage": storage, "ivf_metric": "l2", "routes": {},
+        "build_reasons": [f"approximate search: an IVF of {nlist:,} lists built by {builder}, imported",
+                          _index.Index._storage_line(storage, "gpu"),
+                          "calibrated: nprobe 1 (not yet calibrated) on the given calibration queries"],
+        "calibration": "given", "clustered": [n, float(sizes.max() / sizes.mean())], "next_id": n,
+        "build_args": {"kind": "ivf", "nlist": None, "storage": "auto"}, "tested_n": n}
+    arrays = {"meta": np.frombuffer(json.dumps(meta).encode("utf-8"), dtype=np.uint8),
+              "x": x.astype(np.uint8) if storage == "uint8" else x,
+              "centroids": np.ascontiguousarray(centers, dtype=np.float32), "assign": assign,
+              "calibration_queries": cal_q}
+    with open(path, "wb") as f:
+        np.savez(f, **arrays)
 
 
 def records(path):

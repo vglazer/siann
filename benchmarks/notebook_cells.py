@@ -46,7 +46,7 @@ _done = globals().get("STEP_RESULTS", {})
 _left = [s for s in _STEPS if s[0] not in _done]
 print(f"resume: {len(_left)} of {len(_STEPS)} steps not yet run" + (f": steps {[s[0] for s in _left]}" if _left else ""), flush=True)
 for _k, _t, _src in _left:
-    exec(compile(_src, f"step {_k}: {_t}", "exec"), globals())
+    exec(compile(_src, f"step {_k}: {_t}", "exec"), globals())  # noqa: S102 (the resume cell runs the notebook's own steps)
 """
 
 

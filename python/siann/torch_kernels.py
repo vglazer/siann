@@ -3,7 +3,7 @@
 The kernel bodies are siann._metal's, the same text as on MLX; the compile-time constants (D, T, K) are
 `constexpr` constants here, as MLX's template arguments make them there, so each set compiles once and is
 cached, and the run-time sizes go in a small ``sz`` buffer. The small final selection over the T * k
-survivors uses torch.topk where knn_kernels uses MLX's argpartition.
+survivors uses torch.topk where mlx_kernels uses MLX's argpartition.
 """
 import numpy as np
 import torch

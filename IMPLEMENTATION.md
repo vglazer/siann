@@ -161,8 +161,7 @@ flowchart LR
   graph vectors it links to take it into the reverse half of their lists, nearest first (a vector left with no
   link into it is linked back). A merge of 10,000 takes about 0.4 s on an M3 Max, against 2.4 s for a full build at
   300,000 vectors and 11-17 s at a million; a graph extended ten times needs the same search width as a rebuilt one
-  at recall 0.95 (`benchmarks/graph_extend.py`, `graph_extend.txt`), and on a graph mlxvs built it searches faster
-  than one grown by mlxvs's own extend (`graph_extend.py --mlxvs`). After removals (rows compacted) or a
+  at recall 0.95 (`benchmarks/graph_extend.py`, `graph_extend.txt`). After removals (rows compacted) or a
   re-clustering (the index doubled, or its lists grew lopsided) the graph is rebuilt, which also bounds how far
   merge after merge of extends drifts from a rebuilt graph.
 - An index can start empty and grow by `add()`; the choice between an IVF and exact search is made at the first
@@ -446,8 +445,8 @@ and merges. Two choices make it fast, measured on SIFT1M on an M3 Max (`metal_gr
   memory per query sets how many queries share a GPU core.
 
 **Where a graph fails.** Data made of tight clusters far apart leaves each cluster linked only to itself, and a
-search reaches only the clusters it starts in. At 32 links GloVe is hard for any builder's graph (neither siann's
-nor mlxvs's reaches 0.95 by width 256). The build measures this, and an index whose graph cannot reach the target
+search reaches only the clusters it starts in. At 32 links GloVe is hard for siann's graph (it does not reach
+0.95 by width 256). The build measures this, and an index whose graph cannot reach the target
 declines it and uses its IVF; `kind="graph"` (and an imported graph) raises instead, or with `require_recall=False` keeps the graph at its
 widest search and records the recall it reached (`index.graph_recall`, on the CPU and on the GPU: the GPU's
 search starts from as many vectors as its width, the CPU's from 16 or 256, so on such data the GPU's can reach more,

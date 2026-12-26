@@ -1,4 +1,4 @@
-"""The GPU IVF (siann.ivf_gpu) against exact search: --check runs both scans, probing every list,
+"""The GPU IVF (siann.ivf_mlx) against exact search: --check runs both scans, probing every list,
 against NumPy on small random data, for every metric and list storage (run by check_kernels.py in a
 process of its own); without it,
 recall and queries per second at a range of nprobe.
@@ -10,7 +10,7 @@ import argparse
 import time
 
 from siann.exact import knn as nearest
-from siann.ivf_gpu import METRICS, GpuIVF
+from siann.ivf_mlx import METRICS, GpuIVF
 
 import mlx.core as mx
 import numpy as np

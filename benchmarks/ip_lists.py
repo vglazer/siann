@@ -14,7 +14,7 @@ queries, query-major scan; one batch of --queries, list-major scan), median of t
 """
 import argparse
 
-from siann.ivf_gpu import GpuIVF
+from siann.ivf_mlx import GpuIVF
 
 import engine
 import numpy as np

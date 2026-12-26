@@ -1,10 +1,9 @@
-"""siann's own CAGRA graph build against mlxvs's and cuVS's: the same 32 links per vector, each graph searched by
+"""siann's own CAGRA graph build against cuVS's: the same 32 links per vector, each graph searched by
 siann's own CPU search (through siann._cpu.Core) at a range of search widths (ef), recall@10 against exact search
 and queries per second on a batch of test queries (all cores, a thread per query), and the width and speed at
 which each graph reaches the recall target. siann's graph: each vector's 64 nearest by siann's IVF searching the
-base vectors (on the GPU), then CAGRA's optimization in Rust (siann._graph_build). mlxvs's: mlxvs.CagraIndex's
-default build. cuVS's: the links a Kaggle T4 built (benchmarks/notebooks/cuvs_cagra.ipynb; SIFT1M only), read from
-../cagra_sift_links.npy where present. Also the rough graph's own quality: the share of each vector's true 64
+base vectors (on the GPU), then CAGRA's optimization in Rust (siann._graph_build). cuVS's: the links a Kaggle T4 built (benchmarks/notebooks/cuvs_cagra.ipynb; SIFT1M only), read from
+../data/cuvs/cagra_sift_links.npy where present. Also the rough graph's own quality: the share of each vector's true 64
 nearest it holds, on a sample.
 
     uv run --group bench python graph_build.py --dataset sift
@@ -25,7 +24,7 @@ from datasets import load
 METRIC = {"sift": "l2", "glove": "l2", "music100": "ip", "dbpedia": "l2"}   # glove, dbpedia: normalized, so L2
 EFS = (16, 24, 32, 48, 64, 96, 128, 192, 256)
 K = 10
-CUVS_LINKS = Path(__file__).resolve().parent.parent / "cagra_sift_links.npy"
+CUVS_LINKS = Path(__file__).resolve().parent.parent / "data" / "cuvs" / "cagra_sift_links.npy"
 
 
 def recall(found, truth):
@@ -65,9 +64,7 @@ def main() -> None:
     p.add_argument("--knn-nprobe", type=int, default=None, help="the rough graph's probes (siann's default if not given)")
     p.add_argument("--scan", default="timed", choices=("timed", "auto", "cpu", "cpu-blas", "gpu"),
                    help="the graph build's neighbor scan: timed (the default, as tune=True times it), auto (siann's default rule), cpu, cpu-blas or gpu")
-    p.add_argument("--only-siann", action="store_true", help="siann's graph alone (no mlxvs or cuVS rows)")
-    p.add_argument("--builder", choices=("both", "siann", "mlxvs"), default="both",
-                   help="the graph(s) to build, first thing in the process")
+    p.add_argument("--only-siann", action="store_true", help="siann's graph alone (no cuVS row)")
     p.add_argument("--metric", choices=("l1", "l2", "linf", "ip"), help="another metric (siann's graph alone)")
     p.add_argument("--ivf", action="store_true", help="also siann's IVF on the CPU, at a range of nprobe")
     a = p.parse_args()
@@ -76,7 +73,7 @@ def main() -> None:
         xb = np.ascontiguousarray(xb[:a.n])
     metric = a.metric or METRIC[a.dataset]
     if a.metric and a.metric != METRIC[a.dataset]:
-        a.only_siann = True                                             # mlxvs and cuVS: their own metric only
+        a.only_siann = True                                             # cuVS's graph: its own metric only
     q = np.ascontiguousarray(xq[-a.queries:], dtype=np.float32)
     n = len(xb)
     stored = xb.astype(np.uint8) if a.dataset == "sift" else None
@@ -85,32 +82,19 @@ def main() -> None:
     # the graphs first, before anything else has run in the process
     graphs = {}
     kw = ({"nprobe": a.knn_nprobe} if a.knn_nprobe else {}) | {"scan": a.scan}
-    if a.builder in ("both", "siann"):
-        t = time.perf_counter()
-        links, times = build_links(xb, metric, **kw)
-        graphs["siann"] = (links, time.perf_counter() - t,
-                           (f"IVF {times['IVF']:.1f} s, search {times['search']:.1f} s by the {times['scan']} scan, "
-                            f"optimize {times['optimize']:.1f} s"))
-    if a.builder in ("both", "mlxvs"):
-        try:
-            if a.only_siann:
-                raise RuntimeError("--only-siann")
-            from siann._graph import Graph
-            g = Graph(xb, metric, "uint8" if stored is not None else "float32", gpu="mlx")   # mlxvs builds on MLX
-            if g.builder == "siann":
-                raise RuntimeError("mlxvs is not installed")
-            graphs["mlxvs"] = (g.links(), g.build_seconds, "mlxvs's default build")
-        except Exception as e:  # noqa: BLE001 (mlxvs missing: its row skipped)
-            print(f"  (mlxvs skipped: {type(e).__name__}: {e})", flush=True)
+    t = time.perf_counter()
+    links, times = build_links(xb, metric, **kw)
+    graphs["siann"] = (links, time.perf_counter() - t,
+                       (f"IVF {times['IVF']:.1f} s, search {times['search']:.1f} s by the {times['scan']} scan, "
+                        f"optimize {times['optimize']:.1f} s"))
     truth = siann.Index(xb, metric).search(q, K).indices
 
-    if a.builder in ("both", "siann"):           # the rough graph's quality: the share of each vector's true 64 nearest
-        knn, times = knn_graph(xb, metric, **kw)
-        sample = np.random.default_rng(0).choice(n, 1000, replace=False)
-        true64 = siann.Index(xb, metric).search(xb[sample], KNN_K + 1).indices[:, 1:]
-        print(f"  rough graph ({KNN_K} per vector by siann's IVF, nprobe {kw.get('nprobe', KNN_NPROBE)}): holds "
-              f"{recall(knn[sample], true64):.3f} of each vector's true {KNN_K} nearest", flush=True)
-    if a.dataset == "sift" and n == 1_000_000 and CUVS_LINKS.exists() and not a.only_siann and a.builder == "both":
+    knn, times = knn_graph(xb, metric, **kw)          # the rough graph's quality: the share of each vector's true 64 nearest
+    sample = np.random.default_rng(0).choice(n, 1000, replace=False)
+    true64 = siann.Index(xb, metric).search(xb[sample], KNN_K + 1).indices[:, 1:]
+    print(f"  rough graph ({KNN_K} per vector by siann's IVF, nprobe {kw.get('nprobe', KNN_NPROBE)}): holds "
+          f"{recall(knn[sample], true64):.3f} of each vector's true {KNN_K} nearest", flush=True)
+    if a.dataset == "sift" and n == 1_000_000 and CUVS_LINKS.exists() and not a.only_siann:
         graphs["cuVS"] = (np.load(CUVS_LINKS), 7.0, "built on a Kaggle T4 (results/cuvs_cagra_t4.txt)")
 
     print(f"\n  {'graph':6s} {'built':>8s}   recall@10 / queries per second at ef " + " ".join(f"{e:>5}" for e in EFS),

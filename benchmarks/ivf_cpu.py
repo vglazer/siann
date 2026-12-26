@@ -1,4 +1,4 @@
-"""IVF on the CPU in Rust (rust_cpu) against FAISS's IVF and HNSW, and siann's GPU IVF (ivf_gpu.py),
+"""IVF on the CPU in Rust (rust_cpu) against FAISS's IVF and HNSW, and siann's GPU IVF (ivf_mlx.py),
 as recall at 10 against queries per second, at three batch sizes: single queries (one call per query),
 batches of 100, and one batch of all the queries.
 
@@ -16,7 +16,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from siann.ivf_gpu import GpuIVF
+from siann.ivf_mlx import GpuIVF
 
 import engine
 import faiss
@@ -102,7 +102,7 @@ def main() -> None:
         row(f"FAISS IVF, nprobe {nprobe}", lambda q: fivf.search(q, K)[1])
 
         def gpu_search(q, n=nprobe):
-            # the query-major scan for small batches, the list-major scan for large ones (ivf_gpu.py)
+            # the query-major scan for small batches, the list-major scan for large ones (ivf_mlx.py)
             return gpu.search(q, K, n) if len(q) < 1000 else gpu.search_list_major(q, K, n)
         row(f"GPU IVF, nprobe {nprobe}", gpu_search)
     for ef in map(int, a.efs.split(",")):

@@ -102,13 +102,10 @@ class CagraGraph:
 
 def read_cagra(path: str | os.PathLike[str]) -> CagraGraph:
     """Reads a CAGRA graph built elsewhere, as built: a file cuVS saved (``cuvs.neighbors.cagra.save``, with or
-    without the vectors) or mlxvs saved (``mlxvs.CagraIndex.save``), without cuVS or MLX. Every link is kept, so a
+    without the vectors), without cuVS. Every link is kept, so a
     graph cuVS built on an NVIDIA GPU can be studied on any machine as cuVS built it; see ``CagraGraph``."""
     from ._cuvs import read_cagra as cuvs_file
-    from ._mlxvs import is_mlxvs, read_mlxvs
-    with open(path, "rb") as f:
-        head = f.read(16)
-    g = read_mlxvs(path) if is_mlxvs(head) else cuvs_file(path)
+    g = cuvs_file(path)
     ids = g.get("ids")
     return CagraGraph(links=g["links"], metric=g["metric"], dimensions=int(g["d"]), vectors=g["vectors"],
                       ids=None if ids is None else np.asarray(ids, dtype=np.int64))
@@ -385,14 +382,13 @@ class Index:
     k up to 128, runs on the TPU and everything else on the CPU); the CPU always runs siann's Rust code. Each device's copy of the vectors is built the first time a search needs it; an index too
     large for the GPU's memory stays on the CPU. ``index.plan`` says what was chosen and why.
 
-    Plug-ins: ``graph_builder`` ("auto", "siann", "cuvs" or "mlxvs") chooses what builds the graph, and
-    ``graph_search`` ("siann", "cuvs" or "mlxvs") what searches it on the GPU. "siann" is siann's own code (its
+    Plug-ins: ``graph_builder`` ("auto", "siann" or "cuvs") chooses what builds the graph, and
+    ``graph_search`` ("siann" or "cuvs") what searches it on the GPU. "siann" is siann's own code (its
     builder; its search in Metal on Apple's GPU and in Triton on NVIDIA GPUs). "cuvs" (NVIDIA's cuVS, on PyTorch
-    on an NVIDIA GPU) and "mlxvs" (on MLX) are the plug-ins, for L2, cosine and inner product, refused where they
-    cannot run. ``graph_builder="auto"``, the default, builds with siann's builder, whatever is installed,
+    on an NVIDIA GPU) is the plug-in, for L2, cosine and inner product, refused where it cannot run. ``graph_builder="auto"``, the default, builds with siann's builder, whatever is installed,
     so that the same call gives the same graph everywhere (a plug-in builds faster where named); ``graph_search`` is siann's search unless it names the
     plug-in's, which is then calibrated to the target and routed as siann's would be. Graphs built elsewhere
-    become indexes through ``Index.from_cagra`` (cuVS's or mlxvs's CAGRA graphs) and ``Index.from_hnsw`` (FAISS's
+    become indexes through ``Index.from_cagra`` (cuVS's CAGRA graphs) and ``Index.from_hnsw`` (FAISS's
     HNSW graphs).
 
     ``graph_knn_scan`` chooses how siann's builder finds each vector's nearest: "auto" (siann's default: the GPU's
@@ -574,10 +570,18 @@ class Index:
         """graph_builder= and graph_search= as saved; one that names a plug-in that cannot run here becomes siann's
         own code, so that a file loads on any machine (a search saved as "auto", before 3.0.0: siann's). Returns
         the plan's lines on it."""
-        from ._graph import check_choices
+        from ._graph import RETIRED, check_choices
         search = "siann" if search == "auto" else search
         lines = []
         for name, value in (("graph_builder", builder), ("graph_search", search)):
+            if value in RETIRED:                    # a plug-in siann no longer has: its own code instead
+                lines.append(f"{name}={value!r} as saved, but siann {RETIRED[value]} removed the {value} plug-in: "
+                             "siann's own code here")
+                if name == "graph_builder":
+                    builder = "auto"
+                else:
+                    search = "siann"
+                continue
             try:
                 check_choices(value if name == "graph_builder" else "auto",
                               value if name == "graph_search" else "siann", self.metric, self._gpu)
@@ -1707,9 +1711,8 @@ class Index:
                 "tested_n": self._tested_n, "cpu_choices": dict(self._cpu_choices)}
         graph = self._ivf.graph if self._ivf is not None else None
         if graph is not None:
-            from ._graph import mlxvs_version
             meta["graph"] = {"itopk": graph.itopk, "ef": graph.ef, "degree": int(graph.links().shape[1]),
-                             "builder": graph.builder or f"mlxvs {mlxvs_version()}", "plugin": graph.plugin,
+                             "builder": graph.builder, "plugin": graph.plugin,
                              "gpu_search": graph.gpu_search if graph.itopk is not None else None,
                              "short": sorted(graph.short),
                              "rows": graph.cpu_rows, "reached_recall": self._graph_reached,
@@ -1753,8 +1756,8 @@ class Index:
                    tune: bool = False, graph_degree: int | None = None, require_recall: bool = True,
                    entries: str = "spread") -> Index:
         """An index over a CAGRA graph built elsewhere: a file cuVS saved (``cuvs.neighbors.cagra.save``, cuVS 25.08 to
-        26.12, with or without the vectors; its source indices, where it has them, become the index's ids) or mlxvs
-        saved (``mlxvs.CagraIndex.save``), built by L2, inner product or cosine.
+        26.12, with or without the vectors; its source indices, where it has them, become the index's ids), built by L2,
+        inner product or cosine.
 
         The index is a graph index (``kind="graph"``) like one siann builds: siann's IVF beside the graph, both
         calibrated to ``recall`` on ``calibration_queries`` (or the vectors themselves), routed by siann's defaults
@@ -1776,13 +1779,10 @@ class Index:
         from ._cuvs import read_cagra
         from ._graph import DEGREES, check_degree
         from ._graph_build import prune_links
-        from ._mlxvs import is_mlxvs, read_mlxvs
         if metric not in METRICS:
             raise ValueError(f"metric must be one of {', '.join(METRICS)}, not {metric!r}")
         t = time.perf_counter()
-        with open(path, "rb") as f:
-            head = f.read(16)
-        g = read_mlxvs(path) if is_mlxvs(head) else read_cagra(path)
+        g = read_cagra(path)
         serves = {"l2": ("l2", "cosine"), "ip": ("ip", "cosine"), "cosine": ("cosine",)}[g["metric"]]
         if metric not in serves:
             raise ValueError(f"{Path(path).name} holds {GRAPH_METRIC[g['metric']]}: it serves "
@@ -1830,7 +1830,7 @@ class Index:
     @classmethod
     def from_hnsw(cls, index, metric: str, recall: float, *, device: str = "auto", backend: str = "auto",
                   storage: str = "auto", calibration_queries: ArrayLike | None = None, stop: str | dict = "auto",
-                  tune: bool = False, require_recall: bool = True) -> Index:
+                  tune: bool = False, graph_degree: int | None = None, require_recall: bool = True) -> Index:
         """An index over an HNSW graph FAISS built: a file ``faiss.write_index`` wrote, read by siann itself (no
         FAISS needed), or an index in memory (read through FAISS), by L2 or inner product: a ``faiss.IndexHNSWFlat``,
         or a ``faiss.IndexHNSWCagra`` at float32 (searched from its layer 0 alone where FAISS's ``base_level_only``
@@ -1846,8 +1846,13 @@ class Index:
         its links padded to one of the GPU's degrees, its width calibrated on its own. Saved, loaded and served from Rust as any index; vectors added later are
         linked into layer 0 by siann's extend, and a rebuild (after removals, or a re-clustering) replaces it by a
         CAGRA graph siann builds. ``stop``, ``tune`` and ``require_recall`` are as for ``siann.Index``. ``metric`` must suit the graph: "l2" from an L2 graph, "ip" from an
-        inner-product one, "cosine" from either (the vectors normalized: sensible where they were built so)."""
+        inner-product one, "cosine" from either (the vectors normalized: sensible where they were built so).
+        ``graph_degree`` (16, 32 or 64, fewer than layer 0's 2M) prunes layer 0's links as siann's own build prunes
+        its candidates, as ``Index.from_cagra`` prunes cuVS's: the upper layers, whose links assume M, are then left
+        out, and the graph is searched as a CAGRA graph (from spread starting nodes), as it would be written for cuVS
+        (``to_cagra``)."""
         from ._faiss import read_hnsw
+        from ._graph import check_degree
         if metric not in METRICS:
             raise ValueError(f"metric must be one of {', '.join(METRICS)}, not {metric!r}")
         t = time.perf_counter()
@@ -1865,9 +1870,22 @@ class Index:
             layers = len(h["layers"]["widths"])
             shape = (f"{faiss}'s HNSW, {GRAPH_METRIC[h['metric']]}, M {h['m']}, {layers} upper "
                      f"layer{'s' if layers != 1 else ''}")
+        links, layers, degree = h["links"], h["layers"], None
+        if graph_degree is not None:
+            from ._graph_build import prune_links
+            asked, have = check_degree(graph_degree), int(h["links"].shape[1])
+            if asked > have:
+                raise ValueError(f"graph_degree={asked}: {h['name']}'s layer 0 has {have} links per vector; an import "
+                                 "can prune a graph's links, never add to them")
+            if asked < have:
+                xr = _normalized(h["x"], "the vectors") if metric == "cosine" else h["x"]
+                links = prune_links(xr, links, "ip" if metric == "ip" else "l2", asked)
+                layers, degree = None, asked
+                shape += f", layer 0 pruned to {asked} by siann, the upper layers left out"
+                seconds = time.perf_counter() - t
         made = f"imported from {h['name']} ({shape}{ids}) in {seconds:.1f} s"
         out = cls.__new__(cls)
-        out._imported = {"links": h["links"], "seconds": seconds, "layers": h["layers"], "made": made,
+        out._imported = {"links": links, "seconds": seconds, "layers": layers, "made": made, "degree": degree,
                          "ids": h["ids"],
                          "builder": f"{faiss} (HNSW, {GRAPH_METRIC[h['metric']]}, imported from "
                                     f"{h['name']})"}

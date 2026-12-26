@@ -4,38 +4,36 @@
 
 siann builds and searches its graphs itself, on every device, for every metric. A plug-in is another library's
 implementation of the same graphs, CAGRA, which siann can use beside its own: [cuVS](https://github.com/rapidsai/cuvs)
-(NVIDIA's) on NVIDIA GPUs and [mlxvs](https://github.com/mikepapadim/mlxvs) on Apple's GPU. Neither is required, and
-neither changes what siann can do; installed, each builds graphs faster, and its search can serve them on the GPU
-in place of siann's, where you name it.
+(NVIDIA's) on NVIDIA GPUs. It is not required, and it changes nothing siann can do; installed, it builds graphs
+faster, and its search can serve them on the GPU in place of siann's, where you name it.
 
 | Plug-in | Runs on | Install | Builds graphs | Searches graphs | Metrics |
 | --- | --- | --- | --- | --- | --- |
 | cuVS | NVIDIA GPUs, through PyTorch (`backend="torch"`) | `pip install cuvs-cu12 cupy-cuda12x --extra-index-url=https://pypi.nvidia.com` (or the CUDA 13 packages) | as fast as siann's at first, 0.9 s once warm in the same process (200,000 vectors on a T4) | on the GPU where named, level with siann's own in batches of 1,000, faster for the largest | L2, cosine, inner product |
-| mlxvs | Apple's GPU, through MLX | `pip install siann[mlxvs]` | 2.4-3.3 times faster than siann's builder | on the GPU where named, faster than siann's own in batches of about 100 on some data | L2, cosine, inner product |
 
 ## What siann does with a plug-in
 
-**A plug-in builds the graph where named** (`graph_builder="cuvs"` or `"mlxvs"`): a CAGRA graph like siann's own, at
+**A plug-in builds the graph where named** (`graph_builder="cuvs"`): a CAGRA graph like siann's own, at
 the same degree (`graph_degree=`, 64 by default, as cuVS's), built faster. By default (`graph_builder="auto"`) siann's builder
 builds it whatever is installed, so that the same call gives the same graph on every machine; installing a plug-in
 changes nothing until it is named. siann's own search serves a plug-in's graph, on the GPU as everywhere else
 (`graph_search="siann"`, the default).
 
-**The plug-in's search** serves the graph on the GPU instead where `graph_search=` names it: `"cuvs"` or
-`"mlxvs"`. It is then the index's one GPU graph search ("gpu-graph"), calibrated to the recall target, with its
-own width (siann's graphs often need a narrower search than the plug-ins' for the same recall), and routed like
-any path. Where it pays: cuVS's search is level with siann's in batches of 1,000 and faster for the largest;
-mlxvs's is faster in batches of about 100 on some data. To compare the two on your data, build one index with each.
+**The plug-in's search** serves the graph on the GPU instead where `graph_search=` names it: `"cuvs"`.
+It is then the index's one GPU graph search ("gpu-graph"), calibrated to the recall target, with its
+own width (siann's graphs often need a narrower search than the plug-in's for the same recall), and routed like
+any path. Where it pays: cuVS's search is level with siann's in batches of 1,000 and faster for the largest. To
+compare the two on your data, build one index with each.
 
 ## Choosing explicitly
 
-`graph_builder=` takes `"auto"`, `"siann"`, `"cuvs"` or `"mlxvs"`, and `graph_search=` `"siann"`, `"cuvs"` or
-`"mlxvs"`, together or apart:
+`graph_builder=` takes `"auto"`, `"siann"` or `"cuvs"`, and `graph_search=` `"siann"` or `"cuvs"`, together or
+apart:
 
 ```python
 siann.Index(xb, "l2", recall=0.95, backend="torch", graph_builder="cuvs", graph_search="cuvs")  # cuVS builds and searches
-siann.Index(xb, "l2", recall=0.95, graph_search="mlxvs")       # siann builds, mlxvs searches
-siann.Index(xb, "l2", recall=0.95, graph_builder="mlxvs")      # mlxvs builds, siann searches
+siann.Index(xb, "l2", recall=0.95, backend="torch", graph_search="cuvs")       # siann builds, cuVS searches
+siann.Index(xb, "l2", recall=0.95, backend="torch", graph_builder="cuvs")      # cuVS builds, siann searches
 ```
 
 A plug-in is chosen even where it is slower: to compare it with siann's own, to keep a pipeline's graphs as the
@@ -48,18 +46,18 @@ calibration, so it travels as any siann index does:
 
 - **On the CPU,** by siann's Rust search, called from Python on Linux, macOS or Windows or from a Rust service
   through the [siann crate](crates/siann/README.md), which loads the same file: the same search either way, with
-  the same neighbors (tested on graphs mlxvs built).
+  the same neighbors (tested on imported graphs).
 - **On any GPU,** by siann's own search: Metal on Apple's GPU, Triton on NVIDIA's. A width not yet calibrated for
   that search, such as siann's on a graph cuVS built, is calibrated when the index loads.
 - **Where the plug-in runs,** by its own search again, where installed.
 
-So a graph built once on a fast GPU, by cuVS on an NVIDIA GPU or by mlxvs on a Mac, can be served from a Rust
+So a graph built once on a fast GPU, by cuVS on an NVIDIA GPU, can be served from a Rust
 service on the CPU, at the recall it was calibrated to. The other direction works too: cuVS searches siann's own
 graphs (siann hands them to it through `cagra.from_graph`).
 
 ## Graphs built elsewhere
 
-A graph either plug-in built and saved, with no siann involved, becomes a siann index without being built again:
+A graph cuVS built and saved, with no siann involved, becomes a siann index without being built again:
 
 ```python
 index = siann.Index.from_cagra("graph.cagra", "l2", recall=0.95, calibration_queries=xq)
@@ -69,8 +67,7 @@ index.save("graph.siann")                 # served from Rust like any index
 
 - **The file** is cuVS's (`cuvs.neighbors.cagra.save`, any of its formats from cuVS 25.08 to 26.12; source indices,
   where the file has them, become the index's ids), with the vectors (cuVS's default) or without them, then
-  passed as `xb=` in the graph's order; or mlxvs's (`mlxvs.CagraIndex.save`, a safetensors file with the vectors).
-  siann reads both itself, wherever it runs, without cuVS or MLX. Vectors passed and stored must be equal; vectors
+  passed as `xb=` in the graph's order. siann reads it itself, wherever it runs, without cuVS. Vectors passed and stored must be equal; vectors
   passed alone are checked against the graph (each vector's links far nearer than other vectors), so that vectors
   in another order are refused. A cuVS file that stores its vectors compressed is refused: save it without them
   and pass them.
@@ -121,22 +118,6 @@ build. On a Tesla T4, 200,000 SIFT vectors (`benchmarks/notebooks/nvidia_cuvs.ip
 - **From cuVS's starting nodes:** `entries="cuvs"` (on `siann.Index` and `Index.from_cagra`) starts siann's
   searches, on the CPU and the GPU, from the nodes cuVS's single-CTA search starts every query from, so that siann's
   search and cuVS's can be compared on the same graph from the same starts (IMPLEMENTATION, "Searching on the CPU").
-
-## mlxvs
-
-mlxvs runs NVIDIA cuVS's methods on MLX, on Apple silicon. On an M3 Max:
-
-- **Builds** take 4.5 s for SIFT1M against siann's 10.9 s, 5.0 against 16.3 for Music-100 and 6.5 against 16.8 for
-  GloVe. The graphs are close: siann's needs a search 3-9% wider for recall 0.95 (`benchmarks/graph_build.py`,
-  `graph_build_*.txt`).
-- **Search,** on the same graph at the same width: mlxvs's is 1.2-1.7 times siann's own in batches of 100 on
-  Music-100 and GloVe, where siann's runs one group of 32 threads per query and leaves most of the GPU idle; from
-  1,000 queries siann's leads 1.1-2.5 times (`benchmarks/metal_graph.py`, `metal_graph_*.txt`).
-  With mlxvs installed, batches of about 100 go to its search.
-- **Adding vectors:** siann's extend links them into an mlxvs-built graph, as into any graph. Grown from the same
-  mlxvs graph of SIFT's first 200,000 to 300,000 by ten merges, siann's extend gives a graph that searches 1.2-1.4
-  times as fast at recall 0.95 as mlxvs's own extend (width 40 against 48), and 1.1-1.2 times at 0.99, in the same
-  0.4 s per merge (`benchmarks/graph_extend.py --mlxvs`, `graph_extend_mlxvs.txt`).
 
 ## HNSW graphs FAISS built
 
@@ -204,4 +185,31 @@ index.to_cagra("graph.cagra")     # cuVS's: cuvs.neighbors.cagra.load reads it, 
 - **What does not travel:** everything but the graph, the vectors, the ids and, for FAISS, one width. Neither has
   siann's early-termination rules, routes or calibration; what was tuned in siann is served as tuned where siann serves it
   (a saved siann index, from Python or from Rust).
+
+### Converting between FAISS and cuVS
+
+siann reads and writes both libraries' graph files itself, so a graph moves between them on any machine, with no
+NVIDIA GPU and neither library installed for the conversion:
+
+```python
+# a graph cuVS built (cuvs.neighbors.cagra.save on an NVIDIA GPU), for FAISS's HNSW search on a CPU
+index = siann.Index.from_cagra("graph.cagra", "l2", 0.95, xb=vectors, graph_degree=32)
+index.to_hnsw("graph.faiss")
+
+# a FAISS HNSW index, for cuVS's search on an NVIDIA GPU
+index = siann.Index.from_hnsw("index.faiss", "l2", 0.95, graph_degree=32)
+index.to_cagra("graph.cagra", version=5)       # the format the cuVS that will read it reads (5: cuVS 25.12-26.06)
+```
+
+- **Pruning** (`graph_degree=`, 16, 32 or 64): links pruned as siann's own build prunes its candidates, to a smaller
+  graph without rebuilding it. An HNSW graph's upper layers are left out when its layer 0 is pruned (their links
+  assume M); cuVS has none.
+- **What is calibrated:** both imports calibrate siann's search width to the recall target on the calibration
+  queries; `to_hnsw` writes it as FAISS's `efSearch`, close to the target under FAISS's own search, which starts
+  from other vectors than siann's. cuVS's file holds no search setting: its `itopk_size` is set when searching.
+- **What is lost:** the vectors are written as float32 (FAISS's and cuVS's compressed storage is neither read nor
+  written); an HNSW graph's upper layers do not go to cuVS; no search setting goes to cuVS.
+- **Without siann:** FAISS's GPU build with cuVS converts a CAGRA graph it holds to an `IndexHNSWCagra`
+  (`GpuIndexCagra.copyTo`), on the NVIDIA machine and at the degree built; cuVS's `cuvs.neighbors.hnsw.from_cagra`
+  writes hnswlib's format. Neither converts FAISS's HNSW to a cuVS file, prunes, or reads a file the other wrote.
 

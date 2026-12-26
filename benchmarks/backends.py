@@ -117,7 +117,7 @@ def torch_builtin(xb, xq: np.ndarray, k: int, metric: str) -> np.ndarray:
 
 
 def torch_custom(xb, xq: np.ndarray, k: int, metric: str) -> np.ndarray:
-    """siann's custom kernels (knn_kernels.py), ported to MPS in torch_kernels.py."""
+    """siann's custom kernels (mlx_kernels.py), ported to MPS in torch_kernels.py."""
     from siann.torch_kernels import knn_tiled, l2_knn
 
     import torch

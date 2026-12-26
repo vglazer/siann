@@ -312,3 +312,40 @@ def test_files_cuvs_26_12_wrote_in_format_6(name, kind):
     metric = {"sqeuclidean": "l2", "inner_product": "ip", "cosine": "cosine"}[name]
     index = siann.Index.from_cagra(path, metric, 0.9, xb=None if kind == "data" else x, device="cpu")
     assert index._ivf.graph.links().shape == (len(x), 64)
+
+
+def test_from_hnsw_prunes_layer_zero_as_from_cagra_prunes(tmp_path):
+    """graph_degree on an HNSW import: layer 0 pruned as siann prunes a cuVS graph, the upper layers left out (their
+    links assume M), the graph searched and written for cuVS at the degree asked; more than layer 0 has, refused."""
+    hfiles = Path(__file__).with_name("faiss_files")
+    full = siann.Index.from_hnsw(hfiles / "hnsw_l2.faiss", "l2", 0.9, stop="none")
+    have = full._ivf.graph.degree
+    pruned = siann.Index.from_hnsw(hfiles / "hnsw_l2.faiss", "l2", 0.9, stop="none", graph_degree=16)
+    g = pruned._ivf.graph
+    assert have > 16 and g.degree == 16 and g.layers is None and "pruned to 16" in str(pruned.plan)
+    x = np.asarray(pruned._x)
+    found = pruned.search(x[:20], 5).indices
+    assert (found[:, 0] == np.arange(20)).mean() >= 0.9                    # each vector finds itself
+    assert pruned.to_cagra(tmp_path / "p.cagra")["degree"] == 16
+    assert _cuvs.read_cagra(tmp_path / "p.cagra")["degree"] == 16
+    with pytest.raises(ValueError, match="never add"):
+        siann.Index.from_hnsw(hfiles / "hnsw_l2.faiss", "l2", 0.9, graph_degree=128)
+
+
+def test_a_graph_carried_between_cuvs_s_and_faiss_s_formats(tmp_path):
+    """The converter both ways, no NVIDIA hardware: a CAGRA file of 64 links pruned to 32 and written for FAISS
+    (IndexHNSWCagra, M 16), read back; FAISS's HNSW pruned to 16 and written for cuVS, read back at that degree."""
+    x = np.load(FILES / "fixture_x.npy")
+    built = siann.Index(x, "l2", recall=0.9, kind="graph", device="cpu", stop="none")
+    built.to_cagra(tmp_path / "g.cagra")
+    to_faiss = siann.Index.from_cagra(tmp_path / "g.cagra", "l2", 0.9, xb=x, graph_degree=32, stop="none")
+    out = to_faiss.to_hnsw(tmp_path / "g.faiss")
+    assert out["format"] == "IndexHNSWCagra" and to_faiss._ivf.graph.degree == 32
+    back = siann.Index.from_hnsw(tmp_path / "g.faiss", "l2", 0.9, stop="none")
+    assert np.array_equal(back._ivf.graph.links(), to_faiss._ivf.graph.links())
+    hfiles = Path(__file__).with_name("faiss_files")
+    to_cuvs = siann.Index.from_hnsw(hfiles / "hnsw_l2.faiss", "l2", 0.9, stop="none", graph_degree=16)
+    to_cuvs.to_cagra(tmp_path / "h.cagra")
+    again = siann.Index.from_cagra(tmp_path / "h.cagra", "l2", 0.9, xb=np.asarray(to_cuvs._x), stop="none")
+    assert again._ivf.graph.degree == 16
+    assert np.array_equal(again._ivf.graph.links(), to_cuvs._ivf.graph.links())

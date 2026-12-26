@@ -39,9 +39,6 @@ torch = ["torch>=2.15.0"]
 # the TPU backend (siann.tpu): PyTorch on a TPU through TorchTPU, siann's kernel in JAX's Pallas. TorchTPU
 # runs on Cloud TPU VMs (Linux); install PyTorch's CPU build alongside it (see BACKENDS)
 tpu = ["torch_tpu>=0.2; sys_platform == 'linux'", "jax>=0.11; sys_platform == 'linux'"]
-# mlxvs, an optional plug-in on Apple silicon: faster graph builds on the GPU, and its search timed beside siann's
-# (siann builds and searches graphs itself without it)
-mlxvs = ["mlxvs>=0.16.1; sys_platform == 'darwin' and platform_machine == 'arm64'"]
 
 [dependency-groups]
 # the tests in python/tests
@@ -51,8 +48,6 @@ dev = ["pytest>=8", "scipy>=1.13", "nbformat>=5", "nbclient>=0.10", "ipykernel>=
 bench = [
     "faiss-cpu>=1.16.0",
     "h5py>=3.16.0",
-    "hnswlib>=0.8.0",  # searches mlxvs's GPU-built graphs on the CPU
-    "mlxvs>=0.16.1",  # the GPU baseline (cuVS methods on MLX)
     "torch>=2.15.0",
 ]
 # Just ruff, so that CI can lint without building the package

@@ -2,7 +2,7 @@
 import mlx.core as mx
 import numpy as np
 
-from .knn_kernels import ip_knn, knn_tiled, l2_knn
+from .mlx_kernels import ip_knn, knn_tiled, l2_knn
 
 
 def knn(q: mx.array, x: mx.array, norms: mx.array | None, k: int, metric: str) -> mx.array:

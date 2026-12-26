@@ -109,13 +109,13 @@ class MLX(Backend):
         return a
 
     def exact(self, copy, q, k, metric, tile):
-        from .exact import mlx_knn
+        from .exact_mlx import mlx_knn
         return np.asarray(mlx_knn(copy, q, k, metric, tile=tile), dtype=np.int64)
 
     def nearest(self, x, c, metric, tile):
         import mlx.core as mx
 
-        from .exact import knn
+        from .exact_mlx import knn
         cm = mx.array(c)
         cn = mx.sum(cm * cm, axis=1) if metric == "l2" else None
         out = []
@@ -127,7 +127,7 @@ class MLX(Backend):
 
     def ivf(self, x, built, metric, lists):
         from ._memory import cap_mlx_cache
-        from .ivf_gpu import GpuIVF
+        from .ivf_mlx import GpuIVF
         cap_mlx_cache()
         return GpuIVF(x, built.nlist, metric, lists, built=built)
 

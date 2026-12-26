@@ -4,7 +4,7 @@ The fused L1 (and L-infinity) kernel computes each query's distances and selecti
 distance matrix: it reads the whole base once per query and is limited by memory speed, at a third of
 the tiled kernel's speed.
 """
-from siann.knn_kernels import _INSERT, _KEEP_BEST, _WRITE, COMBINE, _finish_by_column
+from siann.mlx_kernels import _INSERT, _KEEP_BEST, _WRITE, COMBINE, _finish_by_column
 
 import mlx.core as mx
 

@@ -82,7 +82,7 @@ def main() -> None:
     cal, test = xq[:1_000], xq[1_000:3_000]
     t = time.perf_counter()
     index = siann.Index.from_cagra(GRAPH, "l2", 0.95, calibration_queries=cal,
-                                   graph_search="siann")                # siann alone, mlxvs installed or not
+                                   graph_search="siann")                # siann alone
     say(f"siann {siann_label()}: imported and built in {time.perf_counter() - t:.1f} s")
     say(str(index.plan))
     x = _cuvs.read_cagra(GRAPH)["vectors"]

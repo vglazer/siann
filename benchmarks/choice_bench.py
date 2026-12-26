@@ -8,8 +8,8 @@ alternative, for each dataset, recall target and batch size.
 The alternatives, each forced through the same Index.search, so that every path pays the same overhead (the
 scores, the ranking, the ids): exact search on the CPU and on the GPU; every IVF path ("cpu-split", one query
 over 4 threads; "cpu-query"; "cpu-query-blas"; "cpu-list"; "gpu-query"; "gpu-list") at the IVF's calibrated
-nprobe; the graph on the CPU and on the GPU (where mlxvs is installed and the metric is L2, cosine or inner
-product) at its calibrated search widths. They come from one index built with kind="graph" (an IVF with a graph
+nprobe; the graph on the CPU and on the GPU (where the GPU searches
+it) at its calibrated search widths. They come from one index built with kind="graph" (an IVF with a graph
 beside it, each calibrated to the target on its own): siann's own kind="auto" index, as a user would build it,
 which keeps its IVF and graph beside exact search; only where siann kept exact search alone are the alternatives
 built apart (kind="graph", or kind="ivf" where no graph can be built). The same index for both keeps two builds'
@@ -124,7 +124,7 @@ def run_target(xb, metric, cal, test, truth, exact, target, batches, say) -> lis
         try:
             every = siann.Index(xb, metric, recall=target, calibration_queries=cal, kind="graph")
             has_graph = every._ivf is not None and every._ivf.graph is not None
-        except (RuntimeError, ValueError) as e:          # no graph for this metric or target, or no mlxvs
+        except (RuntimeError, ValueError) as e:          # no graph for this metric or target
             say(f"    no graph index ({str(e)[:120]})")
             every, has_graph = siann.Index(xb, metric, recall=target, calibration_queries=cal, kind="ivf"), False
         say(f"    every path's index (kind={'graph' if has_graph else 'ivf'}): built in {time.perf_counter() - t:.1f} s")

@@ -182,7 +182,7 @@ def run_part(a, work: str) -> None:
     rows, found = {}, {}
     for nprobe in map(int, a.nprobes.split(",")):
         if a.part == "mlx":
-            from siann.ivf_gpu import GpuIVF
+            from siann.ivf_mlx import GpuIVF
             custom = GpuIVF(xb, built.nlist, a.metric, "float32", built=built)
             builtin = MlxBuiltin(xb, built, a.metric, a.budget_mlx or a.budget)
         else:

@@ -9,7 +9,7 @@ import time
 
 import siann
 from siann.ivf_build import build_lists
-from siann.ivf_gpu import GpuIVF
+from siann.ivf_mlx import GpuIVF
 
 import numpy as np
 

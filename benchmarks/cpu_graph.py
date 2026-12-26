@@ -1,7 +1,7 @@
-"""A CAGRA graph built on the Mac's GPU by mlxvs, searched on the CPU by siann anywhere, Linux included.
+"""A CAGRA graph built on the Mac by siann's builder, searched on the CPU by siann anywhere, Linux included.
 
---export DIR, on a Mac with mlxvs: builds the dataset's CAGRA graph (degree 32, pruned from 64) and saves the
-vectors, the queries and the graph to DIR/<dataset>_cagra.npz, a file that needs neither the GPU nor mlxvs.
+--export DIR, on the Mac: builds the dataset's CAGRA graph (degree 32, pruned from 64) and saves the vectors, the
+queries and the graph to DIR/<dataset>_cagra.npz, a file that needs no GPU.
 
 --run DIR, on any machine: loads it and compares, on the CPU, siann's search of the graph
 (through siann._cpu.Core, its candidate rows), FAISS's search of the same graph (the graph loaded into a FAISS HNSW index as its
@@ -14,7 +14,7 @@ of the machine.
     uv run --group bench python cpu_graph.py --export /tmp/graphs --dataset sift   # on the Mac
     python cpu_graph.py --run /tmp/graphs --dataset sift                          # anywhere
 
---export-index DIR builds and saves a whole siann.Index (recall target 0.95, its graph built by mlxvs) on the
+--export-index DIR builds and saves a whole siann.Index (recall target 0.95) on the
 Mac; --run-index DIR loads it anywhere and searches it at the routes it re-measures there, against FAISS's
 HNSW built there at the efSearch matching its recall at each batch size.
 """
@@ -37,19 +37,16 @@ BATCHES = (1, 10, 100)
 
 
 def export(path, dataset):
-    import mlx.core as mx
-    import mlxvs
+    from siann._graph_build import build_links
+
     from datasets import load
     xb, xq = load(dataset, 10_000)
     integer = bool(np.array_equal(np.rint(xb), xb) and xb.min() >= 0 and xb.max() <= 255)
     t = time.perf_counter()
-    g = mlxvs.CagraIndex.build(xb, graph_degree=32, metric="inner_product" if METRIC[dataset] == "ip" else "l2",
-                               dtype="uint8" if integer else "float16")
-    mx.eval(g._graph)
+    links, _ = build_links(np.ascontiguousarray(xb, dtype=np.float32), METRIC[dataset], 32, 64)
     seconds = time.perf_counter() - t
-    np.savez(path, xb=xb.astype(np.uint8) if integer else xb, xq=xq, graph=np.asarray(g._graph, dtype=np.int32),
-             build_seconds=seconds)
-    print(f"{dataset}: graph built by mlxvs on the GPU in {seconds:.1f} s, saved to {path}")
+    np.savez(path, xb=xb.astype(np.uint8) if integer else xb, xq=xq, graph=links, build_seconds=seconds)
+    print(f"{dataset}: graph built by siann's builder in {seconds:.1f} s, saved to {path}")
 
 
 def faiss_from_graph(xb, graph, metric, entry):
@@ -146,7 +143,7 @@ def run(path, dataset, nq, only_graph=False, targets=TARGETS, float32=False):
     truth = exact_truth(xb, xq, metric)
     rec = lambda found: agreement(xb, xq, found, truth, metric)
     print(f"{dataset}, {metric}: {n:,} vectors, {d} dimensions, {len(xq):,} queries, {cpus()} CPUs; graph "
-          f"built on the Mac's GPU by mlxvs in {float(data['build_seconds']):.1f} s; queries per second")
+          f"built on the Mac by siann's builder in {float(data['build_seconds']):.1f} s; queries per second")
     contenders = {}
     t = time.perf_counter()
     g = graph_core(xb, graph, metric, integer)
@@ -198,8 +195,8 @@ def compare(contenders, rec, xq, targets):
 
 
 def export_index(folder, dataset, tune=True):
-    """A siann.Index built on the Mac (recall target 0.95, calibrated on 1,000 of the queries; its graph built on
-    the GPU by mlxvs; tuned on the Mac unless ``tune`` is False), saved with its calibration queries and the
+    """A siann.Index built on the Mac (recall target 0.95, calibrated on 1,000 of the queries; its graph built by
+    siann's builder; tuned on the Mac unless ``tune`` is False), saved with its calibration queries and the
     dataset's other queries for testing elsewhere (where run_index tunes it again for that machine)."""
     from datasets import load
     xb, xq = load(dataset, 10_000)

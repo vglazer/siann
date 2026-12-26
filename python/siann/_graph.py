@@ -1,13 +1,12 @@
 """A graph index: a CAGRA graph (NVIDIA cuVS's graph, 64 links per vector by default, ``graph_degree=``), built by
 siann's own builder (siann._graph_build: on any machine, by default) or, where ``graph_builder=`` names it, by the
-GPU backend's plug-in (cuVS on NVIDIA GPUs, mlxvs on MLX, for its faster builds), or imported, searched on the GPU by siann's own beam search
+GPU backend's plug-in (cuVS on NVIDIA GPUs, for its faster builds), or imported, searched on the GPU by siann's own beam search
 (siann.graph_metal on Apple's GPU, siann.triton_graph on NVIDIA GPUs) or, where ``graph_search=`` names it, by
 the plug-in's, and on the CPU by siann's own graph search (through the IVF's core, siann._cpu.Core) anywhere.
 An IVF index keeps one alongside its lists. The search widths (on the GPU, ``itopk``; on the CPU, ``ef``) are
 calibrated to the recall target as nprobe is. A saved index keeps the graph."""
 from __future__ import annotations
 
-import functools
 import threading
 import time
 
@@ -16,7 +15,7 @@ import numpy as np
 from ._backends import to_torch
 
 DEGREE = 64              # links per vector by default (graph_degree=), each pruned from twice as many candidates
-INTERMEDIATE = 128       # the candidates at the default degree (2 * DEGREE), as cuVS's and mlxvs's builds take them
+INTERMEDIATE = 128       # the candidates at the default degree (2 * DEGREE), as cuVS's build takes them
 # graph_degree=: powers of two, which every search of siann's takes (Triton's lanes; Apple's Metal search, 32 links a
 # round), up to the CPU search's 128
 DEGREES = (16, 32, 64, 128)
@@ -136,42 +135,18 @@ def check_stop(stop, metric: str):
     if ("depth" in given or weights) and "patience" not in given:
         raise ValueError("stop's depth, tau, beta and epsilon belong to Terminus, which needs a patience")
     return given
-METRICS = {"l2": "l2", "ip": "inner_product"}     # mlxvs's (and CAGRA's): cosine arrives as L2 on unit vectors
+METRICS = {"l2": "l2", "ip": "inner_product"}     # cuVS's CAGRA's: cosine arrives as L2 on unit vectors
 ALL_METRICS = ("l1", "l2", "linf", "ip")         # siann's own builder and searches: any of siann's metrics
-BUILDERS = ("auto", "siann", "cuvs", "mlxvs")    # graph_builder=
-SEARCHES = ("siann", "cuvs", "mlxvs")            # graph_search=: the one search on the GPU
-PLUGIN_NAMES = {"cuvs": "cuVS", "mlxvs": "mlxvs"}
-
-
-@functools.cache
-def mlxvs_version() -> str | None:
-    """mlxvs's version where it is installed and usable (it needs MLX's GPU), else None."""
-    try:
-        import mlx.core as mx
-        import mlxvs
-        if not mx.metal.is_available():
-            return None
-        return getattr(mlxvs, "__version__", "?")
-    except Exception:  # noqa: BLE001 (not installed, or failing to load: no graph)
-        return None
+BUILDERS = ("auto", "siann", "cuvs")             # graph_builder=
+SEARCHES = ("siann", "cuvs")                     # graph_search=: the one search on the GPU
+PLUGIN_NAMES = {"cuvs": "cuVS"}
+RETIRED = {"mlxvs": "4.0.0"}                     # plug-ins siann no longer has, and the release that removed them
 
 
 def why_not(metric: str, gpu_backend: str | None = None) -> str | None:
     """Why this index cannot have a graph, or None where it can (any machine can build one, for any metric)."""
     if metric not in ALL_METRICS:
         return f"no graph index for {metric}"
-    return None
-
-
-def mlxvs_missing(metric: str, gpu_backend: str | None) -> str | None:
-    """Why mlxvs cannot build or search this index's graph, or None where it can: it needs MLX's GPU and one of
-    its metrics (``metric`` is the graph's: L2, or inner product; cosine arrives as L2)."""
-    if mlxvs_version() is None:
-        return "mlxvs is not installed, or finds no GPU (pip install siann[mlxvs], on Apple silicon)"
-    if gpu_backend != "mlx":
-        return "mlxvs runs on MLX" + ("" if gpu_backend is None else ", not on PyTorch") + " (backend='mlx')"
-    if metric not in METRICS:
-        return f"mlxvs has no {metric} graph (L2, cosine and inner product only)"
     return None
 
 
@@ -190,21 +165,22 @@ def cuvs_missing(metric: str, gpu_backend: str | None) -> str | None:
 
 
 def plugin_for(gpu_backend: str | None) -> str | None:
-    """The plug-in for the GPU backend: cuVS on PyTorch on an NVIDIA GPU, mlxvs on MLX, else none."""
-    if gpu_backend == "mlx":
-        return "mlxvs"
+    """The plug-in for the GPU backend: cuVS on PyTorch on an NVIDIA GPU, else none."""
     return "cuvs" if triton_search(gpu_backend) else None
 
 
 def plugin_missing(plugin: str, metric: str, gpu_backend: str | None) -> str | None:
-    """Why ``plugin`` ("mlxvs" or "cuvs") cannot run for this graph, or None where it can."""
-    return (mlxvs_missing if plugin == "mlxvs" else cuvs_missing)(metric, gpu_backend)
+    """Why ``plugin`` ("cuvs") cannot run for this graph, or None where it can."""
+    return cuvs_missing(metric, gpu_backend)
 
 
 def check_choices(builder: str, search: str, metric: str, gpu_backend: str | None) -> None:
     """Refuses a graph_builder= that is not one of BUILDERS or a graph_search= not one of SEARCHES, or either
-    naming a plug-in where it cannot run."""
+    naming a plug-in where it cannot run (or one siann no longer has)."""
     for name, value, allowed in (("graph_builder", builder, BUILDERS), ("graph_search", search, SEARCHES)):
+        if value in RETIRED:
+            raise ValueError(f"{name}={value!r}: siann {RETIRED[value]} removed the {value} plug-in; siann's own "
+                             f"code builds and searches graphs on Apple's GPU ({name}='siann')")
         if value not in allowed:
             raise ValueError(f"{name} must be {', '.join(map(repr, allowed[:-1]))} or {allowed[-1]!r}, "
                              f"not {value!r}")
@@ -226,15 +202,15 @@ def triton_search(gpu_backend: str | None) -> bool:
 class Graph:
     """A CAGRA graph over ``x`` (the IVF's vectors), searched by ``metric`` (any of ALL_METRICS), its rows stored
     as bytes where the IVF's lists are, else as float16 on the GPU and float32 on the CPU. Built (unless ``links``
-    (n, degree) are given, as when loading, or ``cagra``, an mlxvs index already built) by the GPU backend's
-    plug-in (``plugin``: cuVS on NVIDIA GPUs, mlxvs on MLX) where ``builder`` names it, otherwise ("auto" or
+    (n, degree) are given, as when loading) by the GPU backend's
+    plug-in (``plugin``: cuVS on NVIDIA GPUs) where ``builder`` names it, otherwise ("auto" or
     "siann") by siann's own builder, which reuses ``ivf`` (the index's IVF over
     ``x``) for each vector's nearest, on ``gpu`` where given, else on the CPU; ``self.builder`` says which.
     ``gpu`` is also the backend that searches it on the GPU, by siann's search unless ``searcher`` names the
     plug-in. On PyTorch on an NVIDIA GPU
     siann's Triton search reads the rows ``rows()`` gives (exact search's copy of x, shared)."""
 
-    def __init__(self, x: np.ndarray, metric: str, storage: str, links: np.ndarray | None = None, cagra=None,
+    def __init__(self, x: np.ndarray, metric: str, storage: str, links: np.ndarray | None = None,
                  ivf=None, gpu: str | None = None, rows=None, builder: str = "auto", searcher: str = "siann",
                  knn_scan: str = "auto", degree: int = DEGREE):
         self.x, self.metric, self.storage = x, metric, storage
@@ -261,23 +237,17 @@ class Graph:
         self._links = None if links is None else np.ascontiguousarray(links, dtype=np.int32)
         # links per vector: as given (loaded, imported, grown), else as built, each pruned from twice as many
         self.degree = int(links.shape[1]) if links is not None else int(degree)
-        self._cagra = cagra
         self._core = None                              # the IVF's core, once the graph belongs to an IVF
         self._lock = threading.Lock()
         self.build_seconds = 0.0
         self.extends, self.extend_seconds = 0, 0.0          # merges siann's extend linked new rows in at
-        self.builder = f"mlxvs {mlxvs_version()}" if cagra is not None else None
+        self.builder = None
         self.knn_scan = None                           # siann's build: the scan that found each vector's nearest
-        if cagra is None and links is None:
+        if links is None:
             t = time.perf_counter()
             # a plug-in builds only where named: by default siann's builder, the same graph whatever is installed
             by_plugin = self.plugin is not None and builder == self.plugin
-            if by_plugin and self.plugin == "mlxvs":
-                import mlxvs
-                self._cagra = mlxvs.CagraIndex.build(x, graph_degree=self.degree, metric=METRICS[metric],
-                                                     intermediate_graph_degree=2 * self.degree, dtype=self.dtype)
-                self.builder = f"mlxvs {mlxvs_version()}"
-            elif by_plugin:
+            if by_plugin:
                 from ._cuvs import Cagra, cuvs_version
                 self._cuvs = Cagra.build(x, metric, self.degree, 2 * self.degree)
                 self._links = self._cuvs.links()
@@ -402,20 +372,7 @@ class Graph:
     def links(self) -> np.ndarray:
         """The graph's links, (n, degree) int32 (DEGREE for siann's own; as built for an imported one; -1 for an
         empty slot): what a saved index keeps."""
-        if self._links is None:
-            self._links = np.asarray(self._cagra._graph, dtype=np.int32)
         return self._links
-
-    def _gpu(self):
-        if self._cagra is None:
-            with self._lock:
-                if self._cagra is None:
-                    import mlx.core as mx
-                    import mlxvs
-                    x = self.x.astype(np.uint8) if self.dtype == "uint8" else self.x
-                    rows = mx.contiguous(mx.array(x).astype(getattr(mx, self.dtype)))
-                    self._cagra = mlxvs.CagraIndex(rows, mx.array(self.links()), METRICS[self.metric])
-        return self._cagra
 
     def _on_device(self):
         """siann's GPU search's arrays: the rows (exact search's copy on CUDA where given, else bytes or float16),
@@ -472,7 +429,7 @@ class Graph:
     def search(self, q: np.ndarray, k: int, itopk: int | None = None, using: str | None = None,
                rules: tuple | None = None) -> np.ndarray:
         """The k nearest rows of x to each query on the GPU (int64, -1 where fewer than k were found), by
-        ``using`` ("siann", "cuvs" or "mlxvs"; ``gpu_search`` by default), searching ``itopk`` candidates wide
+        ``using`` ("siann" or "cuvs"; ``gpu_search`` by default), searching ``itopk`` candidates wide
         (that search's calibrated width by default). ``rules``: siann's Metal search's early-termination rules, as
         the core takes them ((None, None) for none); by default the CPU's where the GPU's width was calibrated with
         them (``kept_rules``)."""
@@ -485,19 +442,7 @@ class Graph:
             elif rules == (None, None):
                 rules = None
             return self._search_siann(q, k, width, rules)
-        if using == "cuvs":
-            return self._search_cuvs(q, k, width)
-        import mlx.core as mx
-
-        from ._memory import budget
-        step = max(1024, budget("mlx") // (64 * width + 4 * self.degree * width) // 1024 * 1024)
-        cagra = self._gpu()
-        out = []
-        for s in range(0, len(q), step):
-            ids, _ = cagra.search(mx.array(q[s:s + step]), k, itopk_size=width)
-            mx.eval(ids)
-            out.append(np.asarray(ids, dtype=np.int64))
-        return np.concatenate(out) if len(out) > 1 else out[0]
+        return self._search_cuvs(q, k, width)
 
     def _search_cuvs(self, q: np.ndarray, k: int, width: int) -> np.ndarray:
         """Through cuVS's search: of cuVS's own index where cuVS built the graph, otherwise of one made from the

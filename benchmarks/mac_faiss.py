@@ -1,6 +1,6 @@
 """siann alone against FAISS on a Mac, every row pinned to one device and one method: siann's index built with
-its own graph builder and searched by its own code, tuned on this machine (tune=True; --untuned for its defaults) (graph_builder="siann", graph_search="siann"; mlxvs is never
-imported), at recall targets 0.95 and 0.99 calibrated on 1,000 of the dataset's queries, each path timed on its
+its own graph builder and searched by its own code, tuned on this machine (tune=True; --untuned for its defaults) (graph_builder="siann", graph_search="siann"),
+at recall targets 0.95 and 0.99 calibrated on 1,000 of the dataset's queries, each path timed on its
 own through Index.search(path=...) (the graph on the CPU and on the GPU; the IVF's scans on the CPU and the
 GPU); against FAISS's HNSW (M = 32, float32 and its compressed storage: bytes on
 SIFT, float16 elsewhere) at the smallest efSearch whose recall reaches the lowest siann reached at that target.
@@ -156,7 +156,6 @@ def siann_unit(xb, metric, cal, test, target, rec, tune=True, cache=None, tag=""
         if file is not None:
             index.save(file)
             remember(file, {"kind": kind, "built": built, "measured": measured})
-    assert "mlxvs" not in sys.modules, "mlxvs was imported"
     graph = index._ivf.graph
 
     def pinned(path):

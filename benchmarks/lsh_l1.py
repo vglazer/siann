@@ -11,7 +11,7 @@ import itertools
 import time
 from pathlib import Path
 
-from siann.knn_kernels import dist, knn_tiled
+from siann.mlx_kernels import dist, knn_tiled
 
 import h5py
 import mlx.core as mx

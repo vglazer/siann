@@ -12,7 +12,7 @@ import numpy as np
 
 from ._metal import COMBINE, list_scan, scan, scan_merged
 from .ivf_build import build_lists
-from .knn_kernels import dist, finish_by_row, mlx_kernel, select_k, select_k_by_row, sz
+from .mlx_kernels import dist, finish_by_row, mlx_kernel, select_k, select_k_by_row, sz
 
 METRICS = ("l1", "l2", "linf", "ip")
 # The scans' bodies are siann._metal's, shared with the PyTorch port; MLX infers the lists' element type

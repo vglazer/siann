@@ -1,4 +1,4 @@
-"""Checks siann's kernels against NumPy on small random data, for L1, L2 and L-infinity: the MLX kernels (knn_kernels.py), their
+"""Checks siann's kernels against NumPy on small random data, for L1, L2 and L-infinity: the MLX kernels (mlx_kernels.py), their
 PyTorch MPS port (torch_kernels.py), the Rust CPU kernels (rust_cpu, if built) and the GPU IVFs
 (ivf_torch.py, and ivf_gpu.py in a process of its own). The cases cover
 dimensions that are not multiples of the kernels' tiles (7, 37, 100) and k from 1 to 64. Exits with
@@ -18,7 +18,7 @@ from pathlib import Path
 
 import siann.torch_kernels as tk
 from siann.ivf_torch import TorchIVF
-from siann.knn_kernels import dist, ip_knn, knn_tiled, l2_knn, select_k
+from siann.mlx_kernels import dist, ip_knn, knn_tiled, l2_knn, select_k
 
 import mlx.core as mx
 import numpy as np

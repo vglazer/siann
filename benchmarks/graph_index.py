@@ -1,13 +1,12 @@
-"""siann.Index with its graph (CAGRA through mlxvs, for the GPU batches routing finds it faster) against the
-same index without it (kind="ivf"), FAISS's HNSW at matched recall and mlxvs's CAGRA on its own, on the
+"""siann.Index with its graph (CAGRA, siann's own build and search) against the same index without it
+(kind="ivf") and FAISS's HNSW at matched recall, on the
 datasets where CAGRA beat siann's IVF: SIFT1M (L2), Music-100 (inner product) and DBpedia OpenAI's first
 100,000 vectors (1,536 dimensions, served normalized, so L2 ranks as cosine). siann at recall target 0.95,
 calibrated on 1,000 of the dataset's queries (half of them where there are fewer than 2,000); recall@10
 and queries per second on the others. FAISS's HNSW (M = 32,
 efConstruction 40, 16 threads) at the smallest efSearch whose recall reaches siann's at that batch size
 (by bisection);
-on SIFT also with byte vectors (IndexHNSWSQ, QT_8bit_direct), its fastest there. mlxvs's CAGRA, at the
-smallest itopk_size that reaches siann's recall. Everything is built and matched first; then, at each batch
+on SIFT also with byte vectors (IndexHNSWSQ, QT_8bit_direct), its fastest there. Everything is built and matched first; then, at each batch
 size, every contender is timed in the same interleaved rounds (timing.interleaved).
 
     uv run --group bench python graph_index.py --dataset sift
@@ -19,15 +18,13 @@ import siann
 
 import engine
 import faiss
-import mlx.core as mx
-import mlxvs
 import numpy as np
 from backends import agreement
 from datasets import load
 from timing import interleaved
 
 K = 10
-WIDEST = 1024           # the largest efSearch or itopk_size tried
+WIDEST = 1024           # the largest efSearch tried
 METRIC = {"sift": "l2", "music100": "ip", "dbpedia": "l2"}
 
 
@@ -144,21 +141,6 @@ def main() -> None:
             searches.append(search)
         rows.append((f"FAISS HNSW, {name}", built, recalls, settings, searches))
 
-    # mlxvs's CAGRA on its own, itopk matched to siann's recall
-    t = time.perf_counter()
-    cg = mlxvs.CagraIndex.build(xb, graph_degree=32, metric="inner_product" if metric == "ip" else "l2",
-                                dtype="uint8" if a.dataset == "sift" else "float16")
-    built = time.perf_counter() - t
-    q_mx = mx.array(test)
-    def cagra_recall(it):
-        return rec(np.asarray(cg.search(q_mx, K, itopk_size=it)[0]).astype(np.int64))
-    recalls, settings, searches = [], [], []
-    for b, want in zip(batches, target):
-        it, got = smallest(cagra_recall, want)
-        recalls.append(got)
-        settings.append(f"itopk {it}")
-        searches.append(lambda q, it=it: mx.eval(cg.search(mx.array(q), K, itopk_size=it)[0]))
-    rows.append(("mlxvs CAGRA", built, recalls, settings, searches))
 
     qps = {}
     for i, b in enumerate(batches):

@@ -1,7 +1,6 @@
-"""siann's CAGRA-graph search on Apple's GPU (siann.graph_metal, on MLX) against mlxvs's, on the same graph (mlxvs's
-own build: 32 links from 64, its defaults) and the same rows (bytes for SIFT, float16 otherwise, as mlxvs stores
-them): recall@10 and queries per second at the same search widths (mlxvs's itopk_size), each query searched
-once, in batches of 100, 1,000 and 10,000 (one call, best of three, where a batch takes every query). Both on
+"""siann's CAGRA-graph search on Apple's GPU (siann.graph_metal, on MLX), on a graph siann builds (32 links from 64)
+and its rows (bytes for SIFT, float16 otherwise): recall@10 and queries per second at given search widths, each
+query searched once, in batches of 100, 1,000 and 10,000 (one call, best of three, where a batch takes every query). Both on
 the GPU; recall against exact search. ``--spread`` times the kernel's slower form instead (each candidate's
 coordinates spread over the lanes and summed across them), ``--slots`` another size of its table of computed
 indices (slots per kept candidate).
@@ -17,13 +16,11 @@ import siann
 from siann import graph_metal
 
 import mlx.core as mx
-import mlxvs
 import numpy as np
 from datasets import load
 
 K = 10
 METRIC = {"sift": "l2", "music100": "ip", "glove": "l2"}
-MLXVS_METRIC = {"l2": "l2", "ip": "inner_product"}
 
 
 def rate(fn, q, b):
@@ -68,17 +65,15 @@ def main() -> None:
     xb, xq = np.ascontiguousarray(xb, dtype=np.float32), np.ascontiguousarray(xq, dtype=np.float32)
     dtype = "uint8" if np.array_equal(xb, np.clip(np.round(xb), 0, 255)) else "float16"
     print(f"{args.dataset}: {len(xb):,} x {xb.shape[1]}, {len(xq):,} queries, {metric}, rows as {dtype}; "
-          f"mlxvs {getattr(mlxvs, '__version__', '?')}; siann's kernel"
+          f"siann {siann.__version__}'s kernel"
           f"{' (distances spread over the lanes)' if args.spread else ''}, {graph_metal.HS_PER_SLOT} slots per kept "
           "candidate", flush=True)
     truth = siann.Index(xb, metric).search(xq, K, device="gpu").indices
     t = time.perf_counter()
-    cagra = mlxvs.CagraIndex.build(xb, graph_degree=32, metric=MLXVS_METRIC[metric], intermediate_graph_degree=64,
-                                   dtype=dtype)
-    mx.eval(cagra._graph)
-    print(f"  mlxvs's graph built in {time.perf_counter() - t:.1f} s", flush=True)
+    index = siann.Index(xb, metric, recall=0.95, kind="graph", graph_degree=32, require_recall=False)
+    print(f"  siann's graph built in {time.perf_counter() - t:.1f} s", flush=True)
     rows = mx.array(xb.astype(np.uint8) if dtype == "uint8" else xb).astype(getattr(mx, dtype))
-    links = mx.array(np.asarray(cagra._graph, dtype=np.int32))
+    links = mx.array(index._ivf.graph.links())
     mx.eval(rows, links)
     head = "".join(f"{f'batch {b:,}':>14s}" for b in args.batches)
     print(f"\n  recall@10 and queries per second{'':22s}{head}", flush=True)
@@ -88,15 +83,10 @@ def main() -> None:
         def ours(qq, width=width, ent=ent):
             return graph_metal.mlx_search(rows, links, ent, qq, K, width, metric, args.spread)
 
-        def theirs(qq, width=width):
-            ids, _ = cagra.search(mx.array(qq), K, itopk_size=width)
-            mx.eval(ids)
-            return np.asarray(ids)
-
-        for name, fn in ((f"siann's Metal search, width {width}", ours), (f"mlxvs's search, itopk {width}", theirs)):
-            r = recall(fn(xq), truth)
-            cells = "".join(f"{rate(fn, xq, b):>14,.0f}" for b in args.batches)
-            print(f"    {name:34s} recall {r:.3f}{cells}", flush=True)
+        name = f"siann's Metal search, width {width}"
+        r = recall(ours(xq), truth)
+        cells = "".join(f"{rate(ours, xq, b):>14,.0f}" for b in args.batches)
+        print(f"    {name:34s} recall {r:.3f}{cells}", flush=True)
 
 
 if __name__ == "__main__":

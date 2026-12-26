@@ -1,4 +1,4 @@
-"""siann.ivf_gpu's GPU IVF, ported to PyTorch's MPS backend through torch.mps.compile_shader: the same
+"""siann.ivf_mlx's GPU IVF, ported to PyTorch's MPS backend through torch.mps.compile_shader: the same
 Metal code for the query-major and list-major scans, the same coarse step (the exact kernels from
 torch_kernels, then the same probe selection) and the same merges (inside the query-major scan's
 kernel; the two-stage selection after the list-major scan). It takes its centroids from outside (the
@@ -57,7 +57,7 @@ class TorchIVF:
         return tk.select_k(torch.addmm(self.cnorms[None, :], q, self.centroids.T, alpha=-2), k, threads)
 
     def probe_lists(self, q: torch.Tensor, nprobe: int, select: str = "argpartition") -> torch.Tensor:
-        """Each query's nprobe nearest lists: unordered by torch.topk (sorted=False, as ivf_gpu.py's
+        """Each query's nprobe nearest lists: unordered by torch.topk (sorted=False, as ivf_mlx.py's
         argpartition), or in increasing order by the two-stage selection with 32 threads ("select_k")."""
         if select == "select_k":
             return self._nearest(q, nprobe, threads=32).to(torch.int32).contiguous()

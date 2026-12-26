@@ -21,7 +21,7 @@ import time
 import siann
 from siann._ivf import default_nlist
 from siann.ivf_build import build_lists, lists_from_assign, nearest
-from siann.ivf_gpu import GpuIVF
+from siann.ivf_mlx import GpuIVF
 from siann.kmeans import kmeans
 
 import faiss

@@ -14,7 +14,7 @@ import numpy as np
 
 
 def mlx_steps(n: int, d: int, tile: int, repeats: int) -> dict[str, float]:
-    from siann.knn_kernels import select_k
+    from siann.mlx_kernels import select_k
 
     import mlx.core as mx
     rng = np.random.default_rng(0)

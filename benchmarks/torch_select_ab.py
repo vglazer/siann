@@ -1,9 +1,9 @@
-"""The PyTorch GPU IVF (ivf_torch.py) with ivf_gpu.py's probe selection, threads per query and merge,
+"""The PyTorch GPU IVF (ivf_torch.py) with ivf_mlx.py's probe selection, threads per query and merge,
 against its earlier settings, with MLX's IVF on the same lists alongside: PyTorch with the ordered
 two-stage selection, 64 threads per query and the separate merge ("earlier"); PyTorch with the defaults
 (unordered selection, 128 threads per query, the merge in the scan kernel; the list-major scan keeps
 the ordered selection up to nprobe 16); MLX with the same defaults. Float32 lists (the PyTorch IVF has
-no others), the centroids of ivf_gpu.py's k-means for both, so the lists are the same; the results are
+no others), the centroids of ivf_mlx.py's k-means for both, so the lists are the same; the results are
 compared index for index (they can differ only where two centroids tie at the nprobe-th place).
 The MLX part runs first in a process of its own and saves the centroids and its results for the PyTorch
 part.
@@ -67,7 +67,7 @@ def main() -> None:
     small = xq[:a.small]
     out, rows = {}, []
     if a.part == "mlx":
-        from siann.ivf_gpu import GpuIVF
+        from siann.ivf_mlx import GpuIVF
         mlx = GpuIVF(xb, a.nlist, "l2", "float32")
         out["centroids"] = np.array(mlx.centroids)
         for nprobe in nprobes:

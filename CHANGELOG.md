@@ -4,13 +4,18 @@ siann's releases, newest first. From 1.0.0 the API (the names `siann` exports, a
 serving API) changes only with a new major version. Earlier releases are described on
 [GitHub](https://github.com/vglazer/siann/releases).
 
-## Unreleased (4.0.0)
+## 4.0.0
 
 - **What breaks (hence 4.0.0):** Patience in Proximity is no longer a rule of its own: it is Terminus at depth 10
   (below). `stop="pip"` is now `stop="terminus"`, and `index.stop["rule"]` reads "terminus" where it read "pip". The
   Rust crate's `Index::graph_rules` returns `graph::Rules` (its `terminus` field in place of `patience`), and
   `graph::Graph::set_terminus` replaces `set_patience`. `stop={"patience": p}` is unchanged in meaning (Terminus at
   depth 10), and indexes saved by 3.3 load and search as they were saved.
+- **What breaks for mlxvs users: the mlxvs plug-in is removed.** `graph_builder="mlxvs"` and
+  `graph_search="mlxvs"` are refused with the reason, the `siann[mlxvs]` extra is gone, and `Index.from_cagra` and
+  `siann.read_cagra` read cuVS's files alone (not mlxvs's safetensors files). siann's own builder and Metal search
+  build and search graphs on Apple's GPU; cuVS stays the plug-in for NVIDIA GPUs. Indexes saved before 4.0.0 that
+  chose mlxvs, or whose graph mlxvs built, still load, with siann's own code in its place (the plan says so).
 - **Terminus** (Lu, Cidon and Freedman, MLSys 2026) **in place of Patience in Proximity:** a search stops after a
   number of expansions in a row that changed nothing among the nearest found down to a rank, its depth
   (`stop={"patience": ..., "depth": ...}`; `index.stop` gives both). At depth 10 it is Patience in Proximity.
@@ -23,8 +28,8 @@ serving API) changes only with a new major version. Earlier releases are describ
   search matches the CAGRA study's offline copy on every query, at depth 10 (Patience in Proximity as 3.3 searched
   it), deeper, and with decaying weights.
 - **What changes for builds with a plug-in installed: siann's builder builds by default** (`graph_builder="auto"`),
-  whatever is installed, so that the same call gives the same graph on every machine; cuVS or mlxvs builds only
-  where named (`graph_builder="cuvs"` or `"mlxvs"`), as before faster. It had built wherever installed for the GPU
+  whatever is installed, so that the same call gives the same graph on every machine; cuVS builds only where named
+  (`graph_builder="cuvs"`), as before faster. It had built wherever installed for the GPU
   backend.
 - **What changes for new graphs: 64 links per vector by default** (it was 32), as cuVS's; `graph_degree=` sets
   16, 32, 64 or 128, each vector's links pruned from twice as many nearest. Against 32, 64 searched 1.1-1.3 times as
@@ -100,6 +105,14 @@ serving API) changes only with a new major version. Earlier releases are describ
   searching start no OpenMP runtime. The plan names FAISS's version only for an index passed in memory (a file does
   not record it). The tests read small committed FAISS files (`python/tests/faiss_files`, written by
   `benchmarks/faiss_export.py`), and FAISS left the test dependencies.
+- **`Index.from_hnsw(..., graph_degree=)` prunes an HNSW graph's bottom layer** to fewer links per vector (16, 32 or 64),
+  as `Index.from_cagra` prunes cuVS's graphs (the upper layers are then left out, and the search starts from siann's
+  entry vectors); asking for more links than the layer has is refused. A graph carried from FAISS to cuVS
+  (`from_hnsw` then `to_cagra`) or back (`from_cagra` then `to_hnsw`) is tested end to end (PLUGINS, "Converting
+  between FAISS and cuVS").
+- **Apple-only modules renamed for what they run on:** `siann.ivf_gpu` is `siann.ivf_mlx`, `siann.exact`
+  `siann.exact_mlx` and `siann.knn_kernels` `siann.mlx_kernels` (internal modules, not in `siann`'s exports; code
+  importing them directly needs the new names).
 
 ## 3.3.0
 
