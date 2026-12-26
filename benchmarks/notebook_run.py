@@ -71,14 +71,26 @@ class Quiet:
             self.held = None
 
 
+def gpu_line(csv: str) -> str:
+    """nvidia-smi's "index, utilization, memory" rows as one line, each GPU named by its index ("GPU 0: 100 %,
+    2375 MiB | GPU 1: 0 %, 3 MiB"), so that a run on several GPUs says which is which; "GPU -" where there is none."""
+    rows = []
+    for line in csv.splitlines():
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) == 3:
+            rows.append(f"GPU {parts[0]}: {parts[1]}, {parts[2]}")
+    return " | ".join(rows) or "GPU -"
+
+
 def _gpu() -> str:
-    """The GPUs' utilization and memory in use, from nvidia-smi ("-" where there is none)."""
+    """The GPUs' utilization and memory in use, each named by its index, from nvidia-smi ("GPU -" where there is
+    none)."""
     try:
-        out = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu,memory.used", "--format=csv,noheader"],
-                             capture_output=True, text=True, encoding="utf-8", timeout=10, check=False).stdout.split("\n")
+        out = subprocess.run(["nvidia-smi", "--query-gpu=index,utilization.gpu,memory.used", "--format=csv,noheader"],
+                             capture_output=True, text=True, encoding="utf-8", timeout=10, check=False).stdout
     except (OSError, subprocess.SubprocessError):
-        return "-"
-    return " | ".join(line.strip() for line in out if line.strip()) or "-"
+        return "GPU -"
+    return gpu_line(out)
 
 
 def _cpu(group: int) -> float | None:
@@ -129,7 +141,7 @@ def run(command: str, heartbeat: float = HEARTBEAT) -> int:
                     used = "" if cpu is None else f"; its CPU {cpu - cpu_last:.0f} s in {time.time() - last:.0f} s"
                     cpu_last = cpu if cpu is not None else cpu_last
                     q.feed(f". still running: {(time.time() - start) / 60:.1f} min in, {time.time() - last:.0f} s "
-                           f"without a line{used}; GPU {_gpu()}\n")
+                           f"without a line{used}; {_gpu()}\n")
                     last = time.time()
                 continue
             if line is None:
