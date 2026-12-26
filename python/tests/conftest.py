@@ -1,6 +1,6 @@
 """Every test run checks text encodings as CI does: siann's own code (its package, these tests, the benchmark scripts
 they import) opening a file, pipe or subprocess as text without an encoding fails (EncodingWarning raised as an
-error), on every machine, not only on CI's. Other libraries' warnings stay warnings: made errors too, one inside
+error), on every machine, not only on CI's. Other libraries' encoding warnings are silenced: made errors, one inside
 PyTorch's start on an NVIDIA GPU was swallowed by siann's device check, which then reported no GPU, and every NVIDIA
 test skipped on a T4 (2026-12-26). Python warns of a missing encoding only when started with -X
 warn_default_encoding (or PYTHONWARNDEFAULTENCODING=1), so a run started without it starts itself again with it, its
@@ -20,7 +20,12 @@ OWN = (r"(?:siann|conftest|test_\w+|" + "|".join(sorted(re.escape(p.stem) for p 
 
 
 def pytest_configure(config):
-    # set here, beneath the filters pytest applies per test (ini and -W), so that each test starts from it
+    # set here, beneath the filters pytest applies per test (ini and -W), so that each test starts from them; each
+    # call goes in front, so the last is checked first: siann's own missing encodings are errors, everyone else's are
+    # silenced (other libraries' warnings say nothing siann can act on: 506 of them, PyTorch's, Triton's, CuPy's and
+    # cuVS's, filled a T4 run's summary on 2026-12-26), as is Triton's deprecation of how it builds Python's AST
+    warnings.filterwarnings("ignore", category=DeprecationWarning, module=r"triton(\.|$)")
+    warnings.filterwarnings("ignore", category=EncodingWarning)
     warnings.filterwarnings("error", category=EncodingWarning, module=OWN)
     if sys.flags.warn_default_encoding or hasattr(config, "workerinput"):
         return

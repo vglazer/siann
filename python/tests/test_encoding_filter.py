@@ -3,6 +3,7 @@ warnings as warnings: on a T4, a missing encoding inside PyTorch's start, made a
 every NVIDIA test skip (2026-12-26)."""
 import importlib.util
 import sys
+import warnings
 
 import pytest
 
@@ -22,7 +23,9 @@ def _module(tmp_path, name):
 @pytest.mark.skipif(not sys.flags.warn_default_encoding, reason="Python started without -X warn_default_encoding")
 def test_another_library_s_missing_encoding_is_only_a_warning(tmp_path):
     lib = _module(tmp_path, "some_library")
-    assert lib.read() == "x"                                   # no error (pytest.warns would reset the filters)
+    with warnings.catch_warnings(record=True) as seen:         # keeps the filters as configured (pytest.warns resets them)
+        assert lib.read() == "x"                               # no error
+    assert not [w for w in seen if issubclass(w.category, EncodingWarning)]   # and nothing printed: silenced
 
 
 @pytest.mark.skipif(not sys.flags.warn_default_encoding, reason="Python started without -X warn_default_encoding")
