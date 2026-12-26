@@ -1,0 +1,41 @@
+{
+ "_about": "Each GPU kernel file's content (sha256) that a run on a real GPU verified: siann's NVIDIA tests and, from 2026-12-25, the generated correctness notebook (make_notebook_nvidia_check.py), which prints a record to add here. python/tests/test_gpu_verified.py fails where a kernel file's current content has no passing record: an unverified kernel cannot sit on main.",
+ "files": {
+  "python/siann/triton_graph.py": [
+   {
+    "sha256": "b51c778a3cc245957a984de15e673e3b14c53efdd803c5a73bcce538e6f94252",
+    "commit": "89b7a4f",
+    "build": "4.0.0.dev34",
+    "date": "2026-12-24",
+    "gpu": "Tesla T4 (Kaggle)",
+    "triton": "unrecorded (Kaggle's bundled)",
+    "outcome": "pass",
+    "evidence": "benchmarks/results/nvidia_release_t4_2.txt: siann's NVIDIA tests passed; the whole suite 618 passed, 1 failed (the quickstart, out of memory, not a kernel)"
+   }
+  ],
+  "python/siann/triton_kernels.py": [
+   {
+    "sha256": "be1ed12b029c78fa9c54f52fdc6b098c5811d0e800ffdfc1c60ae0ae8d036ec4",
+    "commit": "89b7a4f",
+    "build": "4.0.0.dev34",
+    "date": "2026-12-24",
+    "gpu": "Tesla T4 (Kaggle)",
+    "triton": "unrecorded (Kaggle's bundled)",
+    "outcome": "pass",
+    "evidence": "benchmarks/results/nvidia_release_t4_2.txt: siann's NVIDIA tests passed; the whole suite 618 passed, 1 failed (the quickstart, out of memory, not a kernel)"
+   }
+  ],
+  "python/siann/ivf_triton.py": [
+   {
+    "sha256": "5e9b9c813df2541b433addd9ce211112afa2dca2acd3b4a1b0d7c905e9cf03b3",
+    "commit": "89b7a4f",
+    "build": "4.0.0.dev34",
+    "date": "2026-12-24",
+    "gpu": "Tesla T4 (Kaggle)",
+    "triton": "unrecorded (Kaggle's bundled)",
+    "outcome": "pass",
+    "evidence": "benchmarks/results/nvidia_release_t4_2.txt: siann's NVIDIA tests passed; the whole suite 618 passed, 1 failed (the quickstart, out of memory, not a kernel)"
+   }
+  ]
+ }
+}
