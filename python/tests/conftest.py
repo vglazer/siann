@@ -23,8 +23,7 @@ def pytest_configure(config):
     # set here, beneath the filters pytest applies per test (ini and -W), so that each test starts from them; each
     # call goes in front, so the last is checked first: siann's own missing encodings are errors, everyone else's are
     # silenced (other libraries' warnings say nothing siann can act on: 506 of them, PyTorch's, Triton's, CuPy's and
-    # cuVS's, filled a T4 run's summary on 2026-12-26), as is Triton's deprecation of how it builds Python's AST
-    warnings.filterwarnings("ignore", category=DeprecationWarning, module=r"triton(\.|$)")
+    # cuVS's, filled a T4 run's summary on 2026-12-26); Triton's deprecation warning is silenced in pyproject.toml
     warnings.filterwarnings("ignore", category=EncodingWarning)
     warnings.filterwarnings("error", category=EncodingWarning, module=OWN)
     # PyTorch warns once per process when handed a read-only NumPy array (siann's builder returns its links so):

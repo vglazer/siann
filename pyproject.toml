@@ -80,3 +80,6 @@ section-order = ["future", "standard-library", "first-party", "third-party", "lo
 
 [tool.pytest.ini_options]
 testpaths = ["python/tests"]
+# Triton's own deprecation, which siann cannot act on: here, because pytest turns every DeprecationWarning back on
+# for each test, after conftest.py's filters (147 of these filled a T4 run's summary on 2026-12-26)
+filterwarnings = ["ignore:AnnAssign.__init__ missing:DeprecationWarning"]

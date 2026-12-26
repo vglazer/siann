@@ -35,3 +35,14 @@ def test_siann_s_own_missing_encoding_fails(tmp_path):
         own.read()
     with pytest.raises(EncodingWarning):
         open(tmp_path / "data.txt").close()
+
+
+def test_triton_s_ast_deprecation_is_silenced():
+    """Triton builds Python's AST nodes the way Python 3.15 will refuse (an AnnAssign without ``simple``), and
+    Python 3.13 warns each time: 147 such warnings filled a T4 run's summary. pyproject.toml silences that warning;
+    pytest's own per-test filters are in force here, so it must not reach the record."""
+    import ast
+    with warnings.catch_warnings(record=True) as seen:          # the filters as configured, recorded
+        ast.AnnAssign(target=ast.Name("x"), annotation=ast.Name("int"), value=None)
+    if sys.version_info[:2] >= (3, 13):                         # Python 3.12 has no such warning to silence
+        assert not [w for w in seen if issubclass(w.category, DeprecationWarning)]
