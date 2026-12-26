@@ -89,14 +89,14 @@ jobs:
         run: uv sync --group dev
       - name: Tests
         # fail on text I/O that relies on the platform's default encoding (cp1252 on Windows)
-        run: uv run python -X warn_default_encoding -m pytest -v -W error::EncodingWarning
+        run: uv run python -X warn_default_encoding -m pytest -v
       - name: siann's reading and writing of FAISS's files against FAISS's own
         # FAISS is not a test dependency (siann reads its files itself); on one runner it is installed after the
         # tests, for the tests that compare siann's reading with FAISS's (they skip without it)
         if: matrix.os == 'ubuntu-latest'
         run: |
           uv pip install faiss-cpu
-          uv run --no-sync python -X warn_default_encoding -m pytest -v -W error::EncodingWarning python/tests/test_hnsw.py -k "read_as_faiss or faiss_reads_and_searches"
+          uv run --no-sync python -X warn_default_encoding -m pytest -v python/tests/test_hnsw.py -k "read_as_faiss or faiss_reads_and_searches"
 
   interpreters:
     name: PyTorch's and the TPU's code paths (on the CPU, through their interpreters)
@@ -124,4 +124,4 @@ jobs:
         env:
           SIANN_TORCH_DEVICE: cpu
           TRITON_INTERPRET: "1"
-        run: uv run --no-sync python -X warn_default_encoding -m pytest -v -W error::EncodingWarning python/tests/test_backends.py python/tests/test_tpu.py
+        run: uv run --no-sync python -X warn_default_encoding -m pytest -v python/tests/test_backends.py python/tests/test_tpu.py

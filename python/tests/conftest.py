@@ -1,15 +1,27 @@
-"""Every test run checks text encodings as CI does: a file, pipe or subprocess opened as text without an encoding
-fails (EncodingWarning, an error by pyproject's filterwarnings), on every machine, not only on CI's. Python warns of
-it only when started with -X warn_default_encoding (or PYTHONWARNDEFAULTENCODING=1), so a run started without it
-starts itself again with it, its arguments unchanged (xdist's workers inherit it)."""
+"""Every test run checks text encodings as CI does: siann's own code (its package, these tests, the benchmark scripts
+they import) opening a file, pipe or subprocess as text without an encoding fails (EncodingWarning raised as an
+error), on every machine, not only on CI's. Other libraries' warnings stay warnings: made errors too, one inside
+PyTorch's start on an NVIDIA GPU was swallowed by siann's device check, which then reported no GPU, and every NVIDIA
+test skipped on a T4 (2026-12-26). Python warns of a missing encoding only when started with -X
+warn_default_encoding (or PYTHONWARNDEFAULTENCODING=1), so a run started without it starts itself again with it, its
+arguments unchanged (xdist's workers inherit it)."""
 import os
+import re
 import sys
+import warnings
 from pathlib import Path
 
 import pytest
 
+BENCHMARKS = Path(__file__).resolve().parents[2] / "benchmarks"
+# the modules whose missing encodings are errors: siann's package, the tests, the benchmark scripts
+OWN = (r"(?:siann|conftest|test_\w+|" + "|".join(sorted(re.escape(p.stem) for p in BENCHMARKS.glob("*.py")))
+       + r")(?:\.|$)")
+
 
 def pytest_configure(config):
+    # set here, beneath the filters pytest applies per test (ini and -W), so that each test starts from it
+    warnings.filterwarnings("error", category=EncodingWarning, module=OWN)
     if sys.flags.warn_default_encoding or hasattr(config, "workerinput"):
         return
     main = sys.modules.get("__main__")
