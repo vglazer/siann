@@ -14,6 +14,9 @@ sys.path.insert(0, str(BENCHMARKS))
 import notebook_cells
 import notebook_run
 
+# the runner drives bash on Kaggle's Linux (process groups, pgrep): not on Windows
+posix_runner = pytest.mark.skipif(sys.platform == "win32", reason="the notebook runner runs bash on Linux")
+
 # what cuVS 26.06 printed on Kaggle after a clean comparison (2026-12-25), four indexes freed at shutdown
 SHUTDOWN = """# done 16:36:59 UTC
 TypeError: 'NoneType' object is not callable
@@ -60,6 +63,7 @@ def test_the_named_noise_is_left_out_and_nothing_else():
     assert filtered(text) == "start\nresult 0.95\nend\n"
 
 
+@posix_runner
 def test_run_passes_the_output_through_and_returns_the_exit_code(capsys):
     code = notebook_run.run(f"{sys.executable} -u -c \"import sys; print('a'); print('GDS is unavailable'); "
                             f"print('b', file=sys.stderr); sys.exit(3)\"")
@@ -113,6 +117,7 @@ def test_every_notebook_script_names_its_cuvs_format():
     s.check_cuvs_files()
 
 
+@posix_runner
 def test_a_patch_cell_reports_its_start_and_end(capsys):
     cell = notebook_cells.patch_cell("rerun", 1, "x = 1", command=f"{sys.executable} -c \"print('hi')\"")
     sys.path.insert(0, str(BENCHMARKS))
@@ -130,24 +135,28 @@ def test_a_quiet_pytest_step_is_refused():
     s.shell("Tests", 2, "python -m pytest -v tests")
 
 
+@posix_runner
 def test_run_reports_the_pipeline_s_failure():
     """pipefail: a failing command before a pipe is the step's outcome, not the last command's."""
     assert notebook_run.run("false | cat") == 1
     assert notebook_run.run("true | cat") == 0
 
 
+@posix_runner
 def test_run_prints_a_heartbeat_while_a_command_is_silent(capsys):
     assert notebook_run.run("sleep 3; echo done", heartbeat=1) == 0
     out = unstamped(capsys.readouterr().out)
     assert ". still running:" in out and "without a line" in out and out.rstrip().endswith("done")
 
 
+@posix_runner
 def test_run_turns_the_kernels_diagnostics_on(capsys):
     """Every command a notebook runs has siann's GPU diagnostics on (unless set otherwise) and unbuffered Python."""
     assert notebook_run.run("echo $SIANN_TRITON_STATS $SIANN_TRITON_DUMP $PYTHONUNBUFFERED") == 0
     assert unstamped(capsys.readouterr().out).strip() == "1 1 1"
 
 
+@posix_runner
 def test_run_leaves_nothing_running_when_interrupted():
     """A cell stopped mid-command: the command's whole process group is killed, nothing left on the GPU."""
     import os
@@ -159,7 +168,7 @@ def test_run_leaves_nothing_running_when_interrupted():
     with pytest.raises(KeyboardInterrupt):
         notebook_run.run(f"bash -c 'exec -a {marker} sleep 30'")
     import subprocess
-    left = subprocess.run(["pgrep", "-f", marker], capture_output=True, text=True, check=False).stdout.strip()
+    left = subprocess.run(["pgrep", "-f", marker], capture_output=True, text=True, encoding="utf-8", check=False).stdout.strip()
     assert not left
 
 
@@ -171,6 +180,36 @@ def test_steps_and_patch_cells_start_no_threads_of_their_own():
         s.cells()
     with pytest.raises(ValueError, match="threads"):
         notebook_cells.patch_cell("by hand", 1, "import threading")
+
+
+def test_text_opened_without_its_encoding_is_refused_at_generation(tmp_path, monkeypatch):
+    """By construction: a notebook whose steps or scripts open text without naming its encoding is never generated
+    (CI makes the default encoding an error; on Windows it is not UTF-8), nor a patch cell that does."""
+    for body in ('open("x.txt").read()', 'import subprocess\nsubprocess.run(["ls"], text=True)',
+                 'from pathlib import Path\nPath("x").read_text()'):
+        s = notebook_cells.Steps()
+        s.code("Reads text", 1, body)
+        with pytest.raises(ValueError, match="without its encoding"):
+            s.cells()
+        with pytest.raises(ValueError, match="without its encoding"):
+            notebook_cells.patch_cell("reads text", 1, body)
+    s = notebook_cells.Steps()
+    s.code("Reads bytes and text", 1, 'open("x", "rb").read()\nopen("y", encoding="utf-8").read()')
+    s.cells()                                                        # binary, or the encoding named: fine
+    script = "import subprocess\nsubprocess.run(['ls'], capture_output=True, text=True)\n"
+    monkeypatch.setattr(notebook_cells, "HERE", tmp_path)
+    (tmp_path / "bad.py").write_text(script, encoding="utf-8")
+    s = notebook_cells.Steps()
+    s.write("bad.py", script)
+    with pytest.raises(ValueError, match=r"bad\.py:2 subprocess run"):
+        s.cells()
+
+
+def test_written_files_have_unix_line_endings():
+    """The files a notebook writes get LF line endings on every platform."""
+    s = notebook_cells.Steps()
+    s.write("x.py", "print(1)\n")
+    assert "newline='\\n'" in s._items[-1][3]
 
 
 def test_the_resume_cell_runs_the_steps_not_yet_run(capsys):

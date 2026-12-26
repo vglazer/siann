@@ -122,9 +122,9 @@ def check(name: str) -> None:
         ok = r.get("pass", False)
         print(f"{stamp()} {name} width {width:4d}: {'pass' if ok else 'FAIL'}: {r.get('why', '')}", flush=True)
     path = WORK / "results.json"
-    done = json.loads(path.read_text()) if path.exists() else {}
+    done = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     done[name] = results
-    path.write_text(json.dumps(done, indent=1))
+    path.write_text(json.dumps(done, indent=1), encoding="utf-8")
     print(f"{stamp()} {name}: {sum(r.get('pass', False) for r in results)} of {len(results)} widths pass", flush=True)
     if not all(r.get("pass", False) for r in results):
         sys.exit(1)                           # a failing width fails the step, so the summary shows it
@@ -134,7 +134,7 @@ def _limited(name: str, width: int) -> dict:
     """``search_one`` in a process of its own, stopped after LIMIT seconds (a hang costs one width, and is named)."""
     try:
         r = subprocess.run([sys.executable, "-u", __file__, "search_one", name, str(width)], capture_output=True,
-                           text=True, timeout=LIMIT, check=False)
+                           text=True, encoding="utf-8", timeout=LIMIT, check=False)
     except subprocess.TimeoutExpired:
         return {"width": width, "pass": False, "why": f"no result within {LIMIT} s (a hang, or far too slow)"}
     line = next((ln for ln in r.stdout.splitlines() if ln.startswith("{")), None)
@@ -157,7 +157,7 @@ def record(commit: str, build_name: str) -> None:
 
     import torch
     import triton
-    results = json.loads((WORK / "results.json").read_text())
+    results = json.loads((WORK / "results.json").read_text(encoding="utf-8"))
     passed = all(r.get("pass", False) for rs in results.values() for r in rs)
     where = Path(siann.__file__).parent
     entry = {"commit": commit, "build": build_name, "date": time.strftime("%Y-%m-%d", time.gmtime()),

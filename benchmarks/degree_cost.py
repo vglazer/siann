@@ -72,7 +72,7 @@ def main() -> None:
         for r in range(a.rounds):
             for degree in (DEGREES if r % 2 == 0 else DEGREES[::-1]):
                 run = subprocess.run([sys.executable, __file__, "--child", dataset, str(degree)], capture_output=True,
-                                     text=True, check=True, cwd=Path(__file__).resolve().parent)
+                                     text=True, encoding="utf-8", check=True, cwd=Path(__file__).resolve().parent)
                 m = json.loads(run.stdout.strip().splitlines()[-1])
                 builds[degree].append(m)
                 print(f"{dataset} round {r + 1}, {degree} links: built in {m['seconds']:.1f} s (graph "
@@ -92,7 +92,7 @@ def main() -> None:
                                                     for d in DEGREES)
                   + f"; 64 / 32 {median(64, key) / median(32, key):.2f}", flush=True)
         out.write_text(json.dumps({**siann_record(), "machine": platform.platform(), "dataset": dataset,
-                                   "rounds": a.rounds, "builds": {str(d): v for d, v in builds.items()}}, indent=1))
+                                   "rounds": a.rounds, "builds": {str(d): v for d, v in builds.items()}}, indent=1), encoding="utf-8")
 
 
 if __name__ == "__main__":

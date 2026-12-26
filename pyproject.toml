@@ -79,3 +79,4 @@ section-order = ["future", "standard-library", "first-party", "third-party", "lo
 
 [tool.pytest.ini_options]
 testpaths = ["python/tests"]
+filterwarnings = ["error::EncodingWarning"]   # with conftest.py: text opened without an encoding fails, as on CI

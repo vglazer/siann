@@ -45,7 +45,7 @@ def outer() -> int:
     major = cuda.split(".")[0]
     try:
         r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--target", TARGET,
-                            f"cuvs-cu{major}>={WANT}"], check=False, capture_output=True, text=True, timeout=600)
+                            f"cuvs-cu{major}>={WANT}"], check=False, capture_output=True, text=True, encoding="utf-8", timeout=600)
     except subprocess.TimeoutExpired:
         print(f"NOT TESTED: cuvs-cu{major}>={WANT} did not install within 10 minutes", flush=True)
         return 0
@@ -64,7 +64,7 @@ def outer() -> int:
                PYTHONPATH=os.pathsep.join(filter(None, [target, os.environ.get("PYTHONPATH")])),
                LD_LIBRARY_PATH=os.pathsep.join(filter(None, [*libs, os.environ.get("LD_LIBRARY_PATH")])))
     with subprocess.Popen([sys.executable, "-u", __file__, "--inner"], env=env, stdout=subprocess.PIPE,
-                          stderr=subprocess.STDOUT, text=True) as p:
+                          stderr=subprocess.STDOUT, text=True, encoding="utf-8") as p:
         for line in p.stdout:
             if not any(q in line for q in QUIET):
                 print(line, end="", flush=True)

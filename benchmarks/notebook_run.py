@@ -75,7 +75,7 @@ def _gpu() -> str:
     """The GPUs' utilization and memory in use, from nvidia-smi ("-" where there is none)."""
     try:
         out = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu,memory.used", "--format=csv,noheader"],
-                             capture_output=True, text=True, timeout=10, check=False).stdout.split("\n")
+                             capture_output=True, text=True, encoding="utf-8", timeout=10, check=False).stdout.split("\n")
     except (OSError, subprocess.SubprocessError):
         return "-"
     return " | ".join(line.strip() for line in out if line.strip()) or "-"
@@ -90,7 +90,7 @@ def _cpu(group: int) -> float | None:
         if not pid.isdigit():
             continue
         try:
-            with open(f"/proc/{pid}/stat") as f:
+            with open(f"/proc/{pid}/stat", encoding="utf-8") as f:
                 fields = f.read().rsplit(")", 1)[1].split()
         except OSError:
             continue
@@ -109,7 +109,7 @@ def run(command: str, heartbeat: float = HEARTBEAT) -> int:
     for k, v in DIAGNOSTICS.items():
         env.setdefault(k, v)
     p = subprocess.Popen(["bash", "-o", "pipefail", "-c", command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                         text=True, bufsize=1, errors="replace", env=env, start_new_session=True)
+                         text=True, encoding="utf-8", bufsize=1, errors="replace", env=env, start_new_session=True)
     lines: queue.Queue = queue.Queue()
 
     def read():

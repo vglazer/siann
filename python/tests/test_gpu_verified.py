@@ -16,7 +16,7 @@ KERNELS = ("python/siann/triton_graph.py", "python/siann/triton_kernels.py", "py
 @pytest.mark.parametrize("path", KERNELS)
 def test_each_gpu_kernel_was_verified_on_a_gpu(path):
     record = json.loads(RECORD.read_text(encoding="utf-8"))["files"]
-    digest = hashlib.sha256((ROOT / path).read_bytes()).hexdigest()
+    digest = hashlib.sha256((ROOT / path).read_bytes()).hexdigest()   # LF everywhere: .gitattributes
     runs = [r for r in record.get(path, []) if r["sha256"] == digest]
     assert any(r["outcome"] == "pass" for r in runs), (
         f"{path} (sha256 {digest[:12]}) has not been verified on a real GPU: run the correctness notebook "
@@ -26,6 +26,6 @@ def test_each_gpu_kernel_was_verified_on_a_gpu(path):
 
 def test_every_kernel_file_is_listed():
     """A new Triton kernel module is covered too: every python/siann/*.py that uses Triton's JIT is in KERNELS."""
-    jit = sorted(str(p.relative_to(ROOT)) for p in (ROOT / "python" / "siann").glob("*.py")
+    jit = sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "python" / "siann").glob("*.py")
                  if "@triton.jit" in p.read_text(encoding="utf-8"))
     assert jit == sorted(KERNELS)

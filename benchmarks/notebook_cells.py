@@ -59,6 +59,33 @@ def _code(text):
             "source": text.strip().splitlines(keepends=True)}
 
 
+SUBPROCESS_TEXT = ("run", "Popen", "check_output", "call", "check_call")
+
+
+def text_io_without_encoding(tree) -> list[tuple[int, str]]:
+    """The calls in ``tree`` that open text without ``encoding=``: (line, what)."""
+    out = []
+    for n in ast.walk(tree):
+        if not isinstance(n, ast.Call):
+            continue
+        f = n.func
+        name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else None
+        keys = {k.arg: k.value for k in n.keywords}
+        if "encoding" in keys:
+            continue
+        if name == "open" and isinstance(f, ast.Name) or (isinstance(f, ast.Attribute) and name == "open"
+                                                          and isinstance(f.value, ast.Name) and f.value.id == "io"):
+            mode = keys.get("mode", n.args[1] if len(n.args) > 1 else None)
+            if not (isinstance(mode, ast.Constant) and isinstance(mode.value, str) and "b" in mode.value):
+                out.append((n.lineno, "open"))
+        elif name in ("read_text", "write_text") and isinstance(f, ast.Attribute):
+            out.append((n.lineno, name))
+        elif name in SUBPROCESS_TEXT and any(isinstance(keys.get(k), ast.Constant) and keys[k].value is True
+                                             for k in ("text", "universal_newlines")):
+            out.append((n.lineno, f"subprocess {name}(text=True)"))
+    return out
+
+
 class Steps:
     """The notebook's cells in order; code steps are numbered once all are known."""
 
@@ -87,7 +114,7 @@ class Steps:
     def write(self, name, source):
         """A step writing a script to disk, with its size reported."""
         body = (f"source = {json.dumps(source)}\n"
-                f"with open({name!r}, 'w', encoding='utf-8') as f:\n"
+                f"with open({name!r}, 'w', encoding='utf-8', newline='\\n') as f:\n"
                 f"    f.write(source)\n"
                 f"print(f\"wrote {name}: {{len(source.splitlines())}} lines\")")
         self._items.append(("step", f"Write {name}", 0, body, False))
@@ -136,6 +163,26 @@ class Steps:
             raise ValueError("cuVS files written without naming their format (pass version=format_for(cuvs_version()), "
                              "siann._cuvs): " + ", ".join(bad))
 
+    def check_text_io(self):
+        """Refuses a notebook whose scripts or steps open text without naming its encoding (``open`` in a text mode,
+        ``read_text``/``write_text``, a subprocess with ``text=True`` or ``universal_newlines=True``): the default is
+        the platform's, and CI makes it an error (EncodingWarning), so such code fails there or reads wrongly
+        elsewhere. Every notebook carries notebook_run.py, so the runner is held to this too."""
+        bad = []
+        sources = [(name, (HERE / name).read_text(encoding="utf-8")) for name in sorted(self._written())
+                   if name.endswith(".py")]
+        sources += [(f"step {i[1]!r}", i[3]) for i in self._items if i[0] == "step" and not i[1].startswith("Write ")]
+        for where, source in sources:
+            # a step's IPython lines ("!", "%") are not Python: left out of the parse
+            text = "\n".join("" if line.lstrip().startswith(("!", "%")) else line for line in source.splitlines())
+            try:
+                tree = ast.parse(text)
+            except SyntaxError:
+                continue
+            bad += [f"{where}:{line} {what}" for line, what in text_io_without_encoding(tree)]
+        if bad:
+            raise ValueError("text opened without its encoding (pass encoding=\"utf-8\"): " + ", ".join(bad))
+
     def _written(self):
         return {i[1].removeprefix("Write ") for i in self._items if i[0] == "step" and i[1].startswith("Write ")}
 
@@ -161,6 +208,7 @@ class Steps:
         self.check_imports()
         self.check_cuvs_files()
         self.check_no_threads()
+        self.check_text_io()
         steps = [i for i in self._items if i[0] == "step"]
         n = len(steps)
         out, k = [], 0
@@ -208,6 +256,13 @@ def patch_cell(title, minutes, body="", command=None):
     if "threading" in body:
         raise ValueError("a patch cell does not start threads of its own: give its command as command=, whose "
                          "notebook_run.run prints the heartbeat while it runs and stops with it")
+    try:
+        found = text_io_without_encoding(ast.parse(body))
+    except SyntaxError:
+        found = []
+    if found:
+        raise ValueError("a patch cell opens text without its encoding (pass encoding=\"utf-8\"): "
+                         + ", ".join(f"line {line} {what}" for line, what in found))
     took = "seconds" if minutes == 0 else f"about {minutes} min"
     run = f"\nfrom notebook_run import run\n\n_rc = run({command!r})" if command else "\n_rc = 0"
     return (f"# patch: {title} ({took})\n"

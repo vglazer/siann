@@ -146,7 +146,7 @@ def main() -> None:
             seconds = None
             if not file.exists():
                 run = subprocess.run([sys.executable, "-c", FAISS_BUILD, str(xvec), str(file), str(m), str(efc),
-                                      storage], check=True, capture_output=True, text=True)
+                                      storage], check=True, capture_output=True, text=True, encoding="utf-8")
                 seconds = float(run.stdout.strip().splitlines()[-1])
             return faiss.read_index(str(file)), file, seconds
 
