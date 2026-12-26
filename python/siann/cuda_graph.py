@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import functools
 
-import numpy as np
-
 from siann import graph_metal as gm
+
+import numpy as np
 
 COMBINE = {
     "l1": "__device__ __forceinline__ float combine(float a, float q, float x) { return a + fabsf(q - x); }\n",

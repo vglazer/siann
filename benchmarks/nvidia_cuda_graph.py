@@ -12,21 +12,20 @@ limit; ids valid and unique; recall@10 within TOLERANCE of the CPU search's from
 CHECK_Q queries, and reports how many queries return the CPU's ten exactly. ``time`` searches the same graph and rows
 (float32) with each engine at the same width (cuVS rounds its list to a multiple of 32, so recall is stated beside
 each rate), queries per second by batch size, every engine in each round, interleaved (timing.interleaved), each
-round on other queries; an engine whose last rate says a measurement would take more than SKIP seconds leaves
-that batch size out."""
+round on other queries; past 1,000 queries a call, an engine whose rate at the batch size before says a measurement
+would take more than SKIP seconds leaves that batch size out."""
 import json
 import subprocess
 import sys
 import time
 
 import numpy as np
-
 import nvidia_gpu_check as g
 
 CHECK_Q = 1000
 BATCHES = (1, 100, 1000, 10_000)
 ROUNDS = 5
-SKIP = 20.0              # seconds per measurement past which an engine leaves the larger batch sizes out
+SKIP = 20.0              # seconds a measurement past 1,000 queries a call may take, projected from the batch size before
 
 
 def stamp() -> str:
@@ -34,13 +33,13 @@ def stamp() -> str:
 
 
 def env() -> None:
-    import cupy as cp
     import siann
     from siann import cuda_graph as cg
     from siann import graph_metal as gm
     from siann._cpu import graph_candidates
     from siann._graph_build import build_links
 
+    import cupy as cp
     import torch
     print(f"siann {siann.__version__}; CuPy {cp.__version__}; NVRTC {cp.cuda.nvrtc.getVersion()}; "
           f"torch {torch.__version__}; {torch.cuda.get_device_name(0)}", flush=True)
@@ -124,9 +123,9 @@ def timing(name: str, *widths: str) -> None:
     from siann import graph_metal as gm
     from siann import triton_graph as tg
     from siann._cuvs import Cagra
-    from timing import interleaved
 
     import torch
+    from timing import interleaved
     d = np.load(g.WORK / f"{name}.npz")
     xb, xq, links, truth, metric = d["xb"], d["xq"], d["links"], d["truth"], str(d["metric"])
     x, lk = torch.from_numpy(xb).cuda(), torch.from_numpy(links).cuda()
@@ -154,8 +153,13 @@ def timing(name: str, *widths: str) -> None:
             m = 200 if b == 1 else max(b, 1000)            # queries per measurement
             if m > len(xq):
                 continue
-            # an engine whose last rate says this measurement would take more than SKIP seconds leaves it out
-            active = {k for k in engines if k not in last or m / last[k] <= SKIP}
+            # past 1,000 queries a call, an engine whose rate at the last batch size says this measurement would take
+            # more than SKIP seconds leaves it out (a larger batch is no slower a query on a GPU; batch 1's rate
+            # would understate the batched ones, so the smaller batch sizes always run)
+            active = {k for k in engines if b <= 1000 or k not in last or m / last[k] <= SKIP}
+            if not active:
+                print(f"{stamp()}   width {width}, batch {b:,}: skipped (every engine past {SKIP:.0f} s)", flush=True)
+                continue
 
             def case(fn, b=b, m=m):
                 def run(r):
