@@ -1,5 +1,5 @@
 {
-  "about": "The one version set siann's own runs use everywhere: the Mac, the Docker container, CI's interpreter job, the Kaggle notebooks (NVIDIA) and the Colab notebooks (TPU: PyTorch with torch_tpu, JAX for Pallas) (each installs these; Kaggle's and Colab's Python cannot be changed, so it is checked). PyTorch's CUDA build on Kaggle is torch_cuda; Triton is the version PyTorch pins. Tests (python/tests/test_platforms.py) fail where a pin elsewhere differs. Upgrade by editing this file.",
+  "about": "The one version set siann's own runs use everywhere: the Mac, the Docker container, CI's interpreter job, the Kaggle notebooks (NVIDIA) and the Colab notebooks (TPU: PyTorch with torch_tpu, JAX for Pallas) (each installs these; Kaggle's and Colab's Python cannot be changed, so it is checked). PyTorch's CUDA build on Kaggle is torch_cuda; Triton is the version PyTorch pins. Tests (python/tests/test_platforms.py) fail where a pin elsewhere differs. Upgrade by editing this file. FAISS, a comparison baseline rather than siann's code, cannot match: its GPU package (faiss-gpu-cu12, CUDA 12 runtime bundled; no CUDA 13 build exists) stops at faiss_gpu, its CPU package (the Mac's) is faiss_cpu.",
   "python": "3.13",
   "torch": "2.14.1",
   "torch_cuda": "cu130",
@@ -7,5 +7,7 @@
   "cupy": "14.0.1",
   "cuvs": "26.06",
   "jax": "0.12.1",
-  "torch_tpu": "0.3.0"
+  "torch_tpu": "0.3.0",
+  "faiss_cpu": "1.16.0",
+  "faiss_gpu": "1.14.1.post1"
 }

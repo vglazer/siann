@@ -46,7 +46,7 @@ dev = ["pytest>=8", "scipy>=1.13", "nbformat>=5", "nbclient>=0.10", "ipykernel>=
        "jax==0.12.1; sys_platform != 'win32'"]  # the TPU kernel's tests, through Pallas's interpreter (platforms.json)
 # the benchmarks and checks in benchmarks/: FAISS as the baseline, the other frameworks, the datasets
 bench = [
-    "faiss-cpu>=1.16.0",
+    "faiss-cpu==1.16.0",
     "h5py>=3.16.0",
     "torch==2.14.1",
 ]

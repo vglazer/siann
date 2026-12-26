@@ -2024,7 +2024,7 @@ provides-extras = ["torch", "tpu"]
 
 [package.metadata.requires-dev]
 bench = [
-    { name = "faiss-cpu", specifier = ">=1.16.0" },
+    { name = "faiss-cpu", specifier = "==1.16.0" },
     { name = "h5py", specifier = ">=3.16.0" },
     { name = "torch", specifier = "==2.14.1" },
 ]

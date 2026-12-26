@@ -21,6 +21,8 @@ def test_siann_s_pytorch_pins_are_the_platforms():
     assert project["project"]["optional-dependencies"]["torch"] == [f"torch>={PLATFORM['torch']}"]   # the floor
     bench = [d for d in project["dependency-groups"]["bench"] if d.startswith("torch")]
     assert bench == [f"torch=={PLATFORM['torch']}"]                                                  # the Mac's own
+    faiss = [d.split("#")[0].strip() for d in project["dependency-groups"]["bench"] if d.startswith("faiss")]
+    assert faiss == [f"faiss-cpu=={PLATFORM['faiss_cpu']}"]                                         # the baseline
     dev = [d.split(";")[0].strip() for d in project["dependency-groups"]["dev"] if d.startswith("jax")]
     assert dev == [f"jax=={PLATFORM['jax']}"]                                                        # Pallas's tests
 

@@ -16,7 +16,7 @@ from notebook_cells import BUDGET, Steps, notebook
 HERE = Path(__file__).parent
 # the versions every run of siann's uses (Python, PyTorch and its CUDA build, Triton, CuPy, cuVS): the notebooks install them
 PLATFORM = json.loads((HERE / "platforms.json").read_text(encoding="utf-8"))
-PINS = {k: PLATFORM[k] for k in ("python", "torch", "torch_cuda", "triton", "cupy", "cuvs")}
+PINS = {k: PLATFORM[k] for k in ("python", "torch", "torch_cuda", "triton", "cupy", "cuvs", "faiss_gpu")}
 FILES = sorted(Path(f).name for f in subprocess.run(
     ["git", "ls-files", "python/siann/*.py"], cwd=HERE.parent, check=True, capture_output=True, text=True,
     encoding="utf-8").stdout.split())
@@ -82,9 +82,7 @@ import torch
 
 cuda = torch.version.cuda.split(".")[0]
 print("PyTorch", torch.__version__, "for CUDA", torch.version.cuda, flush=True)
-for pkg in (f"faiss-gpu-cu{{cuda}}", "faiss-gpu-cu12"):     # no CUDA 13 build: its CUDA 12 one brings its own runtime
-    if pip(pkg):
-        break
+pip(f"faiss-gpu-cu12=={{PLATFORM['faiss_gpu']}}")     # FAISS's only GPU build: it brings its own CUDA 12 runtime
 '''
 
 
