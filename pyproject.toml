@@ -35,7 +35,7 @@ Documentation = "https://siann.readthedocs.io"
 Repository = "https://github.com/vglazer/siann"
 
 [project.optional-dependencies]
-torch = ["torch>=2.15.0"]
+torch = ["torch>=2.14.1"]
 # the TPU backend (siann.tpu): PyTorch on a TPU through TorchTPU, siann's kernel in JAX's Pallas. TorchTPU
 # runs on Cloud TPU VMs (Linux); install PyTorch's CPU build alongside it (see BACKENDS)
 tpu = ["torch_tpu>=0.2; sys_platform == 'linux'", "jax>=0.11; sys_platform == 'linux'"]
@@ -43,12 +43,12 @@ tpu = ["torch_tpu>=0.2; sys_platform == 'linux'", "jax>=0.11; sys_platform == 'l
 [dependency-groups]
 # the tests in python/tests
 dev = ["pytest>=8", "scipy>=1.13", "nbformat>=5", "nbclient>=0.10", "ipykernel>=6", "matplotlib>=3.8",
-       "jax>=0.11; sys_platform != 'win32'"]  # the TPU kernel's tests, through Pallas's interpreter
+       "jax==0.12.1; sys_platform != 'win32'"]  # the TPU kernel's tests, through Pallas's interpreter (platforms.json)
 # the benchmarks and checks in benchmarks/: FAISS as the baseline, the other frameworks, the datasets
 bench = [
     "faiss-cpu>=1.16.0",
     "h5py>=3.16.0",
-    "torch>=2.15.0",
+    "torch==2.14.1",
 ]
 # Just ruff, so that CI can lint without building the package
 lint = ["ruff==0.17.5"]

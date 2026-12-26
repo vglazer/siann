@@ -18,7 +18,8 @@ from make_notebook_nvidia_release import SELF_CHECK, TESTS, TESTS_FETCH, check_b
 from notebook_cells import Steps, notebook
 
 HERE = Path(__file__).parent
-SCRIPTS = ("timing.py", "provenance.py", "nvidia_graph.py", "nvidia_degree_rules.py", "nvidia_gpu_check.py")
+SCRIPTS = ("platforms.json", "timing.py", "provenance.py", "nvidia_graph.py", "nvidia_degree_rules.py",
+           "nvidia_gpu_check.py")
 
 
 def main() -> None:

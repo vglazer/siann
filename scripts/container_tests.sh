@@ -12,13 +12,14 @@
 # changed since it was last built there, and copies the Python sources over the installed package. The tests default
 # to python/tests/test_torch_nvidia.py; name others among the pytest arguments.
 #
-# Setup, once: a container (SIANN_CONTAINER, default siann-linux) with this checkout mounted at /src, and in it a
-# virtual environment (SIANN_VENV, default /tmp/rules-venv) with PyTorch for the CPU, triton, pytest, pytest-xdist
-# and maturin's build of siann (this script builds it the first time).
+# Setup, once: a container (SIANN_CONTAINER, default siann-linux) with this checkout mounted at /src. Its virtual
+# environment (SIANN_VENV, default /tmp/siann-env) holds the versions every run of siann's uses
+# (benchmarks/platforms.json: Python, PyTorch's CPU build, Triton), with pytest, pytest-xdist and maturin's build of
+# siann: this script builds it, and builds it again whenever its versions differ from that file's.
 set -euo pipefail
 
 CONTAINER=${SIANN_CONTAINER:-siann-linux}
-VENV=${SIANN_VENV:-/tmp/rules-venv}
+VENV=${SIANN_VENV:-/tmp/siann-env}
 TARGET=/tmp/target-container-tests
 WORKERS=4
 MINUTES=""
@@ -60,6 +61,20 @@ if ! fresh; then
   fi
 fi
 
+# the environment, at the versions every run of siann's uses (benchmarks/platforms.json), built again where they differ
+want=$(python3 -c "import json; p = json.load(open('$ROOT/benchmarks/platforms.json')); print(p['python'], p['torch'], p['triton'], p['jax'])")
+have=$(docker exec "$CONTAINER" bash -c "$VENV/bin/python -c 'import sys, torch, triton, jax; print(\"%d.%d\" % sys.version_info[:2], torch.__version__.split(\"+\")[0], triton.__version__, jax.__version__)' 2>/dev/null || true")
+if [[ "$have" != "$want" ]]; then
+  read -r py torch triton jax <<< "$want"
+  say "the container's environment ($VENV: ${have:-none}) differs from benchmarks/platforms.json ($want): building it (a few minutes)"
+  docker exec "$CONTAINER" bash -lc "set -e
+    python3 -m pip install -q uv
+    python3 -m uv python install $py
+    rm -rf $VENV && python3 -m uv venv -q --python $py $VENV
+    python3 -m uv pip install -q -p $VENV --index-url https://download.pytorch.org/whl/cpu torch==$torch
+    python3 -m uv pip install -q -p $VENV triton==$triton jax==$jax numpy scipy pytest pytest-xdist maturin" 2>&1 | grep -v "notice\]" | stamp
+fi
+
 # siann's wheel, built from this checkout's Rust code (rebuilt where it changed since the last build there)
 built=$(docker exec "$CONTAINER" bash -c "cat $VENV/.siann_rust_digest 2>/dev/null || true")
 digest=$(cd "$ROOT" && find crates -type f \( -name '*.rs' -o -name 'Cargo.toml' -o -name 'Cargo.lock' \) -print0 \
@@ -67,8 +82,8 @@ digest=$(cd "$ROOT" && find crates -type f \( -name '*.rs' -o -name 'Cargo.toml'
 if [[ "$built" != "$digest" ]]; then
   say "siann's Rust code changed since the container's wheel was built: building it there (a few minutes)"
   docker exec "$CONTAINER" bash -lc "set -e; cd /src; rm -rf /tmp/container-wheels     # a login shell: cargo's PATH
-    CARGO_TARGET_DIR=$TARGET maturin build --release -q -i $VENV/bin/python -o /tmp/container-wheels
-    $VENV/bin/pip install -q --force-reinstall --no-deps /tmp/container-wheels/siann-*.whl
+    CARGO_TARGET_DIR=$TARGET $VENV/bin/maturin build --release -q -i $VENV/bin/python -o /tmp/container-wheels
+    python3 -m uv pip install -q -p $VENV --reinstall --no-deps /tmp/container-wheels/siann-*.whl
     echo $digest > $VENV/.siann_rust_digest" 2>&1 | grep -v "notice\]" | stamp
 fi
 

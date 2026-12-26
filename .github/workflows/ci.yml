@@ -115,11 +115,12 @@ jobs:
       - uses: astral-sh/setup-uv@v10.3.3
       - name: Build the package
         run: uv sync --group dev
-      - name: PyTorch (CPU) and Triton
+      - name: PyTorch (CPU) and Triton, the versions every run of siann's uses (benchmarks/platforms.json)
         run: |
-          uv pip install --index-url https://download.pytorch.org/whl/cpu torch==2.15.0
-          uv pip install triton==3.9.0
-          uv pip install "jax>=0.11"    # the TPU backend's tests, on PyTorch's CPU device (python/tests/test_tpu.py)
+          torch=$(jq -r .torch benchmarks/platforms.json); triton=$(jq -r .triton benchmarks/platforms.json)
+          uv pip install --index-url https://download.pytorch.org/whl/cpu "torch==$torch"
+          uv pip install "triton==$triton"
+          uv pip install "jax==$(jq -r .jax benchmarks/platforms.json)"   # the TPU backend's tests (python/tests/test_tpu.py)
       - name: Tests
         env:
           SIANN_TORCH_DEVICE: cpu

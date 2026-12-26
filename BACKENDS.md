@@ -13,7 +13,7 @@ checks every result against exact search. This page describes what each backend 
 | Backend | Runs on | Custom kernels | Exact search, 1M x 128, 1,000 queries (L2 / L1) |
 | --- | --- | --- | ---: |
 | MLX 0.32 | GPU (Metal), CPU | yes: `mx.fast.metal_kernel` | 0.046 s / 0.081 s with siann's kernels |
-| PyTorch 2.15, MPS backend | GPU (Metal), CPU | yes: `torch.mps.compile_shader` | 0.10 s / 0.082 s with siann's kernels |
+| PyTorch 2.14.1 or newer, MPS backend | GPU (Metal), CPU | yes: `torch.mps.compile_shader` | 0.10 s / 0.082 s with siann's kernels |
 | PyTorch, CUDA | NVIDIA GPUs | yes: Triton | on a T4, 200,000 x 128: 0.021 s / 0.066 s with siann's kernels |
 | PyTorch, TPU | Google TPUs | yes: Pallas, through TorchTPU | exact search only (L2, cosine, inner product); [below](#pytorch-tpu) |
 
@@ -65,7 +65,8 @@ and reads the rest, such as the batch size, from a small buffer at run time (`be
 ## PyTorch (MPS)
 
 PyTorch's Metal backend, called MPS after Apple's Metal Performance Shaders ([pytorch.org](https://pytorch.org)).
-`torch.mps.compile_shader` (in PyTorch 2.15) compiles Metal source into callable kernels, so siann's
+`torch.mps.compile_shader` compiles Metal source into callable kernels (siann needs PyTorch 2.14.1 or newer: on
+2.11 its kernels there return wrong neighbors), so siann's
 kernels run on it with the Metal code unchanged (`siann.torch_kernels`, `siann.ivf_torch`).
 `siann.Index(..., backend="torch")` uses it for every GPU step, building included, without importing MLX
 (`pip install siann[torch]`); `backend="auto"` takes MLX where it finds a GPU, and PyTorch otherwise.

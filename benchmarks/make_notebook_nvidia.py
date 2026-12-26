@@ -14,6 +14,9 @@ from pathlib import Path
 from notebook_cells import BUDGET, Steps, notebook
 
 HERE = Path(__file__).parent
+# the versions every run of siann's uses (Python, PyTorch and its CUDA build, Triton, CuPy, cuVS): the notebooks install them
+PLATFORM = json.loads((HERE / "platforms.json").read_text(encoding="utf-8"))
+PINS = {k: PLATFORM[k] for k in ("python", "torch", "torch_cuda", "triton", "cupy", "cuvs")}
 FILES = sorted(Path(f).name for f in subprocess.run(
     ["git", "ls-files", "python/siann/*.py"], cwd=HERE.parent, check=True, capture_output=True, text=True,
     encoding="utf-8").stdout.split())
@@ -38,6 +41,28 @@ def pip(*args):
           "not installed: " + (r.stderr.strip().splitlines() or ["?"])[-1], flush=True)
     return r.returncode == 0
 
+
+# the versions every run of siann's uses (benchmarks/platforms.json): Kaggle's Python checked (it cannot be changed
+# there); PyTorch's CUDA build installed where Kaggle's differs, before anything imports it, Triton following its pin
+PLATFORM = {PINS!r}
+from importlib import metadata
+
+if f"{{sys.version_info[0]}}.{{sys.version_info[1]}}" != PLATFORM["python"]:
+    raise RuntimeError(f"siann's runs use Python {{PLATFORM['python']}}; this image has {{sys.version.split()[0]}}: "
+                       "update benchmarks/platforms.json (and the Mac and the container with it)")
+if metadata.version("torch").split("+")[0] != PLATFORM["torch"]:
+    print(f"PyTorch {{metadata.version('torch')}} here; installing {{PLATFORM['torch']}} ({{PLATFORM['torch_cuda']}}), "
+          "a few minutes", flush=True)
+    pip(f"torch=={{PLATFORM['torch']}}", "--index-url", f"https://download.pytorch.org/whl/{{PLATFORM['torch_cuda']}}",
+        "--extra-index-url", "https://pypi.org/simple/")
+if metadata.version("triton") != PLATFORM["triton"]:
+    pip(f"triton=={{PLATFORM['triton']}}")
+for name, want in (("torch", PLATFORM["torch"]), ("triton", PLATFORM["triton"])):
+    have = metadata.version(name).split("+")[0]
+    if have != want:
+        raise RuntimeError(f"{{name}} {{have}} installed, {{want}} wanted (benchmarks/platforms.json)")
+print(f"Python {{sys.version.split()[0]}}, PyTorch {{metadata.version('torch')}}, Triton {{metadata.version('triton')}}: "
+      "the versions every run of siann's uses", flush=True)
 
 if SIANN_TEST:                     # the release candidate, whole: its wheel from TestPyPI, the rest from PyPI
     pip("--index-url", "https://test.pypi.org/simple/", "--extra-index-url", "https://pypi.org/simple/",

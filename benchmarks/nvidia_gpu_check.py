@@ -33,8 +33,9 @@ WIDTHS = tuple(int(w) for w in __import__("os").environ.get(
 LIMIT = 180              # seconds for one width: loading the graph, compiling, the GPU search and the CPU's (runs vary up to 2x)
 TOLERANCE = 0.03
 COMPARABLE = 32          # the width from which the GPU's and the CPU's recalls are compared
-# what the platform ran when siann's GPU kernels were last verified there (the GPU sessions facts)
-EXPECTED = {"triton": "3.6.0", "torch": "2.11"}
+# the versions every run of siann's uses (platforms.json, written beside this script by the notebook)
+_PLATFORM = json.loads((Path(__file__).parent / "platforms.json").read_text(encoding="utf-8"))
+EXPECTED = {k: _PLATFORM[k] for k in ("torch", "triton", "cuvs")}
 KERNELS = ("triton_graph.py", "triton_kernels.py", "ivf_triton.py")
 
 
@@ -56,8 +57,8 @@ def versions() -> None:
     found["gpu"] = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "none"
     for k, v in found.items():
         want = EXPECTED.get(k)
-        note = "" if want is None else (" (as expected)" if v.startswith(want) else f" (DIFFERS: expected {want}: "
-                                        "update the GPU sessions facts, and the container to match)")
+        note = "" if want is None else (" (as expected)" if v.startswith(want) else f" (DIFFERS: expected {want}, "
+                                        "benchmarks/platforms.json)")
         print(f"{k}: {v}{note}", flush=True)
 
 

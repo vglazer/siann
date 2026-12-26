@@ -16,6 +16,10 @@ serving API) changes only with a new major version. Earlier releases are describ
   `siann.read_cagra` read cuVS's files alone (not mlxvs's safetensors files). siann's own builder and Metal search
   build and search graphs on Apple's GPU; cuVS stays the plug-in for NVIDIA GPUs. Indexes saved before 4.0.0 that
   chose mlxvs, or whose graph mlxvs built, still load, with siann's own code in its place (the plan says so).
+- **`siann[torch]` asks for PyTorch 2.14.1 or newer** (it asked for 2.15.0): the newest PyTorch that installs with
+  its Triton on Python 3.13 on Linux (PyTorch 2.15 needs Triton 3.9, which has no Python 3.13 wheel), as Kaggle's
+  NVIDIA images run; siann's tests pass on it on the Mac (MPS) and on an NVIDIA T4. Older PyTorch is not enough on the
+  Mac: on 2.11 siann's MPS kernels return wrong neighbors.
 - **Terminus** (Lu, Cidon and Freedman, MLSys 2026) **in place of Patience in Proximity:** a search stops after a
   number of expansions in a row that changed nothing among the nearest found down to a rank, its depth
   (`stop={"patience": ..., "depth": ...}`; `index.stop` gives both). At depth 10 it is Patience in Proximity.

@@ -39,6 +39,17 @@ if not works("import cupy; from cuvs.neighbors import cagra"):
     print("cuVS missing: installing it", flush=True)
     pip_within(f"cuvs-cu{cuda}", f"cupy-cuda{cuda}x", "--extra-index-url=https://pypi.nvidia.com", timeout=120)
 print("cuVS", "works" if works("import cupy; from cuvs.neighbors import cagra") else "does not work")
+# CuPy and cuVS at the versions every run of siann's uses (benchmarks/platforms.json, written into INSTALL as PLATFORM)
+for _mod in ("cupy", "cuvs"):
+    _want = globals().get("PLATFORM", {}).get(_mod)
+    try:
+        _have = __import__(_mod).__version__
+    except Exception as _e:  # noqa: BLE001 (the message says what failed)
+        _have = f"not importable ({type(_e).__name__})"
+    if _want and not str(_have).startswith(_want):
+        raise RuntimeError(f"{_mod} {_have} here, {_want} wanted (benchmarks/platforms.json): Kaggle's image changed; "
+                           "install the wanted version, or update the file (and every run with it)")
+    print(_mod, _have, "as benchmarks/platforms.json wants" if _want else "", flush=True)
 '''
 
 
