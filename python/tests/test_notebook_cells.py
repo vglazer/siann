@@ -182,6 +182,19 @@ def test_steps_and_patch_cells_start_no_threads_of_their_own():
         notebook_cells.patch_cell("by hand", 1, "import threading")
 
 
+def test_pytest_reports_why_tests_did_not_pass():
+    """Every pytest a notebook runs prints the reason for each test that did not pass, skips included (-ra added
+    where the command has no -r option of its own): on a T4, 42 GPU tests once skipped with no reason shown."""
+    s = notebook_cells.Steps()
+    s.shell("Tests", 1, "python -m pytest -v -p no:cacheprovider tests/")
+    assert "pytest -ra -v" in s._items[-1][3]
+    s.shell("Tests, reasons chosen", 1, "python -m pytest -v -rs tests/")
+    assert "-ra" not in s._items[-1][3] and "-rs" in s._items[-1][3]
+    assert "pytest -ra -v" in notebook_cells.patch_cell("rerun", 1, command="python -m pytest -v tests/")
+    s.shell("Not a test", 0, "nvidia-smi")
+    assert "-ra" not in s._items[-1][3]
+
+
 def test_text_opened_without_its_encoding_is_refused_at_generation(tmp_path, monkeypatch):
     """By construction: a notebook whose steps or scripts open text without naming its encoding is never generated
     (CI makes the default encoding an error; on Windows it is not UTF-8), nor a patch cell that does."""
