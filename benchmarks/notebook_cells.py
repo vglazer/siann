@@ -77,6 +77,23 @@ def pytest_flags(command: str, where: str) -> str:
     return command
 
 
+def uses_threads(code: str) -> bool:
+    """Whether ``code`` imports or names the threading module (parsed, so that a script embedded as a string, such as
+    notebook_run.py written into a session, does not count); code that does not parse is judged by its text."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return "threading" in code
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import) and any(a.name.split(".")[0] == "threading" for a in n.names):
+            return True
+        if isinstance(n, ast.ImportFrom) and (n.module or "").split(".")[0] == "threading":
+            return True
+        if isinstance(n, ast.Name) and n.id == "threading":
+            return True
+    return False
+
+
 SUBPROCESS_TEXT = ("run", "Popen", "check_output", "call", "check_call")
 
 
@@ -278,7 +295,7 @@ def patch_cell(title, minutes, body="", command=None):
     """A cell to hand over during a session (a fix, a rerun), reporting as the generated steps do: a line when it
     starts, with its expected duration and the time of day, and its outcome and duration when it ends. ``command``:
     a shell command run through notebook_run.run (after ``body``, if any), its exit code the outcome."""
-    if "threading" in body:
+    if uses_threads(body):
         raise ValueError("a patch cell does not start threads of its own: give its command as command=, whose "
                          "notebook_run.run prints the heartbeat while it runs and stops with it")
     try:
