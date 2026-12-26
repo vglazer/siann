@@ -39,13 +39,13 @@ print("PyTorch", torch.__version__, "for CUDA", torch.version.cuda)
 
 
 def works(stmt):
-    r = subprocess.run([sys.executable, "-c", stmt], check=False, capture_output=True, text=True)
+    r = subprocess.run([sys.executable, "-c", stmt], check=False, capture_output=True, text=True, encoding="utf-8")
     return r.returncode == 0
 
 
 def install(pkg):
     r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", pkg, "--extra-index-url=https://pypi.nvidia.com"],
-                       check=False, capture_output=True, text=True)
+                       check=False, capture_output=True, text=True, encoding="utf-8")
     print(pkg, "installed" if r.returncode == 0 else "not installed: " + (r.stderr.strip().splitlines() or ["?"])[-1])
 
 

@@ -35,7 +35,7 @@ def works(stmt):
 
 def install(pkg):
     r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", pkg, "--extra-index-url=https://pypi.nvidia.com"],
-                       check=False, capture_output=True, text=True)
+                       check=False, capture_output=True, text=True, encoding="utf-8")
     print(pkg, "installed" if r.returncode == 0 else "not installed: " + (r.stderr.strip().splitlines() or ["?"])[-1])
     return r.returncode == 0
 

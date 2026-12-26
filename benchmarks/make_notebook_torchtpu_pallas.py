@@ -37,7 +37,7 @@ import jax
 torch.ones(1, device="tpu")
 print("TorchTPU", getattr(torch_tpu, "__version__", "?"), "| PyTorch", torch.__version__, "| JAX", jax.__version__)
 print("jax_op:", "present" if hasattr(torch.tpu, "pallas") and hasattr(torch.tpu.pallas, "jax_op") else "MISSING")
-"""], check=False, capture_output=True, text=True)
+"""], check=False, capture_output=True, text=True, encoding="utf-8")
 print((r.stdout + r.stderr).strip()[-2000:])
 if "jax_op: present" not in r.stdout:
     print("TorchTPU's Pallas route is not usable here: the next steps will fail; copy this output back")
