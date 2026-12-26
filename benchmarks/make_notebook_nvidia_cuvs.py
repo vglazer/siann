@@ -30,7 +30,7 @@ from pathlib import Path
 def pip(*args, timeout=None):
     try:
         r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", *args], check=False, capture_output=True,
-                           text=True, timeout=timeout)
+                           text=True, encoding="utf-8", timeout=timeout)
     except subprocess.TimeoutExpired:
         print(" ".join(args), "not installed within", timeout, "s", flush=True)
         return False

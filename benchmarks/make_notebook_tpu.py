@@ -33,12 +33,12 @@ import subprocess
 import sys
 
 r = subprocess.run([sys.executable, "-c", "import jax; print(jax.__version__, jax.devices())"], check=False,
-                   capture_output=True, text=True)
+                   capture_output=True, text=True, encoding="utf-8")
 if "Tpu" not in r.stdout and "TPU" not in r.stdout:
     print("JAX cannot see a TPU:", (r.stdout + r.stderr).strip().splitlines()[-1:] or "?")
     subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-U", "jax[tpu]"], check=False)
     r = subprocess.run([sys.executable, "-c", "import jax; print(jax.__version__, jax.devices())"], check=False,
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding="utf-8")
 print((r.stdout + r.stderr).strip())
 '''
 TORCH_INSTALL = '''
@@ -48,7 +48,7 @@ import sys
 
 
 def works(stmt):
-    r = subprocess.run([sys.executable, "-c", stmt], check=False, capture_output=True, text=True)
+    r = subprocess.run([sys.executable, "-c", stmt], check=False, capture_output=True, text=True, encoding="utf-8")
     return r.returncode == 0, (r.stderr.strip().splitlines() or [""])[-1]
 
 
@@ -57,7 +57,7 @@ ok, why = works(TPU)
 if not ok:
     r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "psutil", "torch_tpu",
                         "--extra-index-url", "https://download.pytorch.org/whl/cpu"],
-                       check=False, capture_output=True, text=True)
+                       check=False, capture_output=True, text=True, encoding="utf-8")
     print("torch_tpu", "installed" if r.returncode == 0 else "not installed: " + (r.stderr.strip().splitlines() or ["?"])[-1])
     ok, why = works(TPU)
 print("TorchTPU", "works" if ok else f"does not work here: {why}")
