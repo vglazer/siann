@@ -238,8 +238,8 @@ def test_graph_kernel_applies_the_rules_as_the_cpu_does(metric, name, rules, sto
 
 @pytest.mark.parametrize("degree", [64, 128])
 def test_graph_kernel_at_a_wide_search_finds_what_the_cpu_does(degree):
-    """At a width whose kept set is 1,024 wide, the kernel's merge and its table of computed vectors (cleared many
-    times a search) leave it finding what the CPU's search finds from the same starts, in the same expansions."""
+    """At a width whose kept set is 1,024 wide, the kernel finds what the CPU's search finds from the same starts, in
+    the same expansions."""
     from siann import triton_graph
 
     import torch
@@ -254,7 +254,7 @@ def test_graph_kernel_at_a_wide_search_finds_what_the_cpu_does(degree):
     x, links = torch.from_numpy(xb).to(dev), torch.from_numpy(np.array(g.links())).to(dev)
     found, work = triton_graph.search(x, links, e, xq, 10, 600, "l2", len(e), work=True)
     cpu = index.graph_stats(xq, 10, ef=600, stop="none")
-    assert triton_graph.blocks(600) == 1024 and work[:, 1].min() > triton_graph.table_slots(600, degree) // 4 * 3
+    assert triton_graph.blocks(600) == 1024
     assert all(set(a) == set(b) for a, b in zip(found, cpu.indices, strict=True))
     assert np.array_equal(work[:, 0], cpu.hops)
 

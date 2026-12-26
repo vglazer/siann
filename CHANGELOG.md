@@ -51,10 +51,6 @@ serving API) changes only with a new major version. Earlier releases are describ
   24 links become 32; the padding changes nothing found), width and rules calibrated on the GPU; the CPU's search
   still descends the upper layers. Before, such a graph was searched on the CPU alone. Any graph of up to 128 links
   now has a GPU search (a CAGRA graph imported with fewer than 16 links was on the CPU alone too).
-- **The Triton graph search (NVIDIA) works as Metal's:** a table of vectors already computed drops a link computed
-  before (it had compared each new link with every kept candidate), and the new candidates are merged into the sorted
-  kept set in one step (it had inserted them one pass each). It finds the same neighbors in the same expansions as the
-  CPU's search, as before, computing fewer distances and doing less work per step at wide searches.
 - **A rule's setting is kept only where it reaches the target on each half of the calibration sample too**
   (alternate queries; within a half's standard error of the target, or of the width alone where the width alone
   falls short there), not only on the whole sample, so that a rule's recall on other queries stays with the width

@@ -412,10 +412,6 @@ query keeps its best candidates, expands the nearest not yet expanded, and merge
 In Metal a query is one group of 32 threads, which take an expanded node's links 32 at a time (two rounds at 64
 links, four at 128, all merged before the next step), its candidates in threadgroup memory with a table of vectors
 already computed; that memory is 32 KB, which holds a search 1,024 wide up to 1,472 dimensions and 512 up to 4,800.
-In Triton a query is one program, which takes an expanded node's links at once: its candidates kept sorted, the
-new ones sorted and merged in by binary search through device memory, with a table of vectors already computed
-there (as large as Metal's device-memory form takes, cleared when three quarters full and refilled with the kept
-candidates, as Metal's is).
 A wider search, at any dimension, runs the same kernel with its candidates, table and query in device memory
 instead (the same neighbors, a test checks, at slower access), so the GPU searches as wide as calibration tries
 (1,024); a GPU search that cannot reach the target even then is left out while the CPU's keeps the graph. On
@@ -425,10 +421,10 @@ neighbors in the same number of expansions, query for query, under Adaptive Beam
 depth, or decaying weights; `test_metal_rules.py`, and `test_torch_nvidia.py` through Triton's interpreter). Calibration tunes the GPU's own settings, as it tunes the CPU's: the
 GPU's search starts from as many vectors as its width, so the settings that pay can differ from the CPU's. Its work
 is counted as its starting vectors plus its expansions times the degree, which the Metal and the Triton search share
-exactly (not the distances each kernel computes, which depend on how often each clears its table of computed
-vectors), so every GPU keeps the same rules for the same data. They are tuned at the GPU's own width, not with the
-CPU's cap of 1.5 times it: a GPU kernel's cost per expansion grows with the width (each merges into a sorted list that
-wide), so a wider cap can cost more than the rule saves, where on the CPU it costs a heap operation. On
+exactly (not the distances each kernel computes: Metal's table of computed vectors saves some recomputing, Triton has
+none), so every GPU keeps the same rules for the same data. They are tuned at the GPU's own width, not with the
+CPU's cap of 1.5 times it: a GPU kernel's cost per expansion grows with the width (Metal merges into a sorted list,
+Triton scans it), so a wider cap can cost more than the rule saves, where on the CPU it costs a heap operation. On
 GloVe-100 at 64 links, a cap of 1.5 ran at 0.70-0.82 of the width alone's speed on an NVIDIA T4 (`nvidia_degree_rules.py
 --rows rules`, `nvidia_release_t4_2.txt`) and at 0.70-1.49 on Apple's M3 Max by batch size; at the GPU's own width
 Adaptive Beam Search ran 1.00-1.17 times as fast as the width alone on the M3 Max, at the same recall
@@ -438,7 +434,9 @@ alone's 0.9504 (`metal_rules_timing_nytimes_mac.txt`,
 `metal_rules_timing_music100_mac.txt`; at batches of 100 every rule ran level with the width alone). On GloVe-100's first 200,000 vectors the GPU keeps gamma
 0.079, saving 28% of its work, against the CPU's 0.065 saving 23% of its distances; Terminus at depth 64, patience 42
 against the CPU's 23, 19% against 14% (`metal_rules.py`, `metal_rules_mac.txt`). `index.stop["gpu"]` gives them.
-Two choices make Metal's search fast, measured on SIFT1M on an M3 Max (`metal_graph.py --dataset sift --spread`, `--slots 2`,
+Triton's search is slow at wide beams (about 140 queries per second at width 329 on the T4): it compares each new
+link with every kept candidate and inserts candidates one at a time, where Metal's checks a table of computed vectors
+and merges. Two choices make it fast, measured on SIFT1M on an M3 Max (`metal_graph.py --dataset sift --spread`, `--slots 2`,
 `--slots 16`; `metal_graph_sift_*.txt`):
 
 - **Each lane computes its own candidate's whole distance,** rather than the 32 lanes sharing each candidate's
@@ -516,7 +514,7 @@ flowchart LR
   list-major with one group per list serving 16 queries at a time. Both read float16 and byte lists directly.
 - **On NVIDIA:** L2, cosine and inner product as cuBLAS's multiply followed by a Triton selection kernel that keeps
   each query's best k in registers; L1 and L-infinity as one Triton kernel that computes and selects in a pass; the
-  IVF as one Triton scan; the graph as a Triton beam search, its candidates sorted and merged through device memory. The Triton IVF scan
+  IVF as one Triton scan; the graph as a Triton beam search, its candidates in registers. The Triton IVF scan
   is 33-70 times faster in batches than PyTorch's built-in operations on the same lists, which gather each
   query's probed lists, padded to the longest, into one tensor before computing a distance (`nvidia_all_t4_3.2.0.txt`).
   Where L2's time goes, and why the selection is siann's rather than `torch.topk`, is in
