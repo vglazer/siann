@@ -180,6 +180,7 @@ def test_steps_and_patch_cells_start_no_threads_of_their_own():
         s.cells()
     with pytest.raises(ValueError, match="threads"):
         notebook_cells.patch_cell("by hand", 1, "import threading")
+    notebook_cells.patch_cell("writes the runner", 0, "source = 'import threading'\nprint(len(source))")   # text only
 
 
 def test_the_heartbeat_names_each_gpu():
