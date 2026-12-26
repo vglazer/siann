@@ -99,7 +99,8 @@ def _match_below(vals, aux, lanes, N: tl.constexpr):
 
 
 @triton.jit
-def _fresh(tab, cand, valid, aux, dbg, HS: tl.constexpr, N: tl.constexpr, DUMP: tl.constexpr):
+def _fresh(tab, cand, valid, aux, dbg, pbound, HS: tl.constexpr, N: tl.constexpr, DUMP: tl.constexpr,
+           STATS: tl.constexpr):
     """Which of ``cand`` (N lanes, where ``valid``) are not yet in this query's table of computed vectors ``tab``
     (HS slots, open addressing as Metal's, siann._metal's _GRAPH_SEEN), inserting them. A query's program owns its
     table, so plain loads and stores serve, no atomics: a vector repeated within ``cand`` is fresh at its first lane;
@@ -111,7 +112,7 @@ def _fresh(tab, cand, valid, aux, dbg, HS: tl.constexpr, N: tl.constexpr, DUMP: 
     h = ((cand.to(tl.int64) * 2654435761) & (HS - 1)).to(tl.int32)
     rounds = tl.full((), 0, tl.int32)
     at = tl.zeros((N,), tl.int32) - 3
-    while (tl.sum(pending.to(tl.int32), axis=0) > 0) & (rounds < HS + N):   # bounded: each round settles a lane
+    while (tl.sum(pending.to(tl.int32), axis=0) > 0) & (rounds < pbound):   # bounded (HS + N unless set)
         rounds += 1
         at = tl.load(tab + h, mask=pending, other=-2)
         seen = pending & (at == cand)
@@ -130,21 +131,29 @@ def _fresh(tab, cand, valid, aux, dbg, HS: tl.constexpr, N: tl.constexpr, DUMP: 
         tl.store(dbg + N + lanes, h.to(tl.int64), mask=every)
         tl.store(dbg + 2 * N + lanes, at.to(tl.int64), mask=every)
         tl.store(dbg + 3 * N + lanes, 1_000_000 + pending.to(tl.int64), mask=every)
+    if STATS:                                 # counters at dbg + 4N: probes, rounds, longest, overruns
+        st = dbg + 4 * N
+        tl.store(st, tl.load(st) + 1)
+        tl.store(st + 1, tl.load(st + 1) + rounds.to(tl.int64))
+        tl.store(st + 2, tl.maximum(tl.load(st + 2), rounds.to(tl.int64)))
+        tl.store(st + 3, tl.load(st + 3) + (stuck > 0).to(tl.int64))
     tl.device_assert(stuck == 0, "probe past its bound")
     return fresh
 
 
 @triton.jit
-def _refill(tab, buf, big, kept, aux, dbg, width, HS: tl.constexpr, ITOPK: tl.constexpr, CH: tl.constexpr,
-            DUMP: tl.constexpr):
+def _refill(tab, buf, big, kept, aux, dbg, pbound, width, HS: tl.constexpr, ITOPK: tl.constexpr, CH: tl.constexpr,
+            DUMP: tl.constexpr, STATS: tl.constexpr):
     """The table cleared and refilled with the kept candidates (Metal's, when three quarters full), CH at a time
     through ``kept`` in scratch memory, so that an insertion compares CH lanes pairwise, never the kept set's."""
     tl.store(tab + tl.arange(0, HS), tl.full((HS,), -1, tl.int32))
     tl.store(kept + tl.arange(0, ITOPK), buf)
+    if STATS:
+        tl.store(dbg + 4 * CH + 5, tl.load(dbg + 4 * CH + 5) + 1)                     # refills
     tl.debug_barrier()
     for c0 in range(0, width, CH):
         chunk = tl.load(kept + c0 + tl.arange(0, CH), mask=c0 + tl.arange(0, CH) < width, other=big)
-        _fresh(tab, (chunk & 0x7FFFFFFF).to(tl.int32), chunk != big, aux, dbg, HS, CH, DUMP)
+        _fresh(tab, (chunk & 0x7FFFFFFF).to(tl.int32), chunk != big, aux, dbg, pbound, HS, CH, DUMP, STATS)
     tl.debug_barrier()
 
 
@@ -207,12 +216,12 @@ def _merge(buf, ckey, kept, cs, aux, width, slots, lanes, big, flag, ITOPK: tl.c
 
 @triton.jit
 def _beam(q_ptr, x_ptr, links_ptr, entries_ptr, out_ptr, work_ptr, scratch_ptr, table_ptr, d, width, max_iters,
-          count, kr, stopf, pat, depth, tau, beta, eps, n, dbg_ptr,
+          count, kr, stopf, pat, depth, tau, beta, eps, n, dbg_ptr, pbound,
           ITOPK: tl.constexpr, DEG: tl.constexpr, K: tl.constexpr, METRIC: tl.constexpr, DCH: tl.constexpr,
           DECAY: tl.constexpr, HS: tl.constexpr, LOG_I: tl.constexpr, CH: tl.constexpr, LOG_C: tl.constexpr,
-          DUMP: tl.constexpr):
+          DUMP: tl.constexpr, STATS: tl.constexpr):
     qi = tl.program_id(0)
-    dbg = dbg_ptr + qi.to(tl.int64) * (4 * CH)
+    dbg = dbg_ptr + qi.to(tl.int64) * (4 * CH + 16)
     kept = scratch_ptr + qi.to(tl.int64) * (2 * ITOPK + 2 * CH)   # this query's merge buffers
     cs = kept + 2 * ITOPK
     aux = cs + CH                                                 # and a chunk's own exchange
@@ -232,9 +241,9 @@ def _beam(q_ptr, x_ptr, links_ptr, entries_ptr, out_ptr, work_ptr, scratch_ptr, 
     for e0 in range(0, count, CH):                   # the entries, CH at a time, the nearest width kept (Metal's)
         cand = tl.load(entries_ptr + e0 + lanes, mask=e0 + lanes < count, other=-1)
         if seen + CH > limit:
-            _refill(tab, buf, big, kept, aux, dbg, width, HS, ITOPK, CH, DUMP)
+            _refill(tab, buf, big, kept, aux, dbg, pbound, width, HS, ITOPK, CH, DUMP, STATS)
             seen = width
-        valid = _fresh(tab, cand, cand >= 0, aux, dbg, HS, CH, DUMP)
+        valid = _fresh(tab, cand, cand >= 0, aux, dbg, pbound, HS, CH, DUMP, STATS)
         seen += tl.sum(valid.to(tl.int32), axis=0)
         dc = _dist(q_ptr, x_ptr, qi, cand, valid, d, METRIC, DCH)
         ndist += tl.sum(valid.to(tl.int32), axis=0)
@@ -267,10 +276,10 @@ def _beam(q_ptr, x_ptr, links_ptr, entries_ptr, out_ptr, work_ptr, scratch_ptr, 
             cand = tl.load(links_ptr + parent.to(tl.int64) * DEG + g0 + lanes)
             cand = tl.where(halt, -1, cand)                          # halted: nothing expanded
             if seen + CH > limit:
-                _refill(tab, buf, big, kept, aux, dbg, width, HS, ITOPK, CH, DUMP)
+                _refill(tab, buf, big, kept, aux, dbg, pbound, width, HS, ITOPK, CH, DUMP, STATS)
                 seen = width
             tl.device_assert((cand < 0) | (cand < n), "link out of range")
-            valid = _fresh(tab, cand, cand >= 0, aux, dbg, HS, CH, DUMP)             # computed before, or repeated: dropped
+            valid = _fresh(tab, cand, cand >= 0, aux, dbg, pbound, HS, CH, DUMP, STATS)             # computed before, or repeated: dropped
             seen += tl.sum(valid.to(tl.int32), axis=0)
             dc = _dist(q_ptr, x_ptr, qi, cand, valid, d, METRIC, DCH)
             ndist += tl.sum(valid.to(tl.int32), axis=0)
@@ -316,6 +325,10 @@ def _beam(q_ptr, x_ptr, links_ptr, entries_ptr, out_ptr, work_ptr, scratch_ptr, 
         clean = tl.where(clean == m, big, clean)
     tl.store(work_ptr + qi * 2, hops)
     tl.store(work_ptr + qi * 2 + 1, ndist)
+    if STATS:                                 # steps, expansions, whether every kept candidate was expanded
+        tl.store(dbg + 4 * CH + 4, it.to(tl.int64))
+        tl.store(dbg + 4 * CH + 6, hops.to(tl.int64))
+        tl.store(dbg + 4 * CH + 7, tl.sum(unexp.to(tl.int32), axis=0).to(tl.int64))
 
 
 def blocks(width: int) -> int:
@@ -371,20 +384,31 @@ def search(x: torch.Tensor, links: torch.Tensor, ent: torch.Tensor, q: np.ndarra
         chunk = max(1, min(nq, SCRATCH_BYTES // (8 * (2 * w + 2 * ch) + 4 * hs)))
         scratch = torch.empty(chunk * (2 * w + 2 * ch), dtype=torch.int64, device=x.device)
         table = torch.empty(chunk * hs, dtype=torch.int32, device=x.device)
-        dump = bool(__import__('os').environ.get('SIANN_TRITON_DUMP'))
-        dbg = torch.zeros(chunk * 4 * ch if dump else 1, dtype=torch.int64, device=x.device)
+        env = __import__('os').environ
+        dump, stats = bool(env.get('SIANN_TRITON_DUMP')), bool(env.get('SIANN_TRITON_STATS'))
+        dbg = torch.zeros(chunk * (4 * ch + 16) if dump or stats else 1, dtype=torch.int64, device=x.device)
+        pbound = int(env.get('SIANN_TRITON_PROBE_BOUND', hs + ch))
+        iters = int(env.get('SIANN_TRITON_MAX_ITERS', 10 * w))
         for a in range(0, nq, chunk):
             b = min(nq, a + chunk)
-            _beam[(b - a,)](qt[a:b], x, links, ent, out[a:b], done[a:b], scratch, table, d, width, 10 * w,
+            _beam[(b - a,)](qt[a:b], x, links, ent, out[a:b], done[a:b], scratch, table, d, width, iters,
                             width if count is None else count, max(k, GRAPH_STOP_K),
                             0.0 if factor is None else float(factor), int(patience), int(depth), float(tau),
-                            float(beta), float(eps), int(x.shape[0]), dbg, ITOPK=w, DEG=deg, K=k, METRIC=METRIC_CODES[metric], DCH=DCH,
+                            float(beta), float(eps), int(x.shape[0]), dbg, pbound, ITOPK=w, DEG=deg, K=k, METRIC=METRIC_CODES[metric], DCH=DCH,
                             DECAY=weights is not None, HS=hs, LOG_I=w.bit_length() - 1, CH=ch,
-                            LOG_C=ch.bit_length() - 1, DUMP=dump,
+                            LOG_C=ch.bit_length() - 1, DUMP=dump, STATS=stats,
                             num_warps=WARPS)
     found = out.cpu().numpy().astype(np.int64)             # synchronizes: a call's time is its GPU work's
+    if nq and stats:                                       # per search: the extremes over its queries
+        st = dbg.cpu().numpy().reshape(-1, 4 * ch + 16)[:nq, 4 * ch:]
+        worst = int(np.argmax(st[:, 4]))
+        print(f"STATS width {width}, {nq} queries (step cap {iters}, probe bound {pbound}): steps max {st[:, 4].max()} "
+              f"(query {worst}), median {int(np.median(st[:, 4]))}; at the cap {int((st[:, 4] >= iters).sum())}; "
+              f"refills max {st[:, 5].max()}; probes max {st[:, 0].max()}, rounds max {st[:, 1].max()}, longest probe "
+              f"{st[:, 2].max()}, overruns {int(st[:, 3].sum())}; query {worst}: expansions {st[worst, 6]}, unexpanded "
+              f"left {st[worst, 7]}", flush=True)
     if nq and dump:                                        # the first program's chunk that came out of order
-        rows = dbg.cpu().numpy().reshape(-1, 4, ch)
+        rows = dbg.cpu().numpy().reshape(-1, 4 * ch + 16)[:, :4 * ch].reshape(-1, 4, ch)
         probe = np.flatnonzero(rows[:, 3, 0] >= 1_000_000)
         if len(probe):
             r = rows[probe[0]]
