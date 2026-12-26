@@ -13,7 +13,7 @@ Each probe's budget is what is left of the notebook's 5 minutes when it starts.
 import json
 from pathlib import Path
 
-from notebook_cells import BUDGET, Steps, notebook
+from notebook_cells import BUDGET, Steps, lock_versions, notebook
 
 HERE = Path(__file__).parent
 
@@ -29,6 +29,7 @@ print("accelerator devices:", sorted(f for f in os.listdir("/dev") if f.startswi
 '''
 _PLATFORM = json.loads((Path(__file__).parent / "platforms.json").read_text(encoding="utf-8"))
 PINS = {k: _PLATFORM[k] for k in ("python", "torch", "jax", "torch_tpu")}
+LOCKED = lock_versions("numpy")      # every other package the TPU notebooks use, at uv.lock's exact version
 # the versions every run of siann's uses (benchmarks/platforms.json), installed before anything imports them
 PLATFORM_INSTALL = f'''
 # the versions every run of siann's uses (benchmarks/platforms.json): Colab's Python checked (it cannot be changed
@@ -50,6 +51,12 @@ def version(name):
         return None
 
 
+PLATFORM.update({LOCKED!r})
+for name, spec, extra in ((n, f"{{n}}=={{v}}", []) for n, v in {LOCKED!r}.items()):
+    if version(name) != PLATFORM[name]:
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", spec, *extra], check=False)
+    if version(name) != PLATFORM[name]:
+        raise RuntimeError(f"{{name}} {{version(name)}} installed, {{PLATFORM[name]}} wanted (uv.lock)")
 for name, spec, extra in (("torch", f"torch=={{PLATFORM['torch']}}", ["--index-url", "https://download.pytorch.org/whl/cpu"]),
                           ("jax", f"jax[tpu]=={{PLATFORM['jax']}}", []),
                           ("torch_tpu", f"torch_tpu=={{PLATFORM['torch_tpu']}}",

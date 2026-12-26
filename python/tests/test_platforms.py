@@ -65,3 +65,30 @@ def test_the_tpu_notebooks_install_the_file_s_versions():
         assert snippet.startswith(make_notebook_tpu.PLATFORM_INSTALL)
         assert repr(make_notebook_tpu.PINS) in snippet
         assert '"-U", "jax[tpu]"' not in snippet and '"psutil", "torch_tpu"' not in snippet   # never the newest
+
+
+def test_rust_is_the_platforms():
+    toolchain = tomllib.loads((ROOT / "rust-toolchain.toml").read_text(encoding="utf-8"))["toolchain"]
+    assert toolchain["channel"] == PLATFORM["rust"]
+
+
+def test_the_container_installs_the_lockfile():
+    """The container's environment is uv.lock exported, not whatever is newest."""
+    script = (ROOT / "scripts" / "container_tests.sh").read_text(encoding="utf-8")
+    assert "uv export --frozen" in script and "-r /tmp/siann-requirements.txt" in script
+
+
+def test_the_notebooks_install_the_lockfile_s_versions():
+    """Every package a notebook installs is pinned: the version set's, or uv.lock's exact version."""
+    sys.path.insert(0, str(ROOT / "benchmarks"))
+    import make_notebook_nvidia
+    import make_notebook_tpu
+    from notebook_cells import lock_versions
+    for gen in (make_notebook_nvidia, make_notebook_tpu):
+        assert gen.LOCKED == lock_versions(*gen.LOCKED)
+    assert repr(make_notebook_nvidia.LOCKED) in make_notebook_nvidia.INSTALL
+    assert repr(make_notebook_tpu.LOCKED) in make_notebook_tpu.PLATFORM_INSTALL
+    for p in (ROOT / "benchmarks").glob("make_notebook_*.py"):        # no package installed at whatever is newest
+        text = p.read_text(encoding="utf-8")
+        assert not re.search(r'pip\("(h5py|pytest|numpy|scipy)"', text), f"{p.name} installs a package unpinned"
+

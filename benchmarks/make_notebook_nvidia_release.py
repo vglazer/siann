@@ -98,7 +98,7 @@ lose. Each step prints as it goes, and the last one lists every step's outcome: 
 download `cuvs_format6.zip` (step "cuVS's format 6") from the output panel where that step made it.
 """)
     s.shell("Which GPU", 0, "nvidia-smi --query-gpu=name,memory.total --format=csv")
-    s.code("Install siann, FAISS and cuVS", 3, install + 'pip("h5py", "pytest")\n' + CUVS + SELF_CHECK.format(
+    s.code("Install siann, FAISS and cuVS", 3, install + CUVS + SELF_CHECK.format(
         version=a.siann_test, sha=a.sha))
     s.code("Fetch siann's repository at the build's commit", 0, TESTS_FETCH.format(sha=a.sha))
     s.shell("siann's NVIDIA tests", 2, "python -m pytest -v -p no:cacheprovider "

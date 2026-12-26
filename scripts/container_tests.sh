@@ -13,9 +13,9 @@
 # to python/tests/test_torch_nvidia.py; name others among the pytest arguments.
 #
 # Setup, once: a container (SIANN_CONTAINER, default siann-linux) with this checkout mounted at /src. Its virtual
-# environment (SIANN_VENV, default /tmp/siann-env) holds the versions every run of siann's uses
-# (benchmarks/platforms.json: Python, PyTorch's CPU build, Triton), with pytest, pytest-xdist and maturin's build of
-# siann: this script builds it, and builds it again whenever its versions differ from that file's.
+# environment (SIANN_VENV, default /tmp/siann-env) holds exactly uv.lock's versions (PyTorch's CPU build, Triton,
+# JAX, NumPy, pytest, pytest-xdist, maturin...) at the Python of benchmarks/platforms.json, and maturin's build of
+# siann: this script builds it, and builds it again whenever the lock or that Python changes.
 set -euo pipefail
 
 CONTAINER=${SIANN_CONTAINER:-siann-linux}
@@ -61,19 +61,28 @@ if ! fresh; then
   fi
 fi
 
-# the environment, at the versions every run of siann's uses (benchmarks/platforms.json), built again where they differ
-want=$(python3 -c "import json; p = json.load(open('$ROOT/benchmarks/platforms.json')); print(p['python'], p['torch'], p['triton'], p['jax'])")
-have=$(docker exec "$CONTAINER" bash -c "$VENV/bin/python -c 'import sys, torch, triton, jax; print(\"%d.%d\" % sys.version_info[:2], torch.__version__.split(\"+\")[0], triton.__version__, jax.__version__)' 2>/dev/null || true")
+# the environment: exactly uv.lock's versions (the dev and bench groups, siann's own dependencies), at the Python of
+# benchmarks/platforms.json, PyTorch's CPU build at the lock's version; built again whenever the lock or the Python
+# changes (a digest of the exported requirements, kept in the environment)
+py=$(python3 -c "import json; print(json.load(open('$ROOT/benchmarks/platforms.json'))['python'])")
+REQS=$(mktemp)
+(cd "$ROOT" && env -u VIRTUAL_ENV uv export --frozen --no-hashes --no-emit-project --group dev --group bench -q -o "$REQS")
+want="$py $(md5 -q "$REQS")"
+have=$(docker exec "$CONTAINER" bash -c "cat $VENV/.lock_digest 2>/dev/null || true")
 if [[ "$have" != "$want" ]]; then
-  read -r py torch triton jax <<< "$want"
-  say "the container's environment ($VENV: ${have:-none}) differs from benchmarks/platforms.json ($want): building it (a few minutes)"
+  say "the container's environment ($VENV) differs from uv.lock and Python $py: building it (a few minutes)"
+  docker cp "$REQS" "$CONTAINER:/tmp/siann-requirements.txt"
   docker exec "$CONTAINER" bash -lc "set -e
-    python3 -m pip install -q uv
+    python3 -m pip install -q --root-user-action=ignore uv
     python3 -m uv python install $py
     rm -rf $VENV && python3 -m uv venv -q --python $py $VENV
-    python3 -m uv pip install -q -p $VENV --index-url https://download.pytorch.org/whl/cpu torch==$torch
-    python3 -m uv pip install -q -p $VENV triton==$triton jax==$jax numpy scipy pytest pytest-xdist maturin" 2>&1 | grep -v "notice\]" | stamp
+    python3 -m uv pip install -q -p $VENV --index-strategy unsafe-best-match \\
+      --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple \\
+      -r /tmp/siann-requirements.txt
+    echo '$want' > $VENV/.lock_digest
+    rm -f $VENV/.siann_rust_digest" 2>&1 | grep -v "notice\\]" | stamp
 fi
+rm -f "$REQS"
 
 # siann's wheel, built from this checkout's Rust code (rebuilt where it changed since the last build there)
 built=$(docker exec "$CONTAINER" bash -c "cat $VENV/.siann_rust_digest 2>/dev/null || true")

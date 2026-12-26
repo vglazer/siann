@@ -120,7 +120,6 @@ jobs:
           torch=$(jq -r .torch benchmarks/platforms.json); triton=$(jq -r .triton benchmarks/platforms.json)
           uv pip install --index-url https://download.pytorch.org/whl/cpu "torch==$torch"
           uv pip install "triton==$triton"
-          uv pip install "jax==$(jq -r .jax benchmarks/platforms.json)"   # the TPU backend's tests (python/tests/test_tpu.py)
       - name: Tests
         env:
           SIANN_TORCH_DEVICE: cpu

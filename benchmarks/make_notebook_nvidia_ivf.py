@@ -30,7 +30,7 @@ the CPU and FAISS's GPU IVF at the same recall, at single queries and batches of
 vector's 64 nearest) by the IVF against exact search. Copy the output of the last step back.
 """)
     s.shell("Which GPU", 0, "nvidia-smi --query-gpu=name,memory.total --format=csv")
-    s.code("Install siann and FAISS", 2, INSTALL + 'pip("h5py")\n')
+    s.code("Install siann and FAISS", 2, INSTALL)
     s.write("timing.py", (HERE / "timing.py").read_text(encoding="utf-8"))
     s.write("provenance.py", (HERE / "provenance.py").read_text(encoding="utf-8"))   # which siann ran
     s.write("nvidia_graph.py", (HERE / "nvidia_graph.py").read_text(encoding="utf-8"))

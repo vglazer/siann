@@ -1,0 +1,5 @@
+[toolchain]
+# the Rust every build of siann uses, on the Mac, in the container and on CI (benchmarks/platforms.json says the same;
+# python/tests/test_platforms.py checks they agree)
+channel = "1.100.0"
+components = ["clippy", "rustfmt"]

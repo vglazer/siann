@@ -94,6 +94,23 @@ def uses_threads(code: str) -> bool:
     return False
 
 
+def lock_versions(*names: str) -> dict:
+    """The exact versions uv.lock pins for ``names`` (each pinned once): what every run of siann's installs, the
+    notebooks included."""
+    import tomllib
+    lock = tomllib.loads((HERE.parent / "uv.lock").read_text(encoding="utf-8"))
+    found = {}
+    for pkg in lock["package"]:
+        if pkg["name"] in names:
+            if found.get(pkg["name"], pkg["version"]) != pkg["version"]:
+                raise ValueError(f"uv.lock pins {pkg['name']} at more than one version")
+            found[pkg["name"]] = pkg["version"]
+    missing = set(names) - set(found)
+    if missing:
+        raise ValueError(f"uv.lock pins no {', '.join(sorted(missing))}")
+    return found
+
+
 SUBPROCESS_TEXT = ("run", "Popen", "check_output", "call", "check_call")
 
 

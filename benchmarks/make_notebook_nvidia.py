@@ -11,12 +11,14 @@ import json
 import subprocess
 from pathlib import Path
 
-from notebook_cells import BUDGET, Steps, notebook
+from notebook_cells import BUDGET, Steps, lock_versions, notebook
 
 HERE = Path(__file__).parent
 # the versions every run of siann's uses (Python, PyTorch and its CUDA build, Triton, CuPy, cuVS): the notebooks install them
 PLATFORM = json.loads((HERE / "platforms.json").read_text(encoding="utf-8"))
 PINS = {k: PLATFORM[k] for k in ("python", "torch", "torch_cuda", "triton", "cupy", "cuvs", "faiss_gpu")}
+# every other package the notebooks use, at uv.lock's exact version
+LOCKED = lock_versions("numpy", "scipy", "h5py", "pytest")
 FILES = sorted(Path(f).name for f in subprocess.run(
     ["git", "ls-files", "python/siann/*.py"], cwd=HERE.parent, check=True, capture_output=True, text=True,
     encoding="utf-8").stdout.split())
@@ -61,8 +63,19 @@ for name, want in (("torch", PLATFORM["torch"]), ("triton", PLATFORM["triton"]))
     have = metadata.version(name).split("+")[0]
     if have != want:
         raise RuntimeError(f"{{name}} {{have}} installed, {{want}} wanted (benchmarks/platforms.json)")
-print(f"Python {{sys.version.split()[0]}}, PyTorch {{metadata.version('torch')}}, Triton {{metadata.version('triton')}}: "
-      "the versions every run of siann's uses", flush=True)
+# every other package the notebooks use, at uv.lock's exact version
+LOCKED = {LOCKED!r}
+for name, want in LOCKED.items():
+    try:
+        have = metadata.version(name)
+    except metadata.PackageNotFoundError:
+        have = None
+    if have != want:
+        pip(f"{{name}}=={{want}}")
+    if metadata.version(name) != want:
+        raise RuntimeError(f"{{name}} {{metadata.version(name)}} installed, {{want}} wanted (uv.lock)")
+print(f"Python {{sys.version.split()[0]}}, PyTorch {{metadata.version('torch')}}, Triton {{metadata.version('triton')}}, "
+      + ", ".join(f"{{n}} {{v}}" for n, v in LOCKED.items()) + ": the versions every run of siann's uses", flush=True)
 
 if SIANN_TEST:                     # the release candidate, whole: its wheel from TestPyPI, the rest from PyPI
     pip("--index-url", "https://test.pypi.org/simple/", "--extra-index-url", "https://pypi.org/simple/",
