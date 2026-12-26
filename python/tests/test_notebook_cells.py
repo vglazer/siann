@@ -204,6 +204,7 @@ def test_pytest_reports_why_tests_did_not_pass():
     assert "Write gpu_skips.py" in "".join("".join(c["source"]) for c in s.cells())   # the plugin goes with them
 
 
+@posix_runner                              # its stand-in nvidia-smi is a shell script; the plugin runs on Linux
 def test_a_gpu_test_skipped_on_a_gpu_machine_fails_the_run(tmp_path):
     """gpu_skips.py: where nvidia-smi lists a GPU, a test skipped for want of one fails pytest's run (on a T4, every
     NVIDIA test once skipped and the step passed); other skips, or no GPU, leave the run as it was."""
