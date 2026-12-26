@@ -64,13 +64,16 @@ def pytest_flags(command: str, where: str) -> str:
     """A notebook's pytest command as it must run: refused without -v (notebook_run reads a line at a time, so
     pytest's quiet dots stay unseen until a line of them ends), and given -ra where it has no -r option of its own, so
     that the summary names the reason for every test that did not pass, skips included (2026-12-26: 42 GPU tests
-    skipped on a T4 with no reason shown)."""
+    skipped on a T4 with no reason shown); and given -p gpu_skips, whose plugin (gpu_skips.py, written into every
+    notebook that runs pytest) fails the run where a GPU test skips on a machine with an NVIDIA GPU."""
     if not re.search(r"(^|[\s;&|/])pytest(\s|$)", command):
         return command
     if " -v" not in command:
         raise ValueError(f"{where}: pytest in a notebook runs with -v (a line per test, seen as it ends)")
     if not re.search(r"\s-r[a-zA-Z]+", command):
         command = re.sub(r"(pytest)(\s)", r"\1 -ra\2", command, count=1)
+    if "-p gpu_skips" not in command:              # a GPU test skipped on a GPU machine fails the run (gpu_skips.py)
+        command = re.sub(r"(pytest)(\s)", r"\1 -p gpu_skips\2", command, count=1)
     return command
 
 
@@ -199,6 +202,14 @@ class Steps:
     def _written(self):
         return {i[1].removeprefix("Write ") for i in self._items if i[0] == "step" and i[1].startswith("Write ")}
 
+    def _with_gpu_skips(self):
+        """gpu_skips.py written before the first step that runs pytest (where there is one), for its -p gpu_skips."""
+        first = next((k for k, i in enumerate(self._items) if i[0] == "step" and "-p gpu_skips" in i[3]), None)
+        if first is None or "gpu_skips.py" in self._written():
+            return
+        self.write("gpu_skips.py", (HERE / "gpu_skips.py").read_text(encoding="utf-8"))
+        self._items.insert(first, self._items.pop())
+
     def _with_runner(self):
         """The items with notebook_run.py written before the first shell step (where there is one)."""
         first = next((k for k, i in enumerate(self._items) if i[0] == "step" and i[3].startswith(SHELL)), None)
@@ -217,6 +228,7 @@ class Steps:
             raise ValueError("steps start threads of their own (use notebook_run.run's heartbeat): " + ", ".join(bad))
 
     def cells(self):
+        self._with_gpu_skips()
         self._with_runner()
         self.check_imports()
         self.check_cuvs_files()

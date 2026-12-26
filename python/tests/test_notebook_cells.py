@@ -187,12 +187,46 @@ def test_pytest_reports_why_tests_did_not_pass():
     where the command has no -r option of its own): on a T4, 42 GPU tests once skipped with no reason shown."""
     s = notebook_cells.Steps()
     s.shell("Tests", 1, "python -m pytest -v -p no:cacheprovider tests/")
-    assert "pytest -ra -v" in s._items[-1][3]
+    assert " -ra " in s._items[-1][3] and " -p gpu_skips " in s._items[-1][3]
     s.shell("Tests, reasons chosen", 1, "python -m pytest -v -rs tests/")
     assert "-ra" not in s._items[-1][3] and "-rs" in s._items[-1][3]
-    assert "pytest -ra -v" in notebook_cells.patch_cell("rerun", 1, command="python -m pytest -v tests/")
+    patch = notebook_cells.patch_cell("rerun", 1, command="python -m pytest -v tests/")
+    assert " -ra " in patch and " -p gpu_skips " in patch
     s.shell("Not a test", 0, "nvidia-smi")
     assert "-ra" not in s._items[-1][3]
+    assert "Write gpu_skips.py" in "".join("".join(c["source"]) for c in s.cells())   # the plugin goes with them
+
+
+def test_a_gpu_test_skipped_on_a_gpu_machine_fails_the_run(tmp_path):
+    """gpu_skips.py: where nvidia-smi lists a GPU, a test skipped for want of one fails pytest's run (on a T4, every
+    NVIDIA test once skipped and the step passed); other skips, or no GPU, leave the run as it was."""
+    import os
+    import subprocess
+    (tmp_path / "test_gpu.py").write_text(
+        "import pytest\n"
+        "pytestmark = pytest.mark.skipif(True, reason=\"PyTorch's NVIDIA path is not active (no CUDA)\")\n"
+        "def test_on_the_gpu():\n    pass\n", encoding="utf-8")
+    (tmp_path / "test_apple.py").write_text(
+        "import pytest\n@pytest.mark.skipif(True, reason='no Apple GPU (MLX)')\ndef test_on_mlx():\n    pass\n",
+        encoding="utf-8")
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "nvidia-smi").write_text("#!/bin/sh\necho 'GPU 0: Tesla T4 (UUID: GPU-0)'\n", encoding="utf-8")
+    (fake / "nvidia-smi").chmod(0o755)
+
+    def run(files, gpu):
+        env = dict(os.environ, PYTHONPATH=str(BENCHMARKS))
+        if gpu:
+            env["PATH"] = f"{fake}{os.pathsep}{env['PATH']}"
+        return subprocess.run([sys.executable, "-m", "pytest", "-p", "gpu_skips", "-q", "-p", "no:cacheprovider",
+                               *files], cwd=tmp_path, env=env, capture_output=True, text=True, encoding="utf-8",
+                              check=False)
+    r = run(["test_gpu.py", "test_apple.py"], gpu=True)
+    assert r.returncode == 1 and "GPU TESTS SKIPPED ON A GPU MACHINE" in r.stdout and "test_on_the_gpu" in r.stdout
+    assert "test_on_mlx" not in r.stdout.split("GPU TESTS SKIPPED")[1]
+    assert run(["test_apple.py"], gpu=True).returncode == 0                # another reason: left alone
+    if not __import__("shutil").which("nvidia-smi"):
+        assert run(["test_gpu.py"], gpu=False).returncode == 0            # no NVIDIA GPU here: nothing to say
 
 
 def test_text_opened_without_its_encoding_is_refused_at_generation(tmp_path, monkeypatch):
