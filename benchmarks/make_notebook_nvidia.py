@@ -33,7 +33,7 @@ from pathlib import Path
 
 def pip(*args):
     r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", *args], check=False, capture_output=True,
-                       text=True)
+                       text=True, encoding="utf-8")
     print(" ".join(args), "installed" if r.returncode == 0 else
           "not installed: " + (r.stderr.strip().splitlines() or ["?"])[-1], flush=True)
     return r.returncode == 0
