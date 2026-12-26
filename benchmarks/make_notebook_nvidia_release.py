@@ -60,8 +60,9 @@ print(f"siann's repository at {{SHA[:12]}}: {{len(list(tests.glob('test_*.py')))
 
 
 def check_build(version: str, sha: str) -> None:
-    """Refuses to write a notebook for a build that does not exist: the version must be on TestPyPI with a Linux
-    x86-64 wheel (what Kaggle installs), and the commit on GitHub, given in full (the notebook fetches its tests)."""
+    """Refuses to write a notebook for a build that does not exist, or that is not the commit's: the version must be
+    on TestPyPI with a Linux x86-64 wheel (what Kaggle installs), the commit on GitHub, given in full (the notebook
+    fetches its tests), and the build made from that commit (release.yml's run of that number)."""
     import urllib.error
     import urllib.request
     if len(sha) != 40 or any(c not in "0123456789abcdef" for c in sha):
@@ -78,6 +79,20 @@ def check_build(version: str, sha: str) -> None:
         urllib.request.urlopen(f"https://api.github.com/repos/vglazer/siann/commits/{sha}", timeout=30).close()
     except urllib.error.HTTPError as e:
         raise SystemExit(f"commit {sha} is not on GitHub ({e.code}): push it first") from e
+    # and the build is that commit's: its number is the release workflow's run number (VERSION.devRUN, release.yml),
+    # whose run says what it built (2026-12-26: a notebook was generated for dev40, built from ec20ebe, with 2a1fae5's
+    # tests, because TestPyPI's "latest version" lagged behind dev41)
+    run = int(version.rsplit("dev", 1)[1]) if "dev" in version else None
+    if run is not None:
+        url = "https://api.github.com/repos/vglazer/siann/actions/workflows/release.yml/runs?per_page=100"
+        with urllib.request.urlopen(url, timeout=30) as r:
+            runs = {x["run_number"]: x["head_sha"] for x in json.load(r)["workflow_runs"]}
+        if run not in runs:
+            raise SystemExit(f"no release.yml run number {run} among the last 100 runs: cannot tell what siann "
+                             f"{version} was built from")
+        if runs[run] != sha:
+            raise SystemExit(f"siann {version} was built from {runs[run][:12]}, not {sha[:12]}: give that build's "
+                             "commit, or the build of this commit")
 
 
 def main() -> None:
