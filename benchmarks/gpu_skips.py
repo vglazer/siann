@@ -8,7 +8,7 @@ import shutil
 import subprocess
 
 # skip reasons that mean "no NVIDIA GPU here"
-GPU_REASON = re.compile(r"NVIDIA path is not active|no CUDA|no NVIDIA|no GPU available|CUDA (is )?not available", re.I)
+GPU_REASON = re.compile(r"NVIDIA path is not active|no CUDA|no NVIDIA|no GPU available|CUDA (is )?not available", re.IGNORECASE)
 _skipped: list[tuple[str, str]] = []
 
 
