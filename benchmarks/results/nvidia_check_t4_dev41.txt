@@ -1,0 +1,16 @@
+Kaggle, Tesla T4 (two in the session), 2026-12-26: the correctness notebook (make_notebook_nvidia_check.py) for siann
+4.0.0.dev41, built from 2a1fae5 (the padding fix), run as generated, nothing patched by hand.
+
+Installed by the notebook from the version set: Python 3.13.16, PyTorch 2.14.1+cu130 (Kaggle had 2.11.0), Triton 3.8.0,
+NumPy 2.5.5, SciPy 1.18.1, h5py 3.16.0, pytest 9.2.0 (each differed on Kaggle), faiss-gpu-cu12 1.14.1.post1; CuPy
+14.0.1 and cuVS 26.06.00 as pinned.
+
+siann's NVIDIA tests (test_torch_nvidia, test_cuvs, test_cuvs_entries): 87 passed, 5 skipped (the inner product's
+Adaptive Beam Search; cuVS installed; three Apple-GPU tests).
+
+The Triton graph search against the CPU's, 13 widths (10 to 1,000), 1,000 queries each:
+  glove (1,183,514 x 100, padded to 128 on the GPU): 13 of 13 pass; recall within 0.004 of the CPU's from width 37,
+    equal from 700 (0.9742, 0.9831 against 0.983)
+  sift (1,000,000 x 128): 13 of 13 pass; recall equal to the CPU's from width 128 (1.0 from 500)
+
+Record: outcome pass, written to gpu_verified.json for triton_graph.py, triton_kernels.py and ivf_triton.py.
