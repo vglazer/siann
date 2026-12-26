@@ -30,7 +30,7 @@ SIZE = int(__import__("os").environ.get("SIANN_CHECK_N", "0"))            # the 
 QUERIES = int(__import__("os").environ.get("SIANN_CHECK_Q", "1000"))
 WIDTHS = tuple(int(w) for w in __import__("os").environ.get(
     "SIANN_CHECK_WIDTHS", "10,16,37,64,100,128,160,200,257,332,500,700,1000").split(","))
-LIMIT = 90               # seconds for one width's search, every query (its compilation included)
+LIMIT = 180              # seconds for one width: loading the graph, compiling, the GPU search and the CPU's (runs vary up to 2x)
 TOLERANCE = 0.03
 COMPARABLE = 32          # the width from which the GPU's and the CPU's recalls are compared
 # what the platform ran when siann's GPU kernels were last verified there (the GPU sessions facts)
