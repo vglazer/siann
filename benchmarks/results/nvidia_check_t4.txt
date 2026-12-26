@@ -1,0 +1,39 @@
+# The correctness notebook (make_notebook_nvidia_check.py) on Kaggle, Tesla T4, 2026-12-26: siann 4.0.0.dev36
+# (f880176, main with the previous Triton graph kernel restored). Run interactively (Run all stopped after a long
+# step; the user ran the rest by hand). The first run of the check steps judged recall at every width and failed
+# GloVe at width 10 (the CPU search starts from more vectors there); the script was corrected to compare recalls from
+# width 32 on (and to fail a step on a failing width), and the two checks rerun: below.
+step 5: siann's NVIDIA tests: 84 passed, 5 skipped in 269.07s
+step 11: siann 4.0.0.dev36; triton 3.6.0 (as expected); torch 2.11.0+cu130 (as expected); cuvs 26.06.00; Tesla T4
+step 12: glove: 1,183,514 x 100, 1,000 queries; graph built in 54 s; exact neighbors in 0 s
+step 14: sift: 1,000,000 x 128, 1,000 queries; graph built in 36 s; exact neighbors in 0 s
+the checks, rerun with the corrected script (02:27-02:32 UTC):
+glove width   10: pass: 1.8 s; recall 0.5281 on the GPU, 0.5746 on the CPU (not compared below width 32); ids valid, unique
+glove width   16: pass: 1.8 s; recall 0.6375 on the GPU, 0.6553 on the CPU (not compared below width 32); ids valid, unique
+glove width   37: pass: 1.9 s; recall 0.7683 on the GPU, 0.7796 on the CPU; ids valid, unique
+glove width   64: pass: 1.9 s; recall 0.8353 on the GPU, 0.8345 on the CPU; ids valid, unique
+glove width  100: pass: 2.0 s; recall 0.8755 on the GPU, 0.8741 on the CPU; ids valid, unique
+glove width  128: pass: 2.0 s; recall 0.8963 on the GPU, 0.8914 on the CPU; ids valid, unique
+glove width  160: pass: 2.1 s; recall 0.9095 on the GPU, 0.9093 on the CPU; ids valid, unique
+glove width  200: pass: 2.1 s; recall 0.9234 on the GPU, 0.9226 on the CPU; ids valid, unique
+glove width  257: pass: 8.2 s; recall 0.9391 on the GPU, 0.9354 on the CPU; ids valid, unique
+glove width  332: pass: 9.7 s; recall 0.9485 on the GPU, 0.948 on the CPU; ids valid, unique
+glove width  500: pass: 13.1 s; recall 0.9647 on the GPU, 0.9639 on the CPU; ids valid, unique
+glove width  700: pass: 34.6 s; recall 0.9741 on the GPU, 0.9742 on the CPU; ids valid, unique
+glove width 1000: pass: 47.6 s; recall 0.983 on the GPU, 0.983 on the CPU; ids valid, unique
+glove: 13 of 13 widths pass
+sift width   10: pass: 1.8 s; recall 0.859 on the GPU, 0.8571 on the CPU (not compared below width 32); ids valid, unique
+sift width   16: pass: 1.9 s; recall 0.9119 on the GPU, 0.913 on the CPU (not compared below width 32); ids valid, unique
+sift width   37: pass: 1.9 s; recall 0.975 on the GPU, 0.9755 on the CPU; ids valid, unique
+sift width   64: pass: 2.0 s; recall 0.9916 on the GPU, 0.9914 on the CPU; ids valid, unique
+sift width  100: pass: 1.9 s; recall 0.9967 on the GPU, 0.9968 on the CPU; ids valid, unique
+sift width  128: pass: 1.9 s; recall 0.9983 on the GPU, 0.9983 on the CPU; ids valid, unique
+sift width  160: pass: 2.0 s; recall 0.999 on the GPU, 0.999 on the CPU; ids valid, unique
+sift width  200: pass: 2.0 s; recall 0.9996 on the GPU, 0.9996 on the CPU; ids valid, unique
+sift width  257: pass: 2.1 s; recall 0.9998 on the GPU, 0.9998 on the CPU; ids valid, unique
+sift width  332: pass: 2.2 s; recall 0.9999 on the GPU, 0.9999 on the CPU; ids valid, unique
+sift width  500: pass: 2.2 s; recall 1.0 on the GPU, 1.0 on the CPU; ids valid, unique
+sift width  700: pass: 3.5 s; recall 1.0 on the GPU, 1.0 on the CPU; ids valid, unique
+sift width 1000: pass: 4.4 s; recall 1.0 on the GPU, 1.0 on the CPU; ids valid, unique
+sift: 13 of 13 widths pass
+outcome: pass (sha256 triton_graph.py b51c778a..., triton_kernels.py be1ed12b..., ivf_triton.py 5e9b9c81...)

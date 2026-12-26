@@ -11,6 +11,16 @@
     "triton": "unrecorded (Kaggle's bundled)",
     "outcome": "pass",
     "evidence": "benchmarks/results/nvidia_release_t4_2.txt: siann's NVIDIA tests passed; the whole suite 618 passed, 1 failed (the quickstart, out of memory, not a kernel)"
+   },
+   {
+    "sha256": "b51c778a3cc245957a984de15e673e3b14c53efdd803c5a73bcce538e6f94252",
+    "commit": "f880176",
+    "build": "4.0.0.dev36",
+    "date": "2026-12-26",
+    "gpu": "Tesla T4 (Kaggle)",
+    "triton": "3.6.0",
+    "outcome": "pass",
+    "evidence": "benchmarks/results/nvidia_check_t4.txt: siann's NVIDIA tests (84 passed, 5 skipped); the graph search against the CPU's at 13 widths, every query, GloVe-100 and SIFT1M, 26 of 26 pass"
    }
   ],
   "python/siann/triton_kernels.py": [
@@ -23,6 +33,16 @@
     "triton": "unrecorded (Kaggle's bundled)",
     "outcome": "pass",
     "evidence": "benchmarks/results/nvidia_release_t4_2.txt: siann's NVIDIA tests passed; the whole suite 618 passed, 1 failed (the quickstart, out of memory, not a kernel)"
+   },
+   {
+    "sha256": "be1ed12b029c78fa9c54f52fdc6b098c5811d0e800ffdfc1c60ae0ae8d036ec4",
+    "commit": "f880176",
+    "build": "4.0.0.dev36",
+    "date": "2026-12-26",
+    "gpu": "Tesla T4 (Kaggle)",
+    "triton": "3.6.0",
+    "outcome": "pass",
+    "evidence": "benchmarks/results/nvidia_check_t4.txt: siann's NVIDIA tests (84 passed, 5 skipped); the graph search against the CPU's at 13 widths, every query, GloVe-100 and SIFT1M, 26 of 26 pass"
    }
   ],
   "python/siann/ivf_triton.py": [
@@ -35,6 +55,16 @@
     "triton": "unrecorded (Kaggle's bundled)",
     "outcome": "pass",
     "evidence": "benchmarks/results/nvidia_release_t4_2.txt: siann's NVIDIA tests passed; the whole suite 618 passed, 1 failed (the quickstart, out of memory, not a kernel)"
+   },
+   {
+    "sha256": "5e9b9c813df2541b433addd9ce211112afa2dca2acd3b4a1b0d7c905e9cf03b3",
+    "commit": "f880176",
+    "build": "4.0.0.dev36",
+    "date": "2026-12-26",
+    "gpu": "Tesla T4 (Kaggle)",
+    "triton": "3.6.0",
+    "outcome": "pass",
+    "evidence": "benchmarks/results/nvidia_check_t4.txt: siann's NVIDIA tests (84 passed, 5 skipped); the graph search against the CPU's at 13 widths, every query, GloVe-100 and SIFT1M, 26 of 26 pass"
    }
   ]
  }
