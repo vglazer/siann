@@ -43,18 +43,6 @@ Start with the [quickstart notebook](https://github.com/vglazer/siann/blob/main/
 - **The same answer on each device:** every metric (L2, cosine, inner product, L1, L-infinity) on each; exact search
   finds the same neighbors, approximate search the same recall ([BACKENDS](BACKENDS.md)).
 
-## Research, across communities and graph kinds
-
-Ways to stop a graph search early come from several research communities, each on its own kind of graph, rarely
-compared. siann runs them side by side on both kinds: Adaptive Beam Search (Al-Jazzazi et al., from theory: stop once
-the next candidate lies well beyond the nearest found) and Terminus (Lu, Cidon and Freedman, from systems: stop once
-the nearest found, down to some rank, stop changing; Patience in Proximity, from information retrieval, is its
-simplest case), developed on HNSW and Vamana graphs, here on CAGRA's too. Each is calibrated to the recall you ask
-for and kept only where it pays: at the same recall on an M3 Max's CPU, Adaptive Beam Search searches GloVe-100
-1.5 times as fast (1.6 times on FAISS's HNSW graph of it) and NYTimes-256 1.7 times; on easy data neither rule is
-kept. `stop=` chooses a rule or fixes its settings ([IMPLEMENTATION](IMPLEMENTATION.md#graph-approximate-search),
-[TUNING](TUNING.md)).
-
 ## How it compares
 
 Performance is a focus, though not the goal: a platform for studying graph search has to be fast enough to use.
@@ -76,7 +64,8 @@ that reproduce them.
 ## What siann chooses for you
 
 - **How deep to search, and when to stop:** calibrated to your recall target on a sample of your queries
-  (`calibration_queries=`), with a stopping rule where one pays (above).
+  (`calibration_queries=`), with a published stopping rule (Adaptive Beam Search or Terminus) where one pays; `stop=`
+  chooses one ([IMPLEMENTATION](IMPLEMENTATION.md#graph-approximate-search), [TUNING](TUNING.md)).
 - **Which method and device for each batch size:** by default the graph on the CPU for single queries and small
   batches, the GPU for large ones; `index.tune()` measures your machine instead ([TUNING](TUNING.md#how-to-tune)).
 - **When to adapt as the index grows:** it recalibrates as vectors are added and switches methods once another is
