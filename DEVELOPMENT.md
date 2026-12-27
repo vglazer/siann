@@ -23,7 +23,7 @@ Python module) whenever its sources change.
 ## Tests and linting
 
 ```sh
-uv run python -X warn_default_encoding -m pytest -W error::EncodingWarning   # Python tests
+uv run python -X warn_default_encoding -m pytest   # Python tests (conftest: siann's missing encodings fail)
 uv run --only-group lint ruff check .                                          # lint the Python code
 for c in siann siann-py; do (cd crates/$c && cargo fmt --check && cargo clippy --release --all-targets -- -D warnings); done
 (cd crates/siann && cargo test --release)                                       # the Rust engine's tests
@@ -76,15 +76,16 @@ packages installed so that the plug-in and PyTorch tests run too:
 
 ```sh
 uv sync --group dev --group bench
-uv run python -X warn_default_encoding -m pytest -W error::EncodingWarning    # the GPU tests run here, not in CI
+uv run python -X warn_default_encoding -m pytest    # the GPU tests run here, not in CI
 cd benchmarks && uv run python check_kernels.py                                 # every kernel, k up to 64
 ```
 
 Both must pass, with no Apple GPU, MLX, PyTorch or plug-in test skipped (the NVIDIA tests skip on a Mac; the
-release rehearsal runs NVIDIA's code path through Triton's interpreter: create the release from the rehearsed commit). Then commit the new version, push, and create a release
+release rehearsal runs NVIDIA's code path through Triton's interpreter: create the release from the rehearsed commit, or from one that differs from it only in the release machinery, below). Then commit the new version, push, and create a release
 on GitHub whose tag is `v` followed by the version (for example `v0.1.0`). The release workflow
-(`.github/workflows/release.yml`) checks that the tag matches the version, runs CI, builds a wheel (a built
-package, so that users need no Rust compiler) for each platform:
+(`.github/workflows/release.yml`) checks that the tag matches the version, runs CI (unless a rehearsal, below,
+already passed it on the same code), builds a wheel (a built package, so that users need no Rust compiler) for
+each platform:
 
 | Platform | Wheel |
 | --- | --- |
@@ -107,10 +108,16 @@ packages from this workflow without a stored token.
 
 After it publishes, check the published package, not only the wheels the workflow built: install `siann==VERSION`
 from PyPI into a fresh environment on macOS and on Linux, and from outside the repository's `python/` folder run
-`SIANN_EXPECT_BLAS=1 python scripts/smoke_test.py`; and check that crates.io lists the version.
+`SIANN_EXPECT_BLAS=1 python scripts/smoke_test.py`; and check that crates.io lists the version. If PyPI has it
+but crates.io does not, run the workflow by hand with `crate_tag` set to the release's tag (for example
+`v4.0.0`): it publishes that tag's crate and nothing else, once PyPI has the version.
 
 To rehearse, run the workflow by hand (Actions, Release, Run workflow): it does the same, but publishes to
 TestPyPI, with the version `VERSION.devN`, N the run number, since an index accepts each version only once.
+A release skips CI's tests when a rehearsal with wheels "all" passed every test job on its commit, or on an
+ancestor that differs from it only in `release.yml` and `scripts/find_rehearsal.py` (the release machinery).
+That script, the release's first job, decides and writes what it found to the run's summary; without such a
+rehearsal, or if the lookup fails, the release runs the tests.
 
 ## Consistency
 
