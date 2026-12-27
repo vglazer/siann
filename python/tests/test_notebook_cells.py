@@ -473,6 +473,8 @@ def test_the_gpu_check_records_a_pass_only_with_every_dataset_checked(tmp_path, 
     assert sorted(p.name for p in tmp_path.iterdir()) == ["results_glove.json", "results_sift.json"]
 
 
+@pytest.mark.skipif(__import__("shutil").which("git") is None,
+                    reason="the NVIDIA generators list siann's files with git (the Linux container has none)")
 def test_the_correctness_notebook_checks_its_datasets_side_by_side():
     """The generator's steps, without its build check (which needs GitHub and TestPyPI): GloVe and SIFT built, then
     checked, each as one parallel step over the datasets the record requires."""
@@ -481,5 +483,72 @@ def test_the_correctness_notebook_checks_its_datasets_side_by_side():
     s = m.steps("4.0.0.dev99", "0" * 40)
     cells = ["".join(c["source"]) for c in s.cells() if c["cell_type"] == "code"]
     parallel = [c for c in cells if notebook_cells.PARALLEL in c]
-    assert len(parallel) == 2 and m.DATASETS == g.DATASETS
-    assert all(f"('{name}', 'python -u nvidia_gpu_check.py " in c for c in parallel for name in g.DATASETS)
+    assert len(parallel) == 3 and m.DATASETS == g.DATASETS
+    assert all(f"('{name}', 'python -u nvidia_gpu_check.py " in c for c in parallel[:2] for name in g.DATASETS)
+    shares = [f"('share {i} of 2', 'python -u triton_coverage.py run --share {i}/2')" for i in (1, 2)]
+    assert all(s in parallel[2] for s in shares) and g.COVERAGE_SHARES == 2
+    assert any("triton_coverage.py merge --shares 2" in c for c in cells)
+    assert "Write triton_coverage.py" in "".join(cells) and "Write shares.py" in "".join(cells)
+
+
+def test_shares_split_units_evenly_and_merge_only_when_all_are_in(tmp_path, monkeypatch):
+    import shares
+    monkeypatch.setattr(shares, "WORK", tmp_path)
+    units = list(range(7))
+    assert shares.mine(units, "1/2") == [0, 2, 4, 6] and shares.mine(units, "2/2") == [1, 3, 5]
+    assert sorted(shares.mine(units, "1/3") + shares.mine(units, "2/3") + shares.mine(units, "3/3")) == units
+    for bad in ("0/2", "3/2", "two"):
+        with pytest.raises(ValueError):
+            shares.parse(bad)
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "1")
+    shares.save("x", "2/2", [{"id": 1}])
+    with pytest.raises(SystemExit, match="share 1/2"):               # a share's job that never finished
+        shares.merge("x", 2)
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
+    shares.save("x", "1/2", [{"id": 0}])
+    assert shares.merge("x", 2) == [{"id": 0, "gpu": "0"}, {"id": 1, "gpu": "1"}]
+
+
+def test_a_timing_share_must_time_every_candidate(tmp_path, monkeypatch):
+    """Two GPUs are two devices: candidates are compared within a GPU, never one on each."""
+    import shares
+    monkeypatch.setattr(shares, "WORK", tmp_path)
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
+    shares.save("t", "1/2", [{"candidate": "a", "s": 1.0}, {"candidate": "b", "s": 2.0}])
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "1")
+    shares.save("t", "2/2", [{"candidate": "a", "s": 1.1}])
+    with pytest.raises(SystemExit, match="did not time b"):
+        shares.merge_timing("t", 2, ["a", "b"])
+    shares.save("t", "2/2", [{"candidate": "a", "s": 1.1}, {"candidate": "b", "s": 2.1}])
+    assert sorted(shares.merge_timing("t", 2, ["a", "b"])) == ["0", "1"]
+
+
+def test_a_shares_step_runs_one_job_per_share():
+    s = notebook_cells.Steps()
+    s.shares("Units", 3, "python -u x.py run", n=2)
+    body = s._items[-1][3]
+    assert body.startswith(notebook_cells.PARALLEL)
+    assert "('share 1 of 2', 'python -u x.py run --share 1/2')" in body and "--share 2/2" in body
+
+
+def test_the_coverage_passes_only_with_every_unit_and_kernel(tmp_path, monkeypatch):
+    import nvidia_gpu_check as g
+    import shares
+    import triton_coverage as tc
+    monkeypatch.setattr(shares, "WORK", tmp_path)
+    all_units = tc.units()
+    every = [{**u, "pass": True, "why": "", "seconds": 1.0, "kernels": sorted(tc.KERNELS)} for u in all_units]
+    shares.save("coverage", "1/2", tc.mine(every, "1/2"))
+    shares.save("coverage", "2/2", tc.mine(every, "2/2"))
+    assert tc.summary(2)[0] is True and g.coverage()[0] is True
+    no_beam = [{**r, "kernels": [k for k in r["kernels"] if k != "_beam"]} for r in every]
+    shares.save("coverage", "2/2", tc.mine(no_beam, "2/2"))
+    shares.save("coverage", "1/2", tc.mine(no_beam, "1/2"))
+    passed, lines = tc.summary(2)
+    assert not passed and "triton_graph.py _beam: NEVER RAN" in lines
+    failed = [{**r, "pass": r["id"] != 5} for r in every]
+    shares.save("coverage", "1/2", tc.mine(failed, "1/2"))
+    shares.save("coverage", "2/2", tc.mine(failed, "2/2"))
+    assert tc.summary(2)[0] is False
+    (tmp_path / "coverage.2-of-2.json").unlink()
+    assert g.coverage() == (False, "not run")                         # a share missing: the record cannot pass

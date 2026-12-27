@@ -177,6 +177,13 @@ class Steps:
             texts.append(f"({label!r}, " + (f'f"""{command}"""' if "{" in command else repr(command)) + ")")
         self._items.append(("step", title, minutes, f"{PARALLEL}[{', '.join(texts)}])", optional))
 
+    def shares(self, title, minutes, command, n=2, optional=False):
+        """A parallel step running ``command`` as ``n`` jobs (``--share 1/n`` to ``--share n/n``), one per GPU: a
+        script splitting its units through shares.py (Kaggle's sessions have two GPUs: n=2). The script's merge step
+        follows as a shell step of its own."""
+        self.parallel(title, minutes, [(f"share {i} of {n}", f"{command} --share {i}/{n}") for i in range(1, n + 1)],
+                      optional)
+
     def write(self, name, source):
         """A step writing a script to disk, with its size reported."""
         body = (f"source = {json.dumps(source)}\n"

@@ -25,6 +25,7 @@ from pathlib import Path
 import numpy as np
 
 WORK = Path("gpu_check")
+COVERAGE_SHARES = 2           # triton_coverage.py's shares, one per T4 (Kaggle's GPU T4 x2)
 DATASETS = ("glove", "sift")   # the record passes only with every one checked (the notebook checks them side by side)
 DEVICE = __import__("os").environ.get("SIANN_CHECK_DEVICE", "cuda")      # "cpu" for a dry run through the interpreter
 SIZE = int(__import__("os").environ.get("SIANN_CHECK_N", "0"))            # the first SIZE vectors (0: all)
@@ -167,6 +168,19 @@ def load_results() -> tuple[dict, bool]:
     return results, passed
 
 
+def coverage() -> tuple[bool, str]:
+    """Whether triton_coverage.py's shares (written beside this script by the notebook) all ran and passed: the record
+    passes only with every Triton kernel checked at odd dimensions too."""
+    try:
+        import triton_coverage
+        passed, lines = triton_coverage.summary(COVERAGE_SHARES)
+    except (ImportError, SystemExit) as e:                    # not written, or a share's results missing
+        print(f"{stamp()} coverage not run: {e}", flush=True)
+        return False, "not run"
+    print(f"{stamp()} {lines[-1]}", flush=True)
+    return passed, lines[-1]
+
+
 def record(commit: str, build_name: str) -> None:
     import siann
 
@@ -175,12 +189,15 @@ def record(commit: str, build_name: str) -> None:
     results, passed = load_results()
     if set(results) != set(DATASETS):
         print(f"{stamp()} not checked: {', '.join(sorted(set(DATASETS) - set(results)))}", flush=True)
+    covered, how = coverage()
+    passed = passed and covered
     where = Path(siann.__file__).parent
     entry = {"commit": commit, "build": build_name, "date": time.strftime("%Y-%m-%d", time.gmtime()),
              "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "none (a dry run)",
              "triton": triton.__version__,
              "outcome": "pass" if passed else "fail",
-             "evidence": f"make_notebook_nvidia_check.py: {', '.join(results)}; widths {list(WIDTHS)}"}
+             "evidence": f"make_notebook_nvidia_check.py: {', '.join(results)}; widths {list(WIDTHS)}; "
+                         f"triton_coverage.py: {how}"}
     files = {f"python/siann/{k}": [{"sha256": hashlib.sha256((where / k).read_bytes()).hexdigest(), **entry}]
              for k in KERNELS}
     print(f"{stamp()} outcome: {entry['outcome']}; the record to add to benchmarks/results/gpu_verified.json:", flush=True)
