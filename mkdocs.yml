@@ -7,6 +7,7 @@ theme:
 nav:
   - Home: README.md
   - Implementation: IMPLEMENTATION.md
+  - Platforms: PLATFORMS.md
   - Backends: BACKENDS.md
   - Plug-ins: PLUGINS.md
   - Datasets: DATASETS.md

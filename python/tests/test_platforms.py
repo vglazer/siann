@@ -94,11 +94,11 @@ def test_the_notebooks_install_the_lockfile_s_versions():
 
 
 
-def test_the_readme_states_the_tested_versions():
-    """The README's table of tested and allowed versions is what scripts/tested_versions.py writes from
+def test_platforms_states_the_supported_versions():
+    """PLATFORMS.md's table of supported and installable versions is what scripts/tested_versions.py writes from
     platforms.json, uv.lock and pyproject.toml: rerun it after changing any of them."""
     import importlib.util
     spec = importlib.util.spec_from_file_location("tested_versions", ROOT / "scripts" / "tested_versions.py")
     tv = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tv)
-    assert tv.current((ROOT / "README.md").read_text(encoding="utf-8")) == tv.table(ROOT)
+    assert tv.current((ROOT / "PLATFORMS.md").read_text(encoding="utf-8")) == tv.table(ROOT)

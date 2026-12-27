@@ -1,10 +1,10 @@
-"""The README's table of the versions siann supports, beside the versions installing it accepts, written from the
+"""PLATFORMS.md's table of the versions siann supports, beside the versions installing it accepts, written from the
 files that set them, so that the table cannot drift: benchmarks/platforms.json (the one version set every run of
 siann's uses: the Mac, the container, CI, the Kaggle and Colab notebooks), uv.lock (every other package, at its exact
-version) and pyproject.toml (what installing siann accepts). python/tests/test_platforms.py fails where the README's
-table is not what this writes.
+version) and pyproject.toml (what installing siann accepts). python/tests/test_platforms.py fails where the table
+is not what this writes.
 
-    python scripts/tested_versions.py          # rewrite the table in README.md
+    python scripts/tested_versions.py          # rewrite the table in PLATFORMS.md
 """
 import json
 import re
@@ -58,12 +58,12 @@ def current(readme: str) -> str:
 
 
 def main() -> None:
-    path = ROOT / "README.md"
+    path = ROOT / "PLATFORMS.md"
     readme = path.read_text(encoding="utf-8")
     new = readme.replace(current(readme), table())
     if new != readme:
         path.write_text(new, encoding="utf-8")
-    print("README.md: the tested versions " + ("rewritten" if new != readme else "already current"))
+    print("PLATFORMS.md: the versions table " + ("rewritten" if new != readme else "already current"))
 
 
 if __name__ == "__main__":
