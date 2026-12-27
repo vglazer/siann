@@ -42,6 +42,9 @@ Start with the [quickstart notebook](https://github.com/vglazer/siann/blob/main/
   difference in speed or recall is the graph's or the method's, not the library's.
 - **The same answer on each device:** every metric (L2, cosine, inner product, L1, L-infinity) on each; exact search
   finds the same neighbors, approximate search the same recall ([BACKENDS](BACKENDS.md)).
+- **Tuned for you:** each search calibrated to your recall target on a sample of your queries, stopped early by a
+  published rule (Adaptive Beam Search or Terminus) where one pays, and each batch sent to the faster device; every
+  choice can be overridden ([TUNING](TUNING.md), [IMPLEMENTATION](IMPLEMENTATION.md)).
 
 ## How it compares
 
@@ -60,18 +63,6 @@ Neither FAISS nor cuVS runs on a TPU, where siann's exact search runs at 1.5-2.5
 ([BACKENDS](BACKENDS.md#pytorch-tpu)). [BENCHMARKS](BENCHMARKS.md) has every case, including those where FAISS is
 faster (single queries on a GPU, exact L2 on NVIDIA, FAISS's HNSW in its default build on Linux), and the scripts
 that reproduce them.
-
-## What siann chooses for you
-
-- **How deep to search, and when to stop:** calibrated to your recall target on a sample of your queries
-  (`calibration_queries=`), with a published stopping rule (Adaptive Beam Search or Terminus) where one pays; `stop=`
-  chooses one ([IMPLEMENTATION](IMPLEMENTATION.md#graph-approximate-search), [TUNING](TUNING.md)).
-- **Which method and device for each batch size:** by default the graph on the CPU for single queries and small
-  batches, the GPU for large ones; `index.tune()` measures your machine instead ([TUNING](TUNING.md#how-to-tune)).
-- **When to adapt as the index grows:** it recalibrates as vectors are added and switches methods once another is
-  faster.
-
-Every choice can be overridden; [IMPLEMENTATION](IMPLEMENTATION.md) explains each one.
 
 ## Install
 
