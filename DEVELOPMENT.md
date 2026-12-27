@@ -29,9 +29,9 @@ for c in siann siann-py; do (cd crates/$c && cargo fmt --check && cargo clippy -
 (cd crates/siann && cargo test --release)                                       # the Rust engine's tests
 ```
 
-CI runs the tests and the Rust checks on Linux, macOS and Windows, and ruff on Linux. The GPU backend runs
-only on Apple silicon and GitHub's Mac runners may lack a usable GPU, so the GPU tests skip in CI; run them
-locally on a Mac before each release. A further job runs the PyTorch backend's and the TPU's code paths on
+CI runs the tests and the Rust checks on Linux and Windows, and ruff on Linux. macOS has no CI job: the GPU backend runs only on Apple
+silicon, GitHub's Mac runners lack a usable GPU and have failed to start jobs, so everything runs locally on a Mac
+before each release (below). A further job runs the PyTorch backend's and the TPU's code paths on
 PyTorch's CPU device through Triton's and Pallas's interpreters (`test_backends.py`, `test_tpu.py`). The NVIDIA graph
 search's tests (`test_torch_nvidia.py`) are not run in CI: an interpreter checks a kernel's logic, not how it runs on
 a GPU, so they run on a real NVIDIA GPU before a kernel change counts as done and before each release. On a Mac,
@@ -81,16 +81,20 @@ cd benchmarks && uv run python check_kernels.py                                 
 ```
 
 Both must pass, with no Apple GPU, MLX, PyTorch or plug-in test skipped (the NVIDIA tests skip on a Mac; the
-release rehearsal runs NVIDIA's code path through Triton's interpreter: create the release from the rehearsed commit, or from one that differs from it only in the release machinery, below). Then commit the new version, push, and create a release
-on GitHub whose tag is `v` followed by the version (for example `v0.1.0`). The release workflow
+release rehearsal runs NVIDIA's code path through Triton's interpreter: create the release from the rehearsed commit, or from one that differs from it only in the release machinery, below). Then commit the new version and push;
+create the GitHub release as a draft at that commit, its tag `v` followed by the version
+(`gh release create v0.1.0 --draft --target <commit>`); build the macOS wheel on the Mac and attach it
+(`python scripts/local_wheel.py build --release v0.1.0`: from a clean copy of the commit, smoke-tested on Python 3.12
+and 3.14, attached with a record of its commit and hash); then publish the draft. The release workflow
 (`.github/workflows/release.yml`) checks that the tag matches the version, runs CI (unless a CI run or a rehearsal,
-below, already passed it on the same code), builds a wheel (a built package, so that users need no Rust compiler) for
-each platform:
+below, already passed it on the same code), builds the Linux and Windows wheels (built packages, so that users need
+no Rust compiler), checks the macOS wheel against its record (built from the commit released, at its version, as tested), and
+checks the crate as crates.io would, before publishing anything:
 
 | Platform | Wheel |
 | --- | --- |
 | Linux, x86-64 and ARM | manylinux: glibc-based distributions (most; not Alpine); x86-64 needs AVX2 |
-| macOS, Apple silicon | macOS 11 or later; installs MLX, the GPU backend |
+| macOS, Apple silicon | macOS 11 or later; installs MLX, the GPU backend; built on the maintainer's Mac |
 | Windows, x86-64 | needs AVX2 |
 
 The x86-64 wheels are compiled for x86-64-v3, which requires AVX2 and FMA (Intel processors from Haswell,
@@ -112,8 +116,14 @@ from PyPI into a fresh environment on macOS and on Linux, and from outside the r
 but crates.io does not, run the workflow by hand with `crate_tag` set to the release's tag (for example
 `v4.0.0`): it publishes that tag's crate and nothing else, once PyPI has the version.
 
-To rehearse, run the workflow by hand (Actions, Release, Run workflow): it does the same, but publishes to
-TestPyPI, with the version `VERSION.devN`, N the run number, since an index accepts each version only once.
+To rehearse, choose a development number N (a time such as 202612271800 is unique), build the macOS wheel with it
+(`python scripts/local_wheel.py build --release rehearsal-VERSION.devN --dev N`, which creates that draft release),
+and run the workflow by hand (Actions, Release, Run workflow) with publish "testpypi", wheels "all", dev N and
+mac_wheel_release `rehearsal-VERSION.devN`: it does the same, but publishes to TestPyPI as `VERSION.devN`, since an
+index accepts each version only once; delete the draft afterwards. A rehearsal is needed where it can find what the
+release cannot: when the release workflow, the packaging or the build changed since the last release, or when a
+notebook needs a build (a notebook's development build, wheels "linux-x86_64", takes the run number and needs no macOS
+wheel).
 
 The tests run once per commit. A release, or a rehearsal with wheels "all", skips CI's tests when a CI run or a
 rehearsal already passed every test job on its commit, or on an ancestor that differs from it only in the release
@@ -124,6 +134,21 @@ workflow runs the tests. When a CI or release run fails only because GitHub canc
 (no runner, no steps, canceled after 15 minutes), `retry.yml` reruns them once (`scripts/ci_runs.py retry`); a
 run with any real failure is left alone. A test that writes a shell-script stand-in (text starting `#!`) must skip
 on Windows, which has no POSIX shell; `python/tests/test_stand_ins.py` refuses one that does not.
+
+## Building from source
+
+Where no wheel fits (an x86-64 processor without AVX2, a Mac with an Intel processor, another platform), build siann
+from the source distribution, which needs a Rust toolchain:
+
+```sh
+pip install --no-binary siann siann
+```
+
+siann is built and tested with Rust 1.100.0 (`rust-toolchain.toml`, which the source distribution carries, so a
+toolchain installed with [rustup](https://rustup.rs) switches to that version for the build). The crate states 1.88
+as its minimum, but no version before 1.100.0 is tested: with another toolchain, use 1.100.0. Except on macOS
+(Accelerate), such a build links no BLAS: exact L2 and inner product search and the IVF's coarse step run on siann's
+own Rust code instead of OpenBLAS. Builds from source are untested.
 
 ## Consistency
 

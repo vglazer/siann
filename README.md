@@ -75,15 +75,24 @@ L2 on NVIDIA), and the scripts that reproduce them.
 uv add siann            # or: pip install siann
 ```
 
-Python 3.12 or later. siann runs on the CPU on Linux, macOS and Windows, and on Apple's GPU through
-[MLX](https://github.com/ml-explore/mlx), installed with it on Macs; with [PyTorch](https://pytorch.org) installed,
-it also searches on NVIDIA GPUs. Wheels cover Linux (x86-64 and ARM), macOS (Apple silicon) and Windows (x86-64);
-the x86-64 ones need AVX2 (Intel from 2013, AMD from 2015), and `pip install --no-binary siann siann` builds from
-source elsewhere, with a [Rust](https://rustup.rs) toolchain. On a Google Cloud TPU VM, `pip install "siann[tpu]"`
-adds the TPU backend ([BACKENDS](BACKENDS.md#pytorch-tpu)). Nothing else is needed: no FAISS (siann reads its
-graph files itself), no CUDA toolkit, no compiler, and no OpenMP: siann's threads are its own, so it shares a process with
-PyTorch, FAISS or anything else that uses OpenMP without the runtime clashes those cause each other. The CPU engine
-is Rust inside the wheels, its BLAS built in.
+Python 3.12 or later. On Macs, [MLX](https://github.com/ml-explore/mlx) comes with siann for Apple's GPU; with
+[PyTorch](https://pytorch.org) installed, siann also searches on NVIDIA GPUs. Nothing else is needed: no FAISS (siann
+reads its graph files itself), no CUDA toolkit, no compiler, and no OpenMP: siann's threads are its own, so it shares
+a process with PyTorch, FAISS or anything else that uses OpenMP without the runtime clashes those cause each other.
+The CPU engine is Rust inside the wheels, its BLAS built in.
+
+| Platform | Support |
+| --- | --- |
+| macOS, Apple silicon | supported and tested: a wheel; the CPU and Apple's GPU |
+| Linux, x86-64 | supported and tested: a wheel (needs AVX2: Intel from 2013, AMD from 2015); the CPU and NVIDIA GPUs |
+| Linux, ARM | supported and tested: a wheel; the CPU |
+| Google Cloud TPU VMs | experimental: `pip install "siann[tpu]"` adds the TPU backend ([BACKENDS](BACKENDS.md#pytorch-tpu)) |
+| Linux, AMD GPUs (ROCm) | in principle (PyTorch's ROCm builds run Triton, which siann's NVIDIA path uses), untested: expect sharp edges |
+| Windows, x86-64 | supported and tested: a wheel (needs AVX2); the CPU |
+
+Elsewhere (an x86-64 processor without AVX2, a Mac with an Intel processor), `pip install --no-binary siann siann`
+builds siann from source for that machine, with a [Rust](https://rustup.rs) toolchain
+([DEVELOPMENT](DEVELOPMENT.md#building-from-source)); such builds are untested.
 
 ## Python
 

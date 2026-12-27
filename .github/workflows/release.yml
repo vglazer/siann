@@ -1,24 +1,28 @@
 name: Release
 
-# Runs the CI tests, builds wheels for Linux (x86-64 and ARM), macOS (Apple silicon) and Windows (x86-64)
-# plus a source distribution, smoke-tests each wheel on its own platform, then publishes them with PyPI's
-# trusted publishing (no stored tokens), and after them the siann crate (crates/siann: the serving API and the
-# engine the wheels ship) with crates.io's. The x86-64 wheels require AVX2 and FMA (x86-64-v3); the source
-# distribution builds for the machine it is installed on. The Linux and Windows wheels link a static,
-# single-threaded OpenBLAS (scripts/build_openblas.sh and .ps1, cached per version and platform), which siann's
-# Rust code calls for exact search and the IVF's coarse step (the openblas feature); macOS's use Accelerate. Each wheel is abi3: built against Python's stable interface, so one
-# wheel per platform serves Python 3.12 and later.
+# Runs the CI tests, builds the Linux (x86-64 and ARM) and Windows (x86-64) wheels and a source distribution,
+# smoke-tests each wheel on its own platform, checks the macOS wheel (Apple silicon) built and smoke-tested on the maintainer's Mac
+# (scripts/local_wheel.py: GitHub's macOS runners failed to start a release's job twice in a row), and checks the
+# crate as crates.io would; then publishes the wheels and the source distribution with PyPI's trusted publishing (no
+# stored tokens), and after them the siann crate (crates/siann: the serving API and the engine the wheels ship) with
+# crates.io's. Nothing is published unless every wheel and the crate check passed. The x86-64 wheels require AVX2 and
+# FMA (x86-64-v3); the source distribution builds for the machine it is installed on. The Linux and Windows wheels
+# link a static, single-threaded OpenBLAS (scripts/build_openblas.sh and .ps1, cached per version and platform), which siann's Rust code calls for exact search and
+# the IVF's coarse step (the openblas feature); the macOS wheel uses Accelerate. Each wheel is abi3: built against
+# Python's stable interface, so one wheel per platform serves Python 3.12 and later.
 #
-# - To release: set the version in crates/siann-py/Cargo.toml, commit and push, then create a release on
-#   GitHub (https://github.com/vglazer/siann/releases/new) with the tag `v` followed by that version, e.g.
-#   v0.1.0 (crates/siann/Cargo.toml must have the same version). Publishing the release publishes to PyPI,
-#   then to crates.io.
-# - To check a release's build: run it by hand (Actions > Release > Run workflow) with publish "none": every
-#   wheel and the source distribution are built and smoke-tested, and nothing is published.
-# - To rehearse: run it by hand with publish "testpypi", which publishes to TestPyPI. Each
-#   rehearsal publishes its own development release, VERSION.devN with N the run number, since an index
-#   accepts each version only once. crates.io has no test registry: a rehearsal packages and builds the crate
-#   as crates.io would (cargo publish --dry-run) and uploads nothing.
+# - To release: set the version in crates/siann-py/Cargo.toml and crates/siann/Cargo.toml, commit and push; create
+#   the GitHub release as a draft at that commit (gh release create vX.Y.Z --draft --target <sha>), attach the macOS
+#   wheel (python scripts/local_wheel.py build --release vX.Y.Z), then publish the draft: publishing starts this
+#   workflow, which publishes to PyPI, then to crates.io.
+# - To check a release's build: run it by hand (Actions > Release > Run workflow) with publish "none": the Linux and
+#   Windows wheels and the source distribution are built and smoke-tested, and nothing is published.
+# - To rehearse: build the macOS wheel with a development number of your choosing
+#   (python scripts/local_wheel.py build --release rehearsal-VERSION.devN --dev N, which creates that draft release),
+#   then run this workflow by hand with publish "testpypi", wheels "all", dev N and mac_wheel_release
+#   rehearsal-VERSION.devN: every wheel is published to TestPyPI as VERSION.devN (an index accepts each version only
+#   once). crates.io has no test registry: the crate is checked (cargo publish --dry-run) and nothing uploaded. A
+#   notebook's development build (wheels "linux-x86_64") needs neither: it takes the run number.
 # - If a release reached PyPI but not crates.io: run it by hand with crate_tag set to the release's tag, which
 #   publishes that tag's crate alone, once PyPI has the version.
 # - The tests run once per commit: a release, or a rehearsal with wheels "all", skips them when a CI run or a
@@ -48,6 +52,16 @@ on:
         type: choice
         options: [all, linux-x86_64]
         default: all
+      dev:
+        description: "A rehearsal's development number, VERSION.devN (leave empty for the run number); a full rehearsal
+          takes the one its macOS wheel was built with (scripts/local_wheel.py build --dev N)"
+        type: string
+        default: ""
+      mac_wheel_release:
+        description: "A full rehearsal's draft GitHub release holding the macOS wheel built on the Mac
+          (scripts/local_wheel.py makes it: rehearsal-VERSION.devN)"
+        type: string
+        default: ""
       crate_tag:
         description: "A released tag (e.g. v4.0.0) already on PyPI whose crate crates.io lacks: publishes that crate
           from the tag and runs nothing else (leave empty otherwise)"
@@ -122,10 +136,11 @@ jobs:
         # x86-64 wheels target x86-64-v3 (AVX2 and FMA: Intel from Haswell, AMD from Excavator), which
         # makes L1 and L-infinity search 1.5-2.4x faster (x86_bench.yml measures it); siann._build
         # refuses to load them on older processors, with a message saying to build from source
-        # the Linux and Windows wheels link OpenBLAS, with kernels for these processors chosen at run time
+        # the Linux and Windows wheels link OpenBLAS, with kernels for these processors chosen at run time; the macOS
+        # wheel is built on the maintainer's Mac (the macos-wheel job below)
         # a notebook's development build (wheels "linux-x86_64"): the first entry alone
         include: >-
-          ${{ fromJSON(inputs.wheels == 'linux-x86_64' && '[{"os": "ubuntu-latest", "target": "x86_64", "v3": true, "openblas": "HASWELL", "list": "HASWELL SKYLAKEX ZEN"}]' || '[{"os": "ubuntu-latest", "target": "x86_64", "v3": true, "openblas": "HASWELL", "list": "HASWELL SKYLAKEX ZEN"}, {"os": "ubuntu-24.04-arm", "target": "aarch64", "openblas": "ARMV8", "list": "ARMV8 NEOVERSEN1 NEOVERSEV1 NEOVERSEN2"}, {"os": "macos-latest", "target": "aarch64"}, {"os": "windows-latest", "target": "x64", "v3": true, "openblas": "HASWELL"}]') }}
+          ${{ fromJSON(inputs.wheels == 'linux-x86_64' && '[{"os": "ubuntu-latest", "target": "x86_64", "v3": true, "openblas": "HASWELL", "list": "HASWELL SKYLAKEX ZEN"}]' || '[{"os": "ubuntu-latest", "target": "x86_64", "v3": true, "openblas": "HASWELL", "list": "HASWELL SKYLAKEX ZEN"}, {"os": "ubuntu-24.04-arm", "target": "aarch64", "openblas": "ARMV8", "list": "ARMV8 NEOVERSEN1 NEOVERSEV1 NEOVERSEN2"}, {"os": "windows-latest", "target": "x64", "v3": true, "openblas": "HASWELL"}]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -135,7 +150,7 @@ jobs:
         run: python scripts/make_pypi_readme.py --apply
       - name: Give a TestPyPI rehearsal its own version (VERSION.devRUN)
         if: github.event_name == 'workflow_dispatch'
-        run: python scripts/set_dev_version.py ${{ github.run_number }}
+        run: python scripts/set_dev_version.py ${{ inputs.dev || github.run_number }}
       - name: Record that the x86-64 wheel requires AVX2 and FMA
         if: matrix.v3
         shell: bash
@@ -183,7 +198,7 @@ jobs:
       - name: Smoke-test the wheel on Python 3.12
         shell: bash
         env:
-          SIANN_EXPECT_BLAS: "1"         # every wheel's Rust code calls a BLAS: Accelerate on macOS, OpenBLAS elsewhere
+          SIANN_EXPECT_BLAS: "1"         # every wheel built here calls OpenBLAS from its Rust code
         run: |
           python -m pip install dist/*.whl
           python scripts/smoke_test.py
@@ -219,7 +234,7 @@ jobs:
         run: python scripts/make_pypi_readme.py --apply
       - name: Give a TestPyPI rehearsal its own version (VERSION.devRUN)
         if: github.event_name == 'workflow_dispatch'
-        run: python scripts/set_dev_version.py ${{ github.run_number }}
+        run: python scripts/set_dev_version.py ${{ inputs.dev || github.run_number }}
       - uses: PyO3/maturin-action@v1
         with:
           command: sdist
@@ -233,12 +248,66 @@ jobs:
           name: sdist
           path: dist
 
+  macos-wheel:
+    # the macOS wheel built and smoke-tested on the maintainer's Mac (scripts/local_wheel.py), attached to the release
+    # (a draft until it is published) with a record of its commit and hash: checked here, then published with the rest
+    name: The macOS wheel built on the Mac, checked
+    needs: [check-version]
+    if: >-
+      !cancelled() && !inputs.crate_tag && needs.check-version.result == 'success'
+      && (github.event_name == 'release' || inputs.wheels == 'all')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write     # a draft release's files are readable only with write access
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download the release's macOS wheel and its record
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FROM: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.mac_wheel_release }}
+        run: |
+          test -n "$FROM" || { echo "::error::a full rehearsal needs mac_wheel_release (scripts/local_wheel.py build)"; exit 1; }
+          if [ "${{ github.event_name }}" = workflow_dispatch ] && [ -z "${{ inputs.dev }}" ]; then
+            echo "::error::a full rehearsal needs dev, the number its macOS wheel was built with"; exit 1
+          fi
+          gh release download "$FROM" --pattern 'siann-*-macosx_*.whl' --pattern 'siann-*-macosx_*.whl.json' --dir dist
+      - name: Check it was built from this commit, at this version, as tested
+        run: |
+          version=$(grep -m1 '^version = ' crates/siann-py/Cargo.toml | cut -d'"' -f2)
+          if [ "${{ github.event_name }}" = workflow_dispatch ]; then version="$version.dev${{ inputs.dev }}"; fi
+          python3 scripts/local_wheel.py verify --dir dist --commit "${{ github.sha }}" --version "$version"
+          rm dist/*.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheel-macos-aarch64
+          path: dist
+
+  crate-check:
+    # before anything is published: a crate crates.io would refuse stops the release with nothing on PyPI (2.4.0
+    # published its wheels, then failed on the crate's stale lock file)
+    name: Package the crate as crates.io would (cargo publish --dry-run)
+    needs: [check-version, tests]
+    if: >-
+      !cancelled() && !inputs.crate_tag && (github.event_name == 'release' || inputs.wheels == 'all')
+      && needs.check-version.result == 'success'
+      && (needs.tests.result == 'success' || needs.tests.result == 'skipped')
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: crates/siann
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo publish --dry-run
+
   publish:
     name: Publish to ${{ github.event_name == 'release' && 'PyPI' || 'TestPyPI' }}
     if: >-
       !cancelled() && (github.event_name == 'release' || inputs.publish == 'testpypi')
       && needs.wheels.result == 'success' && (needs.sdist.result == 'success' || needs.sdist.result == 'skipped')
-    needs: [wheels, sdist]
+      && (inputs.wheels == 'linux-x86_64'
+          || (needs.macos-wheel.result == 'success' && needs.crate-check.result == 'success'))
+    needs: [wheels, sdist, macos-wheel, crate-check]
     runs-on: ubuntu-latest
     # must match the environment names in the trusted publisher settings on pypi.org and test.pypi.org
     environment:
@@ -262,21 +331,6 @@ jobs:
       - name: Publish to PyPI
         if: github.event_name == 'release'
         uses: pypa/gh-action-pypi-publish@release/v1
-
-  crate-rehearsal:
-    name: Package the crate as crates.io would (cargo publish --dry-run)
-    if: >-
-      !cancelled() && !inputs.crate_tag && github.event_name == 'workflow_dispatch' && inputs.wheels == 'all'
-      && needs.wheels.result == 'success' && needs.sdist.result == 'success'
-    needs: [wheels, sdist]
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: crates/siann
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - run: cargo publish --dry-run
 
   crate:
     name: Publish the crate to crates.io

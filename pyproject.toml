@@ -59,6 +59,9 @@ manifest-path = "crates/siann-py/Cargo.toml"
 python-source = "python"
 module-name = "siann._cpu"
 features = ["pyo3/extension-module"]
+# the Rust toolchain siann is built and tested with: rustup picks it up when a user builds from the source
+# distribution (Windows, which has no wheel)
+include = [{ path = "rust-toolchain.toml", format = "sdist" }]
 
 [tool.uv]
 # rebuild the Rust extension when its sources change

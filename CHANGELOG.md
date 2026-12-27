@@ -4,6 +4,23 @@ siann's releases, newest first. From 1.0.0 the API (the names `siann` exports, a
 serving API) changes only with a new major version. Earlier releases are described on
 [GitHub](https://github.com/vglazer/siann/releases).
 
+## 4.1.0
+
+- **The library's code is 4.0.1's.** What changes is how the package is made and described.
+- **The macOS wheel is built on the maintainer's Mac** (Apple silicon, macOS 11 or later, abi3, as before), from a
+  clean copy of the released commit, and smoke-tested there on Python 3.12 and 3.14; the release checks it was built
+  from the commit released before publishing anything (`scripts/local_wheel.py`). GitHub's macOS runners, which failed
+  to start a release's job twice in a row, are no longer in the release's path.
+- **Building from source uses the Rust toolchain siann is built and tested with:** the source distribution now
+  carries `rust-toolchain.toml`, so a toolchain installed with rustup switches to Rust 1.100.0 for the build
+  (DEVELOPMENT.md, "Building from source").
+- **The README lists each platform's support:** macOS on Apple silicon, Linux on x86-64 and ARM, and Windows on x86-64
+  supported and tested; Google Cloud TPU VMs experimental; AMD GPUs on Linux (PyTorch's ROCm builds) possible in
+  principle but untested.
+- **Releases:** the crate is checked as crates.io would (`cargo publish --dry-run`) before anything is published; a
+  rehearsal takes its development number from the maintainer, so the macOS wheel built on the Mac and the wheels built
+  by GitHub share a version.
+
 ## 4.0.1
 
 - **Nothing changes for users:** the library's code is 4.0.0's. This release carries the tooling around it.

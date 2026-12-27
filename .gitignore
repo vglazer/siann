@@ -23,3 +23,5 @@ python/PYPI_README.md
 *.cuvs
 cagra_*_links.npy
 examples/.ipynb_checkpoints/
+# the macOS wheel built locally for a release (scripts/local_wheel.py)
+dist-local/
