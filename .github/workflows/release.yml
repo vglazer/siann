@@ -19,6 +19,8 @@ name: Release
 #   rehearsal publishes its own development release, VERSION.devN with N the run number, since an index
 #   accepts each version only once. crates.io has no test registry: a rehearsal packages and builds the crate
 #   as crates.io would (cargo publish --dry-run) and uploads nothing.
+# - A release skips the CI tests when a rehearsal with wheels "all" passed them on its commit, or on an
+#   ancestor differing only in this file and scripts/find_rehearsal.py (which decides); otherwise it runs them.
 #
 # One-time setup: this repository is a trusted publisher on pypi.org (environment pypi) and must be one on
 # test.pypi.org too (owner vglazer, repository siann, workflow release.yml, environment testpypi), and on
@@ -70,9 +72,30 @@ jobs:
             exit 1
           fi
 
+  rehearsal:
+    # a release whose code a rehearsal (wheels "all") already tested skips the tests: scripts/find_rehearsal.py
+    name: Find a passing rehearsal of this commit
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      rehearsed: ${{ steps.find.outputs.rehearsed }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/find_rehearsal.py "${{ github.sha }}"
+
   tests:
-    # the release and its rehearsal; a notebook's development build relies on its commit's CI
-    if: github.event_name == 'release' || inputs.wheels == 'all'
+    # a rehearsal; a release without a passing rehearsal of its code (or whose lookup failed); a notebook's
+    # development build relies on its commit's CI
+    needs: [rehearsal]
+    if: >-
+      !cancelled() && (inputs.wheels == 'all'
+      || (github.event_name == 'release' && needs.rehearsal.outputs.rehearsed != 'true'))
     uses: ./.github/workflows/ci.yml
 
   wheels:
@@ -172,7 +195,10 @@ jobs:
   sdist:
     name: Source distribution
     needs: [check-version, tests]
-    if: github.event_name == 'release' || inputs.wheels == 'all'
+    if: >-
+      !cancelled() && (github.event_name == 'release' || inputs.wheels == 'all')
+      && needs.check-version.result == 'success'
+      && (needs.tests.result == 'success' || needs.tests.result == 'skipped')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
