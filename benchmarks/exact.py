@@ -8,7 +8,7 @@ results (the fraction of FAISS's k neighbors that MLX also returns).
 import argparse
 import time
 
-from siann.exact import mlx_knn
+from siann.exact_mlx import mlx_knn
 
 import faiss
 import mlx.core as mx

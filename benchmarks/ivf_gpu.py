@@ -9,7 +9,7 @@ recall and queries per second at a range of nprobe.
 import argparse
 import time
 
-from siann.exact import knn as nearest
+from siann.exact_mlx import knn as nearest
 from siann.ivf_mlx import METRICS, GpuIVF
 
 import mlx.core as mx

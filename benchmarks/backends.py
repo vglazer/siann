@@ -153,7 +153,7 @@ def make_runner(backend: str, xb: np.ndarray, k: int, threads: int):
         xb_mx = mx.array(xb)
         mx.eval(xb_mx)
         if backend == "mlx-custom-gpu":
-            from siann.exact import mlx_knn
+            from siann.exact_mlx import mlx_knn
             return lambda q, m: mlx_knn(xb_mx, q, k, m), f"mlx {mx.__version__}"
         device = mx.gpu if backend.endswith("gpu") else mx.cpu
         compiled = "compiled" in backend
