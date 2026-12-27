@@ -11,13 +11,13 @@
 
 **Graph search, decoupled from its library and its hardware.** CAGRA graphs usually live in cuVS, on NVIDIA's GPUs,
 and HNSW graphs in FAISS. siann builds CAGRA graphs, reads cuVS's CAGRA and FAISS's HNSW graphs, writes either back in
-both libraries' formats, and searches them with one engine, through the framework you already use:
-[PyTorch](https://pytorch.org), for Apple's and NVIDIA's GPUs alike (`backend="torch"`), or MLX on a Mac. For dense
-vectors in memory on one machine, up to tens of millions of them; for compressed indexes, filtering by metadata or
-collections larger than memory, FAISS or a vector database fits better.
+both libraries' formats, and searches them with one engine, on the CPU or on a GPU through the framework you already
+use: [PyTorch](https://pytorch.org) (`backend="torch"`) or MLX on a Mac. It is for dense vectors in memory on one
+machine, up to tens of millions of them; for compressed indexes, filtering by metadata or collections larger than
+memory, FAISS or a vector database fits better.
 
-**Its own GPU kernels, Apple's and NVIDIA's alike:** [Metal](https://developer.apple.com/metal/) on Apple's GPUs and
-[Triton](https://triton-lang.org) on NVIDIA's, given equal attention, beside Rust on the CPU, and
+**Its own kernels, Apple's GPUs and NVIDIA's alike:** Rust on the CPU, [Metal](https://developer.apple.com/metal/) on
+Apple's GPUs and [Triton](https://triton-lang.org) on NVIDIA's, the two given equal attention, and
 [Pallas](https://docs.jax.dev/en/latest/pallas/) on Google's TPUs (experimental: exact search alone; AMD's GPUs
 through ROCm unverified; [PLATFORMS](PLATFORMS.md), [BACKENDS](BACKENDS.md)). L1 distance, for which most libraries
 have no fast path, gains most: on an M3 Max's GPU, siann's exact L1 search runs 13-17 times as fast as FAISS's
@@ -25,7 +25,7 @@ fastest, its CPU.
 
 Start with the [quickstart notebook](https://github.com/vglazer/siann/blob/main/examples/quickstart.ipynb).
 
-## CAGRA and HNSW, out of their libraries
+## What siann offers
 
 - **Search the graphs you have:** an HNSW graph built with FAISS, served by siann, searches 1.9-5.4 times as fast as
   through FAISS at the same recall on an M3 Max's CPU; a CAGRA graph built with cuVS searches on a Mac or a CPU,
@@ -33,10 +33,10 @@ Start with the [quickstart notebook](https://github.com/vglazer/siann/blob/main/
 - **Carry graphs between FAISS and cuVS:** either kind written as FAISS's `IndexHNSWCagra` or in cuVS's CAGRA format,
   so FAISS's HNSW graphs run on cuVS's GPU search and cuVS's graphs on FAISS's CPU search
   ([PLUGINS](PLUGINS.md#carrying-graphs-between-libraries)).
-- **A Mac is a first-class platform:** siann builds and searches graphs on Apple's GPU, with its own Metal kernels,
-  where FAISS runs on the CPU alone.
 - **Compare graphs and search methods apart:** both kinds run on the same engine with the same search methods, so a
   difference in speed or recall is the graph's or the method's, not the library's.
+- **A Mac is a first-class platform:** siann builds and searches graphs on Apple's GPU, with its own Metal kernels,
+  where FAISS runs on the CPU alone.
 - **The same answer on each device:** every metric (L2, cosine, inner product, L1, L-infinity) on each; exact search
   finds the same neighbors, approximate search the same recall ([BACKENDS](BACKENDS.md)).
 - **Tuned for you:** each search calibrated to your recall target on a sample of your queries, stopped early by a
@@ -80,17 +80,16 @@ that reproduce them.
 uv add siann            # or: pip install siann
 ```
 
-Python 3.12 or later. siann runs on the CPU, on Apple's GPU through [MLX](https://github.com/ml-explore/mlx)
-(installed with it on Macs) and, with [PyTorch](https://pytorch.org) installed, on NVIDIA GPUs. Wheels cover macOS
-(Apple silicon), Linux (x86-64 and ARM) and Windows (x86-64); [PLATFORMS](PLATFORMS.md) gives each platform's support,
-the versions siann supports, and how to build it elsewhere. Nothing else is needed: no FAISS (siann reads its graph
-files itself), no CUDA toolkit, no compiler, and no OpenMP: siann's threads are its own, so it shares a process with
-PyTorch, FAISS or anything else that uses OpenMP without the runtime clashes those cause each other. The CPU engine
-is Rust inside the wheels, its BLAS built in.
+Python 3.12 or later. On Macs, [MLX](https://github.com/ml-explore/mlx) comes with siann; for NVIDIA GPUs, install
+PyTorch. Wheels cover macOS (Apple silicon), Linux (x86-64 and ARM) and Windows (x86-64); [PLATFORMS](PLATFORMS.md)
+gives each platform's support, the versions siann supports, and how to build it elsewhere. Nothing else is needed: no
+FAISS (siann reads its graph files itself), no CUDA toolkit, no compiler, and no OpenMP (siann's threads are its own,
+so it shares a process with PyTorch, FAISS or anything else that uses OpenMP without their runtimes clashing); the
+wheels carry the Rust engine and its BLAS.
 
 ## Python
 
-Build, study and tune an index in Python; serve the saved file from Rust ([below](#rust)), with the same engine.
+Build, study and tune an index, then save it for Python or Rust to serve:
 
 ```python
 import numpy as np
@@ -144,6 +143,7 @@ println!("{:?} {:?}", &found.ids[..10], &found.scores[..10]);
 | [IMPLEMENTATION](IMPLEMENTATION.md) | How siann chooses, the search methods, the kernels, where other libraries are faster |
 | [TUNING](TUNING.md) | What siann measures, on what, and how to measure it on your own queries, data and hardware |
 | [BENCHMARKS](BENCHMARKS.md) | siann against FAISS: the measurements and the scripts that reproduce them |
+| [PLATFORMS](PLATFORMS.md) | Each platform's support, the versions siann supports, and building where no wheel fits |
 | [BACKENDS](BACKENDS.md) | MLX and PyTorch, the frameworks `backend=` chooses for GPU work (on Apple's GPU and NVIDIA's): what each offers, and their pitfalls |
 | [PLUGINS](PLUGINS.md) | Optional libraries siann can build and search its graphs with, graphs cuVS and FAISS built, and how they travel |
 | [DATASETS](DATASETS.md) | SIFT1M, GloVe-100, Music-100, DBpedia OpenAI, NYTimes-256, GIST-960 and Gaussian vectors |
