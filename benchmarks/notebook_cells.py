@@ -171,8 +171,10 @@ class Steps:
 
     def summary(self):
         """A last step listing every step's outcome (a shell step by its exit code: a failed script does not stop
-        the notebook, and its error is easy to miss in the output)."""
-        self._items.append(("summary",))
+        the notebook, and its error is easy to miss in the output), with the resume cell before it. cells() adds
+        them where a generator did not: every notebook has both."""
+        if ("summary",) not in self._items:
+            self._items.append(("summary",))
 
     def check_imports(self):
         """Refuses a notebook whose embedded scripts import a module of benchmarks/ that it does not write too (as
@@ -261,13 +263,27 @@ class Steps:
         if bad:
             raise ValueError("steps start threads of their own (use notebook_run.run's heartbeat): " + ", ".join(bad))
 
+    def check_shell_lines(self):
+        """Refuses a Python step with an IPython shell line ("!command") or magic ("%..."): it would run outside
+        notebook_run.run (no heartbeat, no noise filter, no exit code in the summary). Give it as a shell step."""
+        for item in self._items:
+            if item[0] == "step" and not item[3].startswith(SHELL):
+                bad = [line.strip() for line in item[3].splitlines() if line.lstrip().startswith(("!", "%"))]
+                if bad:
+                    raise ValueError(f"step {item[1]!r} runs {bad[0]!r} outside the runner: make it a shell step "
+                                     f"(Steps.shell, or a cell of its own starting with ! for numbered)")
+
     def cells(self):
+        if ("summary",) in self._items:
+            self._items.remove(("summary",))
+        self._items.append(("summary",))           # always, and always last: the resume cell and the summary
         self._with_gpu_skips()
         self._with_runner()
         self.check_imports()
         self.check_cuvs_files()
         self.check_no_threads()
         self.check_text_io()
+        self.check_shell_lines()
         steps = [i for i in self._items if i[0] == "step"]
         n = len(steps)
         out, k = [], 0

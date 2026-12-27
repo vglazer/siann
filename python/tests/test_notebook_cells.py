@@ -282,3 +282,54 @@ def test_the_resume_cell_runs_the_steps_not_yet_run(capsys):
     assert g["MARK"] == ["first", "second"] and set(g["STEP_RESULTS"]) == {1, 2}
     exec(compile(resume, "resume", "exec"), g)  # noqa: S102 - again: nothing left
     assert "resume: 0 of 2 steps not yet run" in capsys.readouterr().out
+
+
+def test_every_notebook_ends_with_the_resume_cell_and_the_summary():
+    """By construction, not by each generator remembering summary() (17 of 21 notebooks lacked both, 2026-12-27)."""
+    s = notebook_cells.Steps()
+    s.code("Only", 0, "x = 1")
+    s.md("A note after the last step")
+    cells = ["".join(c["source"]) for c in s.cells() if c["cell_type"] == "code"]
+    assert cells[-2].startswith("\n# Resume") or cells[-2].lstrip().startswith("# Resume")
+    assert cells[-1].lstrip().startswith("# Summary")
+    again = notebook_cells.Steps()
+    again.code("Only", 0, "x = 1")
+    again.summary()
+    again.summary()
+    assert sum("# Summary" in "".join(c["source"]) for c in again.cells()) == 1
+
+
+GENERATORS = sorted(BENCHMARKS.glob("make_notebook_*.py"))
+NOTEBOOKS = sorted((BENCHMARKS / "notebooks").glob("*.ipynb"))
+
+
+@pytest.mark.parametrize("generator", GENERATORS, ids=lambda p: p.name)
+def test_every_generator_builds_its_notebooks_with_steps(generator):
+    """Steps (or numbered, which builds one) gives each notebook its numbered steps, runner, resume cell, summary
+    and generation-time checks; a generator assembling cells another way would have none of them."""
+    source = generator.read_text(encoding="utf-8")
+    assert re.search(r"^from notebook_cells import .*\b(Steps|numbered)\b", source, re.MULTILINE), generator.name
+
+
+@pytest.mark.parametrize("path", NOTEBOOKS, ids=lambda p: p.name)
+def test_every_committed_notebook_has_the_steps_machinery(path):
+    """Every code cell a numbered step, then the resume cell and the summary, last; and some generator writes it
+    (a notebook no generator makes cannot be regenerated)."""
+    import json
+    cells = json.loads(path.read_text(encoding="utf-8"))["cells"]
+    code = ["".join(c["source"]).lstrip() for c in cells if c["cell_type"] == "code"]
+    assert code[-2].startswith("# Resume") and code[-1].startswith("# Summary"), path.name
+    assert all(re.match(r"# Step \d+ of \d+", c) for c in code[:-2]), path.name
+    assert any(path.name in g.read_text(encoding="utf-8") for g in GENERATORS), path.name
+
+
+def test_a_shell_line_inside_a_python_step_is_refused():
+    """An IPython "!command" in a Python step would bypass notebook_run.run (cuvs_cagra.ipynb had one until
+    2026-12-27); a shell step is the way."""
+    s = notebook_cells.Steps()
+    s.code("Mixed", 1, "import os\n!python -u probe.py")
+    with pytest.raises(ValueError, match="outside the runner"):
+        s.cells()
+    ok = notebook_cells.Steps()
+    ok.shell("Probe", 1, "python -u probe.py")
+    ok.cells()
