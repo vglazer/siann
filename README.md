@@ -12,7 +12,9 @@
 **Graph search, decoupled from its library and its hardware.** CAGRA graphs usually live in cuVS, on NVIDIA's GPUs,
 and HNSW graphs in FAISS. siann builds CAGRA graphs, reads cuVS's CAGRA and FAISS's HNSW graphs, writes either back in
 both libraries' formats, and searches them with one engine, through the framework you already use:
-[PyTorch](https://pytorch.org), for Apple's and NVIDIA's GPUs alike (`backend="torch"`), or MLX on a Mac.
+[PyTorch](https://pytorch.org), for Apple's and NVIDIA's GPUs alike (`backend="torch"`), or MLX on a Mac. For dense
+vectors in memory on one machine, up to tens of millions of them; for compressed indexes, filtering by metadata or
+collections larger than memory, FAISS or a vector database fits better.
 
 **Its own GPU kernels, Apple's and NVIDIA's alike:** [Metal](https://developer.apple.com/metal/) on Apple's GPUs and
 [Triton](https://triton-lang.org) on NVIDIA's, given equal attention, beside Rust on the CPU, and
@@ -20,11 +22,6 @@ both libraries' formats, and searches them with one engine, through the framewor
 through ROCm unverified; [PLATFORMS](PLATFORMS.md), [BACKENDS](BACKENDS.md)). L1 distance, for which most libraries
 have no fast path, gains most: on an M3 Max's GPU, siann's exact L1 search runs 13-17 times as fast as FAISS's
 fastest, its CPU.
-
-That makes siann a place to study graph search apart from any one platform, and to use new research before the
-flagship libraries do: its searches stop once their answer has settled, by published rules neither FAISS nor cuVS
-has. For dense vectors in memory on one machine, up to tens of millions of them; for compressed indexes, filtering by
-metadata or collections larger than memory, FAISS or a vector database fits better.
 
 Start with the [quickstart notebook](https://github.com/vglazer/siann/blob/main/examples/quickstart.ipynb).
 
@@ -43,8 +40,8 @@ Start with the [quickstart notebook](https://github.com/vglazer/siann/blob/main/
 - **The same answer on each device:** every metric (L2, cosine, inner product, L1, L-infinity) on each; exact search
   finds the same neighbors, approximate search the same recall ([BACKENDS](BACKENDS.md)).
 - **Tuned for you:** each search calibrated to your recall target on a sample of your queries, stopped early by a
-  published rule (Adaptive Beam Search or Terminus) where one pays, and each batch sent to the faster device; every
-  choice can be overridden ([TUNING](TUNING.md), [IMPLEMENTATION](IMPLEMENTATION.md)).
+  published rule (Adaptive Beam Search or Terminus), which neither FAISS nor cuVS has, where one pays, and each batch
+  sent to the faster device; every choice can be overridden ([TUNING](TUNING.md), [IMPLEMENTATION](IMPLEMENTATION.md)).
 
 ## How it compares
 
