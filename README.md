@@ -9,67 +9,68 @@
 
 *One query's 25 nearest points by Euclidean (L2), Manhattan (L1) and Chebyshev (L-infinity) distance.*
 
-**Nearest-neighbor search, and a platform for studying graph search, on any hardware.** siann builds CAGRA graphs,
-or takes HNSW graphs from FAISS and CAGRA graphs from cuVS (and writes any of them back in either library's format),
-and searches them with one engine, so graphs and search methods can be compared apart; its searches stop once their answer has settled, which neither FAISS nor cuVS can do.
-An HNSW graph you built with FAISS, served by siann, searches 1.9-5.4 times as fast as through FAISS at the same
-recall. CPUs, Apple and NVIDIA GPUs, Google's TPUs. For dense vectors in memory on one machine, up to tens of
-millions of them; for compressed indexes, filtering by metadata or collections larger than memory, FAISS or a
-vector database fits better.
+**Graph search for any graph, on any hardware.** siann builds CAGRA graphs, reads HNSW graphs from FAISS and CAGRA
+graphs from cuVS, and searches all of them with one engine on CPUs and on Apple's and NVIDIA's GPUs (on Google's TPUs,
+exact search). It writes any graph back in either library's format, so a graph built by one can be searched by the
+other. Its searches stop once their answer has settled, at the recall you asked for, which neither FAISS nor cuVS can
+do. For dense vectors in memory on one machine, up to tens of millions of them; for compressed indexes, filtering by
+metadata or collections larger than memory, FAISS or a vector database fits better.
 
 Start with the [quickstart notebook](https://github.com/vglazer/siann/blob/main/examples/quickstart.ipynb).
 
+## Any graph, on any hardware
+
+- **Search the graphs you have:** an HNSW graph built with FAISS, served by siann, searches 1.9-5.4 times as fast as
+  through FAISS at the same recall on an M3 Max's CPU; a CAGRA graph built with cuVS searches on a Mac or a CPU,
+  where cuVS does not run ([PLUGINS](PLUGINS.md#graphs-built-elsewhere)).
+- **Carry graphs between FAISS and cuVS:** any graph written as FAISS's `IndexHNSWCagra` or in cuVS's CAGRA format, so
+  FAISS's HNSW graphs run on cuVS's GPU search and cuVS's graphs on FAISS's CPU search
+  ([PLUGINS](PLUGINS.md#carrying-graphs-between-libraries)).
+- **Compare graphs and search methods apart:** every graph runs on the same engine with the same stopping rules, so a
+  difference in speed or recall is the graph's or the method's, not the library's.
+- **The same answer on every device:** siann's own kernels (Rust on the CPU, [Metal](https://developer.apple.com/metal/)
+  on Apple's GPU, [Triton](https://triton-lang.org) on NVIDIA's, [Pallas](https://docs.jax.dev/en/latest/pallas/) on
+  TPUs) run every metric (L2, cosine, inner product, L1, L-infinity) on every device; exact search finds the same
+  neighbors on each, approximate search the same recall ([BACKENDS](BACKENDS.md), [PLATFORMS](PLATFORMS.md)).
+
+## Searches that stop when the answer settles
+
+A graph search usually runs to a fixed width, the same for every query, though many queries settle long before it.
+siann stops each query by one of two published rules, calibrated to your recall target and kept only where they pay:
+Adaptive Beam Search (Al-Jazzazi et al.: stop once the next candidate lies well beyond the nearest found) and Terminus
+(Lu, Cidon and Freedman: stop once the nearest found, down to some rank, stop changing; Patience in Proximity is its
+simplest case). At the same recall on an M3 Max's CPU, Adaptive Beam Search searches GloVe-100 1.5 times as fast
+(1.6 times on FAISS's HNSW graph of it) and NYTimes-256 1.7 times; on easy data neither rule pays, and neither is
+kept. Both run over any graph, on the CPU and the GPUs; `stop=` chooses a rule or fixes its settings
+([IMPLEMENTATION](IMPLEMENTATION.md#graph-approximate-search), [TUNING](TUNING.md)).
+
+## How it compares
+
+siann's speed against [FAISS](https://github.com/facebookresearch/faiss), each in its fastest configuration, at the
+same neighbors (exact search) or the same recall (approximate):
+
+| Search | siann against FAISS |
+| --- | --- |
+| Exact, CPU | **1.05-11x** on an M3 Max, every metric; L1 and L-infinity **up to 36x** on Linux |
+| Graph, CPU, recall 0.95 | **1.1-1.7x** on an M3 Max, against FAISS's HNSW built and stored at its fastest |
+| Approximate, GPU batches | **2.4-36x** on an M3 Max, **1.3-3.1x** on an NVIDIA T4, against FAISS's GPU IVF |
+| Exact L1 and L-infinity, GPU | **13-36x** on an M3 Max (FAISS has no GPU path for them), **1.1-1.4x** on a T4 |
+
+Neither FAISS nor cuVS runs on a TPU, where siann's exact search runs at 1.5-2.5 times PyTorch's own
+([BACKENDS](BACKENDS.md#pytorch-tpu)). [BENCHMARKS](BENCHMARKS.md) has every case, including those where FAISS is
+faster (single queries on a GPU, exact L2 on NVIDIA, FAISS's HNSW in its default build on Linux), and the scripts
+that reproduce them.
+
 ## What siann chooses for you
 
-- **When a graph search stops:** at a width calibrated to your recall target, or earlier by one of two published
-  rules, Adaptive Beam Search (once the next candidate lies well beyond the nearest found) or Terminus (once the
-  nearest found, down to some rank, stop changing; Patience in Proximity is its simplest case), kept where it pays
-  ([IMPLEMENTATION](IMPLEMENTATION.md#graph-approximate-search)). Adaptive Beam Search searches GloVe-100 1.5 times
-  as fast (1.6 times on FAISS's HNSW graph of it) and NYTimes-256 1.7 times; on easy data neither is kept. `stop=`
-  chooses a rule or fixes its settings ([TUNING](TUNING.md)).
-- **How deep to search:** calibrated to your recall target on a sample of your queries (`calibration_queries=`).
+- **How deep to search, and when to stop:** calibrated to your recall target on a sample of your queries
+  (`calibration_queries=`), with a stopping rule where one pays (above).
 - **Which method and device for each batch size:** by default the graph on the CPU for single queries and small
   batches, the GPU for large ones; `index.tune()` measures your machine instead ([TUNING](TUNING.md#how-to-tune)).
 - **When to adapt as the index grows:** it recalibrates as vectors are added and switches methods once another is
   faster.
 
 Every choice can be overridden; [IMPLEMENTATION](IMPLEMENTATION.md) explains each one.
-
-## Flexible, and still fast
-
-Every search runs on siann's own kernels: Rust on the CPU, [Metal](https://developer.apple.com/metal/) on Apple's
-GPU, [Triton](https://triton-lang.org) on NVIDIA's, [Pallas](https://docs.jax.dev/en/latest/pallas/) on Google's TPUs
-(exact search). The Metal kernels run the same under MLX or PyTorch, and `backend="torch"` reaches all three
-accelerators ([BACKENDS](BACKENDS.md)). Every metric (L2, cosine, inner product, L1, L-infinity) runs on every device,
-and every method on the CPU and the GPUs (a TPU runs exact search, the rest on the host's CPU; the exceptions are
-listed in [DEVELOPMENT](DEVELOPMENT.md#consistency)). Exact search finds the same neighbors on each, up to near-ties.
-Approximate search reaches the same recall target on each, but a GPU's search can return other neighbors than the
-CPU's; since by default large batches go to the GPU and small ones to the CPU, an approximate search's neighbors can
-depend on the batch size (`path=` or `device=` fixes one path). The kernels are where
-the speed comes from: with only the
-frameworks' built-in operations, every GPU backend ran slower than FAISS on a CPU.
-
-None of this costs speed. Against [FAISS](https://github.com/facebookresearch/faiss), siann's queries per second
-divided by FAISS's (exact search with the same neighbors, approximate at the same recall), each library in its
-fastest configuration, its own graph and storage included, except where a row says otherwise; L1 and L-infinity,
-which most libraries treat as an afterthought, run up to 36 times as fast:
-
-| Hardware | Search | siann against FAISS |
-| --- | --- | --- |
-| Apple M3 Max, CPU | Exact, every metric | **1.05-11.4x**, faster in every case |
-| Apple M3 Max, CPU | Graph search, recall 0.95, against FAISS's HNSW built and stored at its fastest | **1.1-1.7x** |
-| Apple M3 Max, CPU | Search of FAISS's own HNSW graph (`IndexHNSWFlat`), matched recall: siann's defaults; both reading float32 | **1.9-5.4x**; 1.2-2.3x |
-| Apple M3 Max, GPU | Approximate, batches, against FAISS's GPU IVF (it has no GPU graph search) | **2.4-36x** |
-| Apple M3 Max, GPU | Exact, L1 and L-infinity, batches, against FAISS's CPU (it has no GPU path for them) | **13-17x** and **30-36x** |
-| Linux CPUs (4) | Graph, against FAISS's HNSW in its default build (efConstruction 40) | 0.95-1.49x |
-| Linux CPUs (4) | Exact, L1 and L-infinity | **1.5-5.0x** and **14-36x** |
-| NVIDIA T4 | Approximate, batches, against FAISS's GPU IVF | **1.3-3.1x** |
-| NVIDIA T4 | Exact, L1 and L-infinity | **1.1-1.4x** |
-
-cuVS does not run on a Mac, and neither FAISS nor cuVS on a TPU, where siann's exact search runs at 1.5-2.5 times
-PyTorch's own and fits batches PyTorch's cannot ([BACKENDS](BACKENDS.md#pytorch-tpu)).
-[BENCHMARKS](BENCHMARKS.md) has every case, including those where FAISS is faster (single queries on a GPU, exact
-L2 on NVIDIA), and the scripts that reproduce them.
 
 ## Install
 
