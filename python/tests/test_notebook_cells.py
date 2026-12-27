@@ -491,10 +491,10 @@ def test_the_correctness_notebook_checks_its_datasets_side_by_side():
     parallel = [c for c in cells if notebook_cells.PARALLEL in c]
     assert len(parallel) == 3 and m.DATASETS == g.DATASETS
     assert all(f"('{name}', 'python -u nvidia_gpu_check.py " in c for c in parallel[:2] for name in g.DATASETS)
-    shares = [f"('share {i} of 2', 'python -u triton_coverage.py run --share {i}/2')" for i in (1, 2)]
+    shares = [f"('share {i} of 2', 'python -u kernel_coverage.py run --share {i}/2')" for i in (1, 2)]
     assert all(s in parallel[2] for s in shares) and g.COVERAGE_SHARES == 2
-    assert any("triton_coverage.py merge --shares 2" in c for c in cells)
-    assert "Write triton_coverage.py" in "".join(cells) and "Write shares.py" in "".join(cells)
+    assert any("kernel_coverage.py merge --shares 2" in c for c in cells)
+    assert "Write kernel_coverage.py" in "".join(cells) and "Write shares.py" in "".join(cells)
 
 
 def test_shares_split_units_evenly_and_merge_only_when_all_are_in(tmp_path, monkeypatch):
@@ -538,32 +538,57 @@ def test_a_shares_step_runs_one_job_per_share():
 
 
 def test_the_coverage_passes_only_with_every_unit_and_kernel(tmp_path, monkeypatch):
+    import kernel_coverage as tc
     import nvidia_gpu_check as g
     import shares
-    import triton_coverage as tc
     monkeypatch.setattr(shares, "WORK", tmp_path)
     all_units = tc.units()
-    every = [{**u, "pass": True, "why": "", "seconds": 1.0, "kernels": sorted(tc.KERNELS)} for u in all_units]
-    shares.save("coverage", "1/2", tc.mine(every, "1/2"))
-    shares.save("coverage", "2/2", tc.mine(every, "2/2"))
+    kernels = tc.BACKENDS["nvidia"].kernels
+    every = [{**u, "pass": True, "why": "", "seconds": 1.0, "kernels": sorted(kernels)} for u in all_units]
+    shares.save("coverage-nvidia", "1/2", tc.mine(every, "1/2"))
+    shares.save("coverage-nvidia", "2/2", tc.mine(every, "2/2"))
     assert tc.summary(2)[0] is True and g.coverage()[0] is True
     no_beam = [{**r, "kernels": [k for k in r["kernels"] if k != "_beam"]} for r in every]
-    shares.save("coverage", "2/2", tc.mine(no_beam, "2/2"))
-    shares.save("coverage", "1/2", tc.mine(no_beam, "1/2"))
+    shares.save("coverage-nvidia", "2/2", tc.mine(no_beam, "2/2"))
+    shares.save("coverage-nvidia", "1/2", tc.mine(no_beam, "1/2"))
     passed, lines = tc.summary(2)
     assert not passed and "triton_graph.py _beam: NEVER RAN" in lines
     failed = [{**r, "pass": r["id"] != 5} for r in every]
-    shares.save("coverage", "1/2", tc.mine(failed, "1/2"))
-    shares.save("coverage", "2/2", tc.mine(failed, "2/2"))
+    shares.save("coverage-nvidia", "1/2", tc.mine(failed, "1/2"))
+    shares.save("coverage-nvidia", "2/2", tc.mine(failed, "2/2"))
     assert tc.summary(2)[0] is False
-    (tmp_path / "coverage.2-of-2.json").unlink()
+    (tmp_path / "coverage-nvidia.2-of-2.json").unlink()
     assert g.coverage() == (False, "not run")                         # a share missing: the record cannot pass
+
+
+def test_a_unit_a_backend_does_not_support_is_a_gap_not_a_failure(tmp_path, monkeypatch):
+    """A backend reports the units it cannot run (pass None) as gaps, named in the summary; the merge passes when every
+    supported unit passed and every kernel ran, and fails on a failure as before."""
+    import kernel_coverage as tc
+    import shares
+    monkeypatch.setattr(shares, "WORK", tmp_path)
+
+    class NoL1(tc.Backend):
+        name, kernels = "test-backend", {"_k": "k.py"}
+
+        def supports(self, u):
+            return u["metric"] != "l1"
+    monkeypatch.setitem(tc.BACKENDS, "test-backend", NoL1())
+    results = [{**u, "pass": True if u["metric"] != "l1" else None, "why": "", "seconds": 1.0,
+                "kernels": ["_k"] if u["metric"] != "l1" else []} for u in tc.units()]
+    shares.save("coverage-test-backend", "1/1", results)
+    passed, lines = tc.summary(1, "test-backend")
+    gap = next(line for line in lines if line.startswith("not supported by test-backend"))
+    assert passed and "exact l1" in gap and "graph l1" in gap and "l2" not in gap
+    results[0]["pass"] = False
+    shares.save("coverage-test-backend", "1/1", results)
+    assert tc.summary(1, "test-backend")[0] is False
 
 
 def test_ci_s_smoke_coverage_takes_a_unit_of_each_kind(monkeypatch):
     """CI runs these through the interpreter (a minute): one of each kind launches all four kernels; the graph index
     is left out (its calibration takes minutes interpreted)."""
-    import triton_coverage as tc
+    import kernel_coverage as tc
     monkeypatch.setattr(tc, "ONLY", "smoke")
     smoke = tc.units()
     assert [u["kind"] for u in smoke] == ["exact", "dense", "ivf", "graph"]

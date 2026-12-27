@@ -1,4 +1,8 @@
-"""Every Triton kernel of siann's NVIDIA path checked against siann's CPU search on the same data, at real size and at
+"""siann's kernels checked against a reference on the same data, one backend at a time (``--backend``), on one grid
+of units. The backends: "nvidia" (the default), every Triton kernel of siann's NVIDIA path against siann's CPU search.
+A unit a backend does not support is reported as a gap, not a failure.
+
+For NVIDIA: every Triton kernel checked against siann's CPU search, at real size and at
 dimensions that are not multiples of the kernels' tiles (1, 3, 31, 33, 100, 129, 960; GloVe's 100 faulted the graph
 kernel on Triton 3.8, 2026-12-26, and nothing covered it): exact search (the merge kernel for L1 and L-infinity, the
 selection kernel after a matrix multiply for L2, inner product and cosine, its mode 0 on a precomputed distance
@@ -15,9 +19,9 @@ Units are split over the session's GPUs (shares.py: ``run --share I/N``, one job
 its units in a child process, which it restarts after a crash (a CUDA fault breaks the process's context) or a unit
 running past LIMIT seconds (a hang), recording that unit as failed and going on with the rest.
 
-    python triton_coverage.py run --share 1/2           # and 2/2 beside it, on the other GPU
-    python triton_coverage.py merge --shares 2
-    SIANN_COVERAGE_SCALE=small SIANN_TORCH_DEVICE=cpu TRITON_INTERPRET=1 python triton_coverage.py run --share 1/1
+    python kernel_coverage.py run --share 1/2           # and 2/2 beside it, on the other GPU
+    python kernel_coverage.py merge --shares 2
+    SIANN_COVERAGE_SCALE=small SIANN_TORCH_DEVICE=cpu TRITON_INTERPRET=1 python kernel_coverage.py run --share 1/1
     SIANN_COVERAGE_ONLY=smoke ... run --share 1/1, then merge --shares 1     # a unit of each kind (CI)
 """
 import argparse
@@ -29,6 +33,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import ClassVar
 
 import numpy as np
 from shares import WORK, merge, mine, parse, save
@@ -42,8 +47,6 @@ DIMS = (1, 3, 31, 33, 100, 129, 960)
 METRICS = ("l2", "ip", "cosine", "l1", "linf")
 # seconds for one unit before it counts as a hang (SIANN_COVERAGE_LIMIT overrides)
 LIMIT = int(os.environ.get("SIANN_COVERAGE_LIMIT", "0")) or {"full": 300, "small": 900}[SCALE]
-KERNELS = {"_merge_topk": "triton_kernels.py", "_select_topk": "triton_kernels.py", "_scan": "ivf_triton.py",
-           "_beam": "triton_graph.py"}
 TOLERANCE, COMPARABLE = 0.03, 32                                # as nvidia_gpu_check: recall gap, from this width
 GRAPH_TARGET, GRAPH_MARGIN = 0.9, 0.05                         # a graph index's recall target, held out
 RTOL, ATOL = 1e-4, 1e-3                                         # sorted true scores, GPU's results against CPU's
@@ -125,7 +128,7 @@ def _recall(found, truth) -> float:
     return float(np.mean([len(set(a) & set(b)) / len(b) for a, b in zip(found, truth, strict=True)]))
 
 
-def check(u: dict, device: str) -> tuple[bool, str]:
+def _check_nvidia(u: dict, device: str) -> tuple[bool, str]:
     import siann
 
     import torch
@@ -200,6 +203,56 @@ def check(u: dict, device: str) -> tuple[bool, str]:
     raise ValueError(u["kind"])
 
 
+class Backend:
+    """What a backend gives the script: its device, the kernels whose launches are counted (every one must run for the
+    merge to pass), which units it supports, and the check of one unit against the reference."""
+    name = ""
+    kernels: ClassVar[dict[str, str]] = {}   # kernel name -> the file it lives in
+
+    def device(self) -> str:
+        raise NotImplementedError
+
+    def count(self, hits: set) -> None:
+        """Wraps the backend's kernels so that each launch adds its name to ``hits``."""
+
+    def supports(self, u: dict) -> bool:
+        return True
+
+    def check(self, u: dict, device: str) -> tuple[bool, str]:
+        raise NotImplementedError
+
+    def fatal(self, why: str) -> bool:
+        """Whether a failure leaves the process unusable (the parent restarts it for the rest)."""
+        return False
+
+
+class Nvidia(Backend):
+    """siann's Triton kernels (through PyTorch, on CUDA, or on PyTorch's CPU device under Triton's interpreter)
+    against siann's CPU search."""
+    name = "nvidia"
+    kernels: ClassVar[dict[str, str]] = {"_merge_topk": "triton_kernels.py", "_select_topk": "triton_kernels.py",
+                                         "_scan": "ivf_triton.py", "_beam": "triton_graph.py"}
+
+    def device(self) -> str:
+        from siann import _backends
+        return _backends.get("torch").device()
+
+    def count(self, hits: set) -> None:
+        from siann import ivf_triton, triton_graph, triton_kernels
+        for module, name in ((triton_kernels, "_merge_topk"), (triton_kernels, "_select_topk"),
+                             (ivf_triton, "_scan"), (triton_graph, "_beam")):
+            setattr(module, name, _Counted(name, getattr(module, name), hits))
+
+    def check(self, u: dict, device: str) -> tuple[bool, str]:
+        return _check_nvidia(u, device)
+
+    def fatal(self, why: str) -> bool:
+        return "CUDA" in why                                    # the context is likely broken
+
+
+BACKENDS = {b.name: b for b in (Nvidia(),)}
+
+
 class _Counted:
     """A Triton kernel whose launches are counted (``kernel[grid](...)``), otherwise itself."""
 
@@ -214,18 +267,21 @@ class _Counted:
         return getattr(self.kernel, attr)
 
 
-def child(share: str) -> None:
+def child(share: str, backend: str) -> None:
     """Runs the share's units not yet done, appending each start and result to the share's progress file."""
-    from siann import _backends, ivf_triton, triton_graph, triton_kernels
-    device = _backends.get("torch").device()
+    b = BACKENDS[backend]
+    device = b.device()
     hits: set = set()
-    for module, name in ((triton_kernels, "_merge_topk"), (triton_kernels, "_select_topk"), (ivf_triton, "_scan"),
-                         (triton_graph, "_beam")):
-        setattr(module, name, _Counted(name, getattr(module, name), hits))
-    progress = _progress(share)
+    b.count(hits)
+    progress = _progress(share, backend)
     done = {r["id"] for r in _read(progress) if "pass" in r}
     for u in mine(units(), share):
         if u["id"] in done:
+            continue
+        if not b.supports(u):                                   # a gap, reported as such
+            r = {**u, "pass": None, "why": f"not supported by {backend}", "seconds": 0.0, "kernels": []}
+            _append(progress, r)
+            print(f"{stamp()} {describe(u)}: unsupported", flush=True)
             continue
         _append(progress, {"start": u["id"], "at": time.time()})
         hits.clear()
@@ -233,7 +289,7 @@ def child(share: str) -> None:
         # a unit near its limit prints every thread's stack, so that a hang shows where it is stuck before it is killed
         faulthandler.dump_traceback_later(max(10, LIMIT - 20), exit=False)
         try:
-            ok, why = check(u, device)
+            ok, why = b.check(u, device)
         except Exception as e:                                  # noqa: BLE001 - every unit reports, whatever it raised
             ok, why = False, f"{type(e).__name__}: {str(e).splitlines()[0] if str(e) else ''}"
         finally:
@@ -241,17 +297,22 @@ def child(share: str) -> None:
         r = {**u, "pass": ok, "why": why, "seconds": round(time.time() - t, 1), "kernels": sorted(hits)}
         _append(progress, r)
         print(f"{stamp()} {describe(u)}: {'pass' if ok else 'FAIL'} ({r['seconds']} s; "
-              f"{', '.join(r['kernels']) or 'no Triton kernel'}): {why}", flush=True)
-        if not ok and "CUDA" in why:
-            sys.exit(3)                                         # the context is likely broken: the parent restarts
+              f"{', '.join(r['kernels']) or 'no kernel counted'}): {why}", flush=True)
+        if not ok and b.fatal(why):
+            sys.exit(3)                                         # the process is likely broken: the parent restarts
 
 
 # --- the share's parent (no CUDA of its own) ---------------------------------------------------------------------
 
-def _progress(share: str) -> Path:
+def _key(backend: str) -> str:
+    """The name of a backend's results (shares.py's key)."""
+    return f"coverage-{backend}"
+
+
+def _progress(share: str, backend: str) -> Path:
     i, n = parse(share)
     WORK.mkdir(exist_ok=True)
-    return WORK / f"coverage.{i}-of-{n}.progress.jsonl"
+    return WORK / f"{_key(backend)}.{i}-of-{n}.progress.jsonl"
 
 
 def _read(path: Path) -> list[dict]:
@@ -264,12 +325,13 @@ def _append(path: Path, record: dict) -> None:
         f.write(json.dumps(record) + "\n")
 
 
-def run(share: str) -> None:
+def run(share: str, backend: str) -> None:
     mine_ = mine(units(), share)
-    print(f"{stamp()} share {share}: {len(mine_)} units, scale {SCALE}, {LIMIT} s a unit at most", flush=True)
-    progress, restarts = _progress(share), 0
+    print(f"{stamp()} {backend}, share {share}: {len(mine_)} units, scale {SCALE}, {LIMIT} s a unit at most",
+          flush=True)
+    progress, restarts = _progress(share, backend), 0
     while True:
-        p = subprocess.Popen([sys.executable, "-u", __file__, "child", "--share", share])
+        p = subprocess.Popen([sys.executable, "-u", __file__, "child", "--share", share, "--backend", backend])
         while p.poll() is None:
             time.sleep(1)
             records = _read(progress)
@@ -289,43 +351,51 @@ def run(share: str) -> None:
             _append(progress, {**u, "pass": False, "why": why, "seconds": round(time.time() - last["at"], 1),
                                "kernels": []})
             print(f"{stamp()} {describe(u)}: FAIL: {why}; restarting for the rest", flush=True)
-        elif p.returncode != 3:                              # not inside a unit, nor a CUDA fault: retrying won't help
+        elif p.returncode != 3:                              # not inside a unit, nor a fatal fault: retrying won't help
             raise SystemExit(f"share {share}: the child failed outside any unit (exit code {p.returncode})")
         restarts += 1
         if restarts > len(mine_):
             raise SystemExit(f"share {share}: the child keeps failing outside any unit")
     results = [r for r in _read(progress) if "pass" in r]
-    save("coverage", share, results)
-    bad = [r for r in results if not r["pass"]]
-    print(f"{stamp()} share {share}: {len(results) - len(bad)} of {len(results)} units pass", flush=True)
+    save(_key(backend), share, results)
+    bad = [r for r in results if r["pass"] is False]
+    gaps = sum(r["pass"] is None for r in results)
+    print(f"{stamp()} share {share}: {len(results) - len(bad) - gaps} of {len(results) - gaps} units pass"
+          + (f", {gaps} unsupported" if gaps else ""), flush=True)
     if bad:
         sys.exit(1)
 
 
-def summary(shares: int) -> tuple[bool, list[str]]:
-    """The merged shares: whether every unit ran and passed and every kernel ran, and the lines saying so (exits
-    naming a share whose results are missing)."""
-    results = merge("coverage", shares)
+def summary(shares: int, backend: str = "nvidia") -> tuple[bool, list[str]]:
+    """The merged shares: whether every supported unit ran and passed and every kernel ran, and the lines saying so,
+    the unsupported units named as gaps (exits naming a share whose results are missing)."""
+    kernels = BACKENDS[backend].kernels
+    results = merge(_key(backend), shares)
     missing = {u["id"] for u in units()} - {r["id"] for r in results}
-    bad = [r for r in results if not r["pass"]]
+    bad = [r for r in results if r["pass"] is False]
+    gaps = [r for r in results if r["pass"] is None]
     ran = {k for r in results for k in r["kernels"]}
     lines = []
     for kind in dict.fromkeys(u["kind"] for u in units()):
-        rs = [r for r in results if r["kind"] == kind]
+        rs = [r for r in results if r["kind"] == kind and r["pass"] is not None]
         if rs:
             lines.append(f"{kind}: {sum(r['pass'] for r in rs)} of {len(rs)} pass; "
                          f"slowest {max(r['seconds'] for r in rs)} s")
-    lines += [f"{module} {name}: {'ran' if name in ran else 'NEVER RAN'}" for name, module in KERNELS.items()]
+    lines += [f"{module} {name}: {'ran' if name in ran else 'NEVER RAN'}" for name, module in kernels.items()]
     lines += [f"FAIL {describe(r)} (GPU {r['gpu']}): {r['why']}" for r in bad]
+    if gaps:
+        lines.append(f"not supported by {backend} ({len(gaps)} units): "
+                     + "; ".join(sorted({f"{r['kind']} {r['metric']}" for r in gaps})))
     if missing:
         lines.append(f"not run: units {sorted(missing)}")
-    passed = not bad and not missing and ran == set(KERNELS)
-    lines.append(f"coverage: {'every kernel ran and every unit passed' if passed else 'FAILED'}")
+    passed = not bad and not missing and ran == set(kernels)
+    lines.append(f"coverage ({backend}): "
+                 f"{'every kernel ran and every supported unit passed' if passed else 'FAILED'}")
     return passed, lines
 
 
-def merged(shares: int) -> None:
-    passed, lines = summary(shares)
+def merged(shares: int, backend: str) -> None:
+    passed, lines = summary(shares, backend)
     for line in lines:
         print(line, flush=True)
     if not passed:
@@ -337,8 +407,10 @@ def main() -> None:
     p.add_argument("step", choices=("run", "child", "merge"))
     p.add_argument("--share", default="1/1")
     p.add_argument("--shares", type=int, default=1)
+    p.add_argument("--backend", choices=sorted(BACKENDS), default="nvidia")
     a = p.parse_args()
-    {"run": lambda: run(a.share), "child": lambda: child(a.share), "merge": lambda: merged(a.shares)}[a.step]()
+    {"run": lambda: run(a.share, a.backend), "child": lambda: child(a.share, a.backend),
+     "merge": lambda: merged(a.shares, a.backend)}[a.step]()
 
 
 if __name__ == "__main__":

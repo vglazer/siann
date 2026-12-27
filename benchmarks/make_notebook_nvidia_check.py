@@ -4,7 +4,7 @@ test fails on main for a kernel no GPU has verified). siann from TestPyPI (--sia
 commit --sha), then, most important first: siann's NVIDIA tests; the platform's versions against those last verified;
 the Triton graph search against the CPU's at a dozen widths, every query, on GloVe-100 (1.18M, cosine) and SIFT1M,
 each width in a process of its own with a time limit (nvidia_gpu_check.py), the two datasets side by side, one per
-T4 (notebook_run.run_jobs); every Triton kernel at real size and odd dimensions against the CPU (triton_coverage.py,
+T4 (notebook_run.run_jobs); every Triton kernel at real size and odd dimensions against the CPU (kernel_coverage.py,
 its units shared over both T4s); the record to add, passing only if all of it passed. Every step reports as
 it goes (notebook_run's heartbeat and the kernels' diagnostics on); a last step lists every step's outcome.
 
@@ -22,7 +22,7 @@ from nvidia_gpu_check import COVERAGE_SHARES, DATASETS  # what the record requir
 
 HERE = Path(__file__).parent
 SCRIPTS = ("platforms.json", "timing.py", "provenance.py", "nvidia_graph.py", "nvidia_degree_rules.py",
-           "nvidia_gpu_check.py", "shares.py", "triton_coverage.py")
+           "nvidia_gpu_check.py", "shares.py", "kernel_coverage.py")
 
 
 def steps(version: str, sha: str) -> Steps:
@@ -58,9 +58,9 @@ Copy the whole output back.
     s.parallel("GloVe and SIFT: the Triton graph search against the CPU's, a dozen widths, every query", 5,
                [(name, f"python -u nvidia_gpu_check.py check {name}") for name in DATASETS])
     s.shares("Every Triton kernel at odd dimensions against the CPU, units shared over both GPUs", 8,
-             "python -u triton_coverage.py run", n=COVERAGE_SHARES)
+             "python -u kernel_coverage.py run", n=COVERAGE_SHARES)
     s.shell("The coverage, merged: every unit and every kernel", 0,
-            f"python -u triton_coverage.py merge --shares {COVERAGE_SHARES}")
+            f"python -u kernel_coverage.py merge --shares {COVERAGE_SHARES}")
     s.shell("The record for gpu_verified.json", 0, f"python -u nvidia_gpu_check.py record {sha[:7]} {version}")
     return s
 
