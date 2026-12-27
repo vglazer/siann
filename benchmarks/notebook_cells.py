@@ -20,6 +20,7 @@ HERE = Path(__file__).parent
 
 SHELL = "from notebook_run import run\n\n_exit_code = run("     # how a shell step's body starts
 PARALLEL = "from notebook_run import run_jobs\n\n_exit_codes = run_jobs("     # and a parallel step's
+STEP_LOG = "__STEP_LOG__"      # a shell or parallel step's log name, "step-NN", filled in once the steps are numbered
 TOTAL = 300          # seconds: every notebook, run with Run All, finishes within this
 # a probe's --budget: what is left of the notebook's TOTAL, less a margin for the steps after it
 BUDGET = "{max(20, int(270 - (__import__('time').time() - NB_START)))}"
@@ -160,7 +161,7 @@ class Steps:
         # IPython's "!" expanded {expressions} in a command (BUDGET's); an f-string expands them alike
         text = f'f"""{command}"""' if "{" in command else repr(command)
         assert '"""' not in command
-        self._items.append(("step", title, minutes, f"{SHELL}{text})", optional))
+        self._items.append(("step", title, minutes, f"{SHELL}{text}, log={STEP_LOG})", optional))
 
     def parallel(self, title, minutes, jobs, optional=False):
         """A step running shell commands side by side, one per GPU (notebook_run.run_jobs: each pinned to its GPU,
@@ -175,7 +176,7 @@ class Steps:
             command = pytest_flags(command, f"step {title!r}, job {label!r}")
             assert '"""' not in command
             texts.append(f"({label!r}, " + (f'f"""{command}"""' if "{" in command else repr(command)) + ")")
-        self._items.append(("step", title, minutes, f"{PARALLEL}[{', '.join(texts)}])", optional))
+        self._items.append(("step", title, minutes, f"{PARALLEL}[{', '.join(texts)}], log={STEP_LOG})", optional))
 
     def shares(self, title, minutes, command, n=2, optional=False):
         """A parallel step running ``command`` as ``n`` jobs (``--share 1/n`` to ``--share n/n``), one per GPU: a
@@ -322,6 +323,7 @@ class Steps:
                 continue
             _, title, minutes, body, optional = item
             k += 1
+            body = body.replace(STEP_LOG, repr(f"step-{k:02d}"))     # notebook_run writes the step's lines there too
             nxt = steps[k] if k < n else None              # optional steps named too: Run all runs them
             after = (f"next: step {k + 1} of {n}{' (optional)' if nxt[4] else ''}, {nxt[1]}" if nxt
                      else "that was the last step")
@@ -370,7 +372,8 @@ def patch_cell(title, minutes, body="", command=None):
     if command:
         command = pytest_flags(command, f"patch cell {title!r}")
     took = "seconds" if minutes == 0 else f"about {minutes} min"
-    run = f"\nfrom notebook_run import run\n\n_rc = run({command!r})" if command else "\n_rc = 0"
+    slug = "".join(c if c.isalnum() else "-" for c in title.lower()).strip("-")[:40]
+    run = f"\nfrom notebook_run import run\n\n_rc = run({command!r}, log={'patch-' + slug!r})" if command else "\n_rc = 0"
     return (f"# patch: {title} ({took})\n"
             f"import time as _time\n"
             f"_p0 = _time.time()\n"

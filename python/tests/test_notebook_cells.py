@@ -31,6 +31,12 @@ TypeError: 'NoneType' object is not callable
 STAMP = re.compile(r"^\d\d:\d\d:\d\d ", re.MULTILINE)
 
 
+@pytest.fixture(autouse=True)
+def _logs_in_tmp(tmp_path, monkeypatch):
+    """The runner's step logs written to the test's own folder, not the checkout's."""
+    monkeypatch.setattr(notebook_run, "LOGS", tmp_path / "logs")
+
+
 def unstamped(text):
     """The output without the time of day each line starts with (checked: every line has one)."""
     lines = text.splitlines()
@@ -80,7 +86,7 @@ def test_shell_steps_run_through_the_runner_which_the_notebook_writes_first():
     sources = ["".join(c["source"]) for c in cells]
     assert "Write notebook_run.py" in sources[1] and "Run (" in sources[2]
     assert sum(t.startswith("# Step") and ": Write notebook_run.py (" in t.splitlines()[0] for t in sources) == 1
-    assert "from notebook_run import run\n\n_exit_code = run('python -u x.py --budget 10')" in sources[2]
+    assert "from notebook_run import run\n\n_exit_code = run('python -u x.py --budget 10', log='step-03')" in sources[2]
     for t in sources:                                 # every cell is valid Python (no IPython "!")
         compile(t, "cell", "exec")
     assert "started {__import__('time').strftime('%H:%M:%S UTC'" in sources[2]     # the time of day, start and end
@@ -564,3 +570,45 @@ def test_ci_s_smoke_coverage_takes_a_unit_of_each_kind(monkeypatch):
     monkeypatch.setattr(tc, "ONLY", "")
     every = tc.units()
     assert all(every[u["id"]] == u for u in smoke)                    # the same units, seeds and all
+
+
+@pytest.mark.skipif(not __import__("os").path.isdir("/proc"), reason="the heartbeat counts CPU from Linux's /proc")
+def test_the_heartbeat_s_cpu_counts_exited_children_and_never_goes_negative(capsys):
+    """A step running each piece in a process of its own (the GPU check's widths): when one ends, its CPU time stays
+    counted (it read "its CPU -9 s in 30 s" on Kaggle, 2026-12-26)."""
+    busy = f"{sys.executable} -c \"import time; t = time.time()\nwhile time.time() - t < 1.5: pass\""
+    assert notebook_run.run(f"{busy}; sleep 1.2; {busy}; sleep 2.5", heartbeat=1) == 0
+    used = [int(m) for m in re.findall(r"its CPU (-?\d+) s in", unstamped(capsys.readouterr().out))]
+    assert used and min(used) >= 0
+    assert sum(used) >= 2                         # the two busy children's 3 s, less the last beat's rounding
+
+
+@posix_runner
+def test_a_step_s_lines_are_also_written_to_its_log(capsys):
+    """Kaggle's display can freeze while cells run on (2026-12-26): each step's lines are kept in a file too."""
+    assert notebook_run.run("echo one; echo GDS is unavailable; echo two", log="step-04") == 0
+    shown = capsys.readouterr().out
+    logged = (notebook_run.LOGS / "step-04.log").read_text(encoding="utf-8")
+    assert logged == shown and "one" in logged and "GDS" not in logged     # as shown: stamped, noise left out
+
+
+@posix_runner
+def test_a_parallel_step_logs_its_display_and_each_job(capsys):
+    notebook_run.run_jobs([("glove", "echo g"), ("sift", "echo s")], devices=["0", "1"], log="step-05")
+    shown = capsys.readouterr().out
+    step = (notebook_run.LOGS / "step-05.log").read_text(encoding="utf-8")
+    assert sorted(step.splitlines()) == sorted(shown.splitlines())          # jobs interleaved, as shown
+    assert "[glove, GPU 0] g" in (notebook_run.LOGS / "step-05.glove.log").read_text(encoding="utf-8")
+    assert "[sift, GPU 1] s" in (notebook_run.LOGS / "step-05.sift.log").read_text(encoding="utf-8")
+
+
+def test_steps_and_patch_cells_name_their_logs():
+    s = notebook_cells.Steps()
+    s.code("Setup", 0, "x = 1")
+    s.shell("Run", 1, "echo hi")
+    s.parallel("Both", 1, [("a", "true"), ("b", "true")])
+    cells = ["".join(c["source"]) for c in s.cells() if c["cell_type"] == "code"]
+    assert any("run('echo hi', log='step-03')" in c for c in cells)         # step 2 writes the runner
+    assert any("log='step-04')" in c and "run_jobs(" in c for c in cells)
+    assert not any(notebook_cells.STEP_LOG in c for c in cells)
+    assert "log='patch-rerun-the-tests')" in notebook_cells.patch_cell("Rerun the tests", 1, command="echo x")

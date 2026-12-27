@@ -17,6 +17,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 HEARTBEAT = 30           # seconds of silence before a heartbeat line
 # set for every command unless already set: siann's GPU kernels count their work and dump a failing state (each
@@ -38,13 +39,18 @@ SHUTDOWN = "TypeError: 'NoneType' object is not callable"
 class Quiet:
     """The filter itself, a line at a time (``feed``, then ``end``), writing the lines kept to ``out``."""
 
-    def __init__(self, out=None, label=""):
+    def __init__(self, out=None, label="", log=None):
         self.out, self.held, self.after = out or sys.stdout, None, False     # the stdout of the moment (IPython's)
         self.label = label                                                   # which job a line is from, if several
+        self.logs = [f for f in (log if isinstance(log, list) else [log]) if f is not None]   # files lines go to too
 
     def _emit(self, line):
-        self.out.write(time.strftime("%H:%M:%S ", time.gmtime()) + self.label + line)   # with the time of day (UTC)
+        text = time.strftime("%H:%M:%S ", time.gmtime()) + self.label + line     # with the time of day (UTC)
+        self.out.write(text)
         self.out.flush()
+        for f in self.logs:
+            f.write(text if text.endswith("\n") else text + "\n")
+            f.flush()
 
     def feed(self, line):
         text = line.rstrip("\n")
@@ -96,7 +102,10 @@ def _gpu() -> str:
 
 
 def _cpu(group: int) -> float | None:
-    """CPU seconds used so far by the processes of process group ``group`` (Linux's /proc; None elsewhere)."""
+    """CPU seconds used so far by the processes of process group ``group``, with their children that have exited
+    (Linux's /proc; None elsewhere). Live processes alone made the total drop as a step's per-width processes ended
+    (a heartbeat read "its CPU -9 s in 30 s" on Kaggle, 2026-12-26): an exited child's time is in its parent's
+    cutime and cstime."""
     if not os.path.isdir("/proc"):
         return None
     tick, total = os.sysconf("SC_CLK_TCK"), 0
@@ -108,9 +117,23 @@ def _cpu(group: int) -> float | None:
                 fields = f.read().rsplit(")", 1)[1].split()
         except OSError:
             continue
-        if int(fields[2]) == group:                                 # pgrp, then utime and stime at 11 and 12
-            total += int(fields[11]) + int(fields[12])
+        if int(fields[2]) == group:              # pgrp; utime, stime, then the exited children's cutime, cstime
+            total += int(fields[11]) + int(fields[12]) + int(fields[13]) + int(fields[14])
     return total / tick
+
+
+# where each step's lines are also written (Kaggle keeps /kaggle/working as the session's output: downloadable, and
+# readable when the notebook's display has frozen while its cells ran on, 2026-12-26)
+LOGS = Path("/kaggle/working/logs") if os.path.isdir("/kaggle/working") else Path("logs")
+
+
+def _log_file(name: str | None, label: str = ""):
+    """The log file for a step (``name``, such as "step-07") or one of its jobs; None without a name."""
+    if not name:
+        return None
+    LOGS.mkdir(parents=True, exist_ok=True)
+    safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in label)
+    return open(LOGS / (f"{name}.{safe}.log" if label else f"{name}.log"), "a", encoding="utf-8")
 
 
 def gpus() -> list:
@@ -126,20 +149,24 @@ def gpus() -> list:
     return [g.strip() for g in given.split(",") if g.strip()] or [None]
 
 
-def run_jobs(jobs: list[tuple[str, str]], devices: list | None = None, heartbeat: float = HEARTBEAT) -> dict[str, int]:
+def run_jobs(jobs: list[tuple[str, str]], devices: list | None = None, heartbeat: float = HEARTBEAT,
+             log: str | None = None) -> dict[str, int]:
     """Shell commands run side by side, one per device (``devices``, default ``gpus()``): each ``(label, command)`` run
     as ``run`` runs one (bash with pipefail, a process group of its own, DIAGNOSTICS, Quiet), pinned to its GPU through
     CUDA_VISIBLE_DEVICES; the next started as soon as a device frees, in order. With several jobs every line is labeled
     with its job and GPU, and each job's start and end are printed; a heartbeat line after each ``heartbeat`` seconds
     in which no job printed. Returns each label's exit code, in the order given. Interrupted (the cell stopped), every
-    running job's processes are killed before the interruption goes on."""
+    running job's processes are killed before the interruption goes on. With ``log`` (a step's name), every line
+    shown is also written to LOGS/<log>.log (as shown, jobs interleaved), and with several jobs each job's lines
+    to LOGS/<log>.<label>.log as well."""
     if not jobs or len({label for label, _ in jobs}) != len(jobs):
         raise ValueError("run_jobs needs jobs with distinct labels")
     devices = gpus() if devices is None else list(devices)
     several = len(jobs) > 1
     pending, running, codes = list(jobs), {}, {}       # running: device -> (label, process, Quiet, started, cpu)
     lines: queue.Queue = queue.Queue()
-    out = Quiet()
+    files = [_log_file(log)]
+    out = Quiet(log=files[0])
 
     def where(label, device):
         return f"{label}, GPU {device}" if device is not None else label
@@ -162,8 +189,12 @@ def run_jobs(jobs: list[tuple[str, str]], devices: list | None = None, heartbeat
         threading.Thread(target=read, daemon=True).start()
         if several:
             out.feed(f"> {where(label, device)}: started\n")
-        running[device] = (label, p, Quiet(label=f"[{where(label, device)}] " if several else ""), time.time(),
-                           _cpu(p.pid) or 0.0)
+        job_log = _log_file(log, label) if several else files[0]
+        if several:
+            files.append(job_log)
+        running[device] = (label, p, Quiet(label=f"[{where(label, device)}] " if several else "",
+                                           log=[files[0], job_log] if several else files[0]),
+                           time.time(), _cpu(p.pid) or 0.0)
 
     begun = last = time.time()
     try:
@@ -178,6 +209,8 @@ def run_jobs(jobs: list[tuple[str, str]], devices: list | None = None, heartbeat
                     parts = []
                     for d, (label, p, q, started, cpu_last) in list(running.items()):
                         cpu = _cpu(p.pid)
+                        if cpu is not None:            # never below what was counted: a child orphaned to init
+                            cpu = max(cpu, cpu_last)   # takes its time out of the group
                         used = "" if cpu is None else f"; its CPU {cpu - cpu_last:.0f} s in {time.time() - last:.0f} s"
                         running[d] = (label, p, q, started, cpu if cpu is not None else cpu_last)
                         parts.append(f"{where(label, d)} {(time.time() - started) / 60:.1f} min in{used}" if several
@@ -206,11 +239,15 @@ def run_jobs(jobs: list[tuple[str, str]], devices: list | None = None, heartbeat
             except OSError:
                 pass
         raise
+    finally:
+        for f in files:
+            if f is not None:
+                f.close()
 
 
-def run(command: str, heartbeat: float = HEARTBEAT) -> int:
+def run(command: str, heartbeat: float = HEARTBEAT, log: str | None = None) -> int:
     """``command`` run by bash with pipefail in a process group of its own, DIAGNOSTICS in its environment, its output
     (stderr with stdout, in order) passed through Quiet as it comes, a heartbeat line after each ``heartbeat`` seconds
     of silence; its exit code. Interrupted (the cell stopped), its processes are killed before the interruption goes
     on. (run_jobs with one job, on the machine as it is.)"""
-    return run_jobs([("", command)], [None], heartbeat)[""]
+    return run_jobs([("", command)], [None], heartbeat, log)[""]
