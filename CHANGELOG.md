@@ -4,6 +4,22 @@ siann's releases, newest first. From 1.0.0 the API (the names `siann` exports, a
 serving API) changes only with a new major version. Earlier releases are described on
 [GitHub](https://github.com/vglazer/siann/releases).
 
+## 4.0.1
+
+- **Nothing changes for users:** the library's code is 4.0.0's. This release carries the tooling around it.
+- **Releases test each commit once:** a release, or a rehearsal of one, skips the tests when CI or a rehearsal
+  already passed them on the same code, waiting for the commit's CI run if it is still going
+  (`scripts/ci_runs.py`); a CI or release run that fails only because GitHub gave jobs no runner is retried once
+  (`retry.yml`); a release that reached PyPI but not crates.io can publish its crate alone (`crate_tag`).
+- **GPU session notebooks use both of Kaggle's GPUs:** steps run side by side, one per GPU, and a script's units can
+  be shared over them (`benchmarks/notebook_run.py`, `benchmarks/shares.py`); every notebook ends with a resume cell
+  and a summary, and writes each step's output to a log file as well.
+- **Every Triton kernel is checked at real size** and at dimensions off the kernels' tiles (1 to 960), against the
+  CPU search, in the NVIDIA correctness notebook (`benchmarks/triton_coverage.py`), whose record now requires it; CI
+  runs a unit of each kind through Triton's interpreter.
+- **Checks:** American spelling across the repository (`scripts/spelling.py`); a test writing a shell-script stand-in
+  must skip on Windows.
+
 ## 4.0.0
 
 - **What breaks (hence 4.0.0):** Patience in Proximity is no longer a rule of its own: it is Terminus at depth 10
