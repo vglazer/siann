@@ -83,8 +83,8 @@ cd benchmarks && uv run python check_kernels.py                                 
 Both must pass, with no Apple GPU, MLX, PyTorch or plug-in test skipped (the NVIDIA tests skip on a Mac; the
 release rehearsal runs NVIDIA's code path through Triton's interpreter: create the release from the rehearsed commit, or from one that differs from it only in the release machinery, below). Then commit the new version, push, and create a release
 on GitHub whose tag is `v` followed by the version (for example `v0.1.0`). The release workflow
-(`.github/workflows/release.yml`) checks that the tag matches the version, runs CI (unless a rehearsal, below,
-already passed it on the same code), builds a wheel (a built package, so that users need no Rust compiler) for
+(`.github/workflows/release.yml`) checks that the tag matches the version, runs CI (unless a CI run or a rehearsal,
+below, already passed it on the same code), builds a wheel (a built package, so that users need no Rust compiler) for
 each platform:
 
 | Platform | Wheel |
@@ -114,10 +114,16 @@ but crates.io does not, run the workflow by hand with `crate_tag` set to the rel
 
 To rehearse, run the workflow by hand (Actions, Release, Run workflow): it does the same, but publishes to
 TestPyPI, with the version `VERSION.devN`, N the run number, since an index accepts each version only once.
-A release skips CI's tests when a rehearsal with wheels "all" passed every test job on its commit, or on an
-ancestor that differs from it only in `release.yml` and `scripts/find_rehearsal.py` (the release machinery).
-That script, the release's first job, decides and writes what it found to the run's summary; without such a
-rehearsal, or if the lookup fails, the release runs the tests.
+
+The tests run once per commit. A release, or a rehearsal with wheels "all", skips CI's tests when a CI run or a
+rehearsal already passed every test job on its commit, or on an ancestor that differs from it only in the release
+machinery (`release.yml`, `retry.yml` and `scripts/ci_runs.py`); if the commit's own CI run is still going, it
+waits for it, so a rehearsal can be started right after the push. `scripts/ci_runs.py tested`, the workflow's first
+job, decides and writes what it found to the run's summary; without such a run, or if the lookup fails, the
+workflow runs the tests. When a CI or release run fails only because GitHub cancelled jobs it never gave a runner
+(no runner, no steps, cancelled after 15 minutes), `retry.yml` reruns them once (`scripts/ci_runs.py retry`); a
+run with any real failure is left alone. A test that writes a shell-script stand-in (text starting `#!`) must skip
+on Windows, which has no POSIX shell; `python/tests/test_stand_ins.py` refuses one that does not.
 
 ## Consistency
 

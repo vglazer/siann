@@ -21,8 +21,10 @@ name: Release
 #   as crates.io would (cargo publish --dry-run) and uploads nothing.
 # - If a release reached PyPI but not crates.io: run it by hand with crate_tag set to the release's tag, which
 #   publishes that tag's crate alone, once PyPI has the version.
-# - A release skips the CI tests when a rehearsal with wheels "all" passed them on its commit, or on an
-#   ancestor differing only in this file and scripts/find_rehearsal.py (which decides); otherwise it runs them.
+# - The tests run once per commit: a release, or a rehearsal with wheels "all", skips them when a CI run or a
+#   rehearsal already passed them on its commit, or on an ancestor differing only in the release machinery
+#   (this file, retry.yml, scripts/ci_runs.py, which decides), waiting for the commit's CI run if it is still
+#   going; otherwise, or if the lookup fails, it runs them. So a rehearsal can start right after the push.
 #
 # One-time setup: this repository is a trusted publisher on pypi.org (environment pypi) and must be one on
 # test.pypi.org too (owner vglazer, repository siann, workflow release.yml, environment testpypi), and on
@@ -79,30 +81,31 @@ jobs:
             exit 1
           fi
 
-  rehearsal:
-    # a release whose code a rehearsal (wheels "all") already tested skips the tests: scripts/find_rehearsal.py
-    name: Find a passing rehearsal of this commit
-    if: github.event_name == 'release'
+  tested:
+    # the tests once per commit: scripts/ci_runs.py tested (waits up to 75 minutes for the commit's CI run)
+    name: Find a passing test run of this code
+    if: github.event_name == 'release' || (inputs.wheels == 'all' && !inputs.crate_tag)
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     permissions:
       actions: read
       contents: read
     outputs:
-      rehearsed: ${{ steps.find.outputs.rehearsed }}
+      tested: ${{ steps.find.outputs.tested }}
     steps:
       - uses: actions/checkout@v7
       - id: find
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/find_rehearsal.py "${{ github.sha }}"
+        run: python3 scripts/ci_runs.py tested "${{ github.sha }}"
 
   tests:
-    # a rehearsal; a release without a passing rehearsal of its code (or whose lookup failed); a notebook's
-    # development build relies on its commit's CI
-    needs: [rehearsal]
+    # a release or a rehearsal whose code no CI run or rehearsal has passed (or whose lookup failed); a
+    # notebook's development build relies on its commit's CI
+    needs: [tested]
     if: >-
-      !cancelled() && !inputs.crate_tag && (inputs.wheels == 'all'
-      || (github.event_name == 'release' && needs.rehearsal.outputs.rehearsed != 'true'))
+      !cancelled() && !inputs.crate_tag && (github.event_name == 'release' || inputs.wheels == 'all')
+      && needs.tested.outputs.tested != 'true'
     uses: ./.github/workflows/ci.yml
 
   wheels:
