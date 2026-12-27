@@ -9,40 +9,43 @@
 
 *One query's 25 nearest points by Euclidean (L2), Manhattan (L1) and Chebyshev (L-infinity) distance.*
 
-**Graph search for any graph, on any hardware.** siann builds CAGRA graphs, reads HNSW graphs from FAISS and CAGRA
-graphs from cuVS, and searches all of them with one engine on CPUs and on Apple's and NVIDIA's GPUs (on Google's TPUs,
-exact search). It writes any graph back in either library's format, so a graph built by one can be searched by the
-other. Its searches stop once their answer has settled, at the recall you asked for, which neither FAISS nor cuVS can
-do. For dense vectors in memory on one machine, up to tens of millions of them; for compressed indexes, filtering by
-metadata or collections larger than memory, FAISS or a vector database fits better.
+**Graph search, decoupled from its library and its hardware.** CAGRA graphs usually live in cuVS, on NVIDIA's GPUs,
+and HNSW graphs in FAISS. siann builds CAGRA graphs, reads cuVS's CAGRA and FAISS's HNSW graphs, writes either back in
+both libraries' formats, and searches them with one engine on CPUs, Apple's GPUs and NVIDIA's (AMD's through ROCm
+unverified; Google's TPUs experimental, exact search alone; [PLATFORMS](PLATFORMS.md)). That makes it a place to study
+graph search apart from any one platform, and to use new research before the flagship libraries do: its searches stop
+once their answer has settled, by published rules neither FAISS nor cuVS has. For dense vectors in memory on one
+machine, up to tens of millions of them; for compressed indexes, filtering by metadata or collections larger than
+memory, FAISS or a vector database fits better.
 
 Start with the [quickstart notebook](https://github.com/vglazer/siann/blob/main/examples/quickstart.ipynb).
 
-## Any graph, on any hardware
+## CAGRA and HNSW, out of their libraries
 
 - **Search the graphs you have:** an HNSW graph built with FAISS, served by siann, searches 1.9-5.4 times as fast as
   through FAISS at the same recall on an M3 Max's CPU; a CAGRA graph built with cuVS searches on a Mac or a CPU,
   where cuVS does not run ([PLUGINS](PLUGINS.md#graphs-built-elsewhere)).
-- **Carry graphs between FAISS and cuVS:** any graph written as FAISS's `IndexHNSWCagra` or in cuVS's CAGRA format, so
-  FAISS's HNSW graphs run on cuVS's GPU search and cuVS's graphs on FAISS's CPU search
+- **Carry graphs between FAISS and cuVS:** either kind written as FAISS's `IndexHNSWCagra` or in cuVS's CAGRA format,
+  so FAISS's HNSW graphs run on cuVS's GPU search and cuVS's graphs on FAISS's CPU search
   ([PLUGINS](PLUGINS.md#carrying-graphs-between-libraries)).
-- **Compare graphs and search methods apart:** every graph runs on the same engine with the same stopping rules, so a
+- **Compare graphs and search methods apart:** both kinds run on the same engine with the same search methods, so a
   difference in speed or recall is the graph's or the method's, not the library's.
-- **The same answer on every device:** siann's own kernels (Rust on the CPU, [Metal](https://developer.apple.com/metal/)
-  on Apple's GPU, [Triton](https://triton-lang.org) on NVIDIA's, [Pallas](https://docs.jax.dev/en/latest/pallas/) on
-  TPUs) run every metric (L2, cosine, inner product, L1, L-infinity) on every device; exact search finds the same
-  neighbors on each, approximate search the same recall ([BACKENDS](BACKENDS.md), [PLATFORMS](PLATFORMS.md)).
+- **The same answer on each device:** siann's own kernels (Rust on the CPU, [Metal](https://developer.apple.com/metal/)
+  on Apple's GPU, [Triton](https://triton-lang.org) on NVIDIA's) run every metric (L2, cosine, inner product, L1,
+  L-infinity); exact search finds the same neighbors on each, approximate search the same recall
+  ([BACKENDS](BACKENDS.md)).
 
-## Searches that stop when the answer settles
+## Research, across communities and graph kinds
 
-A graph search usually runs to a fixed width, the same for every query, though many queries settle long before it.
-siann stops each query by one of two published rules, calibrated to your recall target and kept only where they pay:
-Adaptive Beam Search (Al-Jazzazi et al.: stop once the next candidate lies well beyond the nearest found) and Terminus
-(Lu, Cidon and Freedman: stop once the nearest found, down to some rank, stop changing; Patience in Proximity is its
-simplest case). At the same recall on an M3 Max's CPU, Adaptive Beam Search searches GloVe-100 1.5 times as fast
-(1.6 times on FAISS's HNSW graph of it) and NYTimes-256 1.7 times; on easy data neither rule pays, and neither is
-kept. Both run over any graph, on the CPU and the GPUs; `stop=` chooses a rule or fixes its settings
-([IMPLEMENTATION](IMPLEMENTATION.md#graph-approximate-search), [TUNING](TUNING.md)).
+Ways to stop a graph search early come from several research communities, each on its own kind of graph, rarely
+compared. siann runs them side by side on both kinds: Adaptive Beam Search (Al-Jazzazi et al., from theory: stop once
+the next candidate lies well beyond the nearest found) and Terminus (Lu, Cidon and Freedman, from systems: stop once
+the nearest found, down to some rank, stop changing; Patience in Proximity, from information retrieval, is its
+simplest case), developed on HNSW and Vamana graphs, here on CAGRA's too. Each is calibrated to the recall you ask
+for and kept only where it pays: at the same recall on an M3 Max's CPU, Adaptive Beam Search searches GloVe-100
+1.5 times as fast (1.6 times on FAISS's HNSW graph of it) and NYTimes-256 1.7 times; on easy data neither rule is
+kept. `stop=` chooses a rule or fixes its settings ([IMPLEMENTATION](IMPLEMENTATION.md#graph-approximate-search),
+[TUNING](TUNING.md)).
 
 ## How it compares
 
