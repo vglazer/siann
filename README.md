@@ -11,12 +11,16 @@
 
 **Graph search, decoupled from its library and its hardware.** CAGRA graphs usually live in cuVS, on NVIDIA's GPUs,
 and HNSW graphs in FAISS. siann builds CAGRA graphs, reads cuVS's CAGRA and FAISS's HNSW graphs, writes either back in
-both libraries' formats, and searches them with one engine on CPUs, Apple's GPUs and NVIDIA's (AMD's through ROCm
-unverified; Google's TPUs experimental, exact search alone; [PLATFORMS](PLATFORMS.md)). That makes it a place to study
-graph search apart from any one platform, and to use new research before the flagship libraries do: its searches stop
-once their answer has settled, by published rules neither FAISS nor cuVS has. For dense vectors in memory on one
-machine, up to tens of millions of them; for compressed indexes, filtering by metadata or collections larger than
-memory, FAISS or a vector database fits better.
+both libraries' formats, and searches them with one engine.
+
+**Its own GPU kernels, Apple's and NVIDIA's alike:** [Metal](https://developer.apple.com/metal/) on Apple's GPUs and
+[Triton](https://triton-lang.org) on NVIDIA's, given equal attention, beside Rust on the CPU (AMD's GPUs through ROCm
+unverified; Google's TPUs experimental, exact search alone; [PLATFORMS](PLATFORMS.md)).
+
+That makes siann a place to study graph search apart from any one platform, and to use new research before the
+flagship libraries do: its searches stop once their answer has settled, by published rules neither FAISS nor cuVS
+has. For dense vectors in memory on one machine, up to tens of millions of them; for compressed indexes, filtering by
+metadata or collections larger than memory, FAISS or a vector database fits better.
 
 Start with the [quickstart notebook](https://github.com/vglazer/siann/blob/main/examples/quickstart.ipynb).
 
@@ -32,10 +36,8 @@ Start with the [quickstart notebook](https://github.com/vglazer/siann/blob/main/
   where FAISS runs on the CPU alone.
 - **Compare graphs and search methods apart:** both kinds run on the same engine with the same search methods, so a
   difference in speed or recall is the graph's or the method's, not the library's.
-- **The same answer on each device:** siann's own kernels (Rust on the CPU, [Metal](https://developer.apple.com/metal/)
-  on Apple's GPU, [Triton](https://triton-lang.org) on NVIDIA's) run every metric (L2, cosine, inner product, L1,
-  L-infinity); exact search finds the same neighbors on each, approximate search the same recall
-  ([BACKENDS](BACKENDS.md)).
+- **The same answer on each device:** every metric (L2, cosine, inner product, L1, L-infinity) on each; exact search
+  finds the same neighbors, approximate search the same recall ([BACKENDS](BACKENDS.md)).
 
 ## Research, across communities and graph kinds
 
