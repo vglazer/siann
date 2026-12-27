@@ -519,10 +519,14 @@ class Index:
         10th nearest found), ``"patience"`` and ``"depth"`` (Terminus's: after that many expansions in a row that
         changed nothing among the nearest found down to that rank), and ``"decay"`` (Terminus's decaying weights,
         ``{"tau", "beta", "epsilon"}``, where given), None where off; ``"ef"``, the CPU search's width, a cap
-        where a rule is kept; and ``"gpu"``, the same for siann's GPU search (Metal or Triton), tuned there at its own
-        width with settings of its own (it starts from as many vectors as its width), with its ``"width"``, or None where the GPU does
-        not apply the rules. ``search(..., stop=...)`` and ``graph_stats(..., stop=...)`` set another for one
-        search."""
+        where a rule is kept; ``"ef_alone"``, the width calibration found reaching the target without a rule (None
+        where the index does not record it); and ``"gpu"``, the same for siann's GPU search (Metal or Triton), tuned
+        there at its own width with settings of its own (it starts from as many vectors as its width), with its
+        ``"width"``, which is also its width without a rule (its rules are tuned at that width), or None where the GPU
+        does not apply the rules. ``search(..., stop=...)`` and ``graph_stats(..., stop=...)`` set another for one
+        search, at the width the index searches: ``stop="none"`` alone answers what the rule changes at that width
+        (on the CPU, the cap, wider than the target needs without a rule); for the search as calibrated without a
+        rule, at the target's recall, pass ``ef=index.stop["ef_alone"]`` too."""
         g = None if self._ivf is None else self._ivf.graph
         if g is None:
             return None
@@ -533,6 +537,8 @@ class Index:
         rule = {(True, True): "both", (True, False): "abs", (False, True): "terminus", (False, False): "none"}[
             (g.stop is not None, t is not None)]
         choice = self._stop_choice
+        tried = getattr(self, "_stop_tried", None)
+        alone = int(tried["width"]) if tried else (int(g.ef) if rule == "none" else None)
         gpu = None
         if g.rules_on_gpu and g.itopk is not None:
             gs, gt = g.gpu_stop, g.gpu_terminus
@@ -543,7 +549,8 @@ class Index:
                    "decay": None if gt is None or gt.get("decay") is None else dict(gt["decay"]), "width": g.itopk}
         return {"choice": dict(choice) if isinstance(choice, dict) else choice, "rule": rule, "gamma": gamma,
                 "patience": None if t is None else t["patience"], "depth": None if t is None else t["depth"],
-                "decay": None if t is None or t.get("decay") is None else dict(t["decay"]), "ef": g.ef, "gpu": gpu}
+                "decay": None if t is None or t.get("decay") is None else dict(t["decay"]), "ef": g.ef,
+                "ef_alone": alone, "gpu": gpu}
 
     @property
     def graph_recall(self) -> dict[str, float] | None:

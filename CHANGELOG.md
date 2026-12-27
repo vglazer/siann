@@ -6,6 +6,11 @@ serving API) changes only with a new major version. Earlier releases are describ
 
 ## Unreleased
 
+- **`index.stop["ef_alone"]`:** the width calibration found reaching the recall target without a rule. Where a rule
+  is kept, the CPU searches at the rule's cap, so `search(..., stop="none")` alone searches wider than the target
+  needs; `stop="none", ef=index.stop["ef_alone"]` is the search as calibrated without a rule, the comparison at the
+  same recall. The quickstart gains an end-to-end example on NYTimes-256: an HNSW graph FAISS built, imported and
+  tuned by siann (Adaptive Beam Search kept), searched on the CPU and the GPU against the width alone.
 - **`siann.convert` carries a graph between FAISS's and cuVS's formats without building an index** (no recall target,
   no calibration), optionally pruned (`graph_degree=`), its ids and an HNSW graph's upper layers kept where the target
   holds them; also from the command line, `python -m siann convert SOURCE TARGET`.

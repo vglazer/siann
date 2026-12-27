@@ -358,7 +358,11 @@ margin (a test checks it within sampling error). The saved
 index keeps the choice, the plan says what was tried and decided, and `index.stop` gives the kept rule's settings
 (the Rust crate's `Index::graph_rules`). One search can apply another, `search(..., stop=...)` or
 `graph_stats(..., stop=...)` ("none" or settings), passed with that call to the search rather than set on the
-shared graph, so concurrent searches keep theirs: one graph studied under any rule without a rebuild. The rules cost
+shared graph, so concurrent searches keep theirs: one graph studied under any rule without a rebuild. Such a search
+runs at the index's width, on the CPU the rule's cap where a rule is kept, so `stop="none"` alone shows what the rule
+changes at that width; `index.stop["ef_alone"]`, the width calibration found reaching the target without a rule,
+passed as `ef=` beside it, gives the search as calibrated without one, the comparison at the same recall (the GPU's
+rules are tuned at its own width, so there `stop="none"` alone is that comparison). The rules cost
 bookkeeping beside each step, so smaller savings do not pay. At matched held-out recall on a Mac (M3 Max, seven
 interleaved rounds, batches of 1,000, single queries within a few percent), Adaptive Beam Search as calibration
 tunes it searches SIFT1M (L2) 1.01 times as fast for 14% fewer distances and GIST-960 1.19 times for 15%, but

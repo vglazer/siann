@@ -242,7 +242,7 @@ def test_index_stop_says_what_calibration_kept(tmp_path):
     stop = dict(none.stop)
     gpu = stop.pop("gpu")
     assert stop == {"choice": "none", "rule": "none", "gamma": None, "patience": None, "depth": None,
-                    "decay": None, "ef": none._ivf.graph.ef}
+                    "decay": None, "ef": none._ivf.graph.ef, "ef_alone": none._ivf.graph.ef}
     assert gpu is None or (gpu["rule"] == "none" and gpu["width"] == none._ivf.graph.itopk)   # Apple's GPU: its own
     given = build(x, q, "l1", stop={"gamma": 0.3, "patience": 9})
     s = given.stop
@@ -257,6 +257,27 @@ def test_index_stop_says_what_calibration_kept(tmp_path):
     given.save(path)
     assert siann.Index.load(path).stop == s
     assert siann.Index(x, "l2").stop is None                                              # exact: no graph
+
+
+def test_ef_alone_is_the_width_calibrated_without_a_rule(tmp_path):
+    """Where a rule is kept, the CPU searches at its cap; ``index.stop["ef_alone"]`` is the width calibration found
+    reaching the target without a rule, so ``stop="none", ef=ef_alone`` is the search as calibrated without one (the
+    fair comparison), while ``stop="none"`` alone keeps the cap."""
+    x, q = data(12)
+    index = build(x, q, "l2", stop="abs")
+    tried, s = index._stop_tried, index.stop
+    assert s["rule"] == "abs" and s["ef"] == tried["cap"] and s["ef_alone"] == tried["width"] < tried["cap"]
+    calibration = q                                                                # the calibration sample
+    truth = siann.Index(x, "l2").search(calibration, 10).indices
+
+    def reached(**kw):
+        found = index.search(calibration, 10, path="cpu-graph", **kw).indices
+        return np.mean([len(set(a) & set(b)) / 10 for a, b in zip(found, truth)])
+    assert reached(stop="none", ef=s["ef_alone"]) == pytest.approx(tried["width_recall"], abs=0.02)
+    assert reached(stop="none") >= reached(stop="none", ef=s["ef_alone"])            # the cap: wider
+    path = tmp_path / "i.siann"
+    index.save(path)
+    assert siann.Index.load(path).stop["ef_alone"] == s["ef_alone"]
 
 
 def test_a_search_can_set_its_own_rule():
