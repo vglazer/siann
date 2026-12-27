@@ -20,7 +20,7 @@ def job(name, conclusion="success", runner="GitHub Actions 1000006145", steps=12
     return {"name": name, "conclusion": conclusion, "runner_name": runner, "steps": [{}] * steps}
 
 
-# a job GitHub cancelled after 15 minutes without a runner, as the API reported five on 2026-12-26
+# a job GitHub canceled after 15 minutes without a runner, as the API reported five on 2026-12-26
 RUNNERLESS = job("Rust (macos-latest)", "cancelled", runner="", steps=0)
 CI_PASSED = [job("Lint (Python)"), job("Python (macos-latest)"), job("Rust (ubuntu-latest)")]
 REHEARSAL_PASSED = [job("tests / Python (macos-latest)"), job("tests / Rust (ubuntu-latest)"),
@@ -88,9 +88,9 @@ def test_the_newest_passing_ci_run_is_reported_first():
     ("only a runner-less job failed", {}, CI_PASSED + [RUNNERLESS], True),
     ("runner-less, the jobs after it skipped", {}, CI_PASSED + [RUNNERLESS, job("Publish", "skipped")], True),
     ("a real failure beside it", {}, CI_PASSED + [RUNNERLESS, job("Python (windows-latest)", "failure")], False),
-    ("a job cancelled after it had a runner", {}, CI_PASSED + [job("Python (macos-latest)", "cancelled")], False),
+    ("a job canceled after it had a runner", {}, CI_PASSED + [job("Python (macos-latest)", "cancelled")], False),
     ("already retried once", {"run_attempt": 2}, CI_PASSED + [RUNNERLESS], False),
-    ("the whole run cancelled (a newer push superseded it)", {"conclusion": "cancelled"},
+    ("the whole run canceled (a newer push superseded it)", {"conclusion": "cancelled"},
      CI_PASSED + [RUNNERLESS], False),
     ("the run passed", {"conclusion": "success"}, CI_PASSED, False),
 ])

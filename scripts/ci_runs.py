@@ -8,9 +8,9 @@ retried (python scripts/ci_runs.py COMMAND ARG, with GH_TOKEN and GITHUB_REPOSIT
                 tested=true or false to $GITHUB_OUTPUT and what it found to $GITHUB_STEP_SUMMARY; the workflow
                 runs the tests unless true, so a failed lookup runs them.
   retry RUN_ID  retry.yml, when a CI or release run ends: reruns a failed run's jobs, once, if every job that did
-                not succeed is one GitHub cancelled without ever giving it a runner (no runner, no steps, cancelled
+                not succeed is one GitHub canceled without ever giving it a runner (no runner, no steps, canceled
                 after 15 minutes: macOS jobs, five times on 2026-12-26). A run with a real failure is left alone,
-                and so is one cancelled whole (a newer push superseded it).
+                and so is one canceled whole (a newer push superseded it).
 """
 import json
 import os
@@ -34,7 +34,7 @@ SETTLED = ("success", "skipped", "neutral")
 
 
 def runnerless(job: dict) -> bool:
-    """A job GitHub cancelled without ever giving it a runner."""
+    """A job GitHub canceled without ever giving it a runner."""
     return job["conclusion"] == "cancelled" and not job.get("runner_name") and not job.get("steps")
 
 

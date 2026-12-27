@@ -1,9 +1,9 @@
 name: Retry runner-less jobs
 
-# GitHub sometimes cancels a job it never gave a runner (no runner, no steps, cancelled after 15 minutes: macOS
+# GitHub sometimes cancels a job it never gave a runner (no runner, no steps, canceled after 15 minutes: macOS
 # jobs, five times on 2026-12-26), failing the run. When a CI or release run fails only that way, at its first
 # attempt, its failed jobs are rerun once (scripts/ci_runs.py retry); a run with a real failure is left alone, and
-# so is one cancelled whole (a newer push superseded it).
+# so is one canceled whole (a newer push superseded it).
 
 on:
   workflow_run:

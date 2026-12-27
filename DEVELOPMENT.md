@@ -120,8 +120,8 @@ rehearsal already passed every test job on its commit, or on an ancestor that di
 machinery (`release.yml`, `retry.yml` and `scripts/ci_runs.py`); if the commit's own CI run is still going, it
 waits for it, so a rehearsal can be started right after the push. `scripts/ci_runs.py tested`, the workflow's first
 job, decides and writes what it found to the run's summary; without such a run, or if the lookup fails, the
-workflow runs the tests. When a CI or release run fails only because GitHub cancelled jobs it never gave a runner
-(no runner, no steps, cancelled after 15 minutes), `retry.yml` reruns them once (`scripts/ci_runs.py retry`); a
+workflow runs the tests. When a CI or release run fails only because GitHub canceled jobs it never gave a runner
+(no runner, no steps, canceled after 15 minutes), `retry.yml` reruns them once (`scripts/ci_runs.py retry`); a
 run with any real failure is left alone. A test that writes a shell-script stand-in (text starting `#!`) must skip
 on Windows, which has no POSIX shell; `python/tests/test_stand_ins.py` refuses one that does not.
 
