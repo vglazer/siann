@@ -1,4 +1,4 @@
-"""The README's table of the versions siann is tested with, beside the versions its package allows, written from the
+"""The README's table of the versions siann supports, beside the versions installing it accepts, written from the
 files that set them, so that the table cannot drift: benchmarks/platforms.json (the one version set every run of
 siann's uses: the Mac, the container, CI, the Kaggle and Colab notebooks), uv.lock (every other package, at its exact
 version) and pyproject.toml (what installing siann accepts). python/tests/test_platforms.py fails where the README's
@@ -35,7 +35,7 @@ def table(root: Path = ROOT) -> str:
                            (root / "crates" / "siann" / "Cargo.toml").read_text(encoding="utf-8"), re.MULTILINE).group(1)
     cuda = platform["torch_cuda"].removeprefix("cu")
     rows = [
-        ("Python", f"{platform['python']} (the whole test suite); 3.12 and 3.14 (each wheel's smoke test)",
+        ("Python", f"{platform['python']}; 3.12 and 3.14 for the wheels' basic functions",
          project["requires-python"].replace(">=", "") + " or later"),
         ("NumPy", locked["numpy"], _floor(deps, "numpy")),
         ("MLX (Apple's GPU)", locked["mlx"], _floor(deps, "mlx")),
@@ -48,7 +48,7 @@ def table(root: Path = ROOT) -> str:
         ("cuVS (the NVIDIA plug-in)", platform["cuvs"], "one whose CAGRA files are format 5 or 6 (PLUGINS)"),
         ("Rust (building from source)", platform["rust"], f"{rust_floor} or later"),
     ]
-    lines = ["| | Tested with | Allowed |", "| --- | --- | --- |"] + [f"| {a} | {b} | {c} |" for a, b, c in rows]
+    lines = ["| | Supported | Installable (beyond Supported: untested) |", "| --- | --- | --- |"] + [f"| {a} | {b} | {c} |" for a, b, c in rows]
     return "\n".join([START, *lines, END])
 
 

@@ -83,20 +83,19 @@ The CPU engine is Rust inside the wheels, its BLAS built in.
 
 | Platform | Support |
 | --- | --- |
-| macOS, Apple silicon | supported and tested: a wheel; the CPU and Apple's GPU |
-| Linux, x86-64 | supported and tested: a wheel (needs AVX2: Intel from 2013, AMD from 2015); the CPU and NVIDIA GPUs |
-| Linux, ARM | supported and tested: a wheel; the CPU |
+| macOS, Apple silicon | supported: a wheel; the CPU and Apple's GPU |
+| Linux, x86-64 | supported: a wheel (needs AVX2: Intel from 2013, AMD from 2015); the CPU and NVIDIA GPUs |
+| Linux, ARM | supported: a wheel; the CPU |
 | Google Cloud TPU VMs | experimental: `pip install "siann[tpu]"` adds the TPU backend ([BACKENDS](BACKENDS.md#pytorch-tpu)) |
 | Linux, AMD GPUs (ROCm) | in principle (PyTorch's ROCm builds run Triton, which siann's NVIDIA path uses), untested: expect sharp edges |
-| Windows, x86-64 | supported and tested: a wheel (needs AVX2); the CPU |
+| Windows, x86-64 | supported: a wheel (needs AVX2); the CPU |
 
-siann is tested with one set of versions, on every platform it is tested on and in the GPU sessions alike; installing siann
-allows newer ones, which are untested:
+siann supports one set of versions on every platform; installing it accepts newer ones, which are untested:
 
 <!-- tested versions: scripts/tested_versions.py writes this table; edit the files it reads -->
-| | Tested with | Allowed |
+| | Supported | Installable (beyond Supported: untested) |
 | --- | --- | --- |
-| Python | 3.13 (the whole test suite); 3.12 and 3.14 (each wheel's smoke test) | 3.12 or later |
+| Python | 3.13; 3.12 and 3.14 for the wheels' basic functions | 3.12 or later |
 | NumPy | 2.5.5 | 2.5.5 or later |
 | MLX (Apple's GPU) | 0.32.4 | 0.32.4 or later |
 | PyTorch (NVIDIA GPUs; Apple's GPU through MPS) | 2.14.1 (on NVIDIA its CUDA 13.0 build) | 2.14.1 or later |
@@ -106,12 +105,9 @@ allows newer ones, which are untested:
 | Rust (building from source) | 1.100.0 | 1.88 or later |
 <!-- end of tested versions -->
 
-Newer than tested is a gap, not a promise: siann's NVIDIA code is checked on real GPUs in Kaggle's sessions, whose
-images run Python 3.13, and PyTorch 2.15 cannot be installed there with its Triton (it needs Triton 3.9, which has
-no wheel for Python 3.13 on Linux). So every run of siann's, the Mac's and CI's included, holds Python at 3.13 and
-PyTorch at 2.14.1, the newest set Kaggle can run, rather than test one set here and another there. Python 3.12 and
-3.14 get each wheel's smoke test, not the whole suite; PyTorch 2.15 or later, and newer NumPy, MLX, JAX or TorchTPU,
-are untested.
+Python 3.13 with PyTorch 2.14.1 is the newest combination siann's NVIDIA GPU code supports: PyTorch 2.15 needs
+Triton 3.9, which has no wheel for Python 3.13 on Linux, the Python of the NVIDIA environments siann's GPU code is
+verified in. siann holds every platform to that set rather than support one set here and another there.
 
 Elsewhere (an x86-64 processor without AVX2, a Mac with an Intel processor), `pip install --no-binary siann siann`
 builds siann from source for that machine, with a [Rust](https://rustup.rs) toolchain
