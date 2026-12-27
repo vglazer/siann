@@ -552,3 +552,15 @@ def test_the_coverage_passes_only_with_every_unit_and_kernel(tmp_path, monkeypat
     assert tc.summary(2)[0] is False
     (tmp_path / "coverage.2-of-2.json").unlink()
     assert g.coverage() == (False, "not run")                         # a share missing: the record cannot pass
+
+
+def test_ci_s_smoke_coverage_takes_a_unit_of_each_kind(monkeypatch):
+    """CI runs these through the interpreter (a minute): one of each kind launches all four kernels; the graph index
+    is left out (its calibration takes minutes interpreted)."""
+    import triton_coverage as tc
+    monkeypatch.setattr(tc, "ONLY", "smoke")
+    smoke = tc.units()
+    assert [u["kind"] for u in smoke] == ["exact", "dense", "ivf", "graph"]
+    monkeypatch.setattr(tc, "ONLY", "")
+    every = tc.units()
+    assert all(every[u["id"]] == u for u in smoke)                    # the same units, seeds and all

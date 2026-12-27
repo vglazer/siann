@@ -18,6 +18,7 @@ running past LIMIT seconds (a hang), recording that unit as failed and going on 
     python triton_coverage.py run --share 1/2           # and 2/2 beside it, on the other GPU
     python triton_coverage.py merge --shares 2
     SIANN_COVERAGE_SCALE=small SIANN_TORCH_DEVICE=cpu TRITON_INTERPRET=1 python triton_coverage.py run --share 1/1
+    SIANN_COVERAGE_ONLY=smoke ... run --share 1/1, then merge --shares 1     # a unit of each kind (CI)
 """
 import argparse
 import faulthandler
@@ -32,7 +33,8 @@ from pathlib import Path
 import numpy as np
 from shares import WORK, merge, mine, parse, save
 
-SCALE = os.environ.get("SIANN_COVERAGE_SCALE", "full")         # "small": the same grid, quickly (the interpreter)
+SCALE = os.environ.get("SIANN_COVERAGE_SCALE", "full")
+ONLY = os.environ.get("SIANN_COVERAGE_ONLY", "")                 # "smoke": a unit of each kind (CI, the interpreter)         # "small": the same grid, quickly (the interpreter)
 N = {"full": 200_000, "small": 3_000}[SCALE]                    # vectors for d up to 129
 N_WIDE = {"full": 50_000, "small": 1_500}[SCALE]                # for d 960
 NQ = {"full": 100, "small": 12}[SCALE]
@@ -70,7 +72,13 @@ def units() -> list[dict]:
             out.append({"kind": "graph", "metric": metric, "d": d, "n": N // 2, "nq": NQ})
     for metric in METRICS:
         out.append({"kind": "graph-index", "metric": metric, "d": 100, "n": N // 10, "nq": NQ})
-    return [{"id": i, **u} for i, u in enumerate(out)]
+    every = [{"id": i, **u} for i, u in enumerate(out)]
+    if ONLY == "smoke":                     # the first unit of each kind: every kernel, in a minute (CI's check)
+        first = {}
+        for u in every:
+            first.setdefault(u["kind"], u)
+        return [u for kind, u in first.items() if kind != "graph-index"]    # its calibration: minutes interpreted
+    return every
 
 
 def describe(u: dict) -> str:

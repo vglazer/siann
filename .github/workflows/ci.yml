@@ -125,3 +125,14 @@ jobs:
           SIANN_TORCH_DEVICE: cpu
           TRITON_INTERPRET: "1"
         run: uv run --no-sync python -X warn_default_encoding -m pytest -v python/tests/test_backends.py python/tests/test_tpu.py
+      - name: The Triton coverage script, a unit of each kind, every kernel (the Kaggle correctness notebook runs it all)
+        # catches the script breaking before a GPU session needs it; size- and dimension-dependent faults need a GPU
+        working-directory: benchmarks
+        env:
+          SIANN_TORCH_DEVICE: cpu
+          TRITON_INTERPRET: "1"
+          SIANN_COVERAGE_SCALE: small
+          SIANN_COVERAGE_ONLY: smoke
+        run: |
+          uv run --no-sync python -X warn_default_encoding -u triton_coverage.py run --share 1/1
+          uv run --no-sync python -X warn_default_encoding -u triton_coverage.py merge --shares 1
