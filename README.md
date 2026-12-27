@@ -17,7 +17,9 @@ both libraries' formats, and searches them with one engine, through the framewor
 **Its own GPU kernels, Apple's and NVIDIA's alike:** [Metal](https://developer.apple.com/metal/) on Apple's GPUs and
 [Triton](https://triton-lang.org) on NVIDIA's, given equal attention, beside Rust on the CPU, and
 [Pallas](https://docs.jax.dev/en/latest/pallas/) on Google's TPUs (experimental: exact search alone; AMD's GPUs
-through ROCm unverified; [PLATFORMS](PLATFORMS.md), [BACKENDS](BACKENDS.md)).
+through ROCm unverified; [PLATFORMS](PLATFORMS.md), [BACKENDS](BACKENDS.md)). L1 distance, for which most libraries
+have no fast path, gains most: on an M3 Max's GPU, siann's exact L1 search runs 13-17 times as fast as FAISS's
+fastest, its CPU.
 
 That makes siann a place to study graph search apart from any one platform, and to use new research before the
 flagship libraries do: its searches stop once their answer has settled, by published rules neither FAISS nor cuVS
@@ -61,10 +63,10 @@ same neighbors (exact search) or the same recall (approximate):
 
 | Search | siann against FAISS |
 | --- | --- |
-| Exact, CPU | **1.05-11x** on an M3 Max, every metric; L1 and L-infinity **up to 36x** on Linux |
+| Exact, CPU | **1.05-11x** on an M3 Max, every metric; L1 **1.5-5x** on Linux |
 | Graph, CPU, recall 0.95 | **1.1-1.7x** on an M3 Max, against FAISS's HNSW built and stored at its fastest |
 | Approximate, GPU batches | **2.4-36x** on an M3 Max, **1.3-3.1x** on an NVIDIA T4, against FAISS's GPU IVF |
-| Exact L1 and L-infinity, GPU | **13-36x** on an M3 Max (FAISS has no GPU path for them), **1.1-1.4x** on a T4 |
+| Exact L1, GPU | **13-17x** on an M3 Max (FAISS has no GPU there), **1.1-1.4x** on a T4 |
 
 Neither FAISS nor cuVS runs on a TPU, where siann's exact search runs at 1.5-2.5 times PyTorch's own
 ([BACKENDS](BACKENDS.md#pytorch-tpu)). [BENCHMARKS](BENCHMARKS.md) has every case, including those where FAISS is
