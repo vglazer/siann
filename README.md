@@ -13,7 +13,9 @@
 or takes HNSW graphs from FAISS and CAGRA graphs from cuVS (and writes any of them back in either library's format),
 and searches them with one engine, so graphs and search methods can be compared apart; its searches stop once their answer has settled, which neither FAISS nor cuVS can do.
 An HNSW graph you built with FAISS, served by siann, searches 1.9-5.4 times as fast as through FAISS at the same
-recall. CPUs, Apple and NVIDIA GPUs, Google's TPUs.
+recall. CPUs, Apple and NVIDIA GPUs, Google's TPUs. For dense vectors in memory on one machine, up to tens of
+millions of them; for compressed indexes, filtering by metadata or collections larger than memory, FAISS or a
+vector database fits better.
 
 Start with the [quickstart notebook](https://github.com/vglazer/siann/blob/main/examples/quickstart.ipynb).
 
@@ -130,12 +132,6 @@ let found = index.search(&queries, 10)?;                         // each query's
 let exact = index.search_with(&queries, 10, siann::Method::Exact)?;
 println!("{:?} {:?}", &found.ids[..10], &found.scores[..10]);
 ```
-
-## Scope
-
-siann searches dense vectors in memory on one machine, up to tens of millions of vectors. It has no compressed
-indexes and no filtering by metadata; for collections far larger than memory, or filtered search, FAISS or a vector
-database fits better.
 
 ## Documentation
 
