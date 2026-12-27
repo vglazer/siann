@@ -28,6 +28,8 @@ Start with the [quickstart notebook](https://github.com/vglazer/siann/blob/main/
 - **Carry graphs between FAISS and cuVS:** either kind written as FAISS's `IndexHNSWCagra` or in cuVS's CAGRA format,
   so FAISS's HNSW graphs run on cuVS's GPU search and cuVS's graphs on FAISS's CPU search
   ([PLUGINS](PLUGINS.md#carrying-graphs-between-libraries)).
+- **A Mac is a first-class platform:** siann builds and searches graphs on Apple's GPU, with its own Metal kernels,
+  where FAISS runs on the CPU alone.
 - **Compare graphs and search methods apart:** both kinds run on the same engine with the same search methods, so a
   difference in speed or recall is the graph's or the method's, not the library's.
 - **The same answer on each device:** siann's own kernels (Rust on the CPU, [Metal](https://developer.apple.com/metal/)
@@ -49,6 +51,7 @@ kept. `stop=` chooses a rule or fixes its settings ([IMPLEMENTATION](IMPLEMENTAT
 
 ## How it compares
 
+Performance is a focus, though not the goal: a platform for studying graph search has to be fast enough to use.
 siann's speed against [FAISS](https://github.com/facebookresearch/faiss), each in its fastest configuration, at the
 same neighbors (exact search) or the same recall (approximate):
 
