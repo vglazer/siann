@@ -19,6 +19,8 @@ name: Release
 #   rehearsal publishes its own development release, VERSION.devN with N the run number, since an index
 #   accepts each version only once. crates.io has no test registry: a rehearsal packages and builds the crate
 #   as crates.io would (cargo publish --dry-run) and uploads nothing.
+# - If a release reached PyPI but not crates.io: run it by hand with crate_tag set to the release's tag, which
+#   publishes that tag's crate alone, once PyPI has the version.
 # - A release skips the CI tests when a rehearsal with wheels "all" passed them on its commit, or on an
 #   ancestor differing only in this file and scripts/find_rehearsal.py (which decides); otherwise it runs them.
 #
@@ -30,7 +32,7 @@ name: Release
 on:
   release:
     types: [published]
-  # by hand: the build checked (publish "none"), or a rehearsal that publishes to TestPyPI
+  # by hand: the build checked (publish "none"), a rehearsal that publishes to TestPyPI, or a released tag's crate
   workflow_dispatch:
     inputs:
       publish:
@@ -44,6 +46,11 @@ on:
         type: choice
         options: [all, linux-x86_64]
         default: all
+      crate_tag:
+        description: "A released tag (e.g. v4.0.0) already on PyPI whose crate crates.io lacks: publishes that crate
+          from the tag and runs nothing else (leave empty otherwise)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -94,14 +101,14 @@ jobs:
     # development build relies on its commit's CI
     needs: [rehearsal]
     if: >-
-      !cancelled() && (inputs.wheels == 'all'
+      !cancelled() && !inputs.crate_tag && (inputs.wheels == 'all'
       || (github.event_name == 'release' && needs.rehearsal.outputs.rehearsed != 'true'))
     uses: ./.github/workflows/ci.yml
 
   wheels:
     needs: [check-version, tests]
     if: >-
-      !cancelled() && needs.check-version.result == 'success'
+      !cancelled() && !inputs.crate_tag && needs.check-version.result == 'success'
       && (needs.tests.result == 'success' || needs.tests.result == 'skipped')
     name: Wheel (${{ matrix.os }}, ${{ matrix.target }})
     runs-on: ${{ matrix.os }}
@@ -196,7 +203,7 @@ jobs:
     name: Source distribution
     needs: [check-version, tests]
     if: >-
-      !cancelled() && (github.event_name == 'release' || inputs.wheels == 'all')
+      !cancelled() && !inputs.crate_tag && (github.event_name == 'release' || inputs.wheels == 'all')
       && needs.check-version.result == 'success'
       && (needs.tests.result == 'success' || needs.tests.result == 'skipped')
     runs-on: ubuntu-latest
@@ -255,7 +262,9 @@ jobs:
 
   crate-rehearsal:
     name: Package the crate as crates.io would (cargo publish --dry-run)
-    if: github.event_name == 'workflow_dispatch' && inputs.wheels == 'all'
+    if: >-
+      !cancelled() && !inputs.crate_tag && github.event_name == 'workflow_dispatch' && inputs.wheels == 'all'
+      && needs.wheels.result == 'success' && needs.sdist.result == 'success'
     needs: [wheels, sdist]
     runs-on: ubuntu-latest
     defaults:
@@ -268,8 +277,11 @@ jobs:
 
   crate:
     name: Publish the crate to crates.io
-    if: github.event_name == 'release'
-    # after PyPI: the crate is published only once the wheels are
+    # after PyPI: the crate is published only once the wheels are; by hand, a released tag's crate (crate_tag).
+    # Explicit results: GitHub skips a job without !cancelled() whenever a job before it was skipped (the tests).
+    if: >-
+      !cancelled() && ((github.event_name == 'release' && needs.publish.result == 'success')
+      || (github.event_name == 'workflow_dispatch' && inputs.crate_tag))
     needs: [publish]
     runs-on: ubuntu-latest
     # must match the environment name in the trusted publisher settings on crates.io
@@ -283,6 +295,24 @@ jobs:
         working-directory: crates/siann
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.crate_tag || github.ref }}
+      - name: A released tag's crate only once PyPI has that version
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TAG: ${{ inputs.crate_tag }}
+        run: |
+          version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          if [ "v${version}" != "${TAG}" ]; then
+            echo "::error::crates/siann/Cargo.toml at ${TAG} has version ${version}"
+            exit 1
+          fi
+          files=$(curl -sf "https://pypi.org/pypi/siann/${version}/json" | python3 -c "import json,sys; print(len(json.load(sys.stdin)['urls']))")
+          if [ -z "${files}" ] || [ "${files}" = "0" ]; then
+            echo "::error::PyPI has no siann ${version}: publish the release first"
+            exit 1
+          fi
+          echo "PyPI has siann ${version} (${files} files): publishing its crate from ${TAG}"
       - uses: dtolnay/rust-toolchain@stable
       - uses: rust-lang/crates-io-auth-action@v1
         id: auth
