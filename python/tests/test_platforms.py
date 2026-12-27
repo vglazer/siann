@@ -92,3 +92,13 @@ def test_the_notebooks_install_the_lockfile_s_versions():
         text = p.read_text(encoding="utf-8")
         assert not re.search(r'pip\("(h5py|pytest|numpy|scipy)"', text), f"{p.name} installs a package unpinned"
 
+
+
+def test_the_readme_states_the_tested_versions():
+    """The README's table of tested and allowed versions is what scripts/tested_versions.py writes from
+    platforms.json, uv.lock and pyproject.toml: rerun it after changing any of them."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("tested_versions", ROOT / "scripts" / "tested_versions.py")
+    tv = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tv)
+    assert tv.current((ROOT / "README.md").read_text(encoding="utf-8")) == tv.table(ROOT)

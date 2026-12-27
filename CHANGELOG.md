@@ -17,6 +17,11 @@ serving API) changes only with a new major version. Earlier releases are describ
 - **The README lists each platform's support:** macOS on Apple silicon, Linux on x86-64 and ARM, and Windows on x86-64
   supported and tested; Google Cloud TPU VMs experimental; AMD GPUs on Linux (PyTorch's ROCm builds) possible in
   principle but untested.
+- **The README states the versions siann is tested with** (Python 3.13 for the whole suite, 3.12 and 3.14 for each
+  wheel's smoke test; PyTorch 2.14.1 with Triton 3.8.0; NumPy, MLX, JAX, TorchTPU, cuVS and Rust) beside the versions
+  installing siann allows, and why newer ones are untested: siann's NVIDIA code is checked in Kaggle's sessions, whose
+  Python 3.13 cannot install PyTorch 2.15 with its Triton, so every run holds that set. Written from the files that
+  set the versions (`scripts/tested_versions.py`), so it cannot drift.
 - **Releases:** the crate is checked as crates.io would (`cargo publish --dry-run`) before anything is published; a
   rehearsal takes its development number from the maintainer, so the macOS wheel built on the Mac and the wheels built
   by GitHub share a version.

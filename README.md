@@ -90,6 +90,29 @@ The CPU engine is Rust inside the wheels, its BLAS built in.
 | Linux, AMD GPUs (ROCm) | in principle (PyTorch's ROCm builds run Triton, which siann's NVIDIA path uses), untested: expect sharp edges |
 | Windows, x86-64 | supported and tested: a wheel (needs AVX2); the CPU |
 
+siann is tested with one set of versions, on every platform it is tested on and in the GPU sessions alike; installing siann
+allows newer ones, which are untested:
+
+<!-- tested versions: scripts/tested_versions.py writes this table; edit the files it reads -->
+| | Tested with | Allowed |
+| --- | --- | --- |
+| Python | 3.13 (the whole test suite); 3.12 and 3.14 (each wheel's smoke test) | 3.12 or later |
+| NumPy | 2.5.5 | 2.5.5 or later |
+| MLX (Apple's GPU) | 0.32.4 | 0.32.4 or later |
+| PyTorch (NVIDIA GPUs; Apple's GPU through MPS) | 2.14.1 (on NVIDIA its CUDA 13.0 build) | 2.14.1 or later |
+| Triton (siann's NVIDIA kernels) | 3.8.0 (the one PyTorch 2.14.1 pins) | the one PyTorch pins |
+| JAX, TorchTPU (Google's TPUs) | 0.12.1, 0.3.0 | 0.11 or later, 0.2 or later |
+| cuVS (the NVIDIA plug-in) | 26.06 | one whose CAGRA files are format 5 or 6 (PLUGINS) |
+| Rust (building from source) | 1.100.0 | 1.88 or later |
+<!-- end of tested versions -->
+
+Newer than tested is a gap, not a promise: siann's NVIDIA code is checked on real GPUs in Kaggle's sessions, whose
+images run Python 3.13, and PyTorch 2.15 cannot be installed there with its Triton (it needs Triton 3.9, which has
+no wheel for Python 3.13 on Linux). So every run of siann's, the Mac's and CI's included, holds Python at 3.13 and
+PyTorch at 2.14.1, the newest set Kaggle can run, rather than test one set here and another there. Python 3.12 and
+3.14 get each wheel's smoke test, not the whole suite; PyTorch 2.15 or later, and newer NumPy, MLX, JAX or TorchTPU,
+are untested.
+
 Elsewhere (an x86-64 processor without AVX2, a Mac with an Intel processor), `pip install --no-binary siann siann`
 builds siann from source for that machine, with a [Rust](https://rustup.rs) toolchain
 ([DEVELOPMENT](DEVELOPMENT.md#building-from-source)); such builds are untested.
