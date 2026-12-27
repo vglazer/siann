@@ -16,7 +16,9 @@ both libraries' formats, and searches them with one engine.
 **Its own GPU kernels, Apple's and NVIDIA's alike:** [Metal](https://developer.apple.com/metal/) on Apple's GPUs and
 [Triton](https://triton-lang.org) on NVIDIA's, given equal attention, beside Rust on the CPU, and
 [Pallas](https://docs.jax.dev/en/latest/pallas/) on Google's TPUs (experimental: exact search alone; AMD's GPUs
-through ROCm unverified; [PLATFORMS](PLATFORMS.md)).
+through ROCm unverified; [PLATFORMS](PLATFORMS.md)). They run under the framework you already use: the Metal kernels
+under MLX or PyTorch alike, and with PyTorch (`backend="torch"`) one framework reaches Apple's and NVIDIA's GPUs
+([BACKENDS](BACKENDS.md)).
 
 That makes siann a place to study graph search apart from any one platform, and to use new research before the
 flagship libraries do: its searches stop once their answer has settled, by published rules neither FAISS nor cuVS
