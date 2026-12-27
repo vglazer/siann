@@ -43,6 +43,19 @@ Start with the [quickstart notebook](https://github.com/vglazer/siann/blob/main/
   published rule (Adaptive Beam Search or Terminus), which neither FAISS nor cuVS has, where one pays, and each batch
   sent to the faster device; every choice can be overridden ([TUNING](TUNING.md), [IMPLEMENTATION](IMPLEMENTATION.md)).
 
+## How it is built
+
+A framework more than one implementation, its parts independent of each other:
+
+- **Rust is the engine, Python the glue:** every search runs in Rust (vectorized for AVX2 and FMA on x86-64, NEON on
+  ARM) or in siann's own GPU kernels; Python chooses, calibrates and calls them, and Rust alone serves a saved index
+  ([below](#rust)).
+- **Independent axes:** the CPU on macOS, Linux and Windows; the GPU hardware (Apple's, NVIDIA's, Google's TPUs); the
+  backend a GPU is reached through (MLX or PyTorch); plug-ins, other libraries' builders and searches beside siann's
+  own (cuVS).
+- **Extensible:** a backend implements one interface and a plug-in sits beside siann's own builder and search, so
+  others can be added ([BACKENDS](BACKENDS.md), [PLUGINS](PLUGINS.md)).
+
 ## How it compares
 
 Performance is a focus, though not the goal: a platform for studying graph search has to be fast enough to use.
@@ -60,19 +73,6 @@ Neither FAISS nor cuVS runs on a TPU, where siann's exact search runs at 1.5-2.5
 ([BACKENDS](BACKENDS.md#pytorch-tpu)). [BENCHMARKS](BENCHMARKS.md) has every case, including those where FAISS is
 faster (single queries on a GPU, exact L2 on NVIDIA, FAISS's HNSW in its default build on Linux), and the scripts
 that reproduce them.
-
-## How it is built
-
-A framework more than one implementation, its parts independent of each other:
-
-- **Rust is the engine, Python the glue:** every search runs in Rust (vectorized for AVX2 and FMA on x86-64, NEON on
-  ARM) or in siann's own GPU kernels; Python chooses, calibrates and calls them, and Rust alone serves a saved index
-  ([below](#rust)).
-- **Independent axes:** the CPU on macOS, Linux and Windows; the GPU hardware (Apple's, NVIDIA's, Google's TPUs); the
-  backend a GPU is reached through (MLX or PyTorch); plug-ins, other libraries' builders and searches beside siann's
-  own (cuVS).
-- **Extensible:** a backend implements one interface and a plug-in sits beside siann's own builder and search, so
-  others can be added ([BACKENDS](BACKENDS.md), [PLUGINS](PLUGINS.md)).
 
 ## Install
 
