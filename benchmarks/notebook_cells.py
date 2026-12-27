@@ -19,6 +19,7 @@ from pathlib import Path
 HERE = Path(__file__).parent
 
 SHELL = "from notebook_run import run\n\n_exit_code = run("     # how a shell step's body starts
+PARALLEL = "from notebook_run import run_jobs\n\n_exit_codes = run_jobs("     # and a parallel step's
 TOTAL = 300          # seconds: every notebook, run with Run All, finishes within this
 # a probe's --budget: what is left of the notebook's TOTAL, less a margin for the steps after it
 BUDGET = "{max(20, int(270 - (__import__('time').time() - NB_START)))}"
@@ -161,6 +162,21 @@ class Steps:
         assert '"""' not in command
         self._items.append(("step", title, minutes, f"{SHELL}{text})", optional))
 
+    def parallel(self, title, minutes, jobs, optional=False):
+        """A step running shell commands side by side, one per GPU (notebook_run.run_jobs: each pinned to its GPU,
+        the next started as one frees, every line labeled with its job): ``jobs`` is a list of (label, command),
+        ``minutes`` the step's expected wall time. Its outcome names the jobs that failed. Where there is one GPU or
+        none, the jobs run one after another."""
+        labels = [label for label, _ in jobs]
+        if not jobs or "" in labels or len(set(labels)) != len(labels):
+            raise ValueError(f"step {title!r}: a parallel step needs jobs with distinct, non-empty labels")
+        texts = []
+        for label, command in jobs:
+            command = pytest_flags(command, f"step {title!r}, job {label!r}")
+            assert '"""' not in command
+            texts.append(f"({label!r}, " + (f'f"""{command}"""' if "{" in command else repr(command)) + ")")
+        self._items.append(("step", title, minutes, f"{PARALLEL}[{', '.join(texts)}])", optional))
+
     def write(self, name, source):
         """A step writing a script to disk, with its size reported."""
         body = (f"source = {json.dumps(source)}\n"
@@ -248,7 +264,8 @@ class Steps:
 
     def _with_runner(self):
         """The items with notebook_run.py written before the first shell step (where there is one)."""
-        first = next((k for k, i in enumerate(self._items) if i[0] == "step" and i[3].startswith(SHELL)), None)
+        first = next((k for k, i in enumerate(self._items)
+                      if i[0] == "step" and i[3].startswith((SHELL, PARALLEL))), None)
         if first is None or "notebook_run.py" in self._written():
             return
         source = (HERE / "notebook_run.py").read_text(encoding="utf-8")
@@ -267,7 +284,7 @@ class Steps:
         """Refuses a Python step with an IPython shell line ("!command") or magic ("%..."): it would run outside
         notebook_run.run (no heartbeat, no noise filter, no exit code in the summary). Give it as a shell step."""
         for item in self._items:
-            if item[0] == "step" and not item[3].startswith(SHELL):
+            if item[0] == "step" and not item[3].startswith((SHELL, PARALLEL)):
                 bad = [line.strip() for line in item[3].splitlines() if line.lstrip().startswith(("!", "%"))]
                 if bad:
                     raise ValueError(f"step {item[1]!r} runs {bad[0]!r} outside the runner: make it a shell step "
@@ -309,9 +326,14 @@ class Steps:
                     f"print(f\"step {k} of {n}{tag}: {title}, {took}: started "
                     f"{{__import__('time').strftime('%H:%M:%S UTC', __import__('time').gmtime(_t0))}} "
                     f"({{(_t0 - NB_START) / 60:.1f}} min into the notebook's {self.total // 60})\", flush=True)\n")
-            shell = body.startswith(SHELL)
-            outcome = ("(\"ok\" if globals().get(\"_exit_code\", 0) == 0 else "
-                       "f\"FAILED (exit code {globals().get('_exit_code')})\")") if shell else "\"ok\""
+            if body.startswith(SHELL):
+                outcome = ("(\"ok\" if globals().get(\"_exit_code\", 0) == 0 else "
+                           "f\"FAILED (exit code {globals().get('_exit_code')})\")")
+            elif body.startswith(PARALLEL):
+                outcome = ("(\"ok\" if all(c == 0 for c in _exit_codes.values()) else \"FAILED (\" + \", \".join("
+                           "f\"{j}: exit code {c}\" for j, c in _exit_codes.items() if c) + \")\")")
+            else:
+                outcome = "\"ok\""
             tail = (f"\nSTEP_RESULTS = globals().get(\"STEP_RESULTS\", {{}})\n"
                     f"STEP_RESULTS[{k}] = ({title!r}, {outcome})\n"
                     f"print(f\"step {k} of {n}: {title}: {{STEP_RESULTS[{k}][1]}}, done "

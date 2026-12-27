@@ -156,6 +156,24 @@ def test_run_turns_the_kernels_diagnostics_on(capsys):
     assert unstamped(capsys.readouterr().out).strip() == "1 1 1"
 
 
+def _still_running(marker: str) -> bool:
+    """Whether a process whose command line names ``marker`` is alive: /proc where it exists (Linux; the container
+    has no pgrep), pgrep elsewhere (macOS)."""
+    import os
+    import subprocess
+    if os.path.isdir("/proc"):
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                with open(f"/proc/{pid}/cmdline", "rb") as f:
+                    if marker.encode() in f.read():
+                        return True
+            except OSError:
+                continue
+        return False
+    return bool(subprocess.run(["pgrep", "-f", marker], capture_output=True, text=True, encoding="utf-8",
+                               check=False).stdout.strip())
+
+
 @posix_runner
 def test_run_leaves_nothing_running_when_interrupted():
     """A cell stopped mid-command: the command's whole process group is killed, nothing left on the GPU."""
@@ -167,9 +185,7 @@ def test_run_leaves_nothing_running_when_interrupted():
     timer.start()
     with pytest.raises(KeyboardInterrupt):
         notebook_run.run(f"bash -c 'exec -a {marker} sleep 30'")
-    import subprocess
-    left = subprocess.run(["pgrep", "-f", marker], capture_output=True, text=True, encoding="utf-8", check=False).stdout.strip()
-    assert not left
+    assert not _still_running(marker)
 
 
 def test_steps_and_patch_cells_start_no_threads_of_their_own():
@@ -333,3 +349,137 @@ def test_a_shell_line_inside_a_python_step_is_refused():
     ok = notebook_cells.Steps()
     ok.shell("Probe", 1, "python -u probe.py")
     ok.cells()
+
+
+def _meet(me, other, folder):
+    """A job that marks itself started, then succeeds only if the other job starts within 5 s: both succeed only
+    when they run at the same time."""
+    return (f"touch {folder}/{me}; met=3; for i in $(seq 50); do [ -f {folder}/{other} ] && {{ met=0; break; }}; "
+            f"sleep 0.1; done; [ $met = 0 ] || exit 3")
+
+
+@posix_runner
+def test_jobs_on_two_gpus_run_at_the_same_time_each_pinned_to_its_own(tmp_path, capsys):
+    codes = notebook_run.run_jobs([("glove", _meet("a", "b", tmp_path) + "; echo gpu=$CUDA_VISIBLE_DEVICES"),
+                                   ("sift", _meet("b", "a", tmp_path) + "; echo gpu=$CUDA_VISIBLE_DEVICES")],
+                                  devices=["0", "1"])
+    assert codes == {"glove": 0, "sift": 0}
+    out = unstamped(capsys.readouterr().out)
+    assert "[glove, GPU 0] gpu=0" in out and "[sift, GPU 1] gpu=1" in out
+    assert "> glove, GPU 0: started" in out and "> sift, GPU 1: ok in" in out
+
+
+@posix_runner
+def test_jobs_beyond_the_gpus_wait_for_one_to_free(tmp_path, capsys):
+    """Three jobs on two GPUs: the third starts when a GPU frees; on one device they run one after another (so the
+    two that wait for each other cannot meet: the first fails, which shows they did not overlap)."""
+    codes = notebook_run.run_jobs([("a", "sleep 0.5"), ("b", "sleep 0.5"), ("c", "echo third on $CUDA_VISIBLE_DEVICES")],
+                                  devices=["0", "1"])
+    assert codes == {"a": 0, "b": 0, "c": 0}
+    assert re.search(r"\[c, GPU [01]\] third on [01]", unstamped(capsys.readouterr().out))
+    one = notebook_run.run_jobs([("x", _meet("x", "y", tmp_path)), ("y", _meet("y", "x", tmp_path))], devices=["0"])
+    assert one == {"x": 3, "y": 0}
+
+
+@posix_runner
+def test_a_failed_job_leaves_the_others_running_and_is_named(capsys):
+    codes = notebook_run.run_jobs([("bad", "echo oops; exit 2"), ("good", "sleep 0.3; echo fine")], devices=["0", "1"])
+    assert codes == {"bad": 2, "good": 0}
+    out = unstamped(capsys.readouterr().out)
+    assert "> bad, GPU 0: FAILED (exit code 2)" in out and "[good, GPU 1] fine" in out
+
+
+@posix_runner
+def test_run_jobs_leaves_nothing_running_on_any_gpu_when_interrupted():
+    import os
+    import signal
+    import threading
+    marker = f"siann-orphans-{os.getpid()}"
+    timer = threading.Timer(1.0, lambda: os.kill(os.getpid(), signal.SIGINT))
+    timer.start()
+    with pytest.raises(KeyboardInterrupt):
+        notebook_run.run_jobs([(g, f"bash -c 'exec -a {marker}-{g} sleep 30'") for g in ("one", "two")],
+                              devices=["0", "1"])
+    assert not _still_running(marker)
+
+
+def test_the_gpus_come_from_nb_gpus_or_nvidia_smi(monkeypatch):
+    monkeypatch.setenv("NB_GPUS", "0, 1")
+    assert notebook_run.gpus() == ["0", "1"]
+    monkeypatch.setenv("NB_GPUS", "")
+    assert notebook_run.gpus() == [None]                    # none: one slot, the machine as it is
+
+
+@posix_runner
+def test_a_parallel_step_records_each_job_and_names_the_failed(monkeypatch, capsys):
+    """The generated cell itself, run as the notebook runs it, on two stand-in GPUs."""
+    monkeypatch.setenv("NB_GPUS", "0,1")
+    s = notebook_cells.Steps()
+    s.parallel("Checks", 1, [("glove", "echo glove done"), ("sift", "echo sift failed; exit 4")])
+    cells = ["".join(c["source"]) for c in s.cells() if c["cell_type"] == "code"]
+    step = next(c for c in cells if ": Checks (" in c.splitlines()[0])
+    assert "Write notebook_run.py" in cells[0]                 # the runner written before the parallel step
+    g = {}
+    exec(compile(step, "step", "exec"), g)  # noqa: S102 - the generated step, as the notebook runs it
+    assert g["STEP_RESULTS"][2] == ("Checks", "FAILED (sift: exit code 4)")
+    assert re.search(r"^\d\d:\d\d:\d\d \[glove, GPU 0\] glove done$", capsys.readouterr().out, re.MULTILINE)
+
+
+def test_a_parallel_step_needs_distinct_labels():
+    s = notebook_cells.Steps()
+    with pytest.raises(ValueError, match="distinct"):
+        s.parallel("Twice", 1, [("a", "true"), ("a", "true")])
+    with pytest.raises(ValueError, match="distinct"):
+        s.parallel("None", 1, [])
+
+
+@posix_runner
+def test_the_heartbeat_names_every_running_job(capsys):
+    assert notebook_run.run_jobs([("a", "sleep 2.5"), ("b", "sleep 2.5")], devices=["0", "1"], heartbeat=1) == \
+        {"a": 0, "b": 0}
+    beats = [line for line in unstamped(capsys.readouterr().out).splitlines() if line.startswith(". still running")]
+    assert beats and all("a, GPU 0 " in b and " | b, GPU 1 " in b and "without a line" in b for b in beats)
+
+
+@posix_runner
+def test_the_leftover_check_sees_a_live_process():
+    """The control for the interrupt tests: their check finds a process that is running, and not once it is gone."""
+    import os
+    import subprocess
+    marker = f"siann-live-check-{os.getpid()}"
+    p = subprocess.Popen(["bash", "-c", f"exec -a {marker} sleep 30"])
+    try:
+        deadline = __import__("time").time() + 5
+        while not _still_running(marker) and __import__("time").time() < deadline:
+            __import__("time").sleep(0.05)
+        assert _still_running(marker)
+    finally:
+        p.kill()
+        p.wait()
+    assert not _still_running(marker)
+
+
+def test_the_gpu_check_records_a_pass_only_with_every_dataset_checked(tmp_path, monkeypatch):
+    """GloVe and SIFT are checked side by side, so each saves its widths to a file of its own (one shared file,
+    read and rewritten by both, could lose one's), and a dataset whose results are missing fails the record."""
+    import nvidia_gpu_check as g
+    monkeypatch.setattr(g, "WORK", tmp_path)
+    g.save_results("glove", [{"width": 10, "pass": True}])
+    assert g.load_results() == ({"glove": [{"width": 10, "pass": True}]}, False)      # sift not checked: no pass
+    g.save_results("sift", [{"width": 10, "pass": True}, {"width": 16, "pass": False}])
+    assert g.load_results()[1] is False                                              # a failed width
+    g.save_results("sift", [{"width": 10, "pass": True}])
+    assert g.load_results()[1] is True
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["results_glove.json", "results_sift.json"]
+
+
+def test_the_correctness_notebook_checks_its_datasets_side_by_side():
+    """The generator's steps, without its build check (which needs GitHub and TestPyPI): GloVe and SIFT built, then
+    checked, each as one parallel step over the datasets the record requires."""
+    import make_notebook_nvidia_check as m
+    import nvidia_gpu_check as g
+    s = m.steps("4.0.0.dev99", "0" * 40)
+    cells = ["".join(c["source"]) for c in s.cells() if c["cell_type"] == "code"]
+    parallel = [c for c in cells if notebook_cells.PARALLEL in c]
+    assert len(parallel) == 2 and m.DATASETS == g.DATASETS
+    assert all(f"('{name}', 'python -u nvidia_gpu_check.py " in c for c in parallel for name in g.DATASETS)

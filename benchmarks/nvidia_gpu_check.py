@@ -25,6 +25,7 @@ from pathlib import Path
 import numpy as np
 
 WORK = Path("gpu_check")
+DATASETS = ("glove", "sift")   # the record passes only with every one checked (the notebook checks them side by side)
 DEVICE = __import__("os").environ.get("SIANN_CHECK_DEVICE", "cuda")      # "cpu" for a dry run through the interpreter
 SIZE = int(__import__("os").environ.get("SIANN_CHECK_N", "0"))            # the first SIZE vectors (0: all)
 QUERIES = int(__import__("os").environ.get("SIANN_CHECK_Q", "1000"))
@@ -122,10 +123,7 @@ def check(name: str) -> None:
         results.append(r)
         ok = r.get("pass", False)
         print(f"{stamp()} {name} width {width:4d}: {'pass' if ok else 'FAIL'}: {r.get('why', '')}", flush=True)
-    path = WORK / "results.json"
-    done = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    done[name] = results
-    path.write_text(json.dumps(done, indent=1), encoding="utf-8")
+    save_results(name, results)
     print(f"{stamp()} {name}: {sum(r.get('pass', False) for r in results)} of {len(results)} widths pass", flush=True)
     if not all(r.get("pass", False) for r in results):
         sys.exit(1)                           # a failing width fails the step, so the summary shows it
@@ -153,13 +151,30 @@ def _limited(name: str, width: int) -> dict:
     return res
 
 
+def save_results(name: str, results: list[dict]) -> None:
+    """One dataset's widths, in a file of its own: the datasets are checked side by side, one per GPU, and a file
+    they shared (read, updated, written) could lose one's results."""
+    WORK.mkdir(exist_ok=True)
+    (WORK / f"results_{name}.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
+
+
+def load_results() -> tuple[dict, bool]:
+    """Every dataset's widths, and whether the record may pass: every dataset in DATASETS checked, every width passed
+    (a dataset missing, its check never finished, fails the record rather than leaving it out)."""
+    results = {name: json.loads((WORK / f"results_{name}.json").read_text(encoding="utf-8"))
+               for name in DATASETS if (WORK / f"results_{name}.json").exists()}
+    passed = set(results) == set(DATASETS) and all(r.get("pass", False) for rs in results.values() for r in rs)
+    return results, passed
+
+
 def record(commit: str, build_name: str) -> None:
     import siann
 
     import torch
     import triton
-    results = json.loads((WORK / "results.json").read_text(encoding="utf-8"))
-    passed = all(r.get("pass", False) for rs in results.values() for r in rs)
+    results, passed = load_results()
+    if set(results) != set(DATASETS):
+        print(f"{stamp()} not checked: {', '.join(sorted(set(DATASETS) - set(results)))}", flush=True)
     where = Path(siann.__file__).parent
     entry = {"commit": commit, "build": build_name, "date": time.strftime("%Y-%m-%d", time.gmtime()),
              "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "none (a dry run)",
