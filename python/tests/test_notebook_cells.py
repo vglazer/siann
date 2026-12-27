@@ -692,3 +692,30 @@ def test_numpy_s_distances_are_the_metrics():
                          ("cosine", -(q / np.linalg.norm(q, axis=1, keepdims=True))
                           @ (b / np.linalg.norm(b, axis=1, keepdims=True)).T)):
         np.testing.assert_allclose(tc._np_distances(q, b, metric), want, atol=1e-12)
+
+
+def test_the_apple_coverage_catches_a_wrong_gpu_answer(monkeypatch):
+    """On Apple's GPU (skipped elsewhere): the Apple backend passes a correct exact search on each framework and fails
+    one whose GPU result is off, naming the framework."""
+    import siann
+
+    import kernel_coverage as tc
+
+    apple = tc.BACKENDS["apple"]
+    if not apple.frameworks():
+        pytest.skip("no Apple GPU framework (MLX, or PyTorch with MPS)")
+    monkeypatch.setattr(tc, "SCALE", "small")
+    exact = {"id": 0, "kind": "exact", "metric": "l1", "d": 33, "n": 500, "k": 10, "nq": 5}
+    ok, why = apple.check(exact, "mps")
+    assert ok, why
+    real = siann.Index.search
+
+    def gpu_off(self, xq, k, device=None, **kw):
+        r = real(self, xq, k, device=device, **kw)
+        if device == "gpu":
+            r.indices[:, -1] = (r.indices[:, -1] + 1) % self.n
+        return r
+    monkeypatch.setattr(siann.Index, "search", gpu_off)
+    ok, why = apple.check(exact, "mps")
+    assert not ok and why.split(":")[0] in ("mlx", "torch"), why
+    assert apple.supports({"kind": "dense"}) is False

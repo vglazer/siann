@@ -1,7 +1,8 @@
 """siann's kernels checked against a reference on the same data, one backend at a time (``--backend``), on one grid
 of units. The backends: "nvidia" (the default), every Triton kernel of siann's NVIDIA path against siann's CPU search; "cpu",
 siann's CPU search (every CPU path: exact search by its own kernel and by BLAS, the IVF's four paths, the graph)
-against NumPy in float64, an independent reference.
+against NumPy in float64, an independent reference; "apple", siann's Metal kernels on Apple's GPU through MLX and
+PyTorch's MPS backend against siann's CPU search.
 A unit a backend does not support is reported as a gap, not a failure.
 
 For NVIDIA: every Triton kernel checked against siann's CPU search, at real size and at
@@ -444,7 +445,159 @@ class Cpu(Backend):
         raise ValueError(u["kind"])
 
 
-BACKENDS = {b.name: b for b in (Nvidia(), Cpu())}
+# --- Apple's GPU against siann's CPU search ---------------------------------------------------------------------
+
+def _counted_function(module, name: str, label: str, hits: set) -> None:
+    """Replaces ``module.name`` by a wrapper that adds ``label`` to ``hits`` on each call (siann imports these at the
+    call, so the wrapper is what runs)."""
+    real = getattr(module, name)
+
+    def counted(*a, **kw):
+        hits.add(label)
+        return real(*a, **kw)
+    setattr(module, name, counted)
+
+
+def _graph_gap(found, ref, truth, width) -> tuple[bool, float, float, float]:
+    """Whether a graph search's recall is within the reference's from width COMPARABLE: allowed the larger of the
+    tolerance and three standard errors of the paired per-query difference (the two start from other nodes)."""
+    per = np.array([[len(set(a) & set(t)) / len(t) for a, t in zip(f, truth)] for f in (found, ref)])
+    got, want = per.mean(axis=1)
+    allowed = max(TOLERANCE, 3 * float(np.std(per[1] - per[0], ddof=1)) / math.sqrt(len(truth)))
+    return width < COMPARABLE or want - got <= allowed, float(got), float(want), allowed
+
+
+class Apple(Backend):
+    """siann's Metal kernels on Apple's GPU, through each framework installed (MLX, and PyTorch's MPS backend), against
+    siann's CPU search: exact search, the IVF's two GPU scans (query-major and list-major), the graph search, and a
+    calibrated graph index searched on the GPU. Counted at siann's entry points for each (``exact_mlx.mlx_knn``,
+    ``torch_kernels.torch_knn``, the GPU IVFs' scans, ``graph_metal``'s searches). The dense selection kernel is
+    NVIDIA's: a gap. Lists other than bytes are float16 on the GPU, so the IVF is compared by recall there."""
+    name = "apple"
+    kernels: ClassVar[dict[str, str]] = {
+        "mlx exact": "exact_mlx.py", "mlx ivf query": "ivf_mlx.py", "mlx ivf list": "ivf_mlx.py",
+        "mlx graph": "graph_metal.py", "mps exact": "torch_kernels.py", "mps ivf query": "ivf_torch.py",
+        "mps ivf list": "ivf_torch.py", "mps graph": "graph_metal.py"}
+
+    def __init__(self):
+        self.hits: set = set()
+
+    def device(self) -> str:
+        return "mps"
+
+    def frameworks(self) -> list[str]:
+        from siann import _backends
+        return [b for b in ("mlx", "torch") if _backends.get(b).available()
+                and (b == "mlx" or _backends.get(b).device() == "mps")]
+
+    def count(self, hits: set) -> None:
+        from siann import exact_mlx, graph_metal, ivf_mlx, ivf_torch, torch_kernels
+        self.hits = hits
+        _counted_function(exact_mlx, "mlx_knn", "mlx exact", hits)
+        _counted_function(torch_kernels, "torch_knn", "mps exact", hits)
+        _counted_function(graph_metal, "mlx_search", "mlx graph", hits)
+        _counted_function(graph_metal, "torch_search", "mps graph", hits)
+        for cls, fw in ((ivf_mlx.GpuIVF, "mlx"), (ivf_torch.TorchIVF, "mps")):
+            for method, what in (("search", "query"), ("search_list_major", "list")):
+                real = getattr(cls, method)
+
+                def counted(self_, *a, _real=real, _label=f"{fw} ivf {what}", **kw):
+                    hits.add(_label)
+                    return _real(self_, *a, **kw)
+                setattr(cls, method, counted)
+
+    def supports(self, u: dict) -> bool:
+        return u["kind"] != "dense"
+
+    def check(self, u: dict, device: str) -> tuple[bool, str]:
+        import siann
+        frameworks = self.frameworks()
+        if not frameworks:
+            return False, "no Apple GPU framework found (MLX, or PyTorch with MPS)"
+        notes = []
+        for fw in frameworks:
+            ok, why = self._check(siann, u, fw)
+            if not ok:
+                return False, f"{fw}: {why}"
+            notes.append(f"{fw}: {why}")
+        return True, "; ".join(notes)
+
+    def _check(self, siann, u: dict, fw: str) -> tuple[bool, str]:
+        if u["kind"] == "exact":
+            xb, xq = _data(u)
+            index = siann.Index(xb, u["metric"], backend=fw)
+            gpu, cpu = index.search(xq, u["k"], device="gpu"), index.search(xq, u["k"], device="cpu")
+            return _same_results(index, xq, gpu.indices, cpu.indices, u["n"], u["k"])
+        if u["kind"] == "ivf":
+            from siann._ivf import IVF
+            xb, xq = _data(u, integers=u["storage"] == "uint8")
+            ivf = IVF(xb, u["metric"], max(4, int(math.sqrt(u["n"]))), "uint8" if u["storage"] == "uint8" else "float",
+                      "cpu", gpu=fw)
+            exact, notes = siann.Index(xb, u["metric"]), []
+            for k, nprobe in ((10, 8), (64, 32)):
+                want = ivf.search(xq, k, nprobe, "cpu-query")
+                for path in ("gpu-query", "gpu-list"):
+                    got = ivf.search(xq, k, nprobe, path)
+                    if u["storage"] == "uint8":
+                        ok, why = _same_results(exact, xq, got, want, u["n"], k)
+                        if not ok:
+                            return False, f"{path} k {k} nprobe {nprobe}: {why}"
+                        continue
+                    truth = exact.search(xq, k).indices          # float16 lists on the GPU: by recall
+                    rg, rc = _recall(got, truth), _recall(want, truth)
+                    if not (((got >= 0) & (got < u["n"])).all() and all(len(set(r)) == k for r in got)):
+                        return False, f"{path} k {k}: ids out of range or repeated"
+                    if rg < rc - 0.01:
+                        return False, f"{path} k {k} nprobe {nprobe}: recall {rg:.4f} on the GPU, {rc:.4f} on the CPU"
+                notes.append(f"k {k}: both scans as the CPU's")
+            return True, "; ".join(notes)
+        if u["kind"] == "graph":
+            from siann import graph_metal
+            from siann._backends import to_torch
+            from siann._cpu import graph_candidates
+            from siann._graph_build import build_links
+            xb, xq = _data(u)
+            links, _ = build_links(xb, u["metric"], 64, device="cpu", gpu=None)
+            links64 = np.ascontiguousarray(links, dtype=np.int64)
+            truth = siann.Index(xb, u["metric"]).search(xq, 10).indices
+            rows, lk = xb.astype(np.float16), np.ascontiguousarray(links, dtype=np.int32)   # as siann's GPU copy
+            if fw == "mlx":
+                import mlx.core as mx
+                x_dev, links_dev = mx.array(rows), mx.array(lk)
+            else:
+                x_dev, links_dev = to_torch(rows, "mps"), to_torch(lk, "mps")
+            notes = []
+            for width in (16, 64, 200):
+                e = graph_metal.entries(len(xb), width)
+                if fw == "mlx":
+                    import mlx.core as mx
+                    found = graph_metal.mlx_search(x_dev, links_dev, mx.array(e), xq, 10, width, u["metric"])
+                else:
+                    found = graph_metal.torch_search(x_dev, links_dev, to_torch(e, "mps"), xq, 10, width, u["metric"],
+                                                     "float16")
+                cpu = np.asarray(graph_candidates(xb, links64, u["metric"], xq, 10, width))[:, :10]
+                if not (((found >= 0) & (found < u["n"])).all() and all(len(set(r)) == 10 for r in found)):
+                    return False, f"width {width}: ids out of range or repeated"
+                ok, rg, rc, allowed = _graph_gap(found, cpu, truth, width)
+                if not ok:
+                    return False, f"width {width}: recall {rg:.4f} on the GPU, {rc:.4f} on the CPU (allowed {allowed:.3f})"
+                notes.append(f"width {width}: {rg:.3f} (CPU {rc:.3f})")
+            return True, "; ".join(notes)
+        if u["kind"] == "graph-index":
+            xb, xq = _data(u)
+            rng = np.random.default_rng(10_000 + u["id"])
+            calib = rng.standard_normal((max(NQ, 50), u["d"]), dtype=np.float32)
+            index = siann.Index(xb, u["metric"], kind="graph", backend=fw, recall=GRAPH_TARGET,
+                                calibration_queries=calib)
+            gpu = index.search(xq, 10, device="gpu").indices
+            truth = siann.Index(xb, u["metric"]).search(xq, 10).indices
+            rg = _recall(gpu, truth)
+            ok = bool(((gpu >= 0) & (gpu < u["n"])).all()) and rg >= GRAPH_TARGET - GRAPH_MARGIN
+            return ok, f"recall {rg:.3f} on the GPU (target {GRAPH_TARGET}, margin {GRAPH_MARGIN})"
+        raise ValueError(u["kind"])
+
+
+BACKENDS = {b.name: b for b in (Nvidia(), Cpu(), Apple())}
 
 
 class _Counted:
