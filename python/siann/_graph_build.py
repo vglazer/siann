@@ -36,7 +36,7 @@ def knn_graph(x: np.ndarray, metric: str, k: int = KNN_K, nprobe: int = KNN_NPRO
     t = time.perf_counter()
     if ivf is None:
         storage = "uint8" if default_storage(x) == "uint8" else "float"
-        ivf = IVF(x, metric, default_nlist(n), storage, "gpu" if on_gpu and gpu == "mlx" else
+        ivf = IVF(x, metric, default_nlist(n), storage, "mlx" if on_gpu and gpu == "mlx" else
                   ("torch" if on_gpu else "cpu"), gpu=gpu)
     times["IVF"] = time.perf_counter() - t
     kk, probes = min(k + 1, n), min(nprobe, ivf.nlist)

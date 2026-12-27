@@ -36,9 +36,12 @@ def assign_metric(metric: str) -> str:
 
 
 def nearest(x: np.ndarray, c: np.ndarray, metric: str, device: str = "auto", tile: int = 4096) -> np.ndarray:
-    """Each row of x's nearest row of c by ``metric`` (int64), exactly: ``device`` "gpu" (MLX), "torch"
-    (PyTorch's MPS backend), "cpu", or "auto" (the GPU backend siann finds, otherwise the CPU)."""
+    """Each row of x's nearest row of c by ``metric`` (int64), exactly: ``device`` "mlx" (Apple's GPU through MLX),
+    "torch" (PyTorch's GPU), "cpu", or "auto" (the GPU backend siann finds, otherwise the CPU). "gpu", MLX's
+    former name here, is still accepted."""
     from . import _backends
+    if device == "gpu":
+        device = "mlx"
     if device == "auto":
         name = _backends.default()
         device = _backends.get(name).build_device if name else "cpu"

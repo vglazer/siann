@@ -229,7 +229,7 @@ def main() -> None:
         return
     from siann.ivf_build import build_lists
     xb, xq = load(a.dataset, a.queries)
-    built = build_lists(xb, a.nlist, a.metric, device="gpu")
+    built = build_lists(xb, a.nlist, a.metric, device="mlx")
     truth = engine.truth(xb, xq, K, a.metric)
     with tempfile.TemporaryDirectory() as work:
         np.savez(os.path.join(work, "lists.npz"), centroids=built.centroids, assign=built.assign,

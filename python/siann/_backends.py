@@ -4,8 +4,8 @@ Metal kernels through torch.mps.compile_shader. Each backend finds the same dist
 CPU; among vectors tied at the k-th distance it may return any, and siann.Index orders what it returns by exact
 score and index (python/tests/test_backends.py and benchmarks/check_kernels.py check them against NumPy).
 
-Operations: whether the backend finds a GPU, its name in the plan, the GPU's recommended working set (for the
-memory budget), emptying its buffer cache, a device copy of a collection and exact search on it (k nearest,
+Operations: whether the backend finds a GPU, its name in the plan, the GPU's recommended working set and the memory
+free now (for the memory budget), emptying its buffer cache, a device copy of a collection and exact search on it (k nearest,
 int64 indices), each row's nearest centroid (for building the IVF), and the GPU IVF over a built
 set of lists."""
 from __future__ import annotations
@@ -19,7 +19,7 @@ class Backend:
     """One GPU backend. Subclasses fill in each operation; ``name`` is the ``backend=`` value that selects it."""
 
     name = ""
-    build_device = ""            # what siann.ivf_build calls this backend's device ("gpu" for MLX, "torch")
+    build_device = ""            # what siann.ivf_build calls this backend's device ("mlx", "torch")
     max_tile = 256               # queries per exact-search call at most (fewer by the memory budget and siann._pace)
 
     def available(self) -> bool:
@@ -37,6 +37,11 @@ class Backend:
 
     def working_set(self) -> int | None:
         """The GPU's recommended working set in bytes, or None where the backend does not report one."""
+        return None
+
+    def free(self) -> int | None:
+        """GPU memory free for siann's next call, in bytes, read now; None where the backend does not report it
+        (Apple's GPU shares the machine's memory, so its working set is the bound there)."""
         return None
 
     def clear_cache(self) -> None:
@@ -73,7 +78,7 @@ class Backend:
 
 
 class MLX(Backend):
-    name, build_device = "mlx", "gpu"
+    name, build_device = "mlx", "mlx"
 
     @functools.cache  # noqa: B019 (one instance per process)
     def available(self) -> bool:
@@ -201,6 +206,18 @@ class Torch(Backend):
                 return int(torch.tpu.get_device_properties(0).hbm_bytes_per_chip)
             return int(torch.cuda.mem_get_info()[1]) if self.device() == "cuda" else None
         except Exception:  # noqa: BLE001 (no limit known)
+            return None
+
+    def free(self) -> int | None:
+        """On CUDA, what the driver reports free plus what PyTorch's allocator holds unused (its own cache, which
+        siann's next call can reuse): another process on the same GPU then gets smaller calls, not an
+        out-of-memory error."""
+        if self.device() != "cuda":
+            return None
+        try:
+            import torch
+            return int(torch.cuda.mem_get_info()[0] + torch.cuda.memory_reserved() - torch.cuda.memory_allocated())
+        except Exception:  # noqa: BLE001 (no reading: the working set bounds it)
             return None
 
     def clear_cache(self) -> None:

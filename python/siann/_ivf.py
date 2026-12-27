@@ -47,7 +47,7 @@ class IVF:
     def __init__(self, x: np.ndarray, metric: str, nlist: int, storage: str, device_for_build: str,
                  built=None, gpu: str | None = "mlx"):
         """Builds the lists, or takes them from ``built`` (a ``siann.ivf_build.Lists``, as when loading).
-        ``device_for_build`` is "gpu" (MLX), "torch" or "cpu"; ``gpu`` the GPU backend that searches ("mlx",
+        ``device_for_build`` is "mlx", "torch" or "cpu"; ``gpu`` the GPU backend that searches ("mlx",
         "torch")."""
         self.gpu_backend = gpu or "mlx"
         from .ivf_build import build_lists

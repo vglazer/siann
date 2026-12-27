@@ -3,7 +3,7 @@ that outgrows it swaps or stalls the system rather than failing. siann therefore
 each call's working memory stays within a budget, caps MLX's cache of freed buffers, and keeps an index whose
 GPU copy would not fit on the CPU. Splitting a search never changes its results: each query's depends on it
 alone. The budget depends on the machine, through the GPU's recommended working set (what Metal reports it
-can use without paging); the results do not."""
+can use without paging) and, on NVIDIA, the memory free at each call; the results do not."""
 from __future__ import annotations
 
 import functools
@@ -11,6 +11,7 @@ import functools
 GPU_BUDGET = 4 << 30      # a GPU call's working memory at most; larger calls are no faster (`gpu_chunks.py`)
 BUDGET_SHARE = 4          # and at most a quarter of the working set, on smaller machines
 FIT_SHARE = 2             # an index whose GPU copy exceeds half the working set stays on the CPU
+FREE_SHARE = 2            # and at most half the memory free now, where the backend reports it (NVIDIA)
 
 
 @functools.cache
@@ -21,9 +22,15 @@ def working_set(backend: str) -> int | None:
 
 
 def budget(backend: str) -> int:
-    """Bytes a GPU call may work in: GPU_BUDGET, or a quarter of the working set where that is smaller."""
+    """Bytes a GPU call may work in: GPU_BUDGET, or a quarter of the working set where that is smaller, or half the
+    memory free now where that is smaller still (read at each call: a GPU another process shares gets smaller calls
+    rather than an out-of-memory error; the T4 ran out in the quickstart while pytest's process held 11 of its 15
+    GiB). The results do not depend on it."""
+    from . import _backends
     ws = working_set(backend)
-    return GPU_BUDGET if ws is None else min(GPU_BUDGET, ws // BUDGET_SHARE)
+    cap = GPU_BUDGET if ws is None else min(GPU_BUDGET, ws // BUDGET_SHARE)
+    free = _backends.get(backend).free()
+    return cap if free is None else max(1, min(cap, free // FREE_SHARE))
 
 
 def fits(nbytes: int, backend: str) -> bool:

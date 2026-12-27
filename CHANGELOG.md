@@ -10,6 +10,11 @@ serving API) changes only with a new major version. Earlier releases are describ
   as L2 and inner-product ones were: an L1 graph FAISS built on a CPU is searched by siann on an NVIDIA GPU, or on
   Apple's, with the early-termination rules, where cuVS has no L1 graph search. siann's search of such a graph finds
   exactly what FAISS's own search finds at the same width, and FAISS reads and searches the files siann writes.
+- **On NVIDIA, exact search sizes its GPU calls from the memory free at each call,** as well as from the GPU's size:
+  a GPU another process shares gets smaller calls rather than an out-of-memory error. Results are unchanged.
+- **The IVF build's name for Apple's GPU through MLX is "mlx"** (`device=` of `siann.kmeans.kmeans`,
+  `siann.ivf_build.nearest` and `build_lists`), matching the MLX modules' names; "gpu", the former name, is still
+  accepted.
 
 ## 4.1.0
 

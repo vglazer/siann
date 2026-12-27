@@ -69,20 +69,20 @@ def main() -> None:
     print(f"{a.dataset} (served normalized for cosine where it is), a random {len(x):,} of its {len(xb):,} vectors, "
           f"{len(xq):,} queries, recall@10 target {a.target}", flush=True)
 
-    regions = kmeans(x, 50, device="gpu")
-    region_of = nearest(x, regions, "l2", "gpu")
+    regions = kmeans(x, 50, device="mlx")
+    region_of = nearest(x, regions, "l2", "mlx")
     held = rng.choice(50, size=10, replace=False)
     splits = {"random": rng.permutation(len(x)) < len(x) // 10, "regions": ~np.isin(region_of, held)}
-    query_new = np.isin(nearest(xq, regions, "l2", "gpu"), held)
+    query_new = np.isin(nearest(xq, regions, "l2", "mlx"), held)
 
     for name, trained in splits.items():
         train, rest = np.where(trained)[0], rng.permutation(np.where(~trained)[0])
         nlist = default_nlist(len(train))
-        built = build_lists(x[train], nlist, "l2", device="gpu")
+        built = build_lists(x[train], nlist, "l2", device="mlx")
         print(f"\n{name}: trained on {len(train):,} vectors ({len(train) / len(x):.0%}), {nlist:,} lists; "
               f"inserting {len(rest):,}" + (f"; {query_new.mean():.1%} of the queries fall in the held-out regions"
                                             if name == "regions" else ""), flush=True)
-        exact0 = siann.Index(x[train], "l2", device="gpu").search(xq, K).indices
+        exact0 = siann.Index(x[train], "l2", device="mlx").search(xq, K).indices
         ivf0 = GpuIVF(x[train], nlist, "l2", "float32", built=built)
         nprobe = needed_nprobe(lambda q: agreement(x[train], xq, ivf0.search(xq, K, q), exact0, "l2"), a.target, nlist)
         print(f"  calibrated when trained: nprobe {nprobe} for recall {a.target}")
@@ -94,9 +94,9 @@ def main() -> None:
         for step in STEPS:
             ids = np.sort(np.concatenate([train, rest[:int(step * len(rest))]]))
             cur = np.ascontiguousarray(x[ids])
-            truth = siann.Index(cur, "l2", device="gpu").search(xq, K).indices
-            inserted = lists_from_assign(built.centroids, nearest(cur, built.centroids, "l2", "gpu"))
-            retrained = build_lists(cur, nlist, "l2", device="gpu")
+            truth = siann.Index(cur, "l2", device="mlx").search(xq, K).indices
+            inserted = lists_from_assign(built.centroids, nearest(cur, built.centroids, "l2", "mlx"))
+            retrained = build_lists(cur, nlist, "l2", device="mlx")
             mask = query_new if name == "regions" else None
             ins = evaluate(cur, inserted, xq, truth, nprobe, a.target, mask)
             ret = evaluate(cur, retrained, xq, truth, nprobe, a.target, mask)
@@ -115,10 +115,10 @@ def main() -> None:
         print(f"  at the target, all inserted, batches of 1,000 on the GPU: inserted {rates[0]:,.0f} queries/s, "
               f"retrained {rates[1]:,.0f} ({rates[0] / rates[1]:.2f}x)")
         t = time.perf_counter()
-        nearest(x[rest], built.centroids, "l2", "gpu")
+        nearest(x[rest], built.centroids, "l2", "mlx")
         t_assign = time.perf_counter() - t
         t = time.perf_counter()
-        build_lists(x, nlist, "l2", device="gpu")
+        build_lists(x, nlist, "l2", device="mlx")
         t_retrain = time.perf_counter() - t
         faiss.omp_set_num_threads(16)
         hnsw = faiss.IndexHNSWFlat(x.shape[1], 32)

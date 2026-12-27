@@ -1344,10 +1344,10 @@ class Index:
         return lambda: _gpu_layout(x, layouts, metric, "torch")["x"]
 
     def _build_device(self) -> str:
-        """Where building runs (k-means, list assignment): "gpu" (MLX), "torch" or "cpu"."""
+        """Where building runs (k-means, list assignment): "mlx", "torch" or "cpu"."""
         if self._gpu is None or self._device == "cpu" or not _backends.get(self._gpu).approximate:
             return "cpu"
-        return "torch" if self._gpu == "torch" else "gpu"
+        return "torch" if self._gpu == "torch" else "mlx"
 
     @staticmethod
     def _storage_line(st: str, build_device: str) -> str:
