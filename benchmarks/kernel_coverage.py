@@ -1,5 +1,7 @@
 """siann's kernels checked against a reference on the same data, one backend at a time (``--backend``), on one grid
-of units. The backends: "nvidia" (the default), every Triton kernel of siann's NVIDIA path against siann's CPU search.
+of units. The backends: "nvidia" (the default), every Triton kernel of siann's NVIDIA path against siann's CPU search; "cpu",
+siann's CPU search (every CPU path: exact search by its own kernel and by BLAS, the IVF's four paths, the graph)
+against NumPy in float64, an independent reference.
 A unit a backend does not support is reported as a gap, not a failure.
 
 For NVIDIA: every Triton kernel checked against siann's CPU search, at real size and at
@@ -52,8 +54,9 @@ GRAPH_TARGET, GRAPH_MARGIN = 0.9, 0.05                         # a graph index's
 RTOL, ATOL = 1e-4, 1e-3                                         # sorted true scores, GPU's results against CPU's
 
 
-def units() -> list[dict]:
-    """The grid, in a fixed order (a unit's index is its id and its seed)."""
+def units(backend: str = "nvidia") -> list[dict]:
+    """The grid, in a fixed order (a unit's index is its id and its seed); the same for every backend, but for the
+    smoke selection, which leaves out the kinds a backend runs too slowly there."""
     out = []
     for metric in METRICS:
         for j, d in enumerate(DIMS):
@@ -80,7 +83,7 @@ def units() -> list[dict]:
         first = {}
         for u in every:
             first.setdefault(u["kind"], u)
-        return [u for kind, u in first.items() if kind != "graph-index"]    # its calibration: minutes interpreted
+        return [u for kind, u in first.items() if kind not in BACKENDS[backend].smoke_skips]
     return every
 
 
@@ -208,6 +211,7 @@ class Backend:
     merge to pass), which units it supports, and the check of one unit against the reference."""
     name = ""
     kernels: ClassVar[dict[str, str]] = {}   # kernel name -> the file it lives in
+    smoke_skips: tuple[str, ...] = ()       # kinds the smoke selection leaves out for this backend
 
     def device(self) -> str:
         raise NotImplementedError
@@ -230,6 +234,7 @@ class Nvidia(Backend):
     """siann's Triton kernels (through PyTorch, on CUDA, or on PyTorch's CPU device under Triton's interpreter)
     against siann's CPU search."""
     name = "nvidia"
+    smoke_skips = ("graph-index",)          # its calibration takes minutes through the interpreter
     kernels: ClassVar[dict[str, str]] = {"_merge_topk": "triton_kernels.py", "_select_topk": "triton_kernels.py",
                                          "_scan": "ivf_triton.py", "_beam": "triton_graph.py"}
 
@@ -250,7 +255,196 @@ class Nvidia(Backend):
         return "CUDA" in why                                    # the context is likely broken
 
 
-BACKENDS = {b.name: b for b in (Nvidia(),)}
+# --- the CPU against NumPy in float64 (an independent reference) ---------------------------------------------------
+
+def _np_distances(xq: np.ndarray, xb: np.ndarray, metric: str) -> np.ndarray:
+    """Distances in float64, smaller nearer: squared L2, L1, L-infinity, the negated inner product, and for cosine
+    the negated cosine."""
+    q, b = xq.astype(np.float64), xb.astype(np.float64)
+    if metric == "cosine":
+        q = q / np.linalg.norm(q, axis=1, keepdims=True)
+        b = b / np.linalg.norm(b, axis=1, keepdims=True)
+    if metric in ("ip", "cosine"):
+        return -(q @ b.T)
+    if metric == "l2":
+        return (q * q).sum(1)[:, None] - 2 * (q @ b.T) + (b * b).sum(1)[None, :]
+    out = np.empty((len(q), len(b)))
+    for i, row in enumerate(q):                                   # L1 and L-infinity, a query at a time
+        diff = np.abs(b - row)
+        out[i] = diff.sum(1) if metric == "l1" else diff.max(1)
+    return out
+
+
+def _np_all(xq, xb, metric) -> np.ndarray:
+    """Every query's float64 distance to every vector (computed once per unit)."""
+    return np.concatenate([_np_distances(xq[s:s + 16], xb, metric) for s in range(0, len(xq), 16)])
+
+
+def _np_topk(dist: np.ndarray, k: int) -> np.ndarray:
+    """The k smallest distances per query, sorted (NumPy's exact search)."""
+    kk = min(k, dist.shape[1])
+    return np.sort(np.partition(dist, kk - 1, axis=1)[:, :kk], axis=1)
+
+
+def _of(dist: np.ndarray, ids: np.ndarray) -> np.ndarray:
+    """The distances of the ids found, sorted per query."""
+    return np.sort(np.take_along_axis(dist, np.maximum(ids, 0), axis=1), axis=1)
+
+
+def _close(a, b) -> bool:
+    return bool(np.allclose(a, b, rtol=RTOL, atol=ATOL * max(1.0, float(np.abs(b).max()))))
+
+
+def _np_same(dist: np.ndarray, got: np.ndarray, k: int) -> tuple[bool, str]:
+    """Valid, unique ids whose float64 distances, sorted, are NumPy's k smallest (ties may pick other ids)."""
+    n, kk = dist.shape[1], min(k, dist.shape[1])
+    head = got[:, :kk]
+    if not ((head >= 0) & (head < n)).all() or (kk < k and not (got[:, kk:] == -1).all()):
+        return False, "ids out of range"
+    if not all(len(set(r)) == kk for r in head):
+        return False, "repeated ids"
+    mine, truth = _of(dist, head), _np_topk(dist, k)
+    if not _close(mine, truth):
+        return False, f"distances differ from NumPy's (largest gap {float(np.max(np.abs(mine - truth))):.3g})"
+    return True, "NumPy's k nearest"
+
+
+def _np_beam(xb, links, xq, k, width, metric) -> np.ndarray:
+    """A plain beam search in NumPy (float64), from ``width`` evenly spaced nodes: expand the nearest unexpanded of
+    the ``width`` nearest found until none is left; the reference a graph search's recall is held to."""
+    import heapq
+    n = len(xb)
+    out = np.full((len(xq), k), -1, dtype=np.int64)
+    for i, q in enumerate(xq):
+        start = np.unique(np.linspace(0, n - 1, min(width, n)).astype(np.int64))
+        dist = dict(zip(start.tolist(), _np_distances(q[None], xb[start], metric)[0].tolist()))
+        frontier = [(d, j) for j, d in dist.items()]
+        heapq.heapify(frontier)
+        best = sorted((d, j) for j, d in dist.items())[:width]
+        while frontier:
+            d, j = heapq.heappop(frontier)
+            if len(best) >= width and d > best[-1][0]:
+                break
+            new = [int(v) for v in links[j] if v >= 0 and int(v) not in dist]
+            if not new:
+                continue
+            worst = best[-1][0] if len(best) >= width else math.inf       # the kept list's worst, before these
+            for v, dv in zip(new, _np_distances(q[None], xb[new], metric)[0].tolist()):
+                dist[v] = dv
+                if dv < worst:
+                    heapq.heappush(frontier, (dv, v))
+                    best.append((dv, v))
+            best = sorted(best)[:width]
+        found = [j for _, j in best[:k]]
+        out[i, :len(found)] = found
+    return out
+
+
+class Cpu(Backend):
+    """siann's CPU search (its Rust kernels, and the BLAS it links) against NumPy in float64. The kernels counted are
+    its paths: exact search through siann's own kernel and through BLAS, the IVF's four CPU paths, the Rust graph
+    search, and a calibrated graph index's search; the GPU's own (the dense selection kernel, float16 lists) are
+    gaps."""
+    name = "cpu"
+    kernels: ClassVar[dict[str, str]] = {"exact": "the Rust kernel", "exact-blas": "the BLAS siann links",
+                                         "cpu-split": "the IVF", "cpu-query": "the IVF",
+                                         "cpu-query-blas": "the IVF", "cpu-list": "the IVF",
+                                         "graph": "the Rust graph search", "cpu-graph": "a graph index"}
+
+    def __init__(self):
+        self.hits: set = set()
+
+    def device(self) -> str:
+        return "cpu"
+
+    def count(self, hits: set) -> None:
+        self.hits = hits
+
+    def supports(self, u: dict) -> bool:
+        return u["kind"] != "dense" and u.get("storage") != "float16"
+
+    def check(self, u: dict, device: str) -> tuple[bool, str]:
+        import siann
+        if u["kind"] == "exact":
+            xb, xq = _data(u)
+            index = siann.Index(xb, u["metric"], device="cpu")
+            dist, notes = _np_all(xq, xb, u["metric"]), []
+            cuts = (("exact", 1 << 40), ("exact-blas", 1)) if u["metric"] in ("l2", "ip", "cosine") else \
+                (("exact", None),)
+            for name, cut in cuts:
+                if cut is not None:
+                    index._core().set_cpu_choices(None, cut)
+                ok, why = _np_same(dist, index.search(xq, u["k"], path="cpu-exact").indices, u["k"])
+                self.hits.add(name)
+                if not ok:
+                    return False, f"{name}: {why}"
+                notes.append(f"{name}: {why}")
+            return True, "; ".join(notes)
+        if u["kind"] == "ivf":
+            from siann._ivf import IVF
+            xb, xq = _data(u, integers=u["storage"] == "uint8")
+            nlist = max(4, int(math.sqrt(u["n"])))
+            ivf = IVF(xb, u["metric"], nlist, "uint8" if u["storage"] == "uint8" else "float", "cpu", gpu=None)
+            paths, notes = ("cpu-split", "cpu-query", "cpu-query-blas", "cpu-list"), []
+            if u["metric"] not in ("l2", "ip"):
+                paths = tuple(p for p in paths if p != "cpu-query-blas")       # BLAS's coarse step: L2 and IP
+            dist = _np_all(xq, xb, u["metric"])
+            for k in (10, 64):
+                for path in paths:                                  # every list probed: exact
+                    ok, why = _np_same(dist, ivf.search(xq, k, nlist, path), k)
+                    self.hits.add(path)
+                    if not ok:
+                        return False, f"k {k}, {path}, every list: {why}"
+                for nprobe in (8, 32):                              # some lists: every path the same
+                    got = {p: ivf.search(xq, k, nprobe, p) for p in paths}
+                    ref = got[paths[0]]
+                    want = _of(dist, ref)
+                    for p, found in got.items():
+                        if ((found < 0) != (ref < 0)).any() or not _close(_of(dist, found), want):
+                            return False, f"k {k}, nprobe {nprobe}: {p} differs from {paths[0]}"
+                notes.append(f"k {k}: every list as NumPy; {len(paths)} paths agree at nprobe 8, 32")
+            return True, "; ".join(notes)
+        if u["kind"] == "graph":
+            from siann._cpu import graph_candidates
+            from siann._graph_build import build_links
+            xb, xq = _data(u)
+            links, _ = build_links(xb, u["metric"], 64, device="cpu", gpu=None)
+            links = np.ascontiguousarray(links, dtype=np.int64)
+            truth_ids = np.argsort(_np_all(xq, xb, u["metric"]), axis=1)[:, :10]
+            notes = []
+            for width in (16, 64, 200):
+                found = np.asarray(graph_candidates(xb, links, u["metric"], xq, 10, width))[:, :10]
+                self.hits.add("graph")
+                if not (((found >= 0) & (found < u["n"])).all() and all(len(set(r)) == 10 for r in found)):
+                    return False, f"width {width}: ids out of range or repeated"
+                beam = _np_beam(xb, links, xq, 10, width, u["metric"])
+                per = np.array([[len(set(a) & set(t)) / 10 for a, t in zip(f, truth_ids)] for f in (found, beam)])
+                rs, rn = per.mean(axis=1)
+                # the two start from different nodes: allowed the larger of the tolerance and three standard errors
+                # of the paired per-query difference (at recall 0.4 on random data, 100 queries: about 0.037)
+                allowed = max(TOLERANCE, 3 * float(np.std(per[1] - per[0], ddof=1)) / math.sqrt(len(xq)))
+                if width >= COMPARABLE and rn - rs > allowed:
+                    return False, f"width {width}: recall {rs:.4f}, NumPy's beam search {rn:.4f} (allowed {allowed:.3f})"
+                notes.append(f"width {width}: {rs:.3f} (NumPy {rn:.3f})")
+            return True, "; ".join(notes)
+        if u["kind"] == "graph-index":
+            xb, xq = _data(u)
+            rng = np.random.default_rng(10_000 + u["id"])
+            calib = rng.standard_normal((max(NQ, 50), u["d"]), dtype=np.float32)
+            index = siann.Index(xb, u["metric"], kind="graph", device="cpu", recall=GRAPH_TARGET,
+                                calibration_queries=calib)
+            found = index.search(xq, 10, path="cpu-graph").indices
+            self.hits.add("cpu-graph")
+            dist = _np_all(xq, xb, u["metric"])
+            tenth = _np_topk(dist, 10)[:, -1:]
+            near = _of(dist, found) <= tenth + 1e-6 * np.abs(tenth) + 1e-9          # as near as the true 10th
+            rec = float(np.mean(near & (found >= 0)))
+            ok = bool(((found >= 0) & (found < u["n"])).all()) and rec >= GRAPH_TARGET - GRAPH_MARGIN
+            return ok, f"recall {rec:.3f} (target {GRAPH_TARGET}, margin {GRAPH_MARGIN})"
+        raise ValueError(u["kind"])
+
+
+BACKENDS = {b.name: b for b in (Nvidia(), Cpu())}
 
 
 class _Counted:
@@ -275,7 +469,7 @@ def child(share: str, backend: str) -> None:
     b.count(hits)
     progress = _progress(share, backend)
     done = {r["id"] for r in _read(progress) if "pass" in r}
-    for u in mine(units(), share):
+    for u in mine(units(backend), share):
         if u["id"] in done:
             continue
         if not b.supports(u):                                   # a gap, reported as such
@@ -326,7 +520,7 @@ def _append(path: Path, record: dict) -> None:
 
 
 def run(share: str, backend: str) -> None:
-    mine_ = mine(units(), share)
+    mine_ = mine(units(backend), share)
     print(f"{stamp()} {backend}, share {share}: {len(mine_)} units, scale {SCALE}, {LIMIT} s a unit at most",
           flush=True)
     progress, restarts = _progress(share, backend), 0
@@ -371,21 +565,24 @@ def summary(shares: int, backend: str = "nvidia") -> tuple[bool, list[str]]:
     the unsupported units named as gaps (exits naming a share whose results are missing)."""
     kernels = BACKENDS[backend].kernels
     results = merge(_key(backend), shares)
-    missing = {u["id"] for u in units()} - {r["id"] for r in results}
+    missing = {u["id"] for u in units(backend)} - {r["id"] for r in results}
     bad = [r for r in results if r["pass"] is False]
     gaps = [r for r in results if r["pass"] is None]
     ran = {k for r in results for k in r["kernels"]}
     lines = []
-    for kind in dict.fromkeys(u["kind"] for u in units()):
+    for kind in dict.fromkeys(u["kind"] for u in units(backend)):
         rs = [r for r in results if r["kind"] == kind and r["pass"] is not None]
         if rs:
             lines.append(f"{kind}: {sum(r['pass'] for r in rs)} of {len(rs)} pass; "
                          f"slowest {max(r['seconds'] for r in rs)} s")
     lines += [f"{module} {name}: {'ran' if name in ran else 'NEVER RAN'}" for name, module in kernels.items()]
-    lines += [f"FAIL {describe(r)} (GPU {r['gpu']}): {r['why']}" for r in bad]
+    for r in bad:
+        where = "" if backend == "cpu" else f" (GPU {r['gpu']})"
+        lines.append(f"FAIL {describe(r)}{where}: {r['why']}")
     if gaps:
         lines.append(f"not supported by {backend} ({len(gaps)} units): "
-                     + "; ".join(sorted({f"{r['kind']} {r['metric']}" for r in gaps})))
+                     + "; ".join(sorted({" ".join(str(r[f]) for f in ("kind", "metric", "storage") if f in r)
+                                         for r in gaps})))
     if missing:
         lines.append(f"not run: units {sorted(missing)}")
     passed = not bad and not missing and ran == set(kernels)

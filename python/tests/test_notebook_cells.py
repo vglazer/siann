@@ -637,3 +637,58 @@ def test_steps_and_patch_cells_name_their_logs():
     assert any("log='step-04')" in c and "run_jobs(" in c for c in cells)
     assert not any(notebook_cells.STEP_LOG in c for c in cells)
     assert "log='patch-rerun-the-tests')" in notebook_cells.patch_cell("Rerun the tests", 1, command="echo x")
+
+
+def test_the_cpu_coverage_catches_a_wrong_answer(monkeypatch):
+    """The CPU backend's checks against NumPy fail where siann's CPU search is wrong: an exact search whose last
+    neighbor is replaced, an IVF path that differs from the others, a graph search far short of NumPy's beam
+    search."""
+    import siann
+    import siann._cpu
+
+    import kernel_coverage as tc
+    import numpy as np
+    monkeypatch.setattr(tc, "SCALE", "small")
+    cpu = tc.BACKENDS["cpu"]
+    exact = {"id": 0, "kind": "exact", "metric": "l2", "d": 33, "n": 500, "k": 10, "nq": 5}
+    assert cpu.check(exact, "cpu")[0] is True
+    real = siann.Index.search
+
+    def wrong(self, xq, k, **kw):
+        r = real(self, xq, k, **kw)
+        r.indices[:, -1] = (r.indices[:, -1] + 1) % self.n                    # a neighbor that is not the 10th
+        return r
+    monkeypatch.setattr(siann.Index, "search", wrong)
+    ok, why = cpu.check(exact, "cpu")
+    assert not ok and ("differ from NumPy" in why or "repeated" in why), why
+    monkeypatch.setattr(siann.Index, "search", real)
+    from siann._ivf import IVF
+    real_ivf = IVF.search
+    def one_path_off(self, q, k, nprobe, path, *a, **kw):
+        found = real_ivf(self, q, k, nprobe, path, *a, **kw)
+        return (found + 1) % len(self.x) if path == "cpu-list" else found          # cpu-list alone wrong
+    monkeypatch.setattr(IVF, "search", one_path_off)
+    ivf = {"id": 1, "kind": "ivf", "metric": "l1", "storage": "float32", "d": 3, "n": 800, "nq": 5}
+    ok, why = cpu.check(ivf, "cpu")
+    assert not ok and "cpu-list" in why, why
+    graph = {"id": 2, "kind": "graph", "metric": "l2", "d": 33, "n": 3000, "nq": 12}
+    ok, why = cpu.check(graph, "cpu")
+    assert ok, why                                       # siann's graph search within the NumPy beam search's recall
+    real_graph = siann._cpu.graph_candidates
+    monkeypatch.setattr(siann._cpu, "graph_candidates", lambda x, links, metric, xq, k, ef: (np.asarray(
+        real_graph(x, links, metric, xq, k, ef)) + 1) % len(x))            # valid, unique, but not the neighbors
+    ok, why = cpu.check(graph, "cpu")
+    assert not ok and "NumPy's beam search" in why, why
+    assert cpu.supports({"kind": "dense"}) is False and cpu.supports({"kind": "ivf", "storage": "float16"}) is False
+
+
+def test_numpy_s_distances_are_the_metrics():
+    import kernel_coverage as tc
+    import numpy as np
+    rng = np.random.default_rng(0)
+    q, b = rng.standard_normal((3, 5)), rng.standard_normal((4, 5))
+    for metric, want in (("l2", ((q[:, None] - b[None]) ** 2).sum(-1)), ("l1", np.abs(q[:, None] - b[None]).sum(-1)),
+                         ("linf", np.abs(q[:, None] - b[None]).max(-1)), ("ip", -(q @ b.T)),
+                         ("cosine", -(q / np.linalg.norm(q, axis=1, keepdims=True))
+                          @ (b / np.linalg.norm(b, axis=1, keepdims=True)).T)):
+        np.testing.assert_allclose(tc._np_distances(q, b, metric), want, atol=1e-12)
