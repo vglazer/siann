@@ -12,6 +12,10 @@ from siann._graph_build import prune_links
 
 import numpy as np
 import pytest
+from test_hnsw import (  # FAISS's searches in a process of their own (OpenMP)
+    faiss_search,
+    faiss_vectors,
+)
 
 FAISS = Path(__file__).parent / "faiss_files"
 CUVS = Path(__file__).parent / "cuvs_files"
@@ -109,17 +113,15 @@ def test_siann_searches_a_converted_graph_as_the_original(tmp_path):
 
 
 def test_faiss_reads_and_searches_what_convert_writes(tmp_path):
-    faiss = pytest.importorskip("faiss")
+    pytest.importorskip("faiss")
     siann.convert(CUVS / "cuvs6_sqeuclidean_data.cagra", tmp_path / "g.faiss", ef_search=64)
-    index = faiss.read_index(str(tmp_path / "g.faiss"))
     x = read_cagra(CUVS / "cuvs6_sqeuclidean_data.cagra")["vectors"]
-    _, found = index.search(np.ascontiguousarray(x[:50], dtype=np.float32), 1)
-    assert index.ntotal == len(x) and (found[:, 0] == np.arange(50)).mean() >= 0.98
-    original = faiss.read_index(str(FAISS / "hnsw_l2.faiss"))
+    r = faiss_search(tmp_path / "g.faiss", np.ascontiguousarray(x[:50], dtype=np.float32), 0, tmp_path)
+    assert r["kind"] == "IndexHNSWCagra" and r["base"] and (r["found"][:, 0] == np.arange(50)).mean() >= 0.98
     siann.convert(FAISS / "hnsw_l2.faiss", tmp_path / "same.faiss")
-    again = faiss.read_index(str(tmp_path / "same.faiss"))
     q = read_hnsw(FAISS / "hnsw_l2.faiss")["x"][:100] + 0.01
-    np.testing.assert_array_equal(again.search(q, 10)[1], original.search(q, 10)[1])
+    np.testing.assert_array_equal(faiss_search(tmp_path / "same.faiss", q, 0, tmp_path)["found"],
+                                  faiss_search(FAISS / "hnsw_l2.faiss", q, 0, tmp_path)["found"])
 
 
 def test_the_command_line(tmp_path, capsys):
@@ -129,3 +131,78 @@ def test_the_command_line(tmp_path, capsys):
     assert read_cagra(tmp_path / "g.cagra")["degree"] == 16
     assert main(["convert", str(FAISS / "hnsw_l1.faiss"), str(tmp_path / "l1.cagra")]) == 1
     assert "L2, inner product and cosine" in capsys.readouterr().err
+
+
+def test_float16_travels_both_ways(tmp_path):
+    """float16 is written rounded, in either format, and a float16 source stays float16 by default."""
+    x = read_cagra(CUVS / "cuvs6_sqeuclidean_data.cagra")["vectors"]
+    out = siann.convert(CUVS / "cuvs6_sqeuclidean_data.cagra", tmp_path / "h.faiss", dtype="float16")
+    h = read_hnsw(tmp_path / "h.faiss")
+    assert h["dtype"] == "float16" and out["vectors"].startswith("float16")
+    np.testing.assert_array_equal(h["x"], x.astype(np.float16).astype(np.float32))
+    out = siann.convert(tmp_path / "h.faiss", tmp_path / "h.cagra")                 # stays float16
+    g = read_cagra(tmp_path / "h.cagra")
+    assert g["dtype"] == "<f2" and out["vectors"] == "float16 (exact)"
+    np.testing.assert_array_equal(g["vectors"].astype(np.float32), h["x"])
+    assert siann.convert(tmp_path / "h.cagra", tmp_path / "f.cagra", dtype="float32")["vectors"] == "float32"
+    assert read_cagra(tmp_path / "f.cagra")["dtype"] == "<f4"
+
+
+def test_int8_and_uint8_are_written_only_exactly(tmp_path):
+    rng = np.random.default_rng(0)
+    links = read_cagra(CUVS / "cuvs6_sqeuclidean_data.cagra")["links"]
+    for dtype, lo, hi in (("uint8", 0, 256), ("int8", -128, 128)):
+        x = rng.integers(lo, hi, (len(links), 32)).astype(np.float32)
+        src = tmp_path / f"{dtype}_src.cagra"
+        from siann._cuvs import write_cagra
+        write_cagra(src, links, 32, "l2", vectors=x)
+        out = siann.convert(src, tmp_path / f"{dtype}.cagra", dtype=dtype)
+        g = read_cagra(tmp_path / f"{dtype}.cagra")
+        assert g["vectors"].dtype == np.dtype(dtype) and out["vectors"] == f"{dtype} (exact)"
+        np.testing.assert_array_equal(g["vectors"].astype(np.float32), x)
+        back = siann.convert(tmp_path / f"{dtype}.cagra", tmp_path / f"{dtype}.faiss")  # FAISS holds no int8: float32
+        assert back["vectors"] == "float32" and read_hnsw(tmp_path / f"{dtype}.faiss")["dtype"] == "float32"
+    with pytest.raises(ValueError, match="only exactly"):
+        siann.convert(CUVS / "cuvs6_sqeuclidean_data.cagra", tmp_path / "q.cagra", dtype="int8")
+    with pytest.raises(ValueError, match="FAISS's HNSW files hold float32, float16"):
+        siann.convert(CUVS / "cuvs6_sqeuclidean_data.cagra", tmp_path / "q.faiss", dtype="int8")
+
+
+def test_float16_keeps_hnsw_s_upper_layers(tmp_path):
+    """An HNSW graph written at float16 keeps its upper layers (FAISS's IndexHNSWCagra with base_level_only off),
+    and FAISS's search of it finds what its search of the float32 original finds, up to the rounding."""
+    h = read_hnsw(FAISS / "hnsw_l2.faiss")
+    out = siann.convert(FAISS / "hnsw_l2.faiss", tmp_path / "g.faiss", dtype="float16")
+    back = read_hnsw(tmp_path / "g.faiss")
+    assert out["upper_layers"] == "kept" and out["format"].startswith("FAISS IndexHNSWCagra") and back["dtype"] == "float16"
+    np.testing.assert_array_equal(back["links"], h["links"])
+    for key in ("levels", "entry", "links"):
+        np.testing.assert_array_equal(back["layers"][key], h["layers"][key])
+    np.testing.assert_array_equal(back["x"], h["x"].astype(np.float16).astype(np.float32))
+    with pytest.raises(ValueError, match="float16's range"):
+        from siann._convert import narrowed
+        narrowed(h["x"] * 1e5, "float16", "cagra")
+    pytest.importorskip("faiss")
+    q = h["x"][:200] + 0.01
+    half, full = faiss_search(tmp_path / "g.faiss", q, 0, tmp_path), faiss_search(FAISS / "hnsw_l2.faiss", q, 0, tmp_path)
+    assert not half["base"]
+    assert (half["found"] == full["found"]).mean() >= 0.95
+
+
+def test_faiss_searches_a_float16_file_convert_writes(tmp_path):
+    pytest.importorskip("faiss")
+    siann.convert(CUVS / "cuvs6_sqeuclidean_data.cagra", tmp_path / "h.faiss", dtype="float16", ef_search=64)
+    x = read_hnsw(tmp_path / "h.faiss")["x"]
+    np.testing.assert_array_equal(faiss_vectors(tmp_path / "h.faiss", tmp_path)["x"], x)
+    found = faiss_search(tmp_path / "h.faiss", x[:50], 0, tmp_path)["found"]
+    assert (found[:, 0] == np.arange(50)).mean() >= 0.98
+
+
+def test_the_index_exports_take_the_type_too(tmp_path):
+    index = siann.Index.from_cagra(CUVS / "cuvs6_sqeuclidean_data.cagra", "l2", 0.9)
+    assert index.to_cagra(tmp_path / "g.cagra", dtype="float16")["vectors"] == "float16 (rounded)"
+    assert read_cagra(tmp_path / "g.cagra")["dtype"] == "<f2"
+    assert index.to_hnsw(tmp_path / "g.faiss", dtype="float16")["vectors"].startswith("float16")
+    assert read_hnsw(tmp_path / "g.faiss")["dtype"] == "float16"
+    with pytest.raises(ValueError, match="only exactly"):
+        index.to_cagra(tmp_path / "q.cagra", dtype="uint8")

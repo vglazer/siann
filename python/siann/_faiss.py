@@ -10,7 +10,9 @@ int64, two unused int64, is_trained uint8, the metric int32, then its float32 ar
 HNSW graph (assign_probas float64, cum_nneighbor_per_level int32, levels int32, offsets uint64, neighbors int32,
 each a uint64 count and its items; then entry_point, max_level, efConstruction, efSearch and a retired field, int32
 each), and the storage: a flat index ("IxF2", "IxFI" or "IxFl", its own header, then a uint64 count of four-byte
-words and the float32 vectors)."""
+words and the float32 vectors), or for an ``IndexHNSWCagra`` at Float16 ("IHc2", its numeric type after its own
+fields) a scalar quantizer of type QT_fp16 ("IxSQ": its header, the quantizer's fields, then the codes, two bytes a
+coordinate)."""
 from __future__ import annotations
 
 import os
@@ -26,6 +28,8 @@ ID_MAPS = (b"IxMp", b"IxM2")                       # IndexIDMap, IndexIDMap2: th
 FLOAT32 = 0                                        # FAISS's NumericType: Float32, Float16, UInt8, Int8
 NUMERIC = {1: "float16", 2: "uint8", 3: "int8"}
 FLAT = (b"IxF2", b"IxFI", b"IxFl")
+FLOAT16 = 1                                        # an IndexHNSWCagra at Float16 stores its vectors as FAISS's
+SQ_TAG, QT_FP16 = b"IxSQ", 4                       # scalar quantizer of type QT_fp16: each coordinate a float16
 METRICS = {0: "ip", 1: "l2", 2: "l1", 3: "linf"}   # FAISS's METRIC_INNER_PRODUCT, METRIC_L2, METRIC_L1, METRIC_Linf
 
 
@@ -108,14 +112,15 @@ def _read_hnsw_index(r: _Reader, tag: bytes, name: str) -> dict:
         raise TypeError(f"{name} is not a FAISS HNSW index (faiss.IndexHNSWFlat): its FAISS tag is "
                         f"{tag.decode('latin-1')!r}")
     head = r.header()
-    base_only = False
+    base_only, numeric = False, FLOAT32
     if tag in CAGRA_TAGS:                          # IndexHNSWCagra: keep_max_size_level0, base_level_only, entry points
         r.take(1)
         base_only = bool(r.scalar("u1"))
         r.scalar("<i4")
-        if tag == b"IHc2" and (numeric := r.scalar("<i4")) != FLOAT32:
+        numeric = r.scalar("<i4") if tag == b"IHc2" else FLOAT32
+        if numeric not in (FLOAT32, FLOAT16):
             raise TypeError(f"{name} is FAISS's IndexHNSWCagra at {NUMERIC.get(numeric, f'numeric type {numeric}')}, "
-                            "whose vectors are stored compressed: siann reads it at float32")
+                            "whose vectors are stored compressed: siann reads it at float32 and float16")
     metric = METRICS.get(head["metric"])
     if metric is None:
         raise ValueError(f"{name} is built by FAISS metric {head['metric']}: siann reads L2, inner product, L1 and "
@@ -134,14 +139,29 @@ def _read_hnsw_index(r: _Reader, tag: bytes, name: str) -> dict:
     storage = r.tag()
     if storage == b"null":
         raise ValueError(f"{name} was saved without its vectors (FAISS's IO_FLAG_SKIP_STORAGE): siann needs them")
-    if storage not in FLAT:
-        raise TypeError(f"{name} stores its vectors as FAISS tag {storage.decode('latin-1')!r}: siann reads an HNSW "
-                        "index whose vectors are stored as they are (faiss.IndexHNSWFlat)")
-    flat = r.header()
-    words = r.scalar("<u8")
-    if flat["ntotal"] != n or flat["d"] != head["d"] or words != n * head["d"]:
-        raise ValueError(f"{name}: its stored vectors do not match its graph")
-    x = np.array(r.take(4 * words).view("<f4").reshape(n, head["d"]), dtype=np.float32)
+    d = head["d"]
+    if numeric == FLOAT16:                         # FAISS's scalar quantizer at QT_fp16: the float16 coordinates
+        if storage != SQ_TAG:
+            raise TypeError(f"{name}: an IndexHNSWCagra at float16 stores its vectors as FAISS tag "
+                            f"{storage.decode('latin-1')!r}, not its scalar quantizer")
+        flat = r.header()
+        qtype, _rangestat = r.scalar("<i4"), r.scalar("<i4")
+        r.scalar("<f4")                            # rangestat_arg
+        sq_d, code_size = r.scalar("<u8"), r.scalar("<u8")
+        r.vector("<f4")                            # trained: none for QT_fp16
+        codes = r.vector("u1")
+        if qtype != QT_FP16 or sq_d != d or code_size != 2 * d or flat["ntotal"] != n or len(codes) != n * 2 * d:
+            raise ValueError(f"{name}: its float16 vectors do not match its graph")
+        x = np.asarray(codes).view("<f2").reshape(n, d).astype(np.float32)
+    else:
+        if storage not in FLAT:
+            raise TypeError(f"{name} stores its vectors as FAISS tag {storage.decode('latin-1')!r}: siann reads an "
+                            "HNSW index whose vectors are stored as they are (faiss.IndexHNSWFlat)")
+        flat = r.header()
+        words = r.scalar("<u8")
+        if flat["ntotal"] != n or flat["d"] != d or words != n * d:
+            raise ValueError(f"{name}: its stored vectors do not match its graph")
+        x = np.array(r.take(4 * words).view("<f4").reshape(n, d), dtype=np.float32)
     width0 = int(cum[1])
     links = np.ascontiguousarray(neighbors[offsets[:n, None] + np.arange(width0)], dtype=np.int32)
     top = int(levels.max()) - 1
@@ -152,7 +172,8 @@ def _read_hnsw_index(r: _Reader, tag: bytes, name: str) -> dict:
         layers = {"entry": int(entry), "levels": np.ascontiguousarray(levels - 1, dtype=np.uint32), "widths": widths,
                   "links": np.ascontiguousarray(np.concatenate(upper) if upper else np.zeros(0), dtype=np.int64)}
     return {"x": x, "metric": metric, "links": links, "layers": layers, "m": widths[0] if widths else width0 // 2,
-            "ef_search": int(ef_search), "kind": "IndexHNSWCagra" if tag in CAGRA_TAGS else "IndexHNSWFlat"}
+            "ef_search": int(ef_search), "kind": "IndexHNSWCagra" if tag in CAGRA_TAGS else "IndexHNSWFlat",
+            "dtype": "float16" if numeric == FLOAT16 else "float32"}
 
 
 ENTRY_POINTS = 256       # IndexHNSWCagra's num_base_level_search_entrypoints, FAISS's default
@@ -201,13 +222,18 @@ def default_probas(m: int) -> tuple[np.ndarray, list[int]]:
 
 
 def hnsw_bytes(x: np.ndarray, metric: str, links: np.ndarray, layers: dict | None, ef_search: int,
-               entry: int, ids: np.ndarray | None = None) -> bytes:
+               entry: int, ids: np.ndarray | None = None, dtype: str = "float32") -> bytes:
     """A FAISS file of a graph over ``x`` (n, d) float32 by ``metric`` ("l2", "ip", "l1" or "linf"): with ``layers``
     (siann._graph.Graph.layers: HNSW's upper layers) an ``IndexHNSWFlat`` ("IHNf"), else an ``IndexHNSWCagra``
     ("IHNc", FAISS 1.9 on: float32, ``base_level_only``, ENTRY_POINTS entry points) whose layer 0 is ``links``
     (n, 2m) int32, -1 for an empty slot; ``ef_search`` FAISS's search width, ``entry`` the entry point (HNSW's, or a
-    node to start from); inside an ``IndexIDMap`` ("IxMp") where ``ids`` are given."""
+    node to start from); inside an ``IndexIDMap`` ("IxMp") where ``ids`` are given. ``dtype`` "float16" writes an
+    ``IndexHNSWCagra`` at Float16 ("IHc2", FAISS 1.12 on; its vectors in FAISS's scalar quantizer at QT_fp16, rounded
+    to float16; ``base_level_only`` off where ``layers`` are given, so that FAISS searches them as HNSW)."""
     n, d = x.shape
+    if dtype not in ("float32", "float16"):
+        raise ValueError(f"FAISS's HNSW files hold float32 and float16 vectors (IndexHNSWCagra), not {dtype}")
+    half = dtype == "float16"
     degree = links.shape[1]
     if degree % 2:
         raise ValueError(f"FAISS's HNSW keeps 2M links per vector on layer 0, an even number, not {degree}")
@@ -241,12 +267,14 @@ def hnsw_bytes(x: np.ndarray, metric: str, links: np.ndarray, layers: dict | Non
     if ids is not None:
         w.parts.append(b"IxMp")
         w.header(d, n, code)
-    w.parts.append(b"IHNf" if layers is not None else b"IHNc")
+    w.parts.append(b"IHc2" if half else b"IHNf" if layers is not None else b"IHNc")
     w.header(d, n, code)
-    if layers is None:
+    if half or layers is None:
         w.put(1, "u1")                              # keep_max_size_level0
-        w.put(1, "u1")                              # base_level_only
+        w.put(int(layers is None), "u1")            # base_level_only: off where HNSW's upper layers are kept
         w.put(ENTRY_POINTS, "<i4")
+        if half:
+            w.put(FLOAT16, "<i4")                   # numeric_type
     w.vector(probas, "<f8")
     w.vector(cum, "<i4")
     w.vector(levels, "<i4")
@@ -255,10 +283,21 @@ def hnsw_bytes(x: np.ndarray, metric: str, links: np.ndarray, layers: dict | Non
     max_level = int(levels.max()) - 1
     for v in (entry, max_level, 40, ef_search, 1):   # entry point, max level, efConstruction, efSearch, retired field
         w.put(v, "<i4")
-    w.parts.append({"l2": b"IxF2", "ip": b"IxFI"}.get(metric, b"IxFl"))   # FAISS's flat index for L2, for IP, any
-    w.header(d, n, code)
-    w.put(n * d, "<u8")                             # four-byte words
-    w.parts.append(np.ascontiguousarray(x, dtype="<f4").tobytes())
+    if half:                                        # FAISS's scalar quantizer at QT_fp16
+        w.parts.append(SQ_TAG)
+        w.header(d, n, code)
+        w.put(QT_FP16, "<i4")
+        w.put(0, "<i4")                             # rangestat (unused for QT_fp16)
+        w.put(0.0, "<f4")                           # rangestat_arg
+        w.put(d, "<u8")
+        w.put(2 * d, "<u8")                         # code_size
+        w.vector(np.zeros(0), "<f4")                # trained: none
+        w.vector(np.ascontiguousarray(x, dtype="<f2").view("u1").ravel(), "u1")
+    else:
+        w.parts.append({"l2": b"IxF2", "ip": b"IxFI"}.get(metric, b"IxFl"))   # FAISS's flat index for L2, IP, any
+        w.header(d, n, code)
+        w.put(n * d, "<u8")                         # four-byte words
+        w.parts.append(np.ascontiguousarray(x, dtype="<f4").tobytes())
     if ids is not None:
         w.vector(ids, "<i8")
     return w.bytes()

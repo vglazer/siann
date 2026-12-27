@@ -19,6 +19,8 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--xb", help="the vectors (a .npy file, in the graph's order), for a cuVS file saved without them")
     c.add_argument("--version", type=int, help="cuVS's format to write (4, 5 or 6; default 6)")
     c.add_argument("--ef-search", type=int, help="FAISS's search width to write (default: the source's, else 16)")
+    c.add_argument("--dtype", choices=("float32", "float16", "int8", "uint8"),
+                   help="the vectors' type to write (default: the source's where the target holds it, else float32)")
     a = parser.parse_args(argv)
     import numpy as np
 
@@ -26,7 +28,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         out = convert(a.source, a.target, to=a.to, graph_degree=a.degree,
                       xb=None if a.xb is None else np.load(a.xb, mmap_mode="r"), version=a.version,
-                      ef_search=a.ef_search)
+                      ef_search=a.ef_search, dtype=a.dtype)
     except (ValueError, TypeError, OSError) as e:
         print(f"siann convert: {e}", file=sys.stderr)
         return 1

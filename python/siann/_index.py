@@ -1613,7 +1613,7 @@ class Index:
         return freed
 
     @_changing
-    def to_hnsw(self, path: str | os.PathLike[str]) -> dict:
+    def to_hnsw(self, path: str | os.PathLike[str], *, dtype: str = "float32") -> dict:
         """Writes the index's graph to ``path`` as a FAISS file (``faiss.read_index`` reads it; siann's
         ``Index.from_hnsw`` too): a graph siann built or imported from a CAGRA file as FAISS's ``IndexHNSWCagra``
         (FAISS 1.9 on; layer 0 alone, ``base_level_only``, M half the graph's degree), a graph imported from FAISS's
@@ -1622,8 +1622,11 @@ class Index:
         L-infinity; FAISS's
         ``efSearch`` siann's calibrated width; inside an ``IndexIDMap`` where the index has ids. Added or removed
         vectors are merged first. The search settings beyond the width (the early-termination rules, the routes) do not
-        travel: FAISS has none. Returns what was written: {"format", "metric", "ef_search", "ids", "vectors", "path"}.
+        travel: FAISS has none. ``dtype`` "float16" writes an ``IndexHNSWCagra`` at Float16 (FAISS 1.12 on; the
+        vectors rounded; HNSW's upper layers kept). Returns what was written: {"format", "metric",
+        "ef_search", "ids", "vectors", "path"}.
         """
+        from ._convert import narrowed
         from ._faiss import hnsw_bytes
         if self._ivf is None or self._ivf.graph is None:
             raise ValueError("to_hnsw writes a graph index's graph, and this index has none")
@@ -1639,15 +1642,17 @@ class Index:
         else:                                         # siann's first start: the vector nearest the mean
             entry = int(np.argmin(((x - x.mean(axis=0)) ** 2).sum(axis=1)))
         metric = "ip" if self.metric == "cosine" else self.metric
+        _, written = narrowed(x, dtype, "faiss")
         data = hnsw_bytes(x, metric, g.links(), g.layers, width, entry,
-                          None if ids is None else np.asarray(ids, dtype=np.int64))
+                          None if ids is None else np.asarray(ids, dtype=np.int64), dtype=dtype)
         with open(path, "wb") as f:
             f.write(data)
-        return {"format": "IndexHNSWFlat" if g.layers is not None else "IndexHNSWCagra", "metric": metric,
-                "ef_search": width, "ids": ids is not None, "vectors": "float32" + (
+        return {"format": "IndexHNSWFlat" if g.layers is not None and dtype == "float32" else "IndexHNSWCagra",
+                "metric": metric,
+                "ef_search": width, "ids": ids is not None, "vectors": written + (
                     " (normalized: cosine as inner product)" if self.metric == "cosine" else ""), "path": str(path)}
 
-    def to_cagra(self, path: str | os.PathLike[str], *, version: int = 6) -> dict:
+    def to_cagra(self, path: str | os.PathLike[str], *, version: int = 6, dtype: str = "float32") -> dict:
         """Writes the index's graph to ``path`` as a cuVS CAGRA file (``cuvs.neighbors.cagra.load`` reads it;
         siann's ``Index.from_cagra`` too), of cuVS's format ``version``: 6 (cuVS 26.08 to 26.12), 5 (25.12 to 26.06)
         or 4 (25.08 to 25.10), each cuVS reading its own alone. The graph as it is (any degree; an empty slot as the
@@ -1656,8 +1661,10 @@ class Index:
         norms not kept). The index's ids, where it has them, as cuVS's source indices (formats 5 and 6, ids from 0 to
         2^32 - 2), which cuVS's searches return; otherwise beside the file (``path`` + ".ids.npy"). Added or removed
         vectors are merged first. The search settings (the calibrated widths, the early-termination rules, the routes)
-        do not travel: cuVS's file holds none. Returns what was written: {"version", "metric", "degree", "vectors",
-        "ids", "upper_layers", "path"}."""
+        do not travel: cuVS's file holds none. ``dtype`` writes the vectors as cuVS's "float16" (rounded), or "int8"
+        or "uint8" where every coordinate is an integer in range (exactly; siann does not quantize). Returns what was
+        written: {"version", "metric", "degree", "vectors", "ids", "upper_layers", "path"}."""
+        from ._convert import narrowed
         from ._cuvs import VERSIONS, write_cagra
         if self._ivf is None or self._ivf.graph is None:
             raise ValueError("to_cagra writes a graph index's graph, and this index has none")
@@ -1679,11 +1686,13 @@ class Index:
                 written_ids = ids
             else:
                 beside = str(path) + ".ids.npy"
-        write_cagra(path, links, x.shape[1], self.metric, version=version, vectors=x, ids=written_ids)
+        xw, written = narrowed(x, dtype, "cagra")
+        write_cagra(path, links, x.shape[1], self.metric, np.dtype(xw.dtype).str, version=version, vectors=xw,
+                    ids=written_ids)
         if beside is not None:
             np.save(beside, ids)
         return {"version": version, "metric": self.metric, "degree": int(links.shape[1]),
-                "vectors": "float32" + (" (normalized)" if self.metric == "cosine" else ""),
+                "vectors": written + (" (normalized)" if self.metric == "cosine" else ""),
                 "ids": None if ids is None else "source indices" if written_ids is not None else f"beside: {beside}",
                 "upper_layers": "left out" if g.layers is not None else None, "path": str(path)}
 
@@ -1833,8 +1842,8 @@ class Index:
                   tune: bool = False, graph_degree: int | None = None, require_recall: bool = True) -> Index:
         """An index over an HNSW graph FAISS built: a file ``faiss.write_index`` wrote, read by siann itself (no
         FAISS needed), or an index in memory (read through FAISS), by L2 or inner product: a ``faiss.IndexHNSWFlat``,
-        or a ``faiss.IndexHNSWCagra`` at float32 (searched from its layer 0 alone where FAISS's ``base_level_only``
-        says so, from siann's spread starting nodes), either inside a ``faiss.IndexIDMap`` (its ids become the
+        or a ``faiss.IndexHNSWCagra`` at float32 or float16 (read as float32, exactly; searched from its layer 0
+        alone where FAISS's ``base_level_only`` says so, from siann's spread starting nodes), either inside a ``faiss.IndexIDMap`` (its ids become the
         index's) or not.
 
         siann searches the graph as HNSW does: each query descends the upper layers greedily from HNSW's entry

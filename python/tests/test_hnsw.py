@@ -131,6 +131,18 @@ def test_files_from_several_faiss_versions(path):
     assert recall(index.search(Q[200:], 10, path="cpu-graph").indices, truth) >= 0.95 - 0.03
 
 
+def test_an_index_hnsw_cagra_at_float16_is_read_exactly(tmp_path):
+    """FAISS's IndexHNSWCagra at Float16 (its vectors in FAISS's scalar quantizer at QT_fp16) is read as float32,
+    exactly: the float16 values themselves, as FAISS's own reconstruction gives them."""
+    from siann._faiss import read_hnsw
+    h = read_hnsw(FILES / "cagra_fp16.faiss")
+    assert h["dtype"] == "float16" and h["layers"] is not None        # base_level_only off: HNSW's upper layers
+    np.testing.assert_array_equal(h["x"].astype(np.float16).astype(np.float32), h["x"])
+    pytest.importorskip("faiss")
+    np.testing.assert_array_equal(h["x"], faiss_vectors(FILES / "cagra_fp16.faiss", tmp_path)["x"])
+    assert siann.Index.from_hnsw(FILES / "cagra_fp16.faiss", "l2", 0.9).n == len(h["x"])
+
+
 def test_the_errors(tmp_path):
     with pytest.raises(TypeError, match="not a FAISS HNSW index"):
         siann.Index.from_hnsw(FILES / "flat.faiss", "l2", 0.9)
@@ -140,8 +152,6 @@ def test_the_errors(tmp_path):
         siann.Index.from_hnsw(FILES / "sq.faiss", "l2", 0.9)
     with pytest.raises(ValueError, match="metric must be one of"):
         siann.Index.from_hnsw(FILES / "hnsw_l2.faiss", "hamming", 0.9)
-    with pytest.raises(TypeError, match="IndexHNSWCagra at float16, whose vectors are stored compressed"):
-        siann.Index.from_hnsw(FILES / "cagra_fp16.faiss", "l2", 0.9)
     cut = tmp_path / "cut.faiss"
     cut.write_bytes((FILES / "hnsw_l2.faiss").read_bytes()[:100_000])
     with pytest.raises(ValueError, match="ends early"):
@@ -261,6 +271,23 @@ kind = type(faiss.downcast_index(inner)).__name__
 base = bool(getattr(inner, "base_level_only", False))
 np.savez(out, found=f.search(np.load(queries), 10)[1], kind=kind, base=base)
 """
+
+
+FAISS_VECTORS = """
+import sys, numpy as np, faiss
+owner = faiss.read_index(sys.argv[1])
+f = faiss.downcast_index(owner)
+np.savez(sys.argv[2], x=f.reconstruct_n(0, f.ntotal), base=bool(getattr(f, "base_level_only", False)))
+"""
+
+
+def faiss_vectors(path, tmp_path) -> dict:
+    """The vectors FAISS reconstructs from a file, and its base_level_only, in a process of its own (as above)."""
+    import subprocess
+    import sys
+    subprocess.run([sys.executable, "-c", FAISS_VECTORS, str(path), str(tmp_path / "v.npz")], check=True)
+    with np.load(tmp_path / "v.npz") as r:
+        return {"x": r["x"], "base": bool(r["base"])}
 
 
 def faiss_search(path, queries: np.ndarray, ef: int, tmp_path) -> dict:

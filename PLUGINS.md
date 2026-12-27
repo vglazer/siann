@@ -215,8 +215,12 @@ index.to_hnsw("graph.faiss")                   # efSearch: siann's width calibra
   own, else FAISS's default (16), unless `ef_search=` sets it. Both imports calibrate siann's search width to the
   recall target on the calibration queries; `to_hnsw` writes it as FAISS's `efSearch`, close to the target under FAISS's own search, which starts
   from other vectors than siann's. cuVS's file holds no search setting: its `itopk_size` is set when searching.
-- **What is lost:** the vectors are written as float32 (FAISS's and cuVS's compressed storage is neither read nor
-  written); an HNSW graph's upper layers do not go to cuVS; no search setting goes to cuVS.
+- **The vectors' type** (`dtype=`, on `convert`, `to_hnsw` and `to_cagra`): by default `convert` keeps the
+  source's where the target holds it, else float32. float16 is written in either format (FAISS's `IndexHNSWCagra` at
+  Float16, FAISS 1.12 on), rounded; int8 and uint8 in cuVS's, only where every coordinate is an integer in range, so
+  exactly: siann does not quantize.
+- **What is lost:** FAISS's and cuVS's compressed storage (product and scalar quantizers beyond float16) is neither
+  read nor written; an HNSW graph's upper layers do not go to cuVS; no search setting goes to cuVS.
 - **Without siann:** FAISS's GPU build with cuVS converts a CAGRA graph it holds to an `IndexHNSWCagra`
   (`GpuIndexCagra.copyTo`), on the NVIDIA machine and at the degree built; cuVS's `cuvs.neighbors.hnsw.from_cagra`
   writes hnswlib's format. Neither converts FAISS's HNSW to a cuVS file, prunes, or reads a file the other wrote.

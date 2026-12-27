@@ -42,6 +42,13 @@ container's view of the checkout and its build of siann checked first (its heade
 The interpreter is slow, and a sanity check only: run the tests a change touches (`-k`), not the whole file. The encoding flags make any text read or written
 without a named encoding an error, so always pass `encoding="utf-8"`.
 
+**FAISS in tests computes in a process of its own.** FAISS is not a test dependency (siann reads its files itself);
+the tests that compare with FAISS skip without it. Its computations (searching, adding, training, building an index)
+start FAISS's OpenMP runtime, which aborts the whole test run on macOS once PyTorch's has started in the same process,
+so a test runs them in a subprocess, through `test_hnsw.py`'s `faiss_search` and `faiss_vectors`. Reading a FAISS
+file or an index's structure starts neither and may stay in the test's process. `test_faiss_in_tests.py` enforces it
+on every platform.
+
 After any change to a kernel, also run every kernel and index against NumPy's exact search:
 
 ```sh

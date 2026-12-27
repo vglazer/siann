@@ -23,7 +23,7 @@ import struct
 import numpy as np
 
 CAGRA_VERSION = 6        # the format written by default (cuVS 26.08 to 26.12)
-CUDA_TYPES = {"<f4": 0}  # cudaDataType: CUDA_R_32F (siann writes float32 alone)
+CUDA_TYPES = {"<f4": 0, "<f2": 2, "|i1": 3, "|u1": 8}   # cudaDataType: CUDA_R_32F, _16F, _8I, _8U (cuVS's dataset types)
 VERSIONS = (4, 5, 6)     # the formats read: 4 (cuVS 25.08-25.10), 5 (25.12-26.06), 6 (26.08-26.12)
 METRIC_CODES = {"l2": 0, "cosine": 2, "ip": 6}     # cuVS's DistanceType: L2Expanded, CosineExpanded, InnerProduct
 ROW_BY_ROW = 2           # how a file stores its vectors: row by row, uncompressed (other kinds compress them)
@@ -137,6 +137,8 @@ def cagra_bytes(links: np.ndarray, d: int, metric: str, dtype: str = "<f4", vers
     records += [np.uint32(n), np.uint32(d), np.uint32(degree), np.int32(METRIC_CODES[metric]), graph]
     flags = (1 if vectors is not None else 0) | (2 if ids is not None else 0)
     records.append(np.bool_(vectors is not None) if version == 4 else np.uint32(flags))
+    if np.dtype(dtype).str not in CUDA_TYPES:
+        raise ValueError(f"cuVS's CAGRA files hold float32, float16, int8 and uint8 vectors, not {np.dtype(dtype)}")
     if vectors is not None:
         x = np.ascontiguousarray(vectors, dtype=dtype)
         if x.shape != (n, d):

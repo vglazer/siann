@@ -9,6 +9,9 @@ serving API) changes only with a new major version. Earlier releases are describ
 - **`siann.convert` carries a graph between FAISS's and cuVS's formats without building an index** (no recall target,
   no calibration), optionally pruned (`graph_degree=`), its ids and an HNSW graph's upper layers kept where the target
   holds them; also from the command line, `python -m siann convert SOURCE TARGET`.
+- **float16, int8 and uint8 vectors in the graph files** (`dtype=` on `convert`, `Index.to_hnsw` and
+  `Index.to_cagra`): float16 in FAISS's `IndexHNSWCagra` (which `Index.from_hnsw` now reads too) and in cuVS's files,
+  rounded; int8 and uint8 in cuVS's, written only where every coordinate is an integer in range, so exactly.
 - **FAISS's HNSW graphs built by L1 or L-infinity** are read (`Index.from_hnsw(..., "l1")`) and written (`to_hnsw`),
   as L2 and inner-product ones were: an L1 graph FAISS built on a CPU is searched by siann on an NVIDIA GPU, or on
   Apple's, with the early-termination rules, where cuVS has no L1 graph search. siann's search of such a graph finds

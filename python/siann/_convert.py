@@ -9,6 +9,29 @@ import numpy as np
 
 FAISS_DEFAULT_EF = 16                                # FAISS's own efSearch default
 SUFFIXES = {".cagra": "cagra", ".faiss": "faiss", ".index": "faiss"}
+HOLDS = {"faiss": ("float32", "float16"), "cagra": ("float32", "float16", "int8", "uint8")}   # the vectors' types
+FLOAT16_MAX = 65504.0
+
+
+def narrowed(x: np.ndarray, dtype: str, fmt: str) -> tuple[np.ndarray, str]:
+    """``x`` (float32) as ``dtype`` for a file of format ``fmt`` ("faiss" or "cagra"), and how it was written:
+    float16 rounded (refused where a coordinate exceeds float16's range); int8 and uint8 only where every coordinate is
+    an integer in range, so exactly (siann does not quantize: cuVS's own quantizers do)."""
+    if dtype not in HOLDS[fmt]:
+        name = "FAISS's HNSW files" if fmt == "faiss" else "cuVS's CAGRA files"
+        raise ValueError(f"{name} hold {', '.join(HOLDS[fmt])} vectors, not {dtype!r}")
+    if dtype == "float32":
+        return x, "float32"
+    if dtype == "float16":
+        if not np.isfinite(x).all() or float(np.abs(x).max(initial=0.0)) > FLOAT16_MAX:
+            raise ValueError(f"the vectors exceed float16's range (+-{FLOAT16_MAX:g}): write them as float32")
+        out = x.astype(np.float16)
+        return out, "float16" + (" (exact)" if np.array_equal(out.astype(np.float32), x) else " (rounded)")
+    info = np.iinfo(dtype)
+    if not (np.array_equal(x, np.round(x)) and x.min(initial=0) >= info.min and x.max(initial=0) <= info.max):
+        raise ValueError(f"{dtype} holds integers from {info.min} to {info.max}, and these vectors are not all such: "
+                         "siann writes them only exactly (cuVS's own quantizers quantize)")
+    return x.astype(dtype), f"{dtype} (exact)"
 
 
 def _source_format(source) -> str:
@@ -34,10 +57,10 @@ def _target_format(target, to: str | None) -> str:
 
 
 def convert(source, target: str | os.PathLike[str], *, to: str | None = None, graph_degree: int | None = None,
-            xb=None, version: int | None = None, ef_search: int | None = None) -> dict:
+            xb=None, version: int | None = None, ef_search: int | None = None, dtype: str | None = None) -> dict:
     """Converts a graph between FAISS's and cuVS's formats without building a siann index: no recall target, no
     calibration, no queries. ``source`` is a FAISS HNSW file (``faiss.IndexHNSWFlat``, or ``faiss.IndexHNSWCagra``
-    at float32, inside a ``faiss.IndexIDMap`` or not; a FAISS index in memory too, read through FAISS) or a cuVS
+    at float32 or float16, inside a ``faiss.IndexIDMap`` or not; a FAISS index in memory too, read through FAISS) or a cuVS
     CAGRA file (cuVS 25.08 to 26.12), told apart by their contents. ``target`` is written as FAISS's (``to="faiss"``,
     or a name ending ``.faiss`` or ``.index``) or cuVS's (``to="cagra"``, or ``.cagra``); converting to the same
     format prunes the graph or changes cuVS's format version.
@@ -45,8 +68,11 @@ def convert(source, target: str | os.PathLike[str], *, to: str | None = None, gr
     The links are carried as built, or pruned to ``graph_degree`` (16, 32, 64 or 128, fewer than the graph has) as
     siann's own build prunes its candidates. An HNSW graph's upper layers stay in a FAISS file unless the graph is
     pruned (their links assume FAISS's M); cuVS's format has none, so they are left out there, and a CAGRA graph is
-    written for FAISS as an ``IndexHNSWCagra`` searched from layer 0 alone (FAISS 1.9 on). The vectors are written as
-    float32: from the file, or ``xb`` (in the graph's order) where a cuVS file was saved without them; cuVS's file
+    written for FAISS as an ``IndexHNSWCagra`` searched from layer 0 alone (FAISS 1.9 on). The vectors come from the
+    file, or ``xb`` (in the graph's order) where a cuVS file was saved without them, written as ``dtype``: by default
+    the source's own type where the target holds it, else float32; "float16" in either format (FAISS's
+    ``IndexHNSWCagra`` at Float16, FAISS 1.12 on, its upper layers kept where the graph has them), rounded; "int8" and "uint8" in cuVS's,
+    only where every coordinate is an integer in range, so exactly (siann does not quantize). cuVS's file
     takes L2, inner product and cosine, FAISS's L2, inner product, L1 and L-infinity (a cosine graph as inner product
     over the normalized vectors, the original norms not kept). The ids (an ``IndexIDMap``'s, cuVS's source indices)
     travel too: as cuVS's source indices where they fit (format 5 or 6, 0 to 2^32 - 2), else beside the file
@@ -75,6 +101,7 @@ def convert(source, target: str | os.PathLike[str], *, to: str | None = None, gr
         name = Path(source).name
         what = f"cuVS CAGRA file, format {g['version']}"
         metric, links, ids, x = g["metric"], g["links"], g.get("ids"), g["vectors"]
+        source_dtype = np.dtype(g["dtype"]).name
         given = None if xb is None else _as_matrix(xb, "xb")
         if given is not None and given.shape != (g["n"], g["d"]):
             raise ValueError(f"xb is {given.shape[0]:,} x {given.shape[1]}, the graph {g['n']:,} x {g['d']}")
@@ -92,6 +119,9 @@ def convert(source, target: str | os.PathLike[str], *, to: str | None = None, gr
         h = read_hnsw(source)
         what = f"FAISS {h['kind']}"
         metric, links, layers, ids, x, source_ef = h["metric"], h["links"], h["layers"], h["ids"], h["x"], h["ef_search"]
+        source_dtype = h["dtype"]
+    if dtype is None:
+        dtype = source_dtype if source_dtype in HOLDS[fmt] else "float32"
     x = np.ascontiguousarray(x, dtype=np.float32)
     had_layers, have = layers is not None, int(links.shape[1])
     if graph_degree is not None:
@@ -115,10 +145,12 @@ def convert(source, target: str | os.PathLike[str], *, to: str | None = None, gr
                 written = ids
             else:
                 beside = str(target) + ".ids.npy"
-        write_cagra(target, links, x.shape[1], metric, version=version, vectors=x, ids=written)
+        xw, vectors = narrowed(x, dtype, fmt)
+        write_cagra(target, links, x.shape[1], metric, np.dtype(xw.dtype).str, version=version, vectors=xw,
+                    ids=written)
         if beside is not None:
             np.save(beside, ids)
-        out_metric, vectors = metric, "float32"
+        out_metric = metric
         fmt_name = f"cuVS CAGRA file, format {version}"
     else:
         if have % 2 and graph_degree is None:
@@ -132,12 +164,14 @@ def convert(source, target: str | os.PathLike[str], *, to: str | None = None, gr
         else:                                        # a node to start from: the vector nearest the mean
             entry = int(np.argmin(((xw - xw.mean(axis=0)) ** 2).sum(axis=1)))
         width = int(ef_search if ef_search is not None else source_ef if source_ef is not None else FAISS_DEFAULT_EF)
+        _, vectors = narrowed(xw, dtype, fmt)
         data = hnsw_bytes(xw, out_metric, links, layers, width, entry,
-                          None if ids is None else np.asarray(ids, dtype=np.int64))
+                          None if ids is None else np.asarray(ids, dtype=np.int64), dtype=dtype)
         with open(target, "wb") as f:
             f.write(data)
-        vectors = "float32" + (" (normalized: cosine as inner product)" if metric == "cosine" else "")
-        fmt_name = f"FAISS {'IndexHNSWFlat' if layers is not None else 'IndexHNSWCagra'} (efSearch {width})"
+        vectors += " (normalized: cosine as inner product)" if metric == "cosine" else ""
+        kind = "IndexHNSWCagra" if dtype == "float16" or layers is None else "IndexHNSWFlat"
+        fmt_name = f"FAISS {kind} (efSearch {width})"
     return {"source": what, "format": fmt_name, "metric": out_metric, "n": int(x.shape[0]), "d": int(x.shape[1]),
             "degree": int(links.shape[1]), "upper_layers": upper,
             "ids": None if ids is None else f"beside: {beside}" if beside else "kept", "vectors": vectors,
