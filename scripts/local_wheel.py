@@ -30,6 +30,8 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "dist-local"                       # git-ignored: the built wheel and its record
 TAG = "macosx_11_0_arm64"                       # the platform tag GitHub's runner gave the wheel (4.0.1)
 PYTHONS = ("3.12", "3.14")                      # as the workflow smoke-tests every wheel
+BUILD_PYTHON = "3.12"                           # maturin builds with the abi3 floor (pyo3's abi3-py312), whatever
+                                                # Python the shell's path or an active environment would give it
 
 
 def run(*cmd, cwd=None, env=None, capture=False) -> str:
@@ -94,8 +96,9 @@ def build(release: str, commit: str, dev: str | None) -> None:
             env = {**os.environ, "MACOSX_DEPLOYMENT_TARGET": "11.0"}
             env.pop("VIRTUAL_ENV", None)
             maturin = shutil.which("maturin", path=str(ROOT / ".venv" / "bin")) or "maturin"
-            run(maturin, "build", "--release", "--out", str(dist), "--target", "aarch64-apple-darwin", cwd=tree,
-                env=env)
+            interpreter = run("uv", "python", "find", BUILD_PYTHON, capture=True, env=env).strip()
+            run(maturin, "build", "--release", "--out", str(dist), "--target", "aarch64-apple-darwin",
+                "--interpreter", interpreter, cwd=tree, env=env)
             wheel = next(dist.glob("*.whl"))
             if not wheel_name_ok(wheel.name, version):
                 raise SystemExit(f"maturin made {wheel.name}, not siann-{version}-cp312-abi3-{TAG}.whl")
@@ -112,7 +115,8 @@ def build(release: str, commit: str, dev: str | None) -> None:
             record = {"wheel": wheel.name, "sha256": sha256(final), "commit": commit, "version": version,
                       "built": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                       "macos": platform.mac_ver()[0], "rustc": run("rustc", "--version", cwd=tree, capture=True),
-                      "maturin": run(maturin, "--version", capture=True), "smoke_tested": tested}
+                      "maturin": run(maturin, "--version", capture=True),
+                      "built_with": run(interpreter, "--version", capture=True).strip(), "smoke_tested": tested}
             record_path = OUT / (wheel.name + ".json")
             record_path.write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
         finally:

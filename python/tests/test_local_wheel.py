@@ -69,3 +69,14 @@ def test_the_release_workflow_publishes_only_what_was_checked():
     assert "needs.macos-wheel.result == 'success' && needs.crate-check.result == 'success'" in publish
     check = text[text.index("\n  crate-check:\n"):text.index("\n  publish:\n")]
     assert "cargo publish --dry-run" in check and "github.event_name == 'release'" in check
+
+
+def test_the_wheel_is_built_with_the_abi3_floor():
+    """maturin builds with Python BUILD_PYTHON, not whatever the shell's path gives it (an active environment once
+    gave it 3.13): the floor pyo3's abi3 feature names, the wheel's cp tag, and the oldest Python smoke-tested."""
+    import re
+    floor = re.search(r'"abi3-py3(\d+)"', (ROOT / "crates" / "siann-py" / "Cargo.toml").read_text(encoding="utf-8"))
+    assert lw.BUILD_PYTHON == f"3.{floor.group(1)}" == min(lw.PYTHONS, key=lambda v: tuple(map(int, v.split("."))))
+    assert f"cp3{floor.group(1)}-abi3" in NAME and lw.wheel_name_ok(NAME, VERSION)
+    source = (ROOT / "scripts" / "local_wheel.py").read_text(encoding="utf-8")
+    assert '"--interpreter", interpreter' in source and '"uv", "python", "find", BUILD_PYTHON' in source
