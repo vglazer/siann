@@ -1,6 +1,6 @@
 """The CPU graph search's early-termination rules, timed against the width alone at matched recall: Adaptive Beam
 Search, Patience in Proximity and both together, as siann calibrates them, on siann's own graphs and on HNSW graphs
-FAISS built (searched by siann, `Index.from_hnsw`).
+FAISS built (searched by siann, `Index.from_hnsw`), by L2, cosine or L1.
 
 Per case (--cases): the index built once with the siann installed (`kind="graph"`, recall target 0.95, calibrated
 on the dataset's queries 0-999; siann's graphs with `graph_knn_scan="cpu"`, which builds the same graph every time,
@@ -55,7 +55,12 @@ CASES = {"sift": ("sift", "l2", "siann"), "glove": ("glove", "cosine", "siann"),
          "hnsw32-sift": ("sift", "l2", "hnsw32"), "hnsw32-glove": ("glove", "cosine", "hnsw32"),
          "hnsw32-nytimes": ("nytimes", "cosine", "hnsw32"),
          "hnswbest-sift": ("sift", "l2", "hnswbest"), "hnswbest-glove": ("glove", "cosine", "hnswbest"),
-         "hnswbest-nytimes": ("nytimes", "cosine", "hnswbest")}
+         "hnswbest-nytimes": ("nytimes", "cosine", "hnswbest"),
+         # by L1 (the use case: an L1 graph FAISS built, searched by siann where cuVS has no L1 graph search); GloVe
+         # raw (its cosine copy is normalized), NYTimes and DBpedia as served for cosine (normalized), SIFT, GIST as is
+         "hnswbest-l1-glove": ("glove-raw", "l1", "hnswbest"), "hnswbest-l1-nytimes": ("nytimes", "l1", "hnswbest"),
+         "hnswbest-l1-sift": ("sift", "l1", "hnswbest"), "hnswbest-l1-gist": ("gist", "l1", "hnswbest"),
+         "hnswbest-l1-dbpedia": ("dbpedia", "l1", "hnswbest")}
 OPTIONS = ("abs", "terminus", "both")
 NAMES = {"abs": "Adaptive Beam Search", "terminus": "Terminus", "both": "both"}
 RESULTS = Path(__file__).resolve().parent / "results"
@@ -69,7 +74,7 @@ HNSW_BUILDS = {"hnsw": (16, 200), "hnsw32": (32, 40), "hnswbest": (32, 200)}   #
 FAISS_BUILD = """
 import sys, numpy as np, faiss
 xb = np.load(sys.argv[1], mmap_mode="r")
-f = faiss.IndexHNSWFlat(xb.shape[1], int(sys.argv[3]), faiss.METRIC_L2)
+f = faiss.IndexHNSWFlat(xb.shape[1], int(sys.argv[3]), {"l2": faiss.METRIC_L2, "l1": faiss.METRIC_L1}[sys.argv[5]])
 f.hnsw.efConstruction = int(sys.argv[4])
 f.add(np.ascontiguousarray(xb, dtype=np.float32))
 faiss.write_index(f, sys.argv[2])
@@ -101,7 +106,7 @@ def build(name: str, xb: np.ndarray, xq: np.ndarray, folder: Path,
             np.save(vectors, xb / np.linalg.norm(xb, axis=1, keepdims=True) if metric == "cosine" else xb)
             m, ef_construction = HNSW_BUILDS[graph]
             subprocess.run([sys.executable, "-c", FAISS_BUILD, str(vectors), str(faiss_file), str(m),
-                            str(ef_construction)], check=True)
+                            str(ef_construction), "l1" if metric == "l1" else "l2"], check=True)
             vectors.unlink()
         index = siann.Index.from_hnsw(faiss_file, metric, TARGET, calibration_queries=xq[:1000], stop="auto",
                                       storage=storage)
