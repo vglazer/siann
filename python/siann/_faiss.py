@@ -26,7 +26,7 @@ ID_MAPS = (b"IxMp", b"IxM2")                       # IndexIDMap, IndexIDMap2: th
 FLOAT32 = 0                                        # FAISS's NumericType: Float32, Float16, UInt8, Int8
 NUMERIC = {1: "float16", 2: "uint8", 3: "int8"}
 FLAT = (b"IxF2", b"IxFI", b"IxFl")
-METRICS = {0: "ip", 1: "l2"}                       # FAISS's METRIC_INNER_PRODUCT and METRIC_L2
+METRICS = {0: "ip", 1: "l2", 2: "l1", 3: "linf"}   # FAISS's METRIC_INNER_PRODUCT, METRIC_L2, METRIC_L1, METRIC_Linf
 
 
 class _Reader:
@@ -66,7 +66,7 @@ class _Reader:
 def read_hnsw(index) -> dict:
     """A FAISS HNSW index (``faiss.IndexHNSWFlat`` or ``faiss.IndexHNSWCagra`` at float32, either inside a
     ``faiss.IndexIDMap`` or not; or a file ``faiss.write_index`` wrote) as siann needs it: "x" (n, d) float32, "metric"
-    ("l2" or "ip"), "links" (n, 2M) int32 layer 0's links (-1 for an empty slot), "layers" (siann._graph.Graph.layers:
+    ("l2", "ip", "l1" or "linf"), "links" (n, 2M) int32 layer 0's links (-1 for an empty slot), "layers" (siann._graph.Graph.layers:
     "entry", "levels", "widths", "links"; None for an ``IndexHNSWCagra`` searched from layer 0 alone, as FAISS
     searches it), "m" (links per node on the upper layers), "ef_search" (FAISS's own search width), "kind" (FAISS's
     class), "ids" (each row's id from an ``IndexIDMap``; None without one), "name" (what it was read from), "version"
@@ -118,7 +118,8 @@ def _read_hnsw_index(r: _Reader, tag: bytes, name: str) -> dict:
                             "whose vectors are stored compressed: siann reads it at float32")
     metric = METRICS.get(head["metric"])
     if metric is None:
-        raise ValueError(f"{name} is built by FAISS metric {head['metric']}: siann reads L2 and inner product")
+        raise ValueError(f"{name} is built by FAISS metric {head['metric']}: siann reads L2, inner product, L1 and "
+                         "L-infinity")
     n = head["ntotal"]
     if n == 0:
         raise ValueError(f"{name} holds no vectors")
@@ -177,6 +178,8 @@ class _Writer:
         self.put([1 << 20, 1 << 20], "<i8")        # two unused int64
         self.put(1, "u1")                          # is_trained
         self.put(metric, "<i4")
+        if metric > 1:                             # FAISS writes the metric's argument past L2 (none for L1, L-inf)
+            self.put(0.0, "<f4")
 
     def bytes(self) -> bytes:
         return b"".join(self.parts)
@@ -199,7 +202,7 @@ def default_probas(m: int) -> tuple[np.ndarray, list[int]]:
 
 def hnsw_bytes(x: np.ndarray, metric: str, links: np.ndarray, layers: dict | None, ef_search: int,
                entry: int, ids: np.ndarray | None = None) -> bytes:
-    """A FAISS file of a graph over ``x`` (n, d) float32 by ``metric`` ("l2" or "ip"): with ``layers``
+    """A FAISS file of a graph over ``x`` (n, d) float32 by ``metric`` ("l2", "ip", "l1" or "linf"): with ``layers``
     (siann._graph.Graph.layers: HNSW's upper layers) an ``IndexHNSWFlat`` ("IHNf"), else an ``IndexHNSWCagra``
     ("IHNc", FAISS 1.9 on: float32, ``base_level_only``, ENTRY_POINTS entry points) whose layer 0 is ``links``
     (n, 2m) int32, -1 for an empty slot; ``ef_search`` FAISS's search width, ``entry`` the entry point (HNSW's, or a
@@ -209,7 +212,7 @@ def hnsw_bytes(x: np.ndarray, metric: str, links: np.ndarray, layers: dict | Non
     if degree % 2:
         raise ValueError(f"FAISS's HNSW keeps 2M links per vector on layer 0, an even number, not {degree}")
     m = degree // 2
-    code = {"l2": 1, "ip": 0}[metric]               # FAISS's METRIC_L2, METRIC_INNER_PRODUCT
+    code = {"l2": 1, "ip": 0, "l1": 2, "linf": 3}[metric]   # FAISS's METRIC_L2, _INNER_PRODUCT, _L1, _Linf
     probas, cum = default_probas(m)
     if layers is None:
         levels = np.ones(n, dtype=np.int64)          # layer 0 alone
@@ -252,7 +255,7 @@ def hnsw_bytes(x: np.ndarray, metric: str, links: np.ndarray, layers: dict | Non
     max_level = int(levels.max()) - 1
     for v in (entry, max_level, 40, ef_search, 1):   # entry point, max level, efConstruction, efSearch, retired field
         w.put(v, "<i4")
-    w.parts.append(b"IxF2" if metric == "l2" else b"IxFI")
+    w.parts.append({"l2": b"IxF2", "ip": b"IxFI"}.get(metric, b"IxFl"))   # FAISS's flat index for L2, for IP, any
     w.header(d, n, code)
     w.put(n * d, "<u8")                             # four-byte words
     w.parts.append(np.ascontiguousarray(x, dtype="<f4").tobytes())

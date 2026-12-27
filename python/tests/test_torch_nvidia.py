@@ -305,14 +305,16 @@ def test_a_graph_index_tunes_the_gpu_s_own_rules(tmp_path):
     assert np.array_equal(back.search(xq[60:], 10, path="gpu-graph").indices, found)
 
 
-def test_an_hnsw_graph_s_layer_zero_on_the_gpu():
-    """An HNSW graph FAISS built (M 12: 24 links, padded to 32): its layer 0 searched by the Triton kernel from
-    spread starting nodes."""
+@pytest.mark.parametrize("metric", ["l2", "l1", "linf"])
+def test_an_hnsw_graph_s_layer_zero_on_the_gpu(metric):
+    """An HNSW graph FAISS built (M 12: 24 links, padded to 32), by L2, L1 or L-infinity: its layer 0 searched by the
+    Triton kernel from spread starting nodes (an L1 graph built by FAISS, searched on NVIDIA, where cuVS has no L1
+    graph search)."""
     from pathlib import Path
     files = Path(__file__).parent / "faiss_files"
     q = np.load(files / "hnsw_search.npz")["queries"]
-    index = siann.Index.from_hnsw(files / "hnsw_l2.faiss", "l2", 0.9, backend="torch", calibration_queries=q[:100],
-                                  stop="none")
+    index = siann.Index.from_hnsw(files / f"hnsw_{metric}.faiss", metric, 0.9, backend="torch",
+                                  calibration_queries=q[:100], stop="none")
     assert "gpu-graph" in index.paths and index._ivf.graph.gpu_links().shape[1] == 32
     truth = index.search(q[100:150], 10, path="cpu-exact").indices
     found = index.search(q[100:150], 10, path="gpu-graph").indices

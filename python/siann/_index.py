@@ -261,7 +261,8 @@ def _exact_core(x: np.ndarray, layouts: dict, metric: str):
 LINKS_FIT_SAMPLE = 1_000
 
 
-GRAPH_METRIC = {"l2": "an L2 graph", "ip": "an inner-product graph", "cosine": "a cosine graph"}   # in words
+GRAPH_METRIC = {"l2": "an L2 graph", "ip": "an inner-product graph", "cosine": "a cosine graph", "l1": "an L1 graph",
+                "linf": "an L-infinity graph"}   # in words
 
 
 def _check_links_fit(x: np.ndarray, links: np.ndarray, metric: str) -> None:
@@ -1617,7 +1618,8 @@ class Index:
         ``Index.from_hnsw`` too): a graph siann built or imported from a CAGRA file as FAISS's ``IndexHNSWCagra``
         (FAISS 1.9 on; layer 0 alone, ``base_level_only``, M half the graph's degree), a graph imported from FAISS's
         HNSW with its upper layers as an ``IndexHNSWFlat``; the vectors as float32 rows in the index's order; by L2,
-        or by inner product (cosine as inner product over the normalized vectors, the original norms not kept); FAISS's
+        inner product (cosine as inner product over the normalized vectors, the original norms not kept), L1 or
+        L-infinity; FAISS's
         ``efSearch`` siann's calibrated width; inside an ``IndexIDMap`` where the index has ids. Added or removed
         vectors are merged first. The search settings beyond the width (the early-termination rules, the routes) do not
         travel: FAISS has none. Returns what was written: {"format", "metric", "ef_search", "ids", "vectors", "path"}.
@@ -1625,8 +1627,6 @@ class Index:
         from ._faiss import hnsw_bytes
         if self._ivf is None or self._ivf.graph is None:
             raise ValueError("to_hnsw writes a graph index's graph, and this index has none")
-        if self.metric not in ("l2", "ip", "cosine"):
-            raise ValueError(f"FAISS's HNSW files take L2 and inner product (cosine as inner product), not {self.metric}")
         with self._lock:
             if self._buf is not None or self._dead is not None:
                 self._merge("an export to FAISS's format")
@@ -1638,7 +1638,7 @@ class Index:
             entry = int(g.layers["entry"])
         else:                                         # siann's first start: the vector nearest the mean
             entry = int(np.argmin(((x - x.mean(axis=0)) ** 2).sum(axis=1)))
-        metric = "l2" if self.metric == "l2" else "ip"
+        metric = "ip" if self.metric == "cosine" else self.metric
         data = hnsw_bytes(x, metric, g.links(), g.layers, width, entry,
                           None if ids is None else np.asarray(ids, dtype=np.int64))
         with open(path, "wb") as f:
@@ -1846,7 +1846,8 @@ class Index:
         its links padded to one of the GPU's degrees, its width calibrated on its own. Saved, loaded and served from Rust as any index; vectors added later are
         linked into layer 0 by siann's extend, and a rebuild (after removals, or a re-clustering) replaces it by a
         CAGRA graph siann builds. ``stop``, ``tune`` and ``require_recall`` are as for ``siann.Index``. ``metric`` must suit the graph: "l2" from an L2 graph, "ip" from an
-        inner-product one, "cosine" from either (the vectors normalized: sensible where they were built so).
+        inner-product one, "cosine" from either (the vectors normalized: sensible where they were built so), "l1" and
+        "linf" from an L1 and an L-infinity graph.
         ``graph_degree`` (16, 32 or 64, fewer than layer 0's 2M) prunes layer 0's links as siann's own build prunes
         its candidates, as ``Index.from_cagra`` prunes cuVS's: the upper layers, whose links assume M, are then left
         out, and the graph is searched as a CAGRA graph (from spread starting nodes), as it would be written for cuVS
@@ -1857,7 +1858,7 @@ class Index:
             raise ValueError(f"metric must be one of {', '.join(METRICS)}, not {metric!r}")
         t = time.perf_counter()
         h = read_hnsw(index)
-        serves = {"l2": ("l2", "cosine"), "ip": ("ip", "cosine")}[h["metric"]]
+        serves = {"l2": ("l2", "cosine"), "ip": ("ip", "cosine"), "l1": ("l1",), "linf": ("linf",)}[h["metric"]]
         if metric not in serves:
             raise ValueError(f"{h['name']} holds {GRAPH_METRIC[h['metric']]}: it serves "
                              f"{' or '.join(repr(m) for m in serves)}, not {metric!r}")
@@ -1879,7 +1880,7 @@ class Index:
                                  "can prune a graph's links, never add to them")
             if asked < have:
                 xr = _normalized(h["x"], "the vectors") if metric == "cosine" else h["x"]
-                links = prune_links(xr, links, "ip" if metric == "ip" else "l2", asked)
+                links = prune_links(xr, links, "l2" if metric == "cosine" else metric, asked)
                 layers, degree = None, asked
                 shape += f", layer 0 pruned to {asked} by siann, the upper layers left out"
                 seconds = time.perf_counter() - t

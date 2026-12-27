@@ -460,7 +460,7 @@ neighbor while one is nearer, as FAISS's `greedy_update_nearest`), and siann's b
 from where the descent ends, over layer 0's links as FAISS built them (2M per vector, -1 in empty slots, nothing
 pruned), its width calibrated and the early-termination rules tried as for a CAGRA graph. On the same graph at the
 same width it returns exactly what FAISS's own search returns, computing one distance more per query (the entry
-point's, which FAISS's statistics leave out; a test checks both, by L2 and inner product). The upper layers are
+point's, which FAISS's statistics leave out; a test checks both, by L2, inner product, L1 and L-infinity). The upper layers are
 saved beside layer 0 and loaded by the Rust crate. The descent runs on the CPU; siann's GPU search takes layer 0
 alone, from spread starting nodes, as it takes a CAGRA graph (from spread entries the bottom layer needs the same
 width and distances as with the descent, `graph_entry.py`), its links padded with empty slots to one of the GPU's

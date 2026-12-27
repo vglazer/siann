@@ -123,7 +123,7 @@ build. On a Tesla T4, 200,000 SIFT vectors (`benchmarks/notebooks/nvidia_cuvs.ip
 
 An HNSW graph [FAISS](https://github.com/facebookresearch/faiss) built (`faiss.IndexHNSWFlat`, or
 `faiss.IndexHNSWCagra` at float32, searched from its bottom layer alone where its `base_level_only` says so; either
-inside a `faiss.IndexIDMap`, whose ids the index keeps; by L2 or inner product) becomes a siann index too, searched by siann's engine with its early-termination rules, which FAISS's own
+inside a `faiss.IndexIDMap`, whose ids the index keeps; by L2, inner product, L1 or L-infinity) becomes a siann index too, searched by siann's engine with its early-termination rules, which FAISS's own
 HNSW search does not have (it stops by the width alone):
 
 ```python
@@ -147,7 +147,9 @@ index = siann.Index.from_hnsw("graph.faiss", "l2", recall=0.95, calibration_quer
   index is not FAISS's, and loads, and is served from Rust, without FAISS. A FAISS index that stores its vectors
   compressed is refused.
 - **The metric** must suit the graph: `"l2"` from an L2 graph, `"ip"` from an inner-product one, `"cosine"` from
-  either (sensible where its vectors were normalized when it was built).
+  either (sensible where its vectors were normalized when it was built), `"l1"` and `"linf"` from an L1 and an
+  L-infinity graph. An L1 graph FAISS built on a CPU is thus searched on an NVIDIA GPU with siann's rules, where cuVS
+  has no L1 graph search (its CAGRA takes L2, inner product and cosine).
 - **On the GPU, layer 0 alone:** the descent runs on the CPU; siann's GPU search (Metal, Triton) takes layer 0 as
   a graph from spread starting nodes, as it takes a CAGRA graph (the upper layers matter little there), its links
   padded to one of the GPU's degrees (FAISS's default M 12 gives 24, padded to 32 with empty slots, which change
@@ -171,8 +173,8 @@ index.to_cagra("graph.cagra")     # cuVS's: cuvs.neighbors.cagra.load reads it, 
 - **To FAISS** (`to_hnsw`): a CAGRA graph, built by siann or cuVS, as FAISS's `IndexHNSWCagra` (FAISS 1.9 on), which
   FAISS searches on its bottom layer alone (from the nearest of 256 random nodes); an HNSW graph imported from FAISS
   as an `IndexHNSWFlat` with its upper layers (FAISS's own file again, but for its efConstruction and efSearch). The
-  vectors are written as float32 rows in the index's order (merged first); by L2 or inner product (cosine as inner
-  product over the normalized vectors, whose original norms are not kept); inside an `IndexIDMap` where the index has
+  vectors are written as float32 rows in the index's order (merged first); by L2, inner product (cosine as inner
+  product over the normalized vectors, whose original norms are not kept), L1 or L-infinity; inside an `IndexIDMap` where the index has
   ids. FAISS's `efSearch` is set to siann's calibrated width. Tested against FAISS's own reader and search: FAISS
   1.10, 1.12 and 1.16 search a siann graph so exported at about the recall siann's calibration targeted.
 - **To cuVS** (`to_cagra`): any graph as it is, in cuVS's CAGRA format `version` 6 (cuVS 26.08 to 26.12; 5 for cuVS

@@ -4,6 +4,13 @@ siann's releases, newest first. From 1.0.0 the API (the names `siann` exports, a
 serving API) changes only with a new major version. Earlier releases are described on
 [GitHub](https://github.com/vglazer/siann/releases).
 
+## Unreleased
+
+- **FAISS's HNSW graphs built by L1 or L-infinity** are read (`Index.from_hnsw(..., "l1")`) and written (`to_hnsw`),
+  as L2 and inner-product ones were: an L1 graph FAISS built on a CPU is searched by siann on an NVIDIA GPU, or on
+  Apple's, with the early-termination rules, where cuVS has no L1 graph search. siann's search of such a graph finds
+  exactly what FAISS's own search finds at the same width, and FAISS reads and searches the files siann writes.
+
 ## 4.1.0
 
 - **The library's code is 4.0.1's.** What changes is how the package is made and described.

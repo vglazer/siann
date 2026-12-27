@@ -2,7 +2,8 @@
 reader of FAISS's files: over the cuVS fixtures' vectors (python/tests/cuvs_files/fixture_x.npy, 2,000 Gaussian
 vectors of 32 dimensions), written to python/tests/faiss_files:
 
-- hnsw_l2.faiss, hnsw_ip.faiss: ``IndexHNSWFlat`` (M 12, efConstruction 64) by L2 and inner product over all 2,000,
+- hnsw_l2.faiss, hnsw_ip.faiss, hnsw_l1.faiss, hnsw_linf.faiss: ``IndexHNSWFlat`` (M 12, efConstruction 64) by L2,
+  inner product, L1 and L-infinity over all 2,000,
   with FAISS's own searches of them in hnsw_search.npz (400 Gaussian queries, seed 1; the 10 nearest found and the
   distances computed at efSearch 10, 24 and 80), which siann's search must reproduce;
 - flat.faiss (``IndexFlatL2``) and sq.faiss (``IndexHNSWSQ``, 8 bits), over the first 100: files siann refuses;
@@ -16,6 +17,7 @@ vectors of 32 dimensions), written to python/tests/faiss_files:
 Run once with the current FAISS (all files), and with older ones for their version files alone:
 
     uv run --group bench python faiss_export.py --all
+    uv run --group bench python faiss_export.py --metrics l1,linf     # those graphs alone, merged into hnsw_search.npz
     uv run --no-project --python 3.11 --with faiss-cpu==1.7.4 --with "numpy<2" python faiss_export.py
     uv run --no-project --python 3.11 --with faiss-cpu==1.10.0 --with "numpy<2" python faiss_export.py
 """
@@ -28,6 +30,7 @@ import numpy as np
 ROOT = Path(__file__).parent.parent
 OUT = ROOT / "python" / "tests" / "faiss_files"
 EFS = (10, 24, 80)
+METRICS = {"l2": faiss.METRIC_L2, "ip": faiss.METRIC_INNER_PRODUCT, "l1": faiss.METRIC_L1, "linf": faiss.METRIC_Linf}
 
 
 def hnsw(x: np.ndarray, metric: int) -> faiss.IndexHNSWFlat:
@@ -42,14 +45,35 @@ def write(f, name: str) -> None:
     print(f"  {name}: {(OUT / name).stat().st_size:,} bytes", flush=True)
 
 
+def searched(x: np.ndarray, q: np.ndarray, names: list[str], found: dict) -> None:
+    """hnsw_<name>.faiss for each metric named, and FAISS's searches of it added to hnsw_search.npz."""
+    for name in names:
+        f = hnsw(x, METRICS[name])
+        write(f, f"hnsw_{name}.faiss")
+        for ef in EFS:
+            f.hnsw.efSearch = ef
+            faiss.cvar.hnsw_stats.reset()
+            found[f"{name}_ids{ef}"] = f.search(q, 10)[1].astype(np.int32)
+            found[f"{name}_ndis{ef}"] = np.array(faiss.cvar.hnsw_stats.ndis)
+    np.savez_compressed(OUT / "hnsw_search.npz", **found)
+    print(f"  hnsw_search.npz: {(OUT / 'hnsw_search.npz').stat().st_size:,} bytes", flush=True)
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--all", action="store_true", help="every file, not only this FAISS version's")
+    p.add_argument("--metrics", help="only these graphs (comma-separated), their searches merged into hnsw_search.npz")
     a = p.parse_args()
     faiss.omp_set_num_threads(1)                   # the same graph on every run
     x = np.load(ROOT / "python" / "tests" / "cuvs_files" / "fixture_x.npy")
     OUT.mkdir(exist_ok=True)
     print(f"FAISS {faiss.__version__}: {len(x):,} x {x.shape[1]}", flush=True)
+    q = np.random.default_rng(1).standard_normal((400, x.shape[1]), dtype=np.float32)
+    if a.metrics:
+        found = dict(np.load(OUT / "hnsw_search.npz"))
+        assert np.array_equal(found["queries"], q)
+        searched(x, q, a.metrics.split(","), found)
+        return
     write(hnsw(x[:500], faiss.METRIC_L2), f"hnsw_l2_faiss{faiss.__version__}.faiss")
     if hasattr(faiss, "IndexHNSWCagra"):                       # FAISS 1.9 on
         c = faiss.IndexHNSWCagra(x.shape[1], 12, faiss.METRIC_L2)
@@ -59,18 +83,7 @@ def main() -> None:
         write(c, f"hnsw_cagra_l2_faiss{faiss.__version__}.faiss")
     if not a.all:
         return
-    q = np.random.default_rng(1).standard_normal((400, x.shape[1]), dtype=np.float32)
-    found = {"queries": q}
-    for name, metric in (("l2", faiss.METRIC_L2), ("ip", faiss.METRIC_INNER_PRODUCT)):
-        f = hnsw(x, metric)
-        write(f, f"hnsw_{name}.faiss")
-        for ef in EFS:
-            f.hnsw.efSearch = ef
-            faiss.cvar.hnsw_stats.reset()
-            found[f"{name}_ids{ef}"] = f.search(q, 10)[1].astype(np.int32)
-            found[f"{name}_ndis{ef}"] = np.array(faiss.cvar.hnsw_stats.ndis)
-    np.savez_compressed(OUT / "hnsw_search.npz", **found)
-    print(f"  hnsw_search.npz: {(OUT / 'hnsw_search.npz').stat().st_size:,} bytes", flush=True)
+    searched(x, q, list(METRICS), {"queries": q})
     flat = faiss.IndexFlatL2(x.shape[1])
     flat.add(x[:100])
     write(flat, "flat.faiss")
