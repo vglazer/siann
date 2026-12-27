@@ -113,7 +113,7 @@ stats = graph.graph_stats(xq, stop="none")                       # each search's
 found = graph.search(xq, 10, device="cpu", ef=64)                # override any choice for one search
 hnsw = siann.Index.from_hnsw("hnsw.faiss", "cosine", recall=0.95)  # an HNSW graph FAISS built
 cagra = siann.Index.from_cagra("graph.cagra", "cosine", recall=0.95)  # a CAGRA graph cuVS built
-cagra.to_hnsw("graph.faiss")                     # the same graph for FAISS to search; to_cagra for cuVS
+cagra.to_hnsw("graph.faiss")                     # for FAISS, efSearch calibrated; siann.convert skips it
 ```
 
 The [API reference](https://siann.readthedocs.io) lists every option; [PLUGINS](PLUGINS.md) covers graphs built

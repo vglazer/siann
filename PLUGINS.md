@@ -191,23 +191,29 @@ index.to_cagra("graph.cagra")     # cuVS's: cuvs.neighbors.cagra.load reads it, 
 ### Converting between FAISS and cuVS
 
 siann reads and writes both libraries' graph files itself, so a graph moves between them on any machine, with no
-NVIDIA GPU and neither library installed for the conversion:
+NVIDIA GPU and neither library installed for the conversion. `siann.convert` carries a graph without building an
+index (no recall target, no calibration, no queries):
 
 ```python
-# a graph cuVS built (cuvs.neighbors.cagra.save on an NVIDIA GPU), for FAISS's HNSW search on a CPU
-index = siann.Index.from_cagra("graph.cagra", "l2", 0.95, xb=vectors, graph_degree=32)
-index.to_hnsw("graph.faiss")
-
-# a FAISS HNSW index, for cuVS's search on an NVIDIA GPU
-index = siann.Index.from_hnsw("index.faiss", "l2", 0.95, graph_degree=32)
-index.to_cagra("graph.cagra", version=5)       # the format the cuVS that will read it reads (5: cuVS 25.12-26.06)
+siann.convert("graph.cagra", "graph.faiss")                  # cuVS's graph for FAISS's search on a CPU
+siann.convert("index.faiss", "graph.cagra", graph_degree=32, version=5)   # FAISS's HNSW for cuVS (5: cuVS 25.12-26.06)
 ```
 
-- **Pruning** (`graph_degree=`, 16, 32 or 64): links pruned as siann's own build prunes its candidates, to a smaller
+or from the command line, `python -m siann convert graph.cagra graph.faiss` (`--degree`, `--version`, `--ef-search`,
+`--xb` for a cuVS file saved without its vectors). The format written follows the name (`.faiss` or `.index`, `.cagra`)
+or `to=`. To also have FAISS's search width calibrated to a recall target, go through an index:
+
+```python
+index = siann.Index.from_cagra("graph.cagra", "l2", 0.95, xb=vectors, graph_degree=32)
+index.to_hnsw("graph.faiss")                   # efSearch: siann's width calibrated to 0.95
+```
+
+- **Pruning** (`graph_degree=`, 16, 32, 64 or 128, fewer than the graph has): links pruned as siann's own build prunes its candidates, to a smaller
   graph without rebuilding it. An HNSW graph's upper layers are left out when its layer 0 is pruned (their links
   assume M); cuVS has none.
-- **What is calibrated:** both imports calibrate siann's search width to the recall target on the calibration
-  queries; `to_hnsw` writes it as FAISS's `efSearch`, close to the target under FAISS's own search, which starts
+- **What is calibrated:** `siann.convert` calibrates nothing: FAISS's `efSearch` is written as the FAISS source's
+  own, else FAISS's default (16), unless `ef_search=` sets it. Both imports calibrate siann's search width to the
+  recall target on the calibration queries; `to_hnsw` writes it as FAISS's `efSearch`, close to the target under FAISS's own search, which starts
   from other vectors than siann's. cuVS's file holds no search setting: its `itopk_size` is set when searching.
 - **What is lost:** the vectors are written as float32 (FAISS's and cuVS's compressed storage is neither read nor
   written); an HNSW graph's upper layers do not go to cuVS; no search setting goes to cuVS.

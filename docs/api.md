@@ -28,6 +28,8 @@ is what [its documentation](https://docs.rs/siann) shows.
 
 ::: siann.CagraGraph
 
+::: siann.convert
+
 ## The GPU
 
 ::: siann.gpu_available
