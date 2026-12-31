@@ -4,28 +4,38 @@ siann's releases, newest first. From 1.0.0 the API (the names `siann` exports, a
 serving API) changes only with a new major version. Earlier releases are described on
 [GitHub](https://github.com/vglazer/siann/releases).
 
-## Unreleased
+## 4.2.0
 
+- **For existing users, nothing changes unless asked:** every search, file and default is 4.1.0's; the new features
+  below are new arguments and a new function. The IVF build's device name "gpu" still works.
+- **FAISS's HNSW graphs built by L1 or L-infinity** are read (`Index.from_hnsw(..., "l1")`) and written (`to_hnsw`),
+  as L2 and inner-product ones were: an L1 graph FAISS built on a CPU is searched by siann on the CPU, on Apple's GPU
+  or on an NVIDIA GPU, with the early-termination rules, where cuVS has no L1 graph search. siann's search of such a
+  graph finds exactly what FAISS's own search finds at the same width, and FAISS reads and searches the files siann
+  writes.
+- **`siann.convert` carries a graph between FAISS's and cuVS's formats without building an index** (no recall target,
+  no calibration), optionally pruned (`graph_degree=`), its ids and an HNSW graph's upper layers kept where the target
+  holds them; also from the command line, `python -m siann convert SOURCE TARGET`.
+- **float16, int8 and uint8 vectors in the graph files** (`dtype=` on `convert`, `Index.to_hnsw` and
+  `Index.to_cagra`): float16 in FAISS's `IndexHNSWCagra` (which `Index.from_hnsw` now reads too) and in cuVS's files
+  (named as cuVS names half), rounded; int8 and uint8 in cuVS's, written only where every coordinate is an integer in
+  range, so exactly.
 - **`index.stop["ef_alone"]`:** the width calibration found reaching the recall target without a rule. Where a rule
   is kept, the CPU searches at the rule's cap, so `search(..., stop="none")` alone searches wider than the target
   needs; `stop="none", ef=index.stop["ef_alone"]` is the search as calibrated without a rule, the comparison at the
   same recall. The quickstart gains an end-to-end example on NYTimes-256: an HNSW graph FAISS built, imported and
   tuned by siann (Adaptive Beam Search kept), searched on the CPU and the GPU against the width alone.
-- **`siann.convert` carries a graph between FAISS's and cuVS's formats without building an index** (no recall target,
-  no calibration), optionally pruned (`graph_degree=`), its ids and an HNSW graph's upper layers kept where the target
-  holds them; also from the command line, `python -m siann convert SOURCE TARGET`.
-- **float16, int8 and uint8 vectors in the graph files** (`dtype=` on `convert`, `Index.to_hnsw` and
-  `Index.to_cagra`): float16 in FAISS's `IndexHNSWCagra` (which `Index.from_hnsw` now reads too) and in cuVS's files,
-  rounded; int8 and uint8 in cuVS's, written only where every coordinate is an integer in range, so exactly.
-- **FAISS's HNSW graphs built by L1 or L-infinity** are read (`Index.from_hnsw(..., "l1")`) and written (`to_hnsw`),
-  as L2 and inner-product ones were: an L1 graph FAISS built on a CPU is searched by siann on an NVIDIA GPU, or on
-  Apple's, with the early-termination rules, where cuVS has no L1 graph search. siann's search of such a graph finds
-  exactly what FAISS's own search finds at the same width, and FAISS reads and searches the files siann writes.
 - **On NVIDIA, exact search sizes its GPU calls from the memory free at each call,** as well as from the GPU's size:
   a GPU another process shares gets smaller calls rather than an out-of-memory error. Results are unchanged.
 - **The IVF build's name for Apple's GPU through MLX is "mlx"** (`device=` of `siann.kmeans.kmeans`,
   `siann.ivf_build.nearest` and `build_lists`), matching the MLX modules' names; "gpu", the former name, is still
   accepted.
+- **NVIDIA GPUs on Windows are named as not supported** (PLATFORMS): siann's NVIDIA kernels are Triton's, which
+  publishes no Windows wheels. Windows is supported on its CPU.
+- **Every platform's kernels are checked against one reference** (DEVELOPMENT): siann's search methods in plain NumPy
+  (`siann._reference`, internal), which siann's CPU search matches query for query; each machine's CPU is held to it
+  (macOS, Linux on ARM and x86-64, Windows) and each GPU to its own machine's CPU (Apple's, NVIDIA's), by one script
+  with a backend per platform (`benchmarks/kernel_coverage.py`).
 
 ## 4.1.0
 
