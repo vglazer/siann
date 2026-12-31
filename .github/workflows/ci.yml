@@ -14,6 +14,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  OPENBLAS_VERSION: "0.3.34"   # release.yml's (test_ci_openblas.py keeps them equal)
 
 jobs:
   lint:
@@ -76,6 +77,11 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+    env:
+      # siann built as the release builds its Linux and Windows wheels: with a static OpenBLAS (a plain build calls no
+      # BLAS, and its BLAS paths would go unchecked); every step that rebuilds the package builds it so
+      SIANN_OPENBLAS_DIR: ${{ github.workspace }}/openblas-lib
+      MATURIN_PEP517_ARGS: --features openblas
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -85,8 +91,24 @@ jobs:
             crates/siann
             crates/siann-py
       - uses: astral-sh/setup-uv@v10.3.3
+      - name: Restore OpenBLAS
+        uses: actions/cache@v6
+        with:
+          path: openblas-lib
+          key: ci-openblas-${{ env.OPENBLAS_VERSION }}-${{ runner.os }}-${{ hashFiles('scripts/build_openblas.*') }}
+      - name: Build OpenBLAS (Linux, the release's x86-64 kernels; skipped where restored)
+        if: runner.os == 'Linux'
+        run: scripts/build_openblas.sh openblas-lib "$OPENBLAS_VERSION" HASWELL "HASWELL SKYLAKEX ZEN"
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - name: Build OpenBLAS (Windows; skipped where restored)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: scripts/build_openblas.ps1 -Dir openblas-lib -Version $env:OPENBLAS_VERSION
       - name: Build the package
         run: uv sync --group dev
+      - name: Check that siann calls a BLAS (built with OpenBLAS)
+        run: uv run python -c "from siann._cpu import blas_available; assert blas_available(), 'no BLAS linked'"
       - name: Tests
         # fail on text I/O that relies on the platform's default encoding (cp1252 on Windows)
         run: uv run python -X warn_default_encoding -m pytest -v
@@ -95,6 +117,7 @@ jobs:
         working-directory: benchmarks
         env:
           SIANN_COVERAGE_SCALE: small
+          SIANN_EXPECT_BLAS: "1"                   # the BLAS paths checked: a build without one fails here
         run: |
           uv run python -X warn_default_encoding -u kernel_coverage.py run --backend cpu --share 1/1
           uv run python -X warn_default_encoding -u kernel_coverage.py merge --backend cpu --shares 1
