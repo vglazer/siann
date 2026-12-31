@@ -11,7 +11,7 @@ Where siann runs, which versions of the software around it it supports, and how 
 | Linux, ARM | supported: a wheel; the CPU |
 | Google Cloud TPU VMs | experimental: `pip install "siann[tpu]"` adds the TPU backend ([BACKENDS](BACKENDS.md#pytorch-tpu)) |
 | Linux, AMD GPUs (ROCm) | in principle (PyTorch's ROCm builds run Triton, which siann's NVIDIA path uses), untested: expect sharp edges |
-| Windows, x86-64 | supported: a wheel (needs AVX2); the CPU |
+| Windows, x86-64 | supported: a wheel (needs AVX2); the CPU. NVIDIA GPUs: not supported (siann's NVIDIA kernels are Triton's, which publishes no Windows wheels) and untested |
 
 ## Versions
 
