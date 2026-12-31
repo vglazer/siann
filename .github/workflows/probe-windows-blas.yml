@@ -4,24 +4,13 @@ on:
     branches: [probe-windows-blas]
 env:
   OPENBLAS_VERSION: "0.3.34"
+permissions:
+  contents: read
+  actions: read
 jobs:
-  openblas:
-    runs-on: windows-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ilammy/msvc-dev-cmd@v1
-      - name: Build OpenBLAS
-        shell: pwsh
-        run: scripts/build_openblas.ps1 -Dir openblas-lib -Version $env:OPENBLAS_VERSION
-      - uses: actions/upload-artifact@v7
-        with:
-          name: openblas-lib
-          path: openblas-lib
   coverage:
     # several runners, to get a mix of CPUs (GitHub's Windows runners include AMD EPYC without AVX-512 and Intel
     # Xeons with it): the whole CPU coverage as CI runs it, then on an AVX-512 CPU again with OpenBLAS's Haswell kernel
-    needs: openblas
     runs-on: windows-latest
     timeout-minutes: 25
     strategy:
@@ -39,6 +28,8 @@ jobs:
         with:
           name: openblas-lib
           path: openblas-lib
+          run-id: 53031405325
+          github-token: ${{ github.token }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -57,17 +48,14 @@ jobs:
           powershell -c "(Get-CimInstance Win32_Processor).Name"
           f=$(uv run python -c "import numpy._core._multiarray_umath as m; print(int('AVX512F' in m.__cpu_features__ and m.__cpu_features__['AVX512F']))")
           echo "AVX512F: $f"; echo "avx512=$f" >> "$GITHUB_OUTPUT"
-      - name: The isolated case first
+      - name: The isolated case, as built
+        continue-on-error: true
         run: uv run python -X faulthandler scripts/probe_windows_blas.py 960,12,l2
-      - name: The CPU coverage as CI runs it
-        id: cov
+      - name: The isolated case with OpenBLAS's Haswell kernel
         continue-on-error: true
-        working-directory: benchmarks
-        run: uv run python -X warn_default_encoding -X faulthandler -u kernel_coverage.py run --backend cpu --share 1/1
-      - name: Again with OpenBLAS's Haswell kernel (AVX-512 CPUs only)
-        if: steps.cpu.outputs.avx512 == '1'
-        continue-on-error: true
-        working-directory: benchmarks
         env:
           OPENBLAS_CORETYPE: Haswell
-        run: uv run python -X warn_default_encoding -X faulthandler -u kernel_coverage.py run --backend cpu --share 1/1
+        run: uv run python -X faulthandler scripts/probe_windows_blas.py 960,12,l2
+      - name: The sweep (each case in a fresh process; as built, then Haswell, Zen, a large stack, one thread)
+        continue-on-error: true
+        run: uv run python -u scripts/probe_windows_blas.py
