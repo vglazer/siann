@@ -1,0 +1,38 @@
+name: Probe Windows OpenBLAS crash
+on:
+  push:
+    branches: [probe-windows-blas]
+env:
+  OPENBLAS_VERSION: "0.3.34"
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      SIANN_OPENBLAS_DIR: ${{ github.workspace }}/openblas-lib
+      MATURIN_PEP517_ARGS: --features openblas
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            crates/siann
+            crates/siann-py
+      - uses: astral-sh/setup-uv@v10.3.3
+      - name: Restore OpenBLAS (CI's cache)
+        uses: actions/cache/restore@v6
+        with:
+          path: openblas-lib
+          key: ci-openblas-${{ env.OPENBLAS_VERSION }}-${{ runner.os }}-${{ hashFiles('scripts/build_openblas.*') }}
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Build OpenBLAS (skipped where restored)
+        shell: pwsh
+        run: scripts/build_openblas.ps1 -Dir openblas-lib -Version $env:OPENBLAS_VERSION
+      - name: CPU
+        shell: pwsh
+        run: Get-CimInstance Win32_Processor | Select-Object Name, NumberOfCores, NumberOfLogicalProcessors | Format-List
+      - name: Build the package
+        run: uv sync --group dev
+      - name: Probe
+        run: uv run python -u scripts/probe_windows_blas.py
