@@ -139,3 +139,19 @@ def test_without_a_url_the_run_is_looked_up():
     sh = Stand(url=False)
     assert gs.session("nvidia_check", by_hand=True, queue=30, limit=90, sh=sh) == 0
     assert any(e[1][:3] == ("gh", "run", "list") and "release.yml" in e[1] for e in sh.events)
+
+
+def test_a_passing_run_s_record_is_added_once_and_a_failing_one_never(tmp_path):
+    verified = tmp_path / "gpu_verified.json"
+    verified.write_text(json.dumps({"_about": ".", "files": {"python/siann/k.py": []}}), encoding="utf-8")
+    entry = {"sha256": "ab", "commit": "c1", "outcome": "pass"}
+    log = [{"stream_name": "stdout", "time": 1.0, "data": "... GPU-VERIFIED " + json.dumps(
+        {"python/siann/k.py": [entry]}) + "\n"}]
+    (tmp_path / "run.log").write_text(json.dumps(log), encoding="utf-8")
+    text = gs.run_log(tmp_path)
+    assert gs.add_record(text, verified) == ["python/siann/k.py"]
+    assert gs.add_record(text, verified) == []                        # the same entry: not twice
+    assert json.loads(verified.read_text(encoding="utf-8"))["files"]["python/siann/k.py"] == [entry]
+    failed = "GPU-VERIFIED " + json.dumps({"python/siann/k.py": [{**entry, "commit": "c2", "outcome": "fail"}]})
+    assert gs.add_record(failed, verified) == []
+    assert gs.add_record("no record here", verified) == []

@@ -1,5 +1,6 @@
 """A GPU session run in order, from a pushed commit: the TestPyPI development build of that commit, the notebook
-generated for that build, the run started at once, the commit's CI watched meanwhile. The order is the point: a run
+generated for that build, the run started at once, the commit's CI watched meanwhile, and a passing run's
+verification record added to benchmarks/results/gpu_verified.json. The order is the point: a run
 needs only the build (scripts/kaggle_run.py uploads the local notebook; GitHub plays no part), while pushing the
 notebook waits for CI (a push cancels the branch's running CI). Waiting for CI before running cost the 4.2 session 40
 minutes (2026-12-31). It never commits or pushes: when CI has passed it says the notebook may be committed.
@@ -84,6 +85,45 @@ def find_run(sh: Shell, workflow: str, commit: str, after: float, event: str | N
     raise SystemExit(f"no {workflow} run for {commit[:12]} appeared on GitHub")
 
 
+VERIFIED = ROOT / "benchmarks" / "results" / "gpu_verified.json"
+
+
+def run_log(out: Path) -> str:
+    """The text a Kaggle run printed, from the log kaggle_run.py downloaded into ``out`` (a JSON list of
+    {"stream_name", "time", "data"}; plain text where it is not)."""
+    text = []
+    for log in sorted(out.glob("*.log")):
+        raw = log.read_text(encoding="utf-8", errors="replace")
+        try:
+            text.append("".join(e.get("data", "") for e in json.loads(raw)))
+        except (json.JSONDecodeError, AttributeError):
+            text.append(raw)
+    return "".join(text)
+
+
+def add_record(text: str, verified: Path = VERIFIED) -> list[str]:
+    """Adds the run's verification record (its "GPU-VERIFIED {...}" line) to ``verified`` where every entry's outcome
+    is pass, each kernel file's entry once (by commit and hash); returns the files it added entries for. A failed run's
+    record is never added (the gate's test must keep failing on a kernel no passing run covers)."""
+    m = re.search(r"GPU-VERIFIED (\{.*\})", text)
+    if not m:
+        return []
+    record = json.loads(m.group(1))
+    if not all(e.get("outcome") == "pass" for entries in record.values() for e in entries):
+        return []
+    data = json.loads(verified.read_text(encoding="utf-8"))
+    added = []
+    for path, entries in record.items():
+        have = data["files"].setdefault(path, [])
+        for e in entries:
+            if not any(x.get("commit") == e["commit"] and x.get("sha256") == e["sha256"] for x in have):
+                have.append(e)
+                added.append(path)
+    if added:
+        verified.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+    return added
+
+
 def dispatched(sh: Shell, said: str, commit: str) -> dict | None:
     """The run ``gh workflow run`` started, from the URL it prints (gh 2.108 does): its id and number, checked to be this
     commit's. None where it printed none (an older gh): the caller then looks the run up, which can pick another
@@ -151,7 +191,12 @@ def session(name: str, by_hand: bool, queue: float, limit: float, sh: Shell | No
 
     code = kaggle.wait() if kaggle is not None else 0
     if kaggle is not None:
-        say(f"the Kaggle run ended (exit code {code}); its outputs are in benchmarks/kaggle-output/{name}/")
+        out = BENCHMARKS / "kaggle-output" / name
+        say(f"the Kaggle run ended (exit code {code}); its outputs are in {out.relative_to(ROOT)}/")
+        added = add_record(run_log(out)) if out.is_dir() else []
+        if added:
+            say(f"its verification record added to {VERIFIED.relative_to(ROOT)} for {', '.join(sorted(set(added)))}: "
+                "commit it with the notebook")
     return 0 if passed and code == 0 else 1
 
 
