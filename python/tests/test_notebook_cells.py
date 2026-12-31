@@ -641,8 +641,8 @@ def test_steps_and_patch_cells_name_their_logs():
 
 def test_the_cpu_coverage_catches_a_wrong_answer(monkeypatch):
     """The CPU backend's checks against NumPy fail where siann's CPU search is wrong: an exact search whose last
-    neighbor is replaced, an IVF path that differs from the others, a graph search far short of NumPy's beam
-    search."""
+    neighbor is replaced, an IVF path that differs from siann._reference's, a graph search that does not find the
+    reference's rows."""
     import siann
     import siann._cpu
 
@@ -673,12 +673,12 @@ def test_the_cpu_coverage_catches_a_wrong_answer(monkeypatch):
     assert not ok and "cpu-list" in why, why
     graph = {"id": 2, "kind": "graph", "metric": "l2", "d": 33, "n": 3000, "nq": 12}
     ok, why = cpu.check(graph, "cpu")
-    assert ok, why                                       # siann's graph search within the NumPy beam search's recall
+    assert ok, why                                       # siann's graph search: the reference's rows, query for query
     real_graph = siann._cpu.graph_candidates
     monkeypatch.setattr(siann._cpu, "graph_candidates", lambda x, links, metric, xq, k, ef: (np.asarray(
         real_graph(x, links, metric, xq, k, ef)) + 1) % len(x))            # valid, unique, but not the neighbors
     ok, why = cpu.check(graph, "cpu")
-    assert not ok and "NumPy's beam search" in why, why
+    assert not ok and "the reference's rows on 0%" in why, why
     assert cpu.supports({"kind": "dense"}) is False and cpu.supports({"kind": "ivf", "storage": "float16"}) is False
 
 

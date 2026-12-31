@@ -240,6 +240,7 @@ flowchart TB
 | `python/siann/_memory.py` | The GPU memory budget, MLX's cache cap and whether an index fits on the GPU |
 | `python/siann/_pace.py` | GPU calls sized by time: at most half a second each, by the rate measured |
 | `python/siann/_backends.py` | The GPU backends (MLX, PyTorch on MPS or CUDA) behind the same operations |
+| `python/siann/_reference.py` | siann's search methods in plain NumPy (exact search, the IVF, the CPU graph search with its rules and HNSW's descent), step for step, so that they find what siann finds: the reference the tests and `benchmarks/kernel_coverage.py` check siann's CPU against; internal and slow, never a way to search |
 | `python/siann/triton_kernels.py` | Exact search on NVIDIA GPUs: the Triton selection and L1/L-infinity kernels |
 | `python/siann/triton_graph.py` | Graph search on NVIDIA GPUs: the Triton beam search |
 | `python/siann/ivf_triton.py` | The IVF on NVIDIA GPUs: the Triton scan |

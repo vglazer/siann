@@ -51,6 +51,8 @@ METRICS = ("l2", "ip", "cosine", "l1", "linf")
 # seconds for one unit before it counts as a hang (SIANN_COVERAGE_LIMIT overrides)
 LIMIT = int(os.environ.get("SIANN_COVERAGE_LIMIT", "0")) or {"full": 300, "small": 900}[SCALE]
 TOLERANCE, COMPARABLE = 0.03, 32                                # as nvidia_gpu_check: recall gap, from this width
+EXACT_SHARE = 1.0                                               # the CPU against siann._reference: every query
+FLOAT32_TIE = 1e-6                                              # relative: rows this near are tied in float32
 GRAPH_TARGET, GRAPH_MARGIN = 0.9, 0.05                         # a graph index's recall target, held out
 RTOL, ATOL = 1e-4, 1e-3                                         # sorted true scores, GPU's results against CPU's
 
@@ -310,39 +312,9 @@ def _np_same(dist: np.ndarray, got: np.ndarray, k: int) -> tuple[bool, str]:
     return True, "NumPy's k nearest"
 
 
-def _np_beam(xb, links, xq, k, width, metric) -> np.ndarray:
-    """A plain beam search in NumPy (float64), from ``width`` evenly spaced nodes: expand the nearest unexpanded of
-    the ``width`` nearest found until none is left; the reference a graph search's recall is held to."""
-    import heapq
-    n = len(xb)
-    out = np.full((len(xq), k), -1, dtype=np.int64)
-    for i, q in enumerate(xq):
-        start = np.unique(np.linspace(0, n - 1, min(width, n)).astype(np.int64))
-        dist = dict(zip(start.tolist(), _np_distances(q[None], xb[start], metric)[0].tolist()))
-        frontier = [(d, j) for j, d in dist.items()]
-        heapq.heapify(frontier)
-        best = sorted((d, j) for j, d in dist.items())[:width]
-        while frontier:
-            d, j = heapq.heappop(frontier)
-            if len(best) >= width and d > best[-1][0]:
-                break
-            new = [int(v) for v in links[j] if v >= 0 and int(v) not in dist]
-            if not new:
-                continue
-            worst = best[-1][0] if len(best) >= width else math.inf       # the kept list's worst, before these
-            for v, dv in zip(new, _np_distances(q[None], xb[new], metric)[0].tolist()):
-                dist[v] = dv
-                if dv < worst:
-                    heapq.heappush(frontier, (dv, v))
-                    best.append((dv, v))
-            best = sorted(best)[:width]
-        found = [j for _, j in best[:k]]
-        out[i, :len(found)] = found
-    return out
-
-
 class Cpu(Backend):
-    """siann's CPU search (its Rust kernels, and the BLAS it links) against NumPy in float64. The kernels counted are
+    """siann's CPU search (its Rust kernels, and the BLAS it links) against NumPy: exact search against float64 distances,
+    the IVF and the graph against siann._reference (siann's methods in NumPy), row for row. The kernels counted are
     its paths: exact search through siann's own kernel and through BLAS, the IVF's four CPU paths, the Rust graph
     search, and a calibrated graph index's search; the GPU's own (the dense selection kernel, float16 lists) are
     gaps."""
@@ -382,6 +354,7 @@ class Cpu(Backend):
                 notes.append(f"{name}: {why}")
             return True, "; ".join(notes)
         if u["kind"] == "ivf":
+            from siann import _reference as reference
             from siann._ivf import IVF
             xb, xq = _data(u, integers=u["storage"] == "uint8")
             nlist = max(4, int(math.sqrt(u["n"])))
@@ -391,42 +364,45 @@ class Cpu(Backend):
                 paths = tuple(p for p in paths if p != "cpu-query-blas")       # BLAS's coarse step: L2 and IP
             dist = _np_all(xq, xb, u["metric"])
             for k in (10, 64):
+                ties = 0
                 for path in paths:                                  # every list probed: exact
                     ok, why = _np_same(dist, ivf.search(xq, k, nlist, path), k)
                     self.hits.add(path)
                     if not ok:
                         return False, f"k {k}, {path}, every list: {why}"
-                for nprobe in (8, 32):                              # some lists: every path the same
-                    got = {p: ivf.search(xq, k, nprobe, p) for p in paths}
-                    ref = got[paths[0]]
-                    want = _of(dist, ref)
-                    for p, found in got.items():
-                        if ((found < 0) != (ref < 0)).any() or not _close(_of(dist, found), want):
-                            return False, f"k {k}, nprobe {nprobe}: {p} differs from {paths[0]}"
-                notes.append(f"k {k}: every list as NumPy; {len(paths)} paths agree at nprobe 8, 32")
+                for nprobe in (8, 32):                              # some lists: the reference's, row for row
+                    want = reference.ivf(xb, ivf.built.centroids, ivf.built.assign, xq, k, nprobe, u["metric"])
+                    for p in paths:
+                        found = ivf.search(xq, k, nprobe, p)
+                        exact_rows = np.array([np.array_equal(a, b) for a, b in zip(found, want)])
+                        # a query that differs only among rows tied at float32's precision (siann's dot products and
+                        # NumPy's sums round differently: same rows, an adjacent pair swapped, 1e-8 apart) passes
+                        tied = np.all(np.isclose(_of(dist, found), _of(dist, want), rtol=FLOAT32_TIE, atol=0), axis=1)
+                        if not (exact_rows | tied).all():
+                            bad = int(np.flatnonzero(~(exact_rows | tied))[0])
+                            return False, f"k {k}, nprobe {nprobe}: {p} differs from the reference on query {bad}"
+                        ties += int((~exact_rows).sum())
+                self.hits.update(paths)
+                notes.append(f"k {k}: every list as NumPy; {len(paths)} paths as the reference at nprobe 8, 32"
+                             + (f" ({ties} queries up to float32 ties)" if ties else ""))
             return True, "; ".join(notes)
         if u["kind"] == "graph":
-            from siann._cpu import graph_candidates
+            from siann import _reference as reference
+            from siann._cpu import GRAPH_ENTRIES, graph_candidates
             from siann._graph_build import build_links
             xb, xq = _data(u)
             links, _ = build_links(xb, u["metric"], 64, device="cpu", gpu=None)
             links = np.ascontiguousarray(links, dtype=np.int64)
-            truth_ids = np.argsort(_np_all(xq, xb, u["metric"]), axis=1)[:, :10]
+            starts = reference.entries(xb, GRAPH_ENTRIES)       # graph_candidates starts from the default count
             notes = []
             for width in (16, 64, 200):
                 found = np.asarray(graph_candidates(xb, links, u["metric"], xq, 10, width))[:, :10]
                 self.hits.add("graph")
-                if not (((found >= 0) & (found < u["n"])).all() and all(len(set(r)) == 10 for r in found)):
-                    return False, f"width {width}: ids out of range or repeated"
-                beam = _np_beam(xb, links, xq, 10, width, u["metric"])
-                per = np.array([[len(set(a) & set(t)) / 10 for a, t in zip(f, truth_ids)] for f in (found, beam)])
-                rs, rn = per.mean(axis=1)
-                # the two start from different nodes: allowed the larger of the tolerance and three standard errors
-                # of the paired per-query difference (at recall 0.4 on random data, 100 queries: about 0.037)
-                allowed = max(TOLERANCE, 3 * float(np.std(per[1] - per[0], ddof=1)) / math.sqrt(len(xq)))
-                if width >= COMPARABLE and rn - rs > allowed:
-                    return False, f"width {width}: recall {rs:.4f}, NumPy's beam search {rn:.4f} (allowed {allowed:.3f})"
-                notes.append(f"width {width}: {rs:.3f} (NumPy {rn:.3f})")
+                want = reference.graph(xb, links, xq, 10, width, u["metric"], starts=starts)["ids"]
+                same = float(np.mean([np.array_equal(a, b) for a, b in zip(found, want)]))
+                if same < EXACT_SHARE:
+                    return False, f"width {width}: the reference's rows on {same:.0%} of queries"
+                notes.append(f"width {width}: the reference's rows on {same:.0%}")
             return True, "; ".join(notes)
         if u["kind"] == "graph-index":
             xb, xq = _data(u)
@@ -440,8 +416,20 @@ class Cpu(Backend):
             tenth = _np_topk(dist, 10)[:, -1:]
             near = _of(dist, found) <= tenth + 1e-6 * np.abs(tenth) + 1e-9          # as near as the true 10th
             rec = float(np.mean(near & (found >= 0)))
-            ok = bool(((found >= 0) & (found < u["n"])).all()) and rec >= GRAPH_TARGET - GRAPH_MARGIN
-            return ok, f"recall {rec:.3f} (target {GRAPH_TARGET}, margin {GRAPH_MARGIN})"
+            if not (bool(((found >= 0) & (found < u["n"])).all()) and rec >= GRAPH_TARGET - GRAPH_MARGIN):
+                return False, f"recall {rec:.3f} (target {GRAPH_TARGET}, margin {GRAPH_MARGIN})"
+            from siann import _reference as reference
+            g = index._ivf.graph                                 # the search as calibrated, its kept rule too
+            st = index.graph_stats(xq, 10)
+            want = reference.graph(xb, g.links(), xq, 10, st.ef, u["metric"],
+                                   starts=reference.entries(reference.prepared(xb, u["metric"]), g.entries),
+                                   layers=g.layers, factor=g.stop, terminus=g.terminus, rows=g.cpu_rows)
+            same = float(np.mean([np.array_equal(a, b) for a, b in zip(st.indices, want["ids"])]))
+            work = float(np.mean((st.distances == want["distances"]) & (st.hops == want["hops"])))
+            rule = index.stop["rule"]
+            ok = same >= EXACT_SHARE and work >= EXACT_SHARE
+            return ok, (f"recall {rec:.3f} (target {GRAPH_TARGET}); rule {rule}: the reference's rows on {same:.0%}, "
+                        f"its work on {work:.0%}")
         raise ValueError(u["kind"])
 
 
