@@ -160,7 +160,7 @@ class Layers:
 
 def graph(x: np.ndarray, links: np.ndarray, xq: np.ndarray, k: int, ef: int, metric: str,
           starts: np.ndarray | None = None, layers: dict | None = None, factor: float | None = None,
-          terminus: dict | None = None, rows: str = "float32", prune: bool = True) -> dict:
+          terminus: dict | None = None, rows: str = "float32", prune: bool = True, trace: bool = False) -> dict:
     """siann's CPU graph search (graph.rs, ``Graph::one``) over ``links`` (n, degree; -1 for an empty slot), each
     query searched ``ef`` wide (at least k) from ``starts`` (``entries(x, count)``) or, with ``layers``, from where
     HNSW's descent ends. ``factor``: Adaptive Beam Search's bound on scores (siann's ``Graph.stop``: (1 + gamma)^2 for
@@ -168,7 +168,8 @@ def graph(x: np.ndarray, links: np.ndarray, xq: np.ndarray, k: int, ef: int, met
     ``{"tau", "beta", "epsilon"}`` or None); ``rows``: what the search reads, "float32" or "float16" (siann's
     ``Graph.cpu_rows``), which decide the rows found; those are then ranked by their exact float32 scores, ties by row,
     as siann's core finishes every search. Returns {"ids" (nq, k), "distances" and "hops" per query}, as
-    ``graph_stats`` counts them."""
+    ``graph_stats`` counts them; with ``trace``, also "trace": per query, every vector seen as (id, distance, hop,
+    parent), in order, as ``graph_stats(..., trace=True)`` records it (parent -1 for a starting vector)."""
     m = kernel_metric(metric)
     exact_rows = prepared(x, metric)
     xs = exact_rows.astype(np.float16).astype(np.float32) if rows == "float16" else exact_rows
@@ -180,17 +181,24 @@ def graph(x: np.ndarray, links: np.ndarray, xq: np.ndarray, k: int, ef: int, met
         raise ValueError("give the entry vectors (entries(x, count)) or HNSW's upper layers")
     out = np.full((len(qs), k), -1, dtype=np.int64)
     work = np.zeros((len(qs), 2), dtype=np.int64)
+    traces = []
     for i, q in enumerate(qs):
-        ids, computed, hops = _graph_one(xs, lk, q, k, ef, m, starts, hnsw, factor, terminus, prune)
+        seen_log: list | None = [] if trace else None
+        ids, computed, hops = _graph_one(xs, lk, q, k, ef, m, starts, hnsw, factor, terminus, prune, seen_log)
+        if trace:
+            traces.append(seen_log)
         if ids:                                        # siann's finish: the rows found ranked by exact scores
             found = np.asarray(ids, dtype=np.int64)
             ids = _ranked(distances(q, exact_rows[found], m), len(found), found)[0][0]
         out[i, :len(ids)] = ids
         work[i] = computed, hops
-    return {"ids": out, "distances": work[:, 0], "hops": work[:, 1]}
+    result = {"ids": out, "distances": work[:, 0], "hops": work[:, 1]}
+    if trace:
+        result["trace"] = traces
+    return result
 
 
-def _graph_one(xs, links, q, k, ef, metric, starts, hnsw, factor, terminus, prune):
+def _graph_one(xs, links, q, k, ef, metric, starts, hnsw, factor, terminus, prune, seen_log=None):
     def dist(j: int) -> float:
         return float(distances(q, xs[j:j + 1], metric)[0, 0])
 
@@ -245,6 +253,8 @@ def _graph_one(xs, links, q, k, ef, metric, starts, hnsw, factor, terminus, prun
     for e, de in zip(start_ids, start_d):
         c = (float(de), e)
         seen.add(e)
+        if seen_log is not None:
+            seen_log.append((e, float(de), 0, -1))
         if len(best) < ef or c < worst():
             heapq.heappush(todo, c)
             heapq.heappush(best, (-c[0], -c[1]))
@@ -267,6 +277,8 @@ def _graph_one(xs, links, q, k, ef, metric, starts, hnsw, factor, terminus, prun
         computed += len(new)
         utility = 0.0
         dn = distances(q, xs[np.asarray(new, dtype=np.int64)], metric)[0].tolist() if new else []
+        if seen_log is not None:
+            seen_log.extend((v, float(dv), hops, c[1]) for v, dv in zip(new, dn))
         for v, dv in zip(new, dn):
             cand = (float(dv), v)
             if len(best) < ef or cand < worst():

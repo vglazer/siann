@@ -849,7 +849,9 @@ fn rules_given_for_a_search_are_the_graphs_rules_for_that_search() {
         stop: Some(Stop { factor: 1.2 }),
         terminus: Some(steps(4)),
     };
-    let with = g.search_stats_with(&q, 10, 64, given, false).unwrap();
+    let with = g
+        .search_stats_with(&q, 10, 64, given, false, false)
+        .unwrap();
     assert_eq!(g.rules(), super::graph::Rules::default());
     g.set_stop(given.stop).unwrap();
     g.set_terminus(given.terminus).unwrap();
@@ -857,20 +859,23 @@ fn rules_given_for_a_search_are_the_graphs_rules_for_that_search() {
     assert_eq!(with.nearest, set.nearest);
     assert_eq!(with.distances, set.distances);
     let off = g
-        .search_stats_with(&q, 10, 64, super::graph::Rules::default(), false)
+        .search_stats_with(&q, 10, 64, super::graph::Rules::default(), false, false)
         .unwrap();
     assert!(off.distances.iter().sum::<u32>() >= set.distances.iter().sum::<u32>());
     let bad = super::graph::Rules {
         stop: None,
         terminus: Some(steps(0)),
     };
-    assert!(g.search_stats_with(&q, 10, 64, bad, false).is_err());
+    assert!(g.search_stats_with(&q, 10, 64, bad, false, false).is_err());
     let (ip, q2) = rule_graph(Kind::Ip, 52);
     let abs = super::graph::Rules {
         stop: Some(Stop { factor: 1.1 }),
         terminus: None,
     };
-    assert!(ip.search_stats_with(&q2, 10, 64, abs, false).is_err());
+    assert!(
+        ip.search_stats_with(&q2, 10, 64, abs, false, false)
+            .is_err()
+    );
 }
 
 #[test]

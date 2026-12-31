@@ -4,6 +4,15 @@ siann's releases, newest first. From 1.0.0 the API (the names `siann` exports, a
 serving API) changes only with a new major version. Earlier releases are described on
 [GitHub](https://github.com/vglazer/siann/releases).
 
+## Unreleased
+
+- **A graph search's trace:** `graph_stats(..., trace=True)` records every vector each query computed the distance of,
+  in order, with its distance, the hop during which it was seen and the vector whose expansion reached it
+  (`GraphStats.trace`, a `GraphTrace`, exported). The trace holds the search's whole state at every step, and
+  `GraphTrace`'s methods rebuild it (the distances so far, the k nearest, whether a hop changed them), so a stopping
+  rule can be replayed from one trace of the search without a rule, at any setting: a testbed for termination rules
+  on any graph siann searches, at the engine's speed. CPU only. Off by default, at no cost.
+
 ## 4.2.0
 
 - **For existing users, nothing changes unless asked:** every search, file and default is 4.1.0's; the new features

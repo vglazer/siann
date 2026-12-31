@@ -171,6 +171,14 @@ pub struct GraphStats {
     pub distances: Vec<u32>,
     pub found_at: Vec<i64>,
     pub expanded: Vec<i64>,
+    /// Where traced: every vector each query computed the distance of, in order, one query's after another's
+    /// (`seen_count[i]` for query i): its id, its distance (the search's score), the hop it was seen during and the
+    /// id of the vector whose expansion reached it (-1 for a starting vector). Empty where not traced.
+    pub seen: Vec<i64>,
+    pub seen_distance: Vec<f32>,
+    pub seen_at: Vec<u32>,
+    pub parent: Vec<i64>,
+    pub seen_count: Vec<u32>,
 }
 
 /// An index searched on the CPU: loaded from a file the siann Python package saved, or built from its parts.
@@ -698,9 +706,11 @@ impl Index {
     }
 
     /// Each query's k nearest by the graph's search on the CPU, `ef` candidates wide (the calibrated width where
-    /// None), with the search's work counted ([`GraphStats`]), and where `expanded`, the vectors each query
-    /// expanded. The neighbors are those of `search_with(queries, k, Method::Graph { ef })`.
+    /// None), with the search's work counted ([`GraphStats`]), where `expanded` the vectors each query expanded,
+    /// and where `trace` every vector it computed the distance of. The neighbors are those of
+    /// `search_with(queries, k, Method::Graph { ef })`.
     #[doc(hidden)] // the Python package's Index.graph_stats; not part of the crate's API
+    #[allow(clippy::too_many_arguments)] // the search's settings and what to record
     pub fn graph_stats(
         &self,
         queries: &[f32],
@@ -708,6 +718,7 @@ impl Index {
         ef: Option<usize>,
         expanded: bool,
         rules: Option<crate::graph::Rules>,
+        trace: bool,
     ) -> Result<GraphStats, Error> {
         if k == 0 {
             return Err("k must be positive".into());
@@ -730,7 +741,14 @@ impl Index {
         let kk = k.min(self.n);
         let q = self.as_ranked(queries)?;
         let rules = rules.unwrap_or_else(|| g.rules());
-        let st = g.search_stats_with(&q, kk, ef.unwrap_or(*calibrated).max(kk), rules, expanded)?;
+        let st = g.search_stats_with(
+            &q,
+            kk,
+            ef.unwrap_or(*calibrated).max(kk),
+            rules,
+            expanded,
+            trace,
+        )?;
         let rows: Vec<i64> = st
             .nearest
             .iter()
@@ -749,17 +767,29 @@ impl Index {
                 }
             }
         }
-        let expanded = st
-            .expanded
-            .iter()
-            .map(|&r| self.ids.as_ref().map_or(r as i64, |own| own[r as usize]))
-            .collect();
+        let label = |r: u32| -> i64 {
+            if r == u32::MAX {
+                -1
+            } else {
+                self.ids.as_ref().map_or(r as i64, |own| own[r as usize])
+            }
+        };
+        let expanded = st.expanded.iter().map(|&r| label(r)).collect();
+        let seen = st.seen.iter().map(|s| label(s.id)).collect();
+        let seen_distance = st.seen.iter().map(|s| s.distance).collect();
+        let seen_at = st.seen.iter().map(|s| s.hop).collect();
+        let parent = st.seen.iter().map(|s| label(s.parent)).collect();
         Ok(GraphStats {
             neighbors: self.label(ranked, scores, nq, kk, k),
             hops: st.hops,
             distances: st.distances,
             found_at,
             expanded,
+            seen,
+            seen_distance,
+            seen_at,
+            parent,
+            seen_count: st.seen_count,
         })
     }
 

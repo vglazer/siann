@@ -407,7 +407,15 @@ best (as many as its width) has been expanded, so its hops are at least its widt
 expanded and then dropped for nearer ones, the distances and the hops at which neighbors are reached are what
 tell graphs apart. With `expanded=True` it also records the vectors each query expanded, in order: with the links,
 the vectors whose distances it computed, and so how near it came to a neighbor it missed (one it saw is kept,
-with exact distances and a width of at least k, since fewer than k vectors are nearer). Its
+with exact distances and a width of at least k, since fewer than k vectors are nearer). With `trace=True` it
+records every vector each query computed the distance of, in order, with its distance (the search's own score),
+the hop during which it was seen and the vector whose expansion reached it (`GraphStats.trace`, a `GraphTrace`).
+After hop t the search's best are the nearest of the vectors seen by then (one it turned away was worse than its
+worst, which only falls), so the trace holds the search's whole state at every step: the distances so far, the k
+nearest, whether a hop changed them (`GraphTrace`'s methods). A stopping rule that would have stopped the search
+sooner can be replayed from one trace of it without a rule, at any setting, at the engine's speed: the tests replay
+Adaptive Beam Search and Terminus that way and find exactly the distances siann's search with the rule computes. The
+trace is the CPU's (the GPU searches are not traced) and is checked step for step against `siann._reference`. Its
 neighbors are the search's; the counting is compiled out of ordinary searches.
 
 **Searching on the GPU** is siann's own beam search, the same design in Metal (Apple) and Triton (NVIDIA). Each

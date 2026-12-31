@@ -268,6 +268,16 @@ type Counted<'py> = (
     Bound<'py, PyArray1<u32>>,
     Bound<'py, PyArray2<i64>>,
     Option<Bound<'py, PyArray1<i64>>>,
+    Option<Traced<'py>>,
+);
+
+/// A traced search's every vector seen ([`siann::GraphStats`]): ids, distances, hops, parents, and the count per query.
+type Traced<'py> = (
+    Bound<'py, PyArray1<i64>>,
+    Bound<'py, PyArray1<f32>>,
+    Bound<'py, PyArray1<u32>>,
+    Bound<'py, PyArray1<i64>>,
+    Bound<'py, PyArray1<u32>>,
 );
 
 /// The results of a search, ranked: each row of `ids` (nq, k) int64 rows of `x`, with their scores as
@@ -755,8 +765,10 @@ impl Core {
 
     /// Each query's k nearest by the graph's search on the CPU, `ef` wide (the calibrated width where None), with
     /// its work counted (siann::Index::graph_stats): (ids, scores, hops, distances, found at, and where
-    /// `expanded`, the ids each query expanded, one query's after another's; else None); `rules` as for `search`.
-    #[pyo3(signature = (xq, k, ef = None, expanded = false, rules = None))]
+    /// `expanded`, the ids each query expanded, one query's after another's; else None); `rules` as for `search`;
+    /// and where `trace`, every vector each query saw (ids, distances, hops, parents, the count per query), else None.
+    #[pyo3(signature = (xq, k, ef = None, expanded = false, rules = None, trace = false))]
+    #[allow(clippy::too_many_arguments)] // the search's settings and what to record
     fn graph_stats<'py>(
         &self,
         py: Python<'py>,
@@ -765,12 +777,13 @@ impl Core {
         ef: Option<usize>,
         expanded: bool,
         rules: Option<PyRules>,
+        trace: bool,
     ) -> PyResult<Counted<'py>> {
         let d = self.get()?.dim();
         let v = read(py, xq, d)?;
         let st = py.detach(|| {
             self.get()?
-                .graph_stats(&v, k, ef, expanded, rules.map(as_rules))
+                .graph_stats(&v, k, ef, expanded, rules.map(as_rules), trace)
                 .map_err(core_error)
         })?;
         let nq = st.hops.len();
@@ -781,6 +794,15 @@ impl Core {
             PyArray1::from_vec(py, st.distances),
             PyArray1::from_vec(py, st.found_at).reshape([nq, k])?,
             expanded.then(|| PyArray1::from_vec(py, st.expanded)),
+            trace.then(|| {
+                (
+                    PyArray1::from_vec(py, st.seen),
+                    PyArray1::from_vec(py, st.seen_distance),
+                    PyArray1::from_vec(py, st.seen_at),
+                    PyArray1::from_vec(py, st.parent),
+                    PyArray1::from_vec(py, st.seen_count),
+                )
+            }),
         ))
     }
 

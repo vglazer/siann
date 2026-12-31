@@ -59,8 +59,8 @@ const TOUCH_ALL_BYTES: usize = 32 * 1024;
 pub const MAX_DEGREE: usize = 128;
 
 /// One query's work in a graph search ([`Graph::search_stats`]): the vectors it expanded, the distances it
-/// computed, each vector that entered its best `ef` with the hop at which it did, and where `record`, the vectors
-/// it expanded in the order it did.
+/// computed, each vector that entered its best `ef` with the hop at which it did, where `record`, the vectors
+/// it expanded in the order it did, and where `trace`, every vector it computed the distance of (its trace).
 #[derive(Clone, Default)]
 pub struct Counts {
     pub hops: u32,
@@ -68,18 +68,37 @@ pub struct Counts {
     pub reached: Vec<(u32, u32)>,
     pub record: bool,
     pub expanded: Vec<u32>,
+    pub trace: bool,
+    pub seen: Vec<Seen>,
+}
+
+/// One vector a traced search computed the distance of, in the order it did: the vector, its distance (the search's
+/// own score, smaller nearer: squared L2, L1, L-infinity, the negated inner product; cosine as squared L2 on unit
+/// vectors), the hop during which it was seen (0 for a starting vector, or on an HNSW graph where the descent ended;
+/// h for one linked from the h-th vector expanded) and that vector (u32::MAX for a starting one). After hop t the
+/// search's best `ef` are the `ef` nearest seen by then: a vector turned away was worse than the `ef`-th, which only
+/// falls, so the trace holds the search's whole state at every step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Seen {
+    pub id: u32,
+    pub distance: f32,
+    pub hop: u32,
+    pub parent: u32,
 }
 
 /// The graph's search with its work counted ([`Graph::search_stats`]): each query's k nearest (flattened, as
 /// [`Graph::search`] returns them), the vectors it expanded, the distances it computed, and the hop at which each
 /// of its nearest was first reached (flattened as `nearest`); where asked for, the vectors each query expanded, in
-/// the order it did, one query's after another's (query i's `hops[i]` of them), else empty.
+/// the order it did, one query's after another's (query i's `hops[i]` of them), else empty; and where traced, every
+/// vector each query computed the distance of ([`Seen`]), one query's after another's (query i's `seen_count[i]`).
 pub struct Stats {
     pub nearest: Vec<u32>,
     pub hops: Vec<u32>,
     pub distances: Vec<u32>,
     pub found_at: Vec<u32>,
     pub expanded: Vec<u32>,
+    pub seen: Vec<Seen>,
+    pub seen_count: Vec<u32>,
 }
 
 /// The vectors as the graph's search reads them: rows of f32 (shared, as the serving index's own copy is), of
@@ -642,7 +661,7 @@ impl Graph {
     /// reached (0 for an entry vector; u32::MAX where fewer were found); where `expanded`, also the vectors each
     /// query expanded ([`Stats`]).
     pub fn search_stats(&self, xq: &[f32], k: usize, ef: usize, expanded: bool) -> Result<Stats> {
-        self.search_stats_with(xq, k, ef, self.rules(), expanded)
+        self.search_stats_with(xq, k, ef, self.rules(), expanded, false)
     }
 
     /// As [`Graph::search_stats`], with `rules` in place of the graph's own (checked as [`Graph::check_rules`]).
@@ -653,12 +672,14 @@ impl Graph {
         ef: usize,
         rules: Rules,
         expanded: bool,
+        trace: bool,
     ) -> Result<Stats> {
         self.check_rules(rules)?;
         let nq = xq.len() / self.d;
         let mut out = vec![u32::MAX; nq * k];
         let start = Counts {
             record: expanded,
+            trace,
             ..Counts::default()
         };
         let mut counts = vec![start; nq];
@@ -682,12 +703,16 @@ impl Graph {
             .iter()
             .flat_map(|c| c.expanded.iter().copied())
             .collect();
+        let seen_count = counts.iter().map(|c| c.seen.len() as u32).collect();
+        let seen = counts.iter().flat_map(|c| c.seen.iter().copied()).collect();
         Ok(Stats {
             nearest: out,
             hops,
             distances,
             found_at,
             expanded,
+            seen,
+            seen_count,
         })
     }
 
@@ -881,6 +906,14 @@ impl Graph {
             for (&e, &de) in starts.iter().zip(&entry_dists) {
                 let start = Near(de, e);
                 seen[e as usize] = epoch;
+                if STATS && counts.trace {
+                    counts.seen.push(Seen {
+                        id: e,
+                        distance: de,
+                        hop: 0,
+                        parent: u32::MAX,
+                    });
+                }
                 if best.len() < ef || start < *best.peek().unwrap() {
                     todo.push(std::cmp::Reverse(start));
                     if STATS {
@@ -966,6 +999,16 @@ impl Graph {
                 }
                 if STATS {
                     counts.distances += m as u32;
+                    if counts.trace {
+                        counts.seen.extend(ids[..m].iter().zip(&dists[..m]).map(
+                            |(&id, &distance)| Seen {
+                                id,
+                                distance,
+                                hop: counts.hops,
+                                parent: c.1,
+                            },
+                        ));
+                    }
                 }
                 let mut utility = 0.0f64;
                 for (&nb, &dv) in ids[..m].iter().zip(&dists[..m]) {

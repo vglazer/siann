@@ -20,6 +20,8 @@ is what [its documentation](https://docs.rs/siann) shows.
 
 ::: siann.GraphStats
 
+::: siann.GraphTrace
+
 ::: siann.METRICS
 
 ## Graphs built elsewhere

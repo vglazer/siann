@@ -52,7 +52,9 @@ class GraphStats:
     0); per neighbor ``found_at``, the hop at which the search first reached it (0 for one of its entry vectors,
     or on an HNSW graph where the descent ended, -1 where ``indices`` is); ``ef``, the width the search ran at; and where asked for
     (``graph_stats(..., expanded=True)``), ``expanded``, the ids of the vectors each query expanded in the order it
-    did, one query's after another's (``expanded_by(i)`` gives query i's ``hops[i]``), else None. A neighbor found
+    did, one query's after another's (``expanded_by(i)`` gives query i's ``hops[i]``), else None; and where asked
+    for (``graph_stats(..., trace=True)``), ``trace``, every vector each query computed the distance of
+    (``GraphTrace``), else None. A neighbor found
     at hop h > 0 is linked from ``expanded_by(i)[h - 1]``. The vectors the search saw (computed the distance of) are
     its entries and those linked from the ones it expanded; with exact distances and ``ef`` at least k, a true
     neighbor it saw is never dropped (fewer than k vectors are nearer), so a neighbor it missed is one it never saw,
@@ -70,6 +72,7 @@ class GraphStats:
     found_at: np.ndarray
     ef: int
     expanded: np.ndarray | None = None
+    trace: GraphTrace | None = None
 
     def expanded_by(self, i: int) -> np.ndarray:
         """The ids of the vectors query i expanded, in the order it did (``graph_stats(..., expanded=True)``)."""
@@ -77,6 +80,88 @@ class GraphStats:
             raise ValueError("the expanded vectors were not recorded: graph_stats(..., expanded=True)")
         ends = np.cumsum(self.hops, dtype=np.int64)
         return self.expanded[ends[i] - self.hops[i]:ends[i]]
+
+
+@dataclass(frozen=True)
+class GraphTrace:
+    """Every vector a graph search computed the distance of, in the order it did (``graph_stats(..., trace=True)``),
+    one query's after another's (``count[i]`` for query i): ``seen``, its id; ``distance``, the search's own score,
+    smaller nearer (squared L2, L1, L-infinity, the negated inner product; cosine as squared L2 on unit vectors), the
+    units its early-termination rules compare; ``hop``, the hop during which it was seen (0 for a starting vector, or
+    on an HNSW graph where the descent of the upper layers ended; h for one linked from the h-th vector expanded);
+    ``parent``, the id of that vector (-1 for a starting one). ``hops[i]`` is query i's hops and ``work[i]`` its
+    distances computed (the descent's included).
+
+    After hop t the search's ``ef`` best are the ``ef`` nearest seen by then (a vector it turned away was worse than
+    the ``ef``-th, which only falls), so the trace holds its whole state at every step, and a stopping rule that would
+    have stopped it sooner can be replayed from it at any setting: the methods give the state by hop (index t is
+    after hop t, 0 before the first expansion). CPU only (the GPU searches are not traced)."""
+    seen: np.ndarray
+    distance: np.ndarray
+    hop: np.ndarray
+    parent: np.ndarray
+    count: np.ndarray
+    hops: np.ndarray
+    work: np.ndarray
+
+    def of(self, i: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Query i's (seen, distance, hop, parent)."""
+        ends = np.cumsum(self.count, dtype=np.int64)
+        a, b = int(ends[i] - self.count[i]), int(ends[i])
+        return self.seen[a:b], self.distance[a:b], self.hop[a:b], self.parent[a:b]
+
+    def computed(self, i: int) -> np.ndarray:
+        """Query i's distances computed by the end of each hop (``hops[i] + 1`` values; an HNSW descent's counted
+        from the start)."""
+        _, _, hop, _ = self.of(i)
+        before = int(self.work[i]) - len(hop)                     # the descent's, beyond the vectors it traced
+        return before + np.cumsum(np.bincount(hop, minlength=int(self.hops[i]) + 1))
+
+    def kth(self, i: int, k: int) -> np.ndarray:
+        """Query i's k-th nearest distance seen by the end of each hop (inf until k are seen)."""
+        import heapq
+        _, dist, hop, _ = self.of(i)
+        out = np.full(int(self.hops[i]) + 1, np.inf)
+        top: list[float] = []                                     # the k nearest, negated: the k-th on top
+        j = 0
+        for t in range(len(out)):
+            while j < len(hop) and hop[j] == t:
+                if len(top) < k:
+                    heapq.heappush(top, -float(dist[j]))
+                elif dist[j] < -top[0]:
+                    heapq.heapreplace(top, -float(dist[j]))
+                j += 1
+            if len(top) == k:
+                out[t] = -top[0]
+        return out
+
+    def changed(self, i: int, k: int) -> np.ndarray:
+        """Whether each hop changed query i's k nearest seen (a vector seen during it entered them); index 0 is the
+        starting vectors themselves (True where any was seen)."""
+        seen, dist, hop, _ = self.of(i)
+        out = np.zeros(int(self.hops[i]) + 1, dtype=bool)
+        order = np.lexsort((seen, dist))                           # nearest first, ties by id, as the search orders
+        rank = np.empty(len(order), dtype=np.int64)
+        rank[order] = np.arange(len(order))
+        kept: list[tuple[float, int]] = []                         # the k nearest so far, sorted
+        j = 0
+        for t in range(len(out)):
+            while j < len(hop) and hop[j] == t:
+                c = (float(dist[j]), int(rank[j]))
+                if len(kept) < k or c < kept[-1]:
+                    import bisect
+                    bisect.insort(kept, c)
+                    del kept[k:]
+                    out[t] = True
+                j += 1
+        return out
+
+    def nearest(self, i: int, hop: int, k: int) -> np.ndarray:
+        """The ids of query i's k nearest seen by the end of ``hop``, nearest first (ties by id)."""
+        seen, dist, h, _ = self.of(i)
+        mask = h <= hop
+        order = np.lexsort((seen[mask], dist[mask]))[:k]
+        return seen[mask][order]
 
 
 @dataclass(frozen=True)
@@ -2161,14 +2246,17 @@ class Index:
         return (factor, terminus_core(terminus_of(given)))
 
     def graph_stats(self, xq: ArrayLike, k: int = 10, *, ef: int | None = None,
-                    expanded: bool = False, stop: str | dict | None = None) -> GraphStats:
+                    expanded: bool = False, stop: str | dict | None = None, trace: bool = False) -> GraphStats:
         """The graph's search on the CPU, as ``search(xq, k, path="cpu-graph", ef=ef)`` runs it and with the same
         neighbors, its work counted for each query: the hops it took, the distances it computed, and the hop at
         which it reached each neighbor, and the width it ran at (``GraphStats``). ``ef`` is the search's width, the
         calibrated one by default (and at least k). ``expanded`` also records the vectors each query expanded
         (``GraphStats.expanded``): a vector id for each hop. The search applies the early-termination rule the
         index keeps, at any width, which it then caps; ``stop`` sets this one's instead, as for ``search``: "none"
-        or the rules' settings, so that one graph can be studied under any rule without a rebuild. For studying how
+        or the rules' settings, so that one graph can be studied under any rule without a rebuild. ``trace`` also
+        records every vector each query computed the distance of, with its distance, hop and parent
+        (``GraphStats.trace``, a ``GraphTrace``): the search's whole state at every step, from which a stopping rule
+        can be replayed at any setting (run it without a rule, ``stop="none"``, at a generous width). For studying how
         hard a graph is to search; the
         counting costs a little, so ``search`` does not count. Vectors added or removed since the last merge are merged first, as ``save`` does, so that the
         graph searched is the whole index."""
@@ -2177,9 +2265,10 @@ class Index:
                 self._merge("graph statistics were asked for")
                 self._refresh_plan()
             view = self._snapshot()
-        return view._graph_stats(xq, k, ef, expanded, stop)
+        return view._graph_stats(xq, k, ef, expanded, stop, trace)
 
-    def _graph_stats(self, xq, k: int, ef: int | None, expanded: bool = False, stop=None) -> GraphStats:
+    def _graph_stats(self, xq, k: int, ef: int | None, expanded: bool = False, stop=None,
+                     trace: bool = False) -> GraphStats:
         q = np.asarray(xq)
         if q.ndim == 1:
             q = q[None, :]
@@ -2195,10 +2284,14 @@ class Index:
             raise ValueError(f"graph_stats counts a graph's search, and this index has none (its kind: {self.kind})")
         width = int(ef or graph.ef or 64)
         rules = self._search_rules(stop)
-        ids, scores, hops, distances, found_at, steps = self._ivf.core("graph").graph_stats(q, int(k), width,
-                                                                                           bool(expanded), rules)
+        ids, scores, hops, distances, found_at, steps, traced = self._ivf.core("graph").graph_stats(
+            q, int(k), width, bool(expanded), rules, bool(trace))
+        tr = None
+        if traced is not None:
+            seen, dist, hop, parent, count = traced
+            tr = GraphTrace(seen, dist, hop, parent, count, hops, distances)
         return GraphStats(ids, scores, hops, distances, found_at, ef=max(width, min(int(k), self.n)),
-                          expanded=steps)
+                          expanded=steps, trace=tr)
 
     @property
     def paths(self) -> tuple[str, ...]:
