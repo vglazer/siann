@@ -22,19 +22,24 @@ from nvidia_gpu_check import COVERAGE_SHARES, DATASETS  # what the record requir
 
 HERE = Path(__file__).parent
 SCRIPTS = ("platforms.json", "timing.py", "provenance.py", "nvidia_graph.py", "nvidia_degree_rules.py",
-           "nvidia_gpu_check.py", "shares.py", "kernel_coverage.py")
+           "nvidia_gpu_check.py", "shares.py", "kernel_coverage.py", "nvidia_files.py", "nvidia_shared_memory.py")
 
 
 def steps(version: str, sha: str) -> Steps:
     """The notebook's steps for the development build ``version`` of commit ``sha`` (main checks the build first)."""
     install = INSTALL.replace('SIANN_TEST = ""', f"SIANN_TEST = {version!r}", 1)
     assert install != INSTALL
-    s = Steps(28 * 60)
+    s = Steps(42 * 60)
     s.md(f"""
 # siann {version} on an NVIDIA GPU: the correctness check of its GPU kernels
 
-Run on Kaggle (Settings, Accelerator, GPU T4 x2; internet on), then Run all: about 25 minutes, most important first,
-every step a few minutes with a heartbeat while it is silent. First siann's CPU is checked against its NumPy reference
+Run on Kaggle (Settings, Accelerator, GPU T4 x2; internet on), then Run all: about 40 minutes, most important first,
+every step a few minutes with a heartbeat while it is silent. After siann's NVIDIA tests (its L1 graph searches
+among them), two short checks: exact search on a T4 almost full (2M vectors, a filler leaving 1 GiB: each call sized
+from the memory free, where a quarter of the GPU's memory per call ran out on 2026-12-24), about 2 minutes; cuVS
+26.06 loading the float16, int8 and uint8 files siann.convert writes (format 5), SIFT's first 200,000 downloaded
+through nvidia_graph's helper, about 3 minutes (cuVS's reading of these types never seen before: the risk this step
+exists for). Then siann's CPU is checked against its NumPy reference
 (siann._reference: every CPU path, the same grid as the GPU's below; about 10 minutes, an estimate from the Mac's 4,
 the reference's graph search single-threaded Python, no Kaggle run behind it yet): the GPU is then held to a CPU
 checked on this machine. GloVe and SIFT are built and checked side by side, one
@@ -57,6 +62,10 @@ Copy the whole output back.
     for name in SCRIPTS:
         s.write(name, (HERE / name).read_text(encoding="utf-8"))
     s.shell("The platform's versions against those last verified", 0, "python -u nvidia_gpu_check.py versions")
+    s.shell("Exact search on a GPU almost full: each call sized from the memory free (2M vectors, 1 GiB left free)", 2,
+            "python -u nvidia_shared_memory.py")
+    s.shell("cuVS loads and searches siann.convert's float16, int8 and uint8 files (format 5, Kaggle's cuVS)", 3,
+            "python -u nvidia_files.py --only convert --n 200000")
     s.shell("siann's CPU against its NumPy reference, every CPU path: the anchor the GPU is held to", 12,
             "python -u kernel_coverage.py run --backend cpu --share 1/1 && "
             "python -u kernel_coverage.py merge --backend cpu --shares 1")

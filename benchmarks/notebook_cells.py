@@ -140,6 +140,17 @@ def text_io_without_encoding(tree) -> list[tuple[int, str]]:
     return out
 
 
+def _writes_faiss(call: ast.Call) -> bool:
+    """Whether a ``siann.convert`` call writes FAISS's format, on its face: ``to="faiss"``, or a target named
+    ``.faiss`` or ``.index``."""
+    for k in call.keywords:
+        if k.arg == "to" and isinstance(k.value, ast.Constant) and k.value.value == "faiss":
+            return True
+    target = call.args[1] if len(call.args) > 1 else next((k.value for k in call.keywords if k.arg == "target"), None)
+    return isinstance(target, ast.Constant) and isinstance(target.value, str) and \
+        target.value.lower().endswith((".faiss", ".index"))
+
+
 class Steps:
     """The notebook's cells in order; code steps are numbered once all are known."""
 
@@ -222,8 +233,10 @@ class Steps:
 
     def check_cuvs_files(self):
         """Refuses a notebook whose scripts write a cuVS file without naming its format (``to_cagra`` or
-        ``write_cagra`` without ``version=``): each cuVS reads its own format alone, and the platform's may not be
-        the newest (Kaggle's 26.06 reads format 5; a script that wrote siann's default, 6, failed there)."""
+        ``write_cagra`` without ``version=``, or ``siann.convert`` without it where the target may be a cuVS file: no
+        ``to="faiss"`` and no target named ``.faiss`` or ``.index``): each cuVS reads its own format alone, and the
+        platform's may not be the newest (Kaggle's 26.06 reads format 5; a script that wrote siann's default, 6,
+        failed there)."""
         bad = []
         for name in self._written():
             if not name.endswith(".py"):
@@ -233,7 +246,8 @@ class Steps:
                 if isinstance(n, ast.Call):
                     f = n.func
                     called = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else None
-                    if called in ("to_cagra", "write_cagra") and not any(k.arg == "version" for k in n.keywords):
+                    versioned = any(k.arg == "version" for k in n.keywords)
+                    if called in ("to_cagra", "write_cagra") and not versioned or called == "convert" and not versioned and not _writes_faiss(n):
                         bad.append(f"{name}:{n.lineno} {called}")
         if bad:
             raise ValueError("cuVS files written without naming their format (pass version=format_for(cuvs_version()), "

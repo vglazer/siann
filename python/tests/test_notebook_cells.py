@@ -114,6 +114,22 @@ def test_a_cuvs_file_without_its_format_is_refused(tmp_path, monkeypatch):
         s.check_cuvs_files()
 
 
+
+def test_a_conversion_to_cuvs_without_its_format_is_refused(tmp_path, monkeypatch):
+    """siann.convert writes FAISS's format or cuVS's: a call that may write cuVS's names its version; one that
+    plainly writes FAISS's (to="faiss", a .faiss or .index target) needs none."""
+    (tmp_path / "ok.py").write_text("siann.convert(a, 'g.faiss')\nsiann.convert(a, b, to='faiss')\n"
+                                    "siann.convert(a, path, dtype='int8', version=fmt)\n", encoding="utf-8")
+    (tmp_path / "unnamed.py").write_text("siann.convert(a, path, dtype='int8')\n", encoding="utf-8")
+    monkeypatch.setattr(notebook_cells, "HERE", tmp_path)
+    s = notebook_cells.Steps()
+    s.write("ok.py", "")
+    s.check_cuvs_files()
+    s.write("unnamed.py", "")
+    with pytest.raises(ValueError, match=r"unnamed\.py:1 convert"):
+        s.check_cuvs_files()
+
+
 def test_every_notebook_script_names_its_cuvs_format():
     """The benchmarks' own scripts pass the check (a notebook embedding any of them can be generated)."""
     s = notebook_cells.Steps()
