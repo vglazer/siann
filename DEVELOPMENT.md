@@ -87,6 +87,7 @@ uv run python -X warn_default_encoding -m pytest    # the GPU tests run here, no
 cd benchmarks && uv run python check_kernels.py                                 # every kernel, k up to 64
 # the whole grid at full size: the CPU against siann's NumPy reference, then Apple's GPU against the CPU (4 minutes each)
 for b in cpu apple; do uv run python -u kernel_coverage.py run --backend $b && uv run python -u kernel_coverage.py merge --backend $b; done
+uv run python -u kernel_coverage.py record --backend apple   # Apple's kernel files verified: results/gpu_verified.json
 ```
 
 All must pass, with no Apple GPU, MLX, PyTorch or plug-in test skipped (the coverage runs from a frozen commit: they find what

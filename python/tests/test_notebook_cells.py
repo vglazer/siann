@@ -789,3 +789,37 @@ def test_a_build_without_a_blas_says_so_rather_than_counting_its_blas_paths(tmp_
     monkeypatch.setattr(type(cpu), "blas", staticmethod(lambda: True))
     cpu.preflight()                                                    # with a BLAS: nothing to refuse
     assert cpu.required() == (dict(cpu.kernels), [])
+
+
+def test_the_exact_gpu_checks_catch_a_wrong_answer(monkeypatch):
+    """A float16 IVF held to NumPy's exact search over the rounded vectors fails on a wrong row; on Apple's GPU (skipped
+    elsewhere), a graph search held to siann._reference from its own starts fails where its expansions differ."""
+    import kernel_coverage as tc
+    import numpy as np
+    rng = np.random.default_rng(0)
+    xb, xq = rng.standard_normal((400, 9), dtype=np.float32), rng.standard_normal((5, 9), dtype=np.float32)
+    dist = tc._np_all(xq, xb.astype(np.float16).astype(np.float32), "l2")
+    right = np.argsort(dist, axis=1)[:, :10]
+    assert tc._rounded_exact(xb, xq, right, 10, "l2")[0]
+    wrong = right.copy()
+    wrong[:, -1] = np.argsort(dist, axis=1)[:, 50]                     # a far vector for the 10th
+    assert not tc._rounded_exact(xb, xq, wrong, 10, "l2")[0]
+    apple = tc.BACKENDS["apple"]
+    if "mlx" not in apple.frameworks():
+        pytest.skip("no Apple GPU through MLX")
+    from siann import graph_metal
+    monkeypatch.setattr(tc, "SCALE", "small")
+    unit = {"id": 122, "kind": "graph", "metric": "l2", "d": 3, "n": 1500, "nq": 6}
+    monkeypatch.setattr(apple, "frameworks", lambda: ["mlx"])
+    ok, why = apple.check(unit, "mps")
+    assert ok, why
+    real = graph_metal.mlx_search
+
+    def one_expansion_more(*a, **kw):
+        found, work = real(*a, **kw)
+        work = work.copy()
+        work[0, 0] += 1
+        return found, work
+    monkeypatch.setattr(graph_metal, "mlx_search", one_expansion_more)
+    ok, why = apple.check(unit, "mps")
+    assert not ok and "expansions" in why, why

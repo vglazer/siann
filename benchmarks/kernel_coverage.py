@@ -161,6 +161,12 @@ def _check_nvidia(u: dict, device: str) -> tuple[bool, str]:
                   "cpu", gpu=None)
         g = CudaIVF(xb, ivf.built, u["metric"], u["storage"], device=device)
         exact, notes = siann.Index(xb, u["metric"]), []
+        if u["storage"] == "float16":                        # exact over the rounded vectors, every list probed
+            for k in (10, 64):
+                ok, why = _rounded_exact(xb, xq, g.search(xq, k, ivf.nlist), k, u["metric"])
+                if not ok:
+                    return False, f"k {k}: {why}"
+            notes.append("every list probed: NumPy's exact search over the rounded vectors")
         for k, nprobe in ((10, 8), (64, 32)):
             got, want = g.search(xq, k, nprobe), ivf.search(xq, k, nprobe, "cpu-query")
             if u["storage"] == "float16":                    # rounded lists: compared by recall, not scores
@@ -485,6 +491,25 @@ def _graph_gap(found, ref, truth, width) -> tuple[bool, float, float, float]:
     return width < COMPARABLE or want - got <= allowed, float(got), float(want), allowed
 
 
+GPU_TIE = 1e-5          # relative: a GPU's float32 sums over float16 rows and NumPy's float64 ones break such ties apart
+
+
+def _rounded_exact(xb, xq, got, k: int, metric: str) -> tuple[bool, str]:
+    """A GPU IVF over float16 lists, every list probed, against NumPy's exact search over the float16-rounded vectors
+    (as check_kernels.py holds Metal's): the same k nearest by their float64 distances to the rounded vectors, rows
+    tied within GPU_TIE allowed to swap."""
+    dist = _np_all(xq, xb.astype(np.float16).astype(np.float32), metric)
+    n, kk = dist.shape[1], min(k, dist.shape[1])
+    head = got[:, :kk]
+    if not ((head >= 0) & (head < n)).all() or not all(len(set(r)) == kk for r in head):
+        return False, "ids out of range or repeated"
+    mine, truth = _of(dist, head), _np_topk(dist, k)
+    if not np.allclose(mine, truth, rtol=GPU_TIE, atol=GPU_TIE * max(1.0, float(np.abs(truth).max()))):
+        bad = int(np.flatnonzero(~np.isclose(mine, truth, rtol=GPU_TIE).all(axis=1))[0])
+        return False, f"every list probed: not NumPy's exact search over the rounded vectors (query {bad})"
+    return True, "every list probed: NumPy's exact search over the rounded vectors"
+
+
 class Apple(Backend):
     """siann's Metal kernels on Apple's GPU, through each framework installed (MLX, and PyTorch's MPS backend), against
     siann's CPU search: exact search, the IVF's two GPU scans (query-major and list-major), the graph search, and a
@@ -552,6 +577,13 @@ class Apple(Backend):
             ivf = IVF(xb, u["metric"], max(4, int(math.sqrt(u["n"]))), "uint8" if u["storage"] == "uint8" else "float",
                       "cpu", gpu=fw)
             exact, notes = siann.Index(xb, u["metric"]), []
+            if u["storage"] != "uint8":                      # float16 lists on the GPU: exact over the rounded vectors
+                for k in (10, 64):
+                    for path in ("gpu-query", "gpu-list"):
+                        ok, why = _rounded_exact(xb, xq, ivf.search(xq, k, ivf.nlist, path), k, u["metric"])
+                        if not ok:
+                            return False, f"{path} k {k}: {why}"
+                notes.append("every list probed: NumPy's exact search over the rounded vectors, both scans")
             for k, nprobe in ((10, 8), (64, 32)):
                 want = ivf.search(xq, k, nprobe, "cpu-query")
                 for path in ("gpu-query", "gpu-list"):
@@ -572,34 +604,46 @@ class Apple(Backend):
         if u["kind"] == "graph":
             from siann import graph_metal
             from siann._backends import to_torch
-            from siann._cpu import graph_candidates
             from siann._graph_build import build_links
             xb, xq = _data(u)
             links, _ = build_links(xb, u["metric"], 64, device="cpu", gpu=None)
             links64 = np.ascontiguousarray(links, dtype=np.int64)
-            truth = siann.Index(xb, u["metric"]).search(xq, 10).indices
             rows, lk = xb.astype(np.float16), np.ascontiguousarray(links, dtype=np.int32)   # as siann's GPU copy
             if fw == "mlx":
                 import mlx.core as mx
                 x_dev, links_dev = mx.array(rows), mx.array(lk)
             else:
                 x_dev, links_dev = to_torch(rows, "mps"), to_torch(lk, "mps")
+            from siann import _reference as reference
+            dist16 = _np_all(xq, rows.astype(np.float32), u["metric"])          # the distances the search ranks by
             notes = []
             for width in (16, 64, 200):
                 e = graph_metal.entries(len(xb), width)
                 if fw == "mlx":
                     import mlx.core as mx
-                    found = graph_metal.mlx_search(x_dev, links_dev, mx.array(e), xq, 10, width, u["metric"])
+                    found, work = graph_metal.mlx_search(x_dev, links_dev, mx.array(e), xq, 10, width, u["metric"],
+                                                         work=True)
                 else:
-                    found = graph_metal.torch_search(x_dev, links_dev, to_torch(e, "mps"), xq, 10, width, u["metric"],
-                                                     "float16")
-                cpu = np.asarray(graph_candidates(xb, links64, u["metric"], xq, 10, width))[:, :10]
+                    found, work = graph_metal.torch_search(x_dev, links_dev, to_torch(e, "mps"), xq, 10, width,
+                                                           u["metric"], "float16", work=True)
                 if not (((found >= 0) & (found < u["n"])).all() and all(len(set(r)) == 10 for r in found)):
                     return False, f"width {width}: ids out of range or repeated"
-                ok, rg, rc, allowed = _graph_gap(found, cpu, truth, width)
-                if not ok:
-                    return False, f"width {width}: recall {rg:.4f} on the GPU, {rc:.4f} on the CPU (allowed {allowed:.3f})"
-                notes.append(f"width {width}: {rg:.3f} (CPU {rc:.3f})")
+                # the reference, from Metal's starting nodes over its float16 rows: the same vectors found and the same
+                # expansions, query for query (Metal orders its results by float16 distance, and recomputes some
+                # distances once its bounded table of computed vectors clears: its distance count is its own)
+                starts = np.asarray(e)[np.asarray(e) >= 0].astype(np.int64)
+                ref = reference.graph(xb, links64, xq, 10, width, u["metric"], starts=starts, rows="float16")
+                same = np.array([set(a) == set(b) for a, b in zip(found, ref["ids"])])
+                tied = np.all(np.isclose(_of(dist16, found), _of(dist16, ref["ids"]), rtol=GPU_TIE, atol=1e-6), axis=1)
+                if not (same | tied).all():
+                    bad = int(np.flatnonzero(~(same | tied))[0])
+                    return False, f"width {width}: not the reference's vectors (query {bad})"
+                if not (work[:, 0] == ref["hops"]).all():
+                    bad = int(np.flatnonzero(work[:, 0] != ref["hops"])[0])
+                    return False, (f"width {width}: {int(work[bad, 0])} expansions, the reference "
+                                   f"{int(ref['hops'][bad])} (query {bad})")
+                notes.append(f"width {width}: the reference's vectors and expansions"
+                             + (f" ({int((~same).sum())} up to float16 ties)" if (~same).any() else ""))
             return True, "; ".join(notes)
         if u["kind"] == "graph-index":
             xb, xq = _data(u)
@@ -795,6 +839,54 @@ def summary(shares: int, backend: str = "nvidia") -> tuple[bool, list[str]]:
     return passed, lines
 
 
+APPLE_KERNELS = ("_metal.py", "graph_metal.py", "ivf_mlx.py", "ivf_torch.py", "mlx_kernels.py", "torch_kernels.py")
+VERIFIED = Path(__file__).resolve().parent / "results" / "gpu_verified.json"
+
+
+def record(backend: str) -> None:
+    """After a passing Apple coverage on the Mac: adds a record for each of Apple's kernel files (the Metal kernels'
+    source and the files that compile it) to results/gpu_verified.json, as the NVIDIA notebook's record does for the
+    Triton files (python/tests/test_gpu_verified.py then accepts their content on main). Refuses where the coverage did
+    not pass, or where the files siann ran from differ from the checkout's (rebuild: uv sync)."""
+    import hashlib
+    import importlib.util
+    import platform
+    if backend != "apple":
+        raise SystemExit("record: the Apple backend's alone here (NVIDIA's record comes from the Kaggle notebook)")
+    passed, lines = summary(1, backend)
+    if not passed:
+        raise SystemExit("record: the Apple coverage did not pass: " + lines[-1])
+    root = Path(__file__).resolve().parent.parent
+    installed = Path(importlib.util.find_spec("siann").origin).parent
+    entries = {}
+    for name in APPLE_KERNELS:
+        mine, ran = (root / "python" / "siann" / name).read_bytes(), (installed / name).read_bytes()
+        if mine != ran:
+            raise SystemExit(f"record: the installed {name} differs from the checkout's: run uv sync, then the coverage")
+        entries[f"python/siann/{name}"] = hashlib.sha256(mine).hexdigest()
+    commit = subprocess.run(["git", "-C", str(root), "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
+                            encoding="utf-8", check=True).stdout.strip()
+    chip = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True,
+                          encoding="utf-8", check=False).stdout.strip() or platform.machine()
+    from importlib.metadata import PackageNotFoundError, version
+    versions = {}
+    for package in ("siann", "mlx", "torch"):
+        try:
+            versions[package] = version(package)               # mlx has no __version__: the installed metadata
+        except PackageNotFoundError:
+            versions[package] = None
+    data = json.loads(VERIFIED.read_text(encoding="utf-8"))
+    for path, digest in entries.items():
+        have = data["files"].setdefault(path, [])
+        entry = {"sha256": digest, "commit": commit, "build": versions["siann"], "date": time.strftime("%Y-%m-%d"),
+                 "gpu": chip, "mlx": versions["mlx"], "torch": versions["torch"], "outcome": "pass",
+                 "evidence": f"kernel_coverage.py --backend apple: {lines[-1]}"}
+        if not any(x.get("sha256") == digest and x.get("commit") == commit for x in have):
+            have.append(entry)
+    VERIFIED.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+    print(f"{stamp()} recorded {len(entries)} Apple kernel files as verified on {chip} at {commit}", flush=True)
+
+
 def merged(shares: int, backend: str) -> None:
     passed, lines = summary(shares, backend)
     for line in lines:
@@ -805,13 +897,13 @@ def merged(shares: int, backend: str) -> None:
 
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("step", choices=("run", "child", "merge"))
+    p.add_argument("step", choices=("run", "child", "merge", "record"))
     p.add_argument("--share", default="1/1")
     p.add_argument("--shares", type=int, default=1)
     p.add_argument("--backend", choices=sorted(BACKENDS), default="nvidia")
     a = p.parse_args()
     {"run": lambda: run(a.share, a.backend), "child": lambda: child(a.share, a.backend),
-     "merge": lambda: merged(a.shares, a.backend)}[a.step]()
+     "merge": lambda: merged(a.shares, a.backend), "record": lambda: record(a.backend)}[a.step]()
 
 
 if __name__ == "__main__":

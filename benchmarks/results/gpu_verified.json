@@ -186,6 +186,84 @@
     "outcome": "pass",
     "evidence": "make_notebook_nvidia_check.py: glove, sift; widths [10, 16, 37, 64, 100, 128, 160, 200, 257, 332, 500, 700, 1000]; kernel_coverage.py: coverage (cpu): every kernel ran and every supported unit passed; coverage (nvidia): every kernel ran and every supported unit passed"
    }
+  ],
+  "python/siann/_metal.py": [
+   {
+    "sha256": "957af69c7147ae17463abd02681acf08b1a91636bc5f7b7726c6213771996860",
+    "commit": "93cc527",
+    "build": "4.2.0",
+    "date": "2026-12-31",
+    "gpu": "Apple M3 Max",
+    "mlx": "0.32.4",
+    "torch": "2.14.1",
+    "outcome": "pass",
+    "evidence": "kernel_coverage.py --backend apple: coverage (apple): every kernel ran and every supported unit passed"
+   }
+  ],
+  "python/siann/graph_metal.py": [
+   {
+    "sha256": "6112280917b9755176d0c2cce8a8370b1d3ade530c8e747b57b2c0e3a3b17d6a",
+    "commit": "93cc527",
+    "build": "4.2.0",
+    "date": "2026-12-31",
+    "gpu": "Apple M3 Max",
+    "mlx": "0.32.4",
+    "torch": "2.14.1",
+    "outcome": "pass",
+    "evidence": "kernel_coverage.py --backend apple: coverage (apple): every kernel ran and every supported unit passed"
+   }
+  ],
+  "python/siann/ivf_mlx.py": [
+   {
+    "sha256": "67f73dd9f0f0bd909a9deab3f58e8c661ffa9fb681d9a2f5fee2e5308549c08b",
+    "commit": "93cc527",
+    "build": "4.2.0",
+    "date": "2026-12-31",
+    "gpu": "Apple M3 Max",
+    "mlx": "0.32.4",
+    "torch": "2.14.1",
+    "outcome": "pass",
+    "evidence": "kernel_coverage.py --backend apple: coverage (apple): every kernel ran and every supported unit passed"
+   }
+  ],
+  "python/siann/ivf_torch.py": [
+   {
+    "sha256": "04e030c82684716f8b731346319f66bd13640eca4a8756dc530b78de3b4c0bad",
+    "commit": "93cc527",
+    "build": "4.2.0",
+    "date": "2026-12-31",
+    "gpu": "Apple M3 Max",
+    "mlx": "0.32.4",
+    "torch": "2.14.1",
+    "outcome": "pass",
+    "evidence": "kernel_coverage.py --backend apple: coverage (apple): every kernel ran and every supported unit passed"
+   }
+  ],
+  "python/siann/mlx_kernels.py": [
+   {
+    "sha256": "6c9d577d625dce43539bbdde8935f539e13af98ea720d84a9776dd00e36a61ed",
+    "commit": "93cc527",
+    "build": "4.2.0",
+    "date": "2026-12-31",
+    "gpu": "Apple M3 Max",
+    "mlx": "0.32.4",
+    "torch": "2.14.1",
+    "outcome": "pass",
+    "evidence": "kernel_coverage.py --backend apple: coverage (apple): every kernel ran and every supported unit passed"
+   }
+  ],
+  "python/siann/torch_kernels.py": [
+   {
+    "sha256": "687884bf8b909dea91a4621f66d2cd574dc6c74ab75e70ae20ac3038e8f36238",
+    "commit": "93cc527",
+    "build": "4.2.0",
+    "date": "2026-12-31",
+    "gpu": "Apple M3 Max",
+    "mlx": "0.32.4",
+    "torch": "2.14.1",
+    "outcome": "pass",
+    "evidence": "kernel_coverage.py --backend apple: coverage (apple): every kernel ran and every supported unit passed"
+   }
   ]
  }
 }
