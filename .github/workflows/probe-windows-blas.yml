@@ -5,14 +5,40 @@ on:
 env:
   OPENBLAS_VERSION: "0.3.34"
 jobs:
-  probe:
+  openblas:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Build OpenBLAS
+        shell: pwsh
+        run: scripts/build_openblas.ps1 -Dir openblas-lib -Version $env:OPENBLAS_VERSION
+      - uses: actions/upload-artifact@v7
+        with:
+          name: openblas-lib
+          path: openblas-lib
+  coverage:
+    # several runners, to get a mix of CPUs (GitHub's Windows runners include AMD EPYC without AVX-512 and Intel
+    # Xeons with it): the whole CPU coverage as CI runs it, then on an AVX-512 CPU again with OpenBLAS's Haswell kernel
+    needs: openblas
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [1, 2, 3, 4]
     env:
       SIANN_OPENBLAS_DIR: ${{ github.workspace }}/openblas-lib
       MATURIN_PEP517_ARGS: --features openblas
+      SIANN_COVERAGE_SCALE: small
+      SIANN_EXPECT_BLAS: "1"
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: openblas-lib
+          path: openblas-lib
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -20,19 +46,28 @@ jobs:
             crates/siann
             crates/siann-py
       - uses: astral-sh/setup-uv@v10.3.3
-      - name: Restore OpenBLAS (CI's cache)
-        uses: actions/cache/restore@v6
-        with:
-          path: openblas-lib
-          key: ci-openblas-${{ env.OPENBLAS_VERSION }}-${{ runner.os }}-${{ hashFiles('scripts/build_openblas.*') }}
       - uses: ilammy/msvc-dev-cmd@v1
-      - name: Build OpenBLAS (skipped where restored)
-        shell: pwsh
-        run: scripts/build_openblas.ps1 -Dir openblas-lib -Version $env:OPENBLAS_VERSION
-      - name: CPU
-        shell: pwsh
-        run: Get-CimInstance Win32_Processor | Select-Object Name, NumberOfCores, NumberOfLogicalProcessors | Format-List
       - name: Build the package
         run: uv sync --group dev
-      - name: Probe
-        run: uv run python -u scripts/probe_windows_blas.py
+      - name: CPU
+        id: cpu
+        shell: bash
+        run: |
+          uv run python -c "import numpy, platform; print(platform.processor())"
+          powershell -c "(Get-CimInstance Win32_Processor).Name"
+          f=$(uv run python -c "import numpy._core._multiarray_umath as m; print(int('AVX512F' in m.__cpu_features__ and m.__cpu_features__['AVX512F']))")
+          echo "AVX512F: $f"; echo "avx512=$f" >> "$GITHUB_OUTPUT"
+      - name: The isolated case first
+        run: uv run python -X faulthandler scripts/probe_windows_blas.py 960,12,l2
+      - name: The CPU coverage as CI runs it
+        id: cov
+        continue-on-error: true
+        working-directory: benchmarks
+        run: uv run python -X warn_default_encoding -X faulthandler -u kernel_coverage.py run --backend cpu --share 1/1
+      - name: Again with OpenBLAS's Haswell kernel (AVX-512 CPUs only)
+        if: steps.cpu.outputs.avx512 == '1'
+        continue-on-error: true
+        working-directory: benchmarks
+        env:
+          OPENBLAS_CORETYPE: Haswell
+        run: uv run python -X warn_default_encoding -X faulthandler -u kernel_coverage.py run --backend cpu --share 1/1
