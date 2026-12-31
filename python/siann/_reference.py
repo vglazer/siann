@@ -42,10 +42,12 @@ def prepared(x: np.ndarray, metric: str, dtype=np.float32) -> np.ndarray:
 
 def distances(q: np.ndarray, x: np.ndarray, metric: str) -> np.ndarray:
     """(nq, n) distances by the kernel ``metric`` ("l2", "l1", "linf" or "ip"), in the inputs' type, smaller nearer.
-    The inputs are already prepared (cosine normalized: pass "l2")."""
+    The inputs are already prepared (cosine normalized: pass "l2"). Summed by NumPy's own loops (``einsum``, not
+    ``@``), never through a BLAS: siann's BLAS paths call the same library NumPy links (Accelerate on a Mac), so a
+    reference through it would share their faults."""
     q, x = np.atleast_2d(q), np.atleast_2d(x)
     if metric == "ip":
-        return -(q @ x.T)
+        return -np.einsum("id,jd->ij", q, x)
     if metric == "l2":
         out = np.empty((len(q), len(x)), dtype=np.result_type(q, x))
         for i, row in enumerate(q):
