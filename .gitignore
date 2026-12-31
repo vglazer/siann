@@ -28,3 +28,4 @@ dist-local/
 
 # kernel_coverage.py and other share-and-merge runs: their progress and results
 benchmarks/shares/
+benchmarks/kaggle-output/
