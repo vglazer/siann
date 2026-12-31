@@ -53,7 +53,7 @@ def test_the_vm_s_openblas_is_the_release_s():
 def test_the_vm_uses_the_pinned_rust_and_locked_packages():
     sh = read(ROOT / "scripts" / "windows_vm.sh")
     assert """rust=$(awk -F'"' '/^channel = "/ {print $2; exit}' "$ROOT/rust-toolchain.toml")""" in sh
-    assert re.search(r'^channel = "[^"]+"$', read(ROOT / "rust-toolchain.toml"), re.M)
+    assert re.search(r'^channel = "[^"]+"$', read(ROOT / "rust-toolchain.toml"), re.MULTILINE)
     for package in ("maturin", "numpy"):
         assert f'/^name = "{package}"$/' in sh
         assert f'\nname = "{package}"\nversion = "' in read(ROOT / "uv.lock")
