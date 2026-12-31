@@ -1,0 +1,104 @@
+"""scripts/gpu_session.py runs a GPU session in order: the Kaggle run starts once the build is ready, before the
+commit's CI has finished (the run needs the build alone), and nothing is committed or pushed (a push would cancel CI,
+and committing is the user's call)."""
+import importlib.util
+import json
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+_spec = importlib.util.spec_from_file_location("gpu_session", ROOT / "scripts" / "gpu_session.py")
+gs = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(gs)
+
+COMMIT = "c" * 40
+
+
+class Stand:
+    """A stand-in shell: records every command in order, answers as git and gh would."""
+
+    def __init__(self, head=COMMIT, main=COMMIT, dirty="", ci_passes=True):
+        self.events, self.head, self.main, self.dirty, self.ci_passes = [], head, main, dirty, ci_passes
+
+    def out(self, *cmd, cwd=None):
+        self.events.append(("out", cmd))
+        if cmd[:2] == ("git", "rev-parse"):
+            return self.head if cmd[2] == "HEAD" else self.main
+        if cmd[:2] == ("git", "status"):
+            return self.dirty
+        if cmd[:3] == ("gh", "run", "list"):
+            workflow = cmd[cmd.index("--workflow") + 1]
+            now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 5))
+            run = {"databaseId": 1 if workflow == "release.yml" else 2, "number": 77, "headSha": COMMIT,
+                   "createdAt": now, "event": "workflow_dispatch" if workflow == "release.yml" else "push"}
+            return json.dumps([run])
+        return ""
+
+    def run(self, *cmd, cwd=None):
+        self.events.append(("run", cmd))
+        if cmd[:3] == ("gh", "run", "watch") and cmd[3] == "2":       # CI's watch: it ends here
+            self.events.append(("ci ended", ()))
+            return 0 if self.ci_passes else 1
+        return 0
+
+    def start(self, *cmd, cwd=None):
+        self.events.append(("start", cmd))
+        stand = self
+
+        class Run:
+            def wait(self):
+                stand.events.append(("kaggle ended", ()))
+                return 0
+        return Run()
+
+    def sleep(self, seconds):
+        pass
+
+    def now(self):
+        return time.time()
+
+
+def names(sh):
+    return [e[0] if e[0] in ("start", "ci ended", "kaggle ended") else " ".join(e[1][:3]) for e in sh.events]
+
+
+def test_the_run_starts_before_ci_ends_and_nothing_is_pushed():
+    sh = Stand()
+    assert gs.session("nvidia_check", by_hand=False, queue=30, limit=90, sh=sh) == 0
+    order = names(sh)
+    assert order.index("gh workflow run") < order.index("start") < order.index("ci ended")
+    generate = next(e for e in sh.events if any("make_notebook_nvidia_check.py" in str(c) for c in e[1]))
+    assert f"{gs.crate_version()}.dev77" in generate[1] and COMMIT in generate[1]   # the build's version and commit
+    kaggle = next(e for e in sh.events if e[0] == "start")
+    assert "--queue" in kaggle[1] and kaggle[1][kaggle[1].index("--queue") + 1] == "30"
+    commands = [" ".join(map(str, e[1])) for e in sh.events]
+    assert not any(c.startswith(("git push", "git commit", "git add")) for c in commands)
+
+
+def test_by_hand_starts_nothing_and_still_waits_for_ci_before_saying_commit(capsys):
+    sh = Stand()
+    assert gs.session("nvidia_check", by_hand=True, queue=30, limit=90, sh=sh) == 0
+    assert "start" not in names(sh)
+    out = capsys.readouterr().out
+    assert out.index("run it now") < out.index("CI passed") and "may be committed" in out
+
+
+def test_a_failed_ci_says_keep_the_notebook_out():
+    sh = Stand(ci_passes=False)
+    assert gs.session("nvidia_check", by_hand=False, queue=30, limit=90, sh=sh) == 1
+
+
+@pytest.mark.parametrize("stand, match", [(Stand(main="d" * 40), "not main's head"),
+                                          (Stand(dirty=" M x.py"), "uncommitted changes")])
+def test_it_refuses_a_commit_not_built_from(stand, match):
+    with pytest.raises(SystemExit, match=match):
+        gs.session("nvidia_check", by_hand=False, queue=30, limit=90, sh=stand)
+    assert not any(e[1][:3] == ("gh", "workflow", "run") for e in stand.events)
+
+
+def test_only_notebooks_bound_to_a_build():
+    assert "nvidia_check" in gs.generators() and "tpu" not in gs.generators()
+    with pytest.raises(SystemExit, match="not a notebook bound to a build"):
+        gs.session("tpu", by_hand=True, queue=30, limit=90, sh=Stand())

@@ -1,0 +1,148 @@
+"""A GPU session run in order, from a pushed commit: the TestPyPI development build of that commit, the notebook
+generated for that build, the run started at once, the commit's CI watched meanwhile. The order is the point: a run
+needs only the build (scripts/kaggle_run.py uploads the local notebook; GitHub plays no part), while pushing the
+notebook waits for CI (a push cancels the branch's running CI). Waiting for CI before running cost the 4.2 session 40
+minutes (2026-12-31). It never commits or pushes: when CI has passed it says the notebook may be committed.
+
+    python scripts/gpu_session.py nvidia_check                  # run on Kaggle through its API (kaggle_run.py)
+    python scripts/gpu_session.py nvidia_check --by-hand        # generate it, say how to run it on Kaggle by hand
+
+The notebook is one of benchmarks/make_notebook_<name>.py that takes a build (--siann-test, --sha). The commit is
+main's head, pushed (release.yml builds main). Kaggle's run: --queue minutes before a run still queued is deleted,
+--limit minutes followed (kaggle_run.py's options)."""
+from __future__ import annotations
+
+import argparse
+import calendar
+import json
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BENCHMARKS = ROOT / "benchmarks"
+
+
+def stamp() -> str:
+    return time.strftime("%H:%M:%S UTC", time.gmtime())
+
+
+def say(text: str) -> None:
+    print(f"{stamp()} {text}", flush=True)
+
+
+def generators() -> list[str]:
+    """The notebooks bound to a build: the generators that take --siann-test."""
+    return sorted(p.stem.removeprefix("make_notebook_") for p in BENCHMARKS.glob("make_notebook_*.py")
+                  if "--siann-test" in p.read_text(encoding="utf-8"))
+
+
+class Shell:
+    """Every outside command the session runs, in one place (the tests replace it)."""
+
+    def out(self, *cmd: str, cwd: Path = ROOT) -> str:
+        r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", check=False)
+        if r.returncode:
+            raise SystemExit(f"{' '.join(cmd)} failed: {(r.stderr or r.stdout).strip()}")
+        return r.stdout.strip()
+
+    def run(self, *cmd: str, cwd: Path = ROOT) -> int:
+        return subprocess.run(cmd, cwd=cwd, check=False).returncode
+
+    def start(self, *cmd: str, cwd: Path = ROOT):
+        """A command left running (the Kaggle run): an object with wait() -> exit code."""
+        return subprocess.Popen(cmd, cwd=cwd)
+
+    def sleep(self, seconds: float) -> None:
+        time.sleep(seconds)
+
+    def now(self) -> float:
+        return time.time()
+
+
+def crate_version(root: Path = ROOT) -> str:
+    text = (root / "crates" / "siann-py" / "Cargo.toml").read_text(encoding="utf-8")
+    return re.search(r'^version = "([^"]+)"', text, flags=re.MULTILINE).group(1)
+
+
+def find_run(sh: Shell, workflow: str, commit: str, after: float, event: str | None = None, tries: int = 20) -> dict:
+    """The newest run of ``workflow`` for ``commit`` created after ``after`` (a time.time() value): its id and number,
+    retried while GitHub registers it."""
+    for _ in range(tries):
+        fields = "databaseId,number,headSha,createdAt,event"
+        runs = json.loads(sh.out("gh", "run", "list", "--workflow", workflow, "--commit", commit, "--limit", "10",
+                                 "--json", fields))
+        for r in runs:
+            created = calendar.timegm(time.strptime(r["createdAt"], "%Y-%m-%dT%H:%M:%SZ"))
+            if r["headSha"] == commit and created >= after - 60 and (event is None or r["event"] == event):
+                return r
+        sh.sleep(5)
+    raise SystemExit(f"no {workflow} run for {commit[:12]} appeared on GitHub")
+
+
+def session(name: str, by_hand: bool, queue: float, limit: float, sh: Shell | None = None) -> int:
+    sh = sh or Shell()
+    if name not in generators():
+        raise SystemExit(f"{name}: not a notebook bound to a build; one of {', '.join(generators())}")
+    sh.out("git", "fetch", "-q", "origin")
+    commit = sh.out("git", "rev-parse", "HEAD")
+    if sh.out("git", "rev-parse", "origin/main") != commit:
+        raise SystemExit(f"HEAD ({commit[:12]}) is not main's head on GitHub: push it first (release.yml builds main)")
+    if sh.out("git", "status", "--porcelain", "--untracked-files=no"):
+        raise SystemExit("the checkout has uncommitted changes: the notebook is generated from the commit's code")
+
+    # 1. the development build of the commit, the Linux x86-64 wheel alone (what Kaggle installs)
+    t0 = sh.now()
+    sh.out("gh", "workflow", "run", "release.yml", "--ref", "main", "-f", "publish=testpypi", "-f", "wheels=linux-x86_64")
+    build = find_run(sh, "release.yml", commit, t0, event="workflow_dispatch")
+    say(f"the development build of {commit[:12]}: release run {build['databaseId']} (a few minutes)")
+    if sh.run("gh", "run", "watch", str(build["databaseId"]), "--exit-status", "--interval", "15") != 0:
+        raise SystemExit(f"the development build failed: gh run view {build['databaseId']} --log-failed")
+    version = f"{crate_version()}.dev{build['number']}"            # set_dev_version.py, from the run's number
+    say(f"built siann {version}")
+
+    # 2. the notebook for that build (its generator checks the build on TestPyPI and the commit on GitHub)
+    sh.out(sys.executable, f"make_notebook_{name}.py", "--siann-test", version, "--sha", commit, cwd=BENCHMARKS)
+    notebook = BENCHMARKS / "notebooks" / f"{name}.ipynb"
+    say(f"generated {notebook.relative_to(ROOT)} for siann {version}")
+
+    # 3. the run, at once: it needs the build alone, not the notebook on GitHub, nor CI
+    kaggle = None
+    if by_hand:
+        say(f"run it now: import {notebook.relative_to(ROOT)} from this checkout in Kaggle (GPU T4 x2, internet on), "
+            "then Run all")
+    else:
+        kaggle = sh.start(sys.executable, "-u", str(ROOT / "scripts" / "kaggle_run.py"), str(notebook),
+                          "--queue", str(queue), "--limit", str(limit))
+        say("the Kaggle run started (kaggle_run.py), while the commit's CI runs")
+
+    # 4. the commit's CI, meanwhile: only pushing the notebook waits for it
+    ci = find_run(sh, "ci.yml", commit, 0)
+    passed = sh.run("gh", "run", "watch", str(ci["databaseId"]), "--exit-status", "--interval", "30") == 0
+    if passed:
+        say(f"CI passed on {commit[:12]}: the notebook may be committed and pushed now "
+            f"(git add {notebook.relative_to(ROOT)}; pushing no longer cancels a CI run of this commit)")
+    else:
+        say(f"CI failed on {commit[:12]} (gh run view {ci['databaseId']} --log-failed): keep the notebook out of main "
+            "until it is fixed")
+
+    code = kaggle.wait() if kaggle is not None else 0
+    if kaggle is not None:
+        say(f"the Kaggle run ended (exit code {code}); its outputs are in benchmarks/kaggle-output/{name}/")
+    return 0 if passed and code == 0 else 1
+
+
+def main() -> None:
+    p = argparse.ArgumentParser()
+    p.add_argument("notebook", help="a notebook bound to a build: " + ", ".join(generators()))
+    p.add_argument("--by-hand", action="store_true", help="generate it and say how to run it, instead of the API")
+    p.add_argument("--queue", type=float, default=30, help="minutes a Kaggle run may wait queued before it is deleted")
+    p.add_argument("--limit", type=float, default=90, help="minutes the Kaggle run is followed")
+    a = p.parse_args()
+    sys.exit(session(a.notebook, a.by_hand, a.queue, a.limit))
+
+
+if __name__ == "__main__":
+    main()

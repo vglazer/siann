@@ -134,7 +134,9 @@ mac_wheel_release `rehearsal-VERSION.devN`: it does the same, but publishes to T
 index accepts each version only once; delete the draft afterwards. A rehearsal is needed where it can find what the
 release cannot: when the release workflow, the packaging or the build changed since the last release, or when a
 notebook needs a build (a notebook's development build, wheels "linux-x86_64", takes the run number and needs no macOS
-wheel).
+wheel). `scripts/gpu_session.py NOTEBOOK` runs a GPU session from main's pushed head: that build, the notebook
+generated for it, the run on Kaggle started at once (`scripts/kaggle_run.py`; `--by-hand` to run it yourself), the
+commit's CI watched meanwhile; the notebook is committed after CI passes, since pushing it would cancel that run.
 
 The tests run once per commit. A release, or a rehearsal with wheels "all", skips CI's tests when a CI run or a
 rehearsal already passed every test job on its commit, or on an ancestor that differs from it only in the release
