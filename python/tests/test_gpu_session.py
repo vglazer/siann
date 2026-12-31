@@ -102,3 +102,13 @@ def test_only_notebooks_bound_to_a_build():
     assert "nvidia_check" in gs.generators() and "tpu" not in gs.generators()
     with pytest.raises(SystemExit, match="not a notebook bound to a build"):
         gs.session("tpu", by_hand=True, queue=30, limit=90, sh=Stand())
+
+
+def test_an_existing_build_is_reused_without_a_new_one():
+    sh = Stand()
+    assert gs.session("nvidia_check", by_hand=False, queue=30, limit=90, sh=sh, build="9.9.9.dev5") == 0
+    assert not any(e[1][:3] == ("gh", "workflow", "run") for e in sh.events)
+    generate = next(e for e in sh.events if any("make_notebook_nvidia_check.py" in str(c) for c in e[1]))
+    assert "9.9.9.dev5" in generate[1]
+    order = names(sh)
+    assert order.index("start") < order.index("ci ended")

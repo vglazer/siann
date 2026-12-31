@@ -6,6 +6,7 @@ minutes (2026-12-31). It never commits or pushes: when CI has passed it says the
 
     python scripts/gpu_session.py nvidia_check                  # run on Kaggle through its API (kaggle_run.py)
     python scripts/gpu_session.py nvidia_check --by-hand        # generate it, say how to run it on Kaggle by hand
+    python scripts/gpu_session.py nvidia_check --build 4.1.0.dev51   # a build of this commit that exists: no new one
 
 The notebook is one of benchmarks/make_notebook_<name>.py that takes a build (--siann-test, --sha). The commit is
 main's head, pushed (release.yml builds main). Kaggle's run: --queue minutes before a run still queued is deleted,
@@ -82,7 +83,8 @@ def find_run(sh: Shell, workflow: str, commit: str, after: float, event: str | N
     raise SystemExit(f"no {workflow} run for {commit[:12]} appeared on GitHub")
 
 
-def session(name: str, by_hand: bool, queue: float, limit: float, sh: Shell | None = None) -> int:
+def session(name: str, by_hand: bool, queue: float, limit: float, sh: Shell | None = None,
+            build: str | None = None) -> int:
     sh = sh or Shell()
     if name not in generators():
         raise SystemExit(f"{name}: not a notebook bound to a build; one of {', '.join(generators())}")
@@ -93,15 +95,20 @@ def session(name: str, by_hand: bool, queue: float, limit: float, sh: Shell | No
     if sh.out("git", "status", "--porcelain", "--untracked-files=no"):
         raise SystemExit("the checkout has uncommitted changes: the notebook is generated from the commit's code")
 
-    # 1. the development build of the commit, the Linux x86-64 wheel alone (what Kaggle installs)
-    t0 = sh.now()
-    sh.out("gh", "workflow", "run", "release.yml", "--ref", "main", "-f", "publish=testpypi", "-f", "wheels=linux-x86_64")
-    build = find_run(sh, "release.yml", commit, t0, event="workflow_dispatch")
-    say(f"the development build of {commit[:12]}: release run {build['databaseId']} (a few minutes)")
-    if sh.run("gh", "run", "watch", str(build["databaseId"]), "--exit-status", "--interval", "15") != 0:
-        raise SystemExit(f"the development build failed: gh run view {build['databaseId']} --log-failed")
-    version = f"{crate_version()}.dev{build['number']}"            # set_dev_version.py, from the run's number
-    say(f"built siann {version}")
+    # 1. the development build of the commit, the Linux x86-64 wheel alone (what Kaggle installs), unless one exists
+    if build:
+        version = build                                            # the generator checks it is this commit's
+        say(f"reusing siann {version} (the generator checks it is on TestPyPI and built from {commit[:12]})")
+    else:
+        t0 = sh.now()
+        sh.out("gh", "workflow", "run", "release.yml", "--ref", "main", "-f", "publish=testpypi", "-f",
+               "wheels=linux-x86_64")
+        run = find_run(sh, "release.yml", commit, t0, event="workflow_dispatch")
+        say(f"the development build of {commit[:12]}: release run {run['databaseId']} (a few minutes)")
+        if sh.run("gh", "run", "watch", str(run["databaseId"]), "--exit-status", "--interval", "15") != 0:
+            raise SystemExit(f"the development build failed: gh run view {run['databaseId']} --log-failed")
+        version = f"{crate_version()}.dev{run['number']}"          # set_dev_version.py, from the run's number
+        say(f"built siann {version}")
 
     # 2. the notebook for that build (its generator checks the build on TestPyPI and the commit on GitHub)
     sh.out(sys.executable, f"make_notebook_{name}.py", "--siann-test", version, "--sha", commit, cwd=BENCHMARKS)
@@ -140,8 +147,9 @@ def main() -> None:
     p.add_argument("--by-hand", action="store_true", help="generate it and say how to run it, instead of the API")
     p.add_argument("--queue", type=float, default=30, help="minutes a Kaggle run may wait queued before it is deleted")
     p.add_argument("--limit", type=float, default=90, help="minutes the Kaggle run is followed")
+    p.add_argument("--build", help="a development build of this commit that exists (VERSION.devN): no new build")
     a = p.parse_args()
-    sys.exit(session(a.notebook, a.by_hand, a.queue, a.limit))
+    sys.exit(session(a.notebook, a.by_hand, a.queue, a.limit, build=a.build))
 
 
 if __name__ == "__main__":
