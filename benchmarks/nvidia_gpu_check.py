@@ -169,16 +169,19 @@ def load_results() -> tuple[dict, bool]:
 
 
 def coverage() -> tuple[bool, str]:
-    """Whether kernel_coverage.py's NVIDIA shares (written beside this script by the notebook) all ran and passed: the record
-    passes only with every Triton kernel checked at odd dimensions too."""
+    """Whether kernel_coverage.py's runs on this machine (written beside this script by the notebook) all ran and
+    passed: the CPU against siann's NumPy reference (the anchor), then the NVIDIA shares against the CPU. The record
+    passes only with both: every CPU path, and every Triton kernel at odd dimensions."""
     try:
         import kernel_coverage
-        passed, lines = kernel_coverage.summary(COVERAGE_SHARES, "nvidia")
+        cpu_passed, cpu_lines = kernel_coverage.summary(1, "cpu")
+        gpu_passed, gpu_lines = kernel_coverage.summary(COVERAGE_SHARES, "nvidia")
     except (ImportError, SystemExit) as e:                    # not written, or a share's results missing
         print(f"{stamp()} coverage not run: {e}", flush=True)
         return False, "not run"
-    print(f"{stamp()} {lines[-1]}", flush=True)
-    return passed, lines[-1]
+    how = f"{cpu_lines[-1]}; {gpu_lines[-1]}"
+    print(f"{stamp()} {how}", flush=True)
+    return cpu_passed and gpu_passed, how
 
 
 def record(commit: str, build_name: str) -> None:

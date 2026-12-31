@@ -90,6 +90,14 @@ jobs:
       - name: Tests
         # fail on text I/O that relies on the platform's default encoding (cp1252 on Windows)
         run: uv run python -X warn_default_encoding -m pytest -v
+      - name: The CPU against siann's NumPy reference, every CPU path (kernel_coverage.py, the whole grid at small size)
+        # the same check the Mac, the Linux containers and the Kaggle notebook run at full size
+        working-directory: benchmarks
+        env:
+          SIANN_COVERAGE_SCALE: small
+        run: |
+          uv run python -X warn_default_encoding -u kernel_coverage.py run --backend cpu --share 1/1
+          uv run python -X warn_default_encoding -u kernel_coverage.py merge --backend cpu --shares 1
       - name: siann's reading and writing of FAISS's files against FAISS's own
         # FAISS is not a test dependency (siann reads its files itself); on one runner it is installed after the
         # tests, for the tests that compare siann's reading with FAISS's (they skip without it)

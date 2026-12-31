@@ -34,7 +34,10 @@ def steps(version: str, sha: str) -> Steps:
 # siann {version} on an NVIDIA GPU: the correctness check of its GPU kernels
 
 Run on Kaggle (Settings, Accelerator, GPU T4 x2; internet on), then Run all: about 25 minutes, most important first,
-every step a few minutes with a heartbeat while it is silent. GloVe and SIFT are built and checked side by side, one
+every step a few minutes with a heartbeat while it is silent. First siann's CPU is checked against its NumPy reference
+(siann._reference: every CPU path, the same grid as the GPU's below; about 10 minutes, an estimate from the Mac's 4,
+the reference's graph search single-threaded Python, no Kaggle run behind it yet): the GPU is then held to a CPU
+checked on this machine. GloVe and SIFT are built and checked side by side, one
 per T4, every line labeled with its dataset and GPU (with one GPU they run one after the other, about 7 minutes
 more). Each width of the search runs in a process of its own with a time limit (180 s; the slowest width took 48 s
 on 2026-12-26, alone): a hang costs one width and is named. Risk: side by side the two checks share Kaggle's four
@@ -42,7 +45,8 @@ CPU cores for the CPU's reference search; a width near the limit would show it. 
 selection, IVF scan, graph search) at dimensions 1 to 960 against the CPU, 143 units shared over both T4s, each in a
 process the share restarts after a crash or a unit past 300 s (its stack printed first): about 8 minutes, an estimate
 with no T4 run behind it yet (its CPU references share the four cores). The last step prints the record to add to
-`benchmarks/results/gpu_verified.json` (outcome pass only if the tests' steps, both datasets and the coverage passed).
+`benchmarks/results/gpu_verified.json` (outcome pass only if the tests' steps, both datasets and both coverages, the
+CPU's and the GPU's, passed).
 Copy the whole output back.
 """)
     s.shell("Which GPU", 0, "nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv")
@@ -53,6 +57,9 @@ Copy the whole output back.
     for name in SCRIPTS:
         s.write(name, (HERE / name).read_text(encoding="utf-8"))
     s.shell("The platform's versions against those last verified", 0, "python -u nvidia_gpu_check.py versions")
+    s.shell("siann's CPU against its NumPy reference, every CPU path: the anchor the GPU is held to", 12,
+            "python -u kernel_coverage.py run --backend cpu --share 1/1 && "
+            "python -u kernel_coverage.py merge --backend cpu --shares 1")
     s.parallel("GloVe and SIFT: the graphs built on the GPUs, exact neighbors", 2,
                [(name, f"python -u nvidia_gpu_check.py build {name}") for name in DATASETS])
     s.parallel("GloVe and SIFT: the Triton graph search against the CPU's, a dozen widths, every query", 5,

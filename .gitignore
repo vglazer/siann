@@ -25,3 +25,6 @@ cagra_*_links.npy
 examples/.ipynb_checkpoints/
 # the macOS wheel built locally for a release (scripts/local_wheel.py)
 dist-local/
+
+# kernel_coverage.py and other share-and-merge runs: their progress and results
+benchmarks/shares/

@@ -85,9 +85,13 @@ packages installed so that the plug-in and PyTorch tests run too:
 uv sync --group dev --group bench
 uv run python -X warn_default_encoding -m pytest    # the GPU tests run here, not in CI
 cd benchmarks && uv run python check_kernels.py                                 # every kernel, k up to 64
+# the whole grid at full size: the CPU against siann's NumPy reference, then Apple's GPU against the CPU (4 minutes each)
+for b in cpu apple; do uv run python -u kernel_coverage.py run --backend $b && uv run python -u kernel_coverage.py merge --backend $b; done
 ```
 
-Both must pass, with no Apple GPU, MLX, PyTorch or plug-in test skipped (the NVIDIA tests skip on a Mac; the
+All must pass, with no Apple GPU, MLX, PyTorch or plug-in test skipped (the coverage runs from a frozen commit: they find what
+nobody reran since the code changed, as 4.0.1's check found three scripts broken by a rename; the same CPU check runs
+in the Linux containers, `scripts/container_tests.sh --coverage cpu` and `scripts/qemu_x86.sh`, and in CI at small size; the NVIDIA tests skip on a Mac; the
 release rehearsal runs NVIDIA's code path through Triton's interpreter: create the release from the rehearsed commit, or from one that differs from it only in the release machinery, below). Then commit the new version and push;
 create the GitHub release as a draft at that commit, its tag `v` followed by the version
 (`gh release create v0.1.0 --draft --target <commit>`); build the macOS wheel on the Mac and attach it

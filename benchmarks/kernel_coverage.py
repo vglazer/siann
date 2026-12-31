@@ -48,6 +48,9 @@ N_WIDE = {"full": 50_000, "small": 1_500}[SCALE]                # for d 960
 NQ = {"full": 100, "small": 12}[SCALE]
 DIMS = (1, 3, 31, 33, 100, 129, 960)
 METRICS = ("l2", "ip", "cosine", "l1", "linf")
+# how a share starts its child: this Python, or the command SIANN_COVERAGE_PYTHON gives (scripts/qemu_x86.sh: an x86-64
+# Python under QEMU's emulator, which an x86-64 binary started directly would bypass)
+CHILD = os.environ.get("SIANN_COVERAGE_PYTHON", "").split() or [sys.executable]
 # seconds for one unit before it counts as a hang (SIANN_COVERAGE_LIMIT overrides)
 LIMIT = int(os.environ.get("SIANN_COVERAGE_LIMIT", "0")) or {"full": 300, "small": 900}[SCALE]
 TOLERANCE, COMPARABLE = 0.03, 32                                # as nvidia_gpu_check: recall gap, from this width
@@ -660,13 +663,43 @@ def _append(path: Path, record: dict) -> None:
         f.write(json.dumps(record) + "\n")
 
 
+def fingerprint() -> str:
+    """The siann installed, by the contents of its package's files (its Python and its compiled extension), read
+    without importing it (the parent starts no GPU context): a progress file from another siann is not resumed."""
+    import hashlib
+    import importlib.util
+    spec = importlib.util.find_spec("siann")
+    root = Path(spec.origin).parent
+    h = hashlib.sha256()
+    for f in sorted(p for p in root.rglob("*") if p.is_file() and p.suffix in (".py", ".so", ".pyd")):
+        h.update(f.relative_to(root).as_posix().encode())
+        h.update(f.read_bytes())
+    return h.hexdigest()[:16]
+
+
+def _resume(progress: Path, key: dict) -> int:
+    """Keeps a share's progress file only where it was written for the same ``key`` (siann's fingerprint, the scale,
+    the selection), so that a share stopped midway resumes but a run on other code starts over; returns the units
+    already done."""
+    records = _read(progress)
+    if records and records[0].get("run") != key:
+        progress.unlink()
+        records = []
+    if not records:
+        _append(progress, {"run": key})
+    return sum("pass" in r for r in records)
+
+
 def run(share: str, backend: str) -> None:
     mine_ = mine(units(backend), share)
     print(f"{stamp()} {backend}, share {share}: {len(mine_)} units, scale {SCALE}, {LIMIT} s a unit at most",
           flush=True)
     progress, restarts = _progress(share, backend), 0
+    done = _resume(progress, {"siann": fingerprint(), "scale": SCALE, "only": ONLY})
+    print(f"{stamp()} " + ("resuming: {done} units already done" if done else "starting").format(done=done),
+          flush=True)
     while True:
-        p = subprocess.Popen([sys.executable, "-u", __file__, "child", "--share", share, "--backend", backend])
+        p = subprocess.Popen([*CHILD, "-u", __file__, "child", "--share", share, "--backend", backend])
         while p.poll() is None:
             time.sleep(1)
             records = _read(progress)

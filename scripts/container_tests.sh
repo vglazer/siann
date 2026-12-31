@@ -6,6 +6,11 @@
 #
 #   scripts/container_tests.sh --minutes 5 [-n 4] [pytest arguments...]
 #   scripts/container_tests.sh --minutes 3 -k wide_search
+#   scripts/container_tests.sh --minutes 6 --coverage cpu      # benchmarks/kernel_coverage.py instead of pytest
+#
+# With --coverage BACKEND it runs benchmarks/kernel_coverage.py's whole grid for that backend instead (cpu: siann's
+# CPU against its NumPy reference, Linux on ARM's OpenBLAS build; nvidia: the Triton kernels through the interpreter,
+# at SIANN_COVERAGE_SCALE=small unless set), from a folder inside the container, not the checkout; then merges it.
 #
 # Before running it checks that the container sees this checkout as it is (a Docker Desktop bind mount can serve
 # stale files: it restarts the container if so), rebuilds siann's wheel in the container where the Rust code has
@@ -23,10 +28,12 @@ VENV=${SIANN_VENV:-/tmp/siann-env}
 TARGET=/tmp/target-container-tests
 WORKERS=4
 MINUTES=""
+COVERAGE=""
 ARGS=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --minutes) MINUTES="$2"; shift 2 ;;
+    --coverage) COVERAGE="$2"; shift 2 ;;
     -n) WORKERS="$2"; shift 2 ;;
     *) ARGS+=("$1"); shift ;;
   esac
@@ -102,6 +109,21 @@ docker exec "$CONTAINER" bash -c "cp /src/python/siann/*.py \$($VENV/bin/python 
 # the run: the Mac kept awake (on mains power -s, else -i, which also holds on battery), the timeout inside
 if pmset -g batt | grep -q "AC Power"; then AWAKE=-s; else AWAKE=-i; fi
 LIMIT=$(( MINUTES * 3 * 60 ))
+if [[ -n "$COVERAGE" ]]; then
+  SCALE=${SIANN_COVERAGE_SCALE:-$([[ "$COVERAGE" == nvidia ]] && echo small || echo full)}
+  WORK=/tmp/coverage-$COVERAGE
+  say "kernel_coverage.py --backend $COVERAGE, scale $SCALE, expected about $MINUTES min, stopped after $(( LIMIT / 60 )) min"
+  set +e
+  caffeinate "$AWAKE" docker exec "$CONTAINER" bash -c "mkdir -p $WORK && cd $WORK && \
+    SIANN_TORCH_DEVICE=cpu TRITON_INTERPRET=1 SIANN_COVERAGE_SCALE=$SCALE SIANN_COVERAGE_ONLY=${SIANN_COVERAGE_ONLY:-} \
+    PYTHONUNBUFFERED=1 timeout $LIMIT $VENV/bin/python /src/benchmarks/kernel_coverage.py run --backend $COVERAGE && \
+    $VENV/bin/python /src/benchmarks/kernel_coverage.py merge --backend $COVERAGE" 2>&1 | stamp
+  code=${PIPESTATUS[0]}
+  set -e
+  if [[ $code -eq 124 ]]; then say "stopped at the timeout ($(( LIMIT / 60 )) min)"; fi
+  say "exit code $code"
+  exit "$code"
+fi
 if [[ ${#ARGS[@]} -eq 0 || ! " ${ARGS[*]} " =~ \.py ]]; then ARGS=(python/tests/test_torch_nvidia.py "${ARGS[@]}"); fi
 QUOTED=$(printf '%q ' "${ARGS[@]}")
 say "running on $WORKERS workers, expected about $MINUTES min, stopped after $(( LIMIT / 60 )) min: $QUOTED"

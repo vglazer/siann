@@ -547,7 +547,17 @@ def test_the_coverage_passes_only_with_every_unit_and_kernel(tmp_path, monkeypat
     every = [{**u, "pass": True, "why": "", "seconds": 1.0, "kernels": sorted(kernels)} for u in all_units]
     shares.save("coverage-nvidia", "1/2", tc.mine(every, "1/2"))
     shares.save("coverage-nvidia", "2/2", tc.mine(every, "2/2"))
-    assert tc.summary(2)[0] is True and g.coverage()[0] is True
+    assert tc.summary(2)[0] is True
+    assert g.coverage() == (False, "not run")                         # the CPU's check (the anchor) not run
+    cpu = tc.BACKENDS["cpu"]
+    cpu_results = [{**u, "pass": True if cpu.supports(u) else None, "why": "", "seconds": 1.0,
+                    "kernels": sorted(cpu.kernels) if cpu.supports(u) else []} for u in tc.units("cpu")]
+    shares.save("coverage-cpu", "1/1", cpu_results)
+    passed, how = g.coverage()
+    assert passed and "coverage (cpu)" in how and "coverage (nvidia)" in how
+    shares.save("coverage-cpu", "1/1", [{**r, "pass": False} if r["id"] == 0 else r for r in cpu_results])
+    assert g.coverage()[0] is False                                    # a CPU failure fails the record too
+    shares.save("coverage-cpu", "1/1", cpu_results)
     no_beam = [{**r, "kernels": [k for k in r["kernels"] if k != "_beam"]} for r in every]
     shares.save("coverage-nvidia", "2/2", tc.mine(no_beam, "2/2"))
     shares.save("coverage-nvidia", "1/2", tc.mine(no_beam, "1/2"))
@@ -719,3 +729,19 @@ def test_the_apple_coverage_catches_a_wrong_gpu_answer(monkeypatch):
     ok, why = apple.check(exact, "mps")
     assert not ok and why.split(":")[0] in ("mlx", "torch"), why
     assert apple.supports({"kind": "dense"}) is False
+
+
+def test_a_share_resumes_only_for_the_same_siann(tmp_path):
+    """A stopped share resumes its units; results written for another siann (or scale, or selection) are discarded,
+    so a run on frozen code never passes on an older commit's results."""
+    import json
+
+    import kernel_coverage as tc
+    progress = tmp_path / "p.jsonl"
+    key = {"siann": "abc", "scale": "full", "only": ""}
+    assert tc._resume(progress, key) == 0 and json.loads(progress.read_text(encoding="utf-8")) == {"run": key}
+    tc._append(progress, {"id": 0, "pass": True})
+    assert tc._resume(progress, key) == 1                             # the same siann: resumed
+    assert tc._resume(progress, {**key, "siann": "def"}) == 0         # another siann: started over
+    assert progress.read_text(encoding="utf-8").count("pass") == 0
+    assert len(tc.fingerprint()) == 16
