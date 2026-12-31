@@ -43,11 +43,12 @@ def generators() -> list[str]:
 class Shell:
     """Every outside command the session runs, in one place (the tests replace it)."""
 
-    def out(self, *cmd: str, cwd: Path = ROOT) -> str:
+    def out(self, *cmd: str, cwd: Path = ROOT, both: bool = False) -> str:
+        """A command's output (stdout; with ``both``, stdout and stderr together, where gh prints some of it)."""
         r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", check=False)
         if r.returncode:
             raise SystemExit(f"{' '.join(cmd)} failed: {(r.stderr or r.stdout).strip()}")
-        return r.stdout.strip()
+        return (r.stdout + ("\n" + r.stderr if both else "")).strip()
 
     def run(self, *cmd: str, cwd: Path = ROOT) -> int:
         return subprocess.run(cmd, cwd=cwd, check=False).returncode
@@ -83,6 +84,19 @@ def find_run(sh: Shell, workflow: str, commit: str, after: float, event: str | N
     raise SystemExit(f"no {workflow} run for {commit[:12]} appeared on GitHub")
 
 
+def dispatched(sh: Shell, said: str, commit: str) -> dict | None:
+    """The run ``gh workflow run`` started, from the URL it prints (gh 2.108 does): its id and number, checked to be this
+    commit's. None where it printed none (an older gh): the caller then looks the run up, which can pick another
+    manual run of the same commit started at the same moment, such as a rehearsal (2026-12-31: avoided by seconds)."""
+    m = re.search(r"/actions/runs/(\d+)", said)
+    if not m:
+        return None
+    run = json.loads(sh.out("gh", "run", "view", m.group(1), "--json", "databaseId,number,headSha"))
+    if run["headSha"] != commit:
+        raise SystemExit(f"run {m.group(1)} is of {run['headSha'][:12]}, not {commit[:12]}")
+    return run
+
+
 def session(name: str, by_hand: bool, queue: float, limit: float, sh: Shell | None = None,
             build: str | None = None) -> int:
     sh = sh or Shell()
@@ -101,9 +115,9 @@ def session(name: str, by_hand: bool, queue: float, limit: float, sh: Shell | No
         say(f"reusing siann {version} (the generator checks it is on TestPyPI and built from {commit[:12]})")
     else:
         t0 = sh.now()
-        sh.out("gh", "workflow", "run", "release.yml", "--ref", "main", "-f", "publish=testpypi", "-f",
-               "wheels=linux-x86_64")
-        run = find_run(sh, "release.yml", commit, t0, event="workflow_dispatch")
+        said = sh.out("gh", "workflow", "run", "release.yml", "--ref", "main", "-f", "publish=testpypi", "-f",
+                      "wheels=linux-x86_64", both=True)
+        run = dispatched(sh, said, commit) or find_run(sh, "release.yml", commit, t0, event="workflow_dispatch")
         say(f"the development build of {commit[:12]}: release run {run['databaseId']} (a few minutes)")
         if sh.run("gh", "run", "watch", str(run["databaseId"]), "--exit-status", "--interval", "15") != 0:
             raise SystemExit(f"the development build failed: gh run view {run['databaseId']} --log-failed")

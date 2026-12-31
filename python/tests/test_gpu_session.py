@@ -19,11 +19,16 @@ COMMIT = "c" * 40
 class Stand:
     """A stand-in shell: records every command in order, answers as git and gh would."""
 
-    def __init__(self, head=COMMIT, main=COMMIT, dirty="", ci_passes=True):
+    def __init__(self, head=COMMIT, main=COMMIT, dirty="", ci_passes=True, url=True, run_sha=COMMIT):
         self.events, self.head, self.main, self.dirty, self.ci_passes = [], head, main, dirty, ci_passes
+        self.url, self.run_sha = url, run_sha
 
-    def out(self, *cmd, cwd=None):
+    def out(self, *cmd, cwd=None, both=False):
         self.events.append(("out", cmd))
+        if cmd[:3] == ("gh", "workflow", "run"):
+            return "https://github.com/o/r/actions/runs/1" if self.url else ""
+        if cmd[:3] == ("gh", "run", "view"):
+            return json.dumps({"databaseId": int(cmd[3]), "number": 77, "headSha": self.run_sha})
         if cmd[:2] == ("git", "rev-parse"):
             return self.head if cmd[2] == "HEAD" else self.main
         if cmd[:2] == ("git", "status"):
@@ -31,7 +36,8 @@ class Stand:
         if cmd[:3] == ("gh", "run", "list"):
             workflow = cmd[cmd.index("--workflow") + 1]
             now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 5))
-            run = {"databaseId": 1 if workflow == "release.yml" else 2, "number": 77, "headSha": COMMIT,
+            run = {"databaseId": 1 if workflow == "release.yml" else 2, "number": 77 if not self.url else 99,
+                   "headSha": COMMIT,
                    "createdAt": now, "event": "workflow_dispatch" if workflow == "release.yml" else "push"}
             return json.dumps([run])
         return ""
@@ -112,3 +118,24 @@ def test_an_existing_build_is_reused_without_a_new_one():
     assert "9.9.9.dev5" in generate[1]
     order = names(sh)
     assert order.index("start") < order.index("ci ended")
+
+
+def test_the_build_is_the_run_gh_started_not_the_newest_of_the_commit():
+    """A rehearsal of the same commit started a moment later is the newest manual run in the list (number 99 here):
+    the session takes its build from the URL gh printed (run 1, number 77), checked to be this commit's."""
+    sh = Stand()
+    assert gs.session("nvidia_check", by_hand=True, queue=30, limit=90, sh=sh) == 0
+    generate = next(e for e in sh.events if any("make_notebook_nvidia_check.py" in str(c) for c in e[1]))
+    assert f"{gs.crate_version()}.dev77" in generate[1]
+    assert not any(e[1][:3] == ("gh", "run", "list") and "release.yml" in e[1] for e in sh.events)
+
+
+def test_a_run_of_another_commit_is_refused():
+    with pytest.raises(SystemExit, match="not cccccccccccc"):
+        gs.session("nvidia_check", by_hand=True, queue=30, limit=90, sh=Stand(run_sha="d" * 40))
+
+
+def test_without_a_url_the_run_is_looked_up():
+    sh = Stand(url=False)
+    assert gs.session("nvidia_check", by_hand=True, queue=30, limit=90, sh=sh) == 0
+    assert any(e[1][:3] == ("gh", "run", "list") and "release.yml" in e[1] for e in sh.events)
