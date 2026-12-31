@@ -4,14 +4,27 @@ siann's releases, newest first. From 1.0.0 the API (the names `siann` exports, a
 serving API) changes only with a new major version. Earlier releases are described on
 [GitHub](https://github.com/vglazer/siann/releases).
 
-## Unreleased
+## 4.3.0
 
+- **For existing users, nothing changes unless asked:** every search, file and default is 4.2.0's; tracing is a new
+  argument and a new class. One exception, in speed only: on x86-64 CPUs with AVX-512, the Windows wheel's OpenBLAS
+  now runs its AVX2 kernels (below); results are the same up to rounding.
+- **Fixed: a crash of the Windows wheel on CPUs with AVX-512** (4.2.0 and earlier). OpenBLAS's AVX-512 kernels crashed
+  exact search (L2, inner product, cosine) with several queries at large dimensions on every AVX-512 CPU tried (Intel
+  Xeon, AMD Zen 4 and 5), and passed with its AVX2 kernels on the same machines. They are left out of the Windows
+  wheel, which runs OpenBLAS's Haswell or Zen kernels on every CPU. The Linux wheel was not affected (on the same kinds
+  of CPU its AVX-512 kernels ran every case correctly) and keeps them.
 - **A graph search's trace:** `graph_stats(..., trace=True)` records every vector each query computed the distance of,
   in order, with its distance, the hop during which it was seen and the vector whose expansion reached it
   (`GraphStats.trace`, a `GraphTrace`, exported). The trace holds the search's whole state at every step, and
   `GraphTrace`'s methods rebuild it (the distances so far, the k nearest, whether a hop changed them), so a stopping
   rule can be replayed from one trace of the search without a rule, at any setting: a testbed for termination rules
   on any graph siann searches, at the engine's speed. CPU only. Off by default, at no cost.
+- **The checks behind every release go further** (DEVELOPMENT): CI builds siann with OpenBLAS, as the release builds
+  its Linux and Windows wheels, so its CPU coverage checks the BLAS paths against siann's NumPy reference; a GPU's
+  float16 IVF lists are held to NumPy's exact search over the rounded vectors, and Apple's GPU graph search to the
+  reference run from its own starting nodes (the same vectors and expansions, query for query); Apple's Metal kernels
+  join NVIDIA's in the record of kernels verified on a real GPU, which a test holds every kernel on main to.
 
 ## 4.2.0
 

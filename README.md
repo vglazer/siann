@@ -109,7 +109,7 @@ approx.remove(ids[:10])                      # remove them by id
 approx.save("approx.siann")                  # siann.Index.load("approx.siann"), on another machine too
 
 graph = siann.Index(xb, "cosine", recall=0.95, kind="graph")    # stops each search early where that pays
-stats = graph.graph_stats(xq, stop="none")                       # each search's work, here without a rule
+stats = graph.graph_stats(xq, stop="none", trace=True)  # each search's work and trace: replay any stopping rule
 found = graph.search(xq, 10, device="cpu", ef=64)                # override any choice for one search
 hnsw = siann.Index.from_hnsw("hnsw.faiss", "cosine", recall=0.95)  # an HNSW graph FAISS built
 cagra = siann.Index.from_cagra("graph.cagra", "cosine", recall=0.95)  # a CAGRA graph cuVS built

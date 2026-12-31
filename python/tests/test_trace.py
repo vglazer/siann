@@ -26,7 +26,7 @@ def graph_index(metric, seed=0):
 def same_trace(st, want, x_ids=None) -> None:
     t = st.trace
     for i, rows in enumerate(want):
-        seen, dist, hop, parent = t.of(i)
+        seen, dist, hop, parent = t.seen_by(i)
         ids, d, h, p = (np.array(c) for c in zip(*rows))
         np.testing.assert_array_equal(seen, ids, err_msg=f"query {i}: the vectors seen")
         np.testing.assert_array_equal(hop, h, err_msg=f"query {i}: the hops")
@@ -51,7 +51,7 @@ def test_an_hnsw_graph_s_trace_starts_where_the_descent_ends():
     st = index.graph_stats(q, 10, ef=32, stop="none", trace=True)
     same_trace(st, ref.graph(g.x, g.links(), q, 10, 32, "l2", layers=g.layers, rows=g.cpu_rows, trace=True)["trace"])
     for i in range(len(q)):
-        seen, _, hop, parent = st.trace.of(i)
+        seen, _, hop, parent = st.trace.seen_by(i)
         assert (hop == 0).sum() == 1 and parent[0] == -1                # one start: where the descent ended
         assert st.trace.computed(i)[-1] == st.distances[i] > len(seen)  # the descent's distances counted too
 
@@ -75,7 +75,7 @@ def test_the_helpers_rebuild_the_search_s_state():
         assert len(work) == last + 1 and work[-1] == st.distances[i] and (np.diff(work) >= 0).all()
         np.testing.assert_array_equal(t.nearest(i, last, 10), st.indices[i])   # the search's results, by the end
         kth = t.kth(i, 10)
-        _, dist, _hop, _ = t.of(i)
+        _, dist, _hop, _ = t.seen_by(i)
         assert kth[-1] == np.sort(dist)[9] and (np.diff(kth[np.isfinite(kth)]) <= 0).all()   # it only falls
         changed = t.changed(i, 10)
         assert changed[0] and len(changed) == last + 1
@@ -84,7 +84,7 @@ def test_the_helpers_rebuild_the_search_s_state():
 def replay_abs(t, i, expanded, factor, k=10):
     """The distances siann's search with Adaptive Beam Search would compute, replayed from a trace without a rule:
     before each expansion, stop where the candidate lies beyond factor times the max(k, 10)-th nearest."""
-    seen, dist, _, _ = t.of(i)
+    seen, dist, _, _ = t.seen_by(i)
     score = dict(zip(seen.tolist(), dist.tolist()))
     kth, work = t.kth(i, max(k, ref.STOP_K)), t.computed(i)
     for h, node in enumerate(expanded):                                # hop h + 1 expands node, after hop h's state

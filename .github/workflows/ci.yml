@@ -15,6 +15,9 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   OPENBLAS_VERSION: "0.3.34"   # release.yml's (test_ci_openblas.py keeps them equal)
+  # Linux's x86-64 kernels (release.yml's list); build_openblas.ps1 names Windows's, AVX2 only: OpenBLAS's AVX-512
+  # kernels (SKYLAKEX) crash siann's exact search on AVX-512 CPUs in the Windows build alone
+  OPENBLAS_X86_KERNELS: "HASWELL SKYLAKEX ZEN"
 
 jobs:
   lint:
@@ -95,10 +98,10 @@ jobs:
         uses: actions/cache@v6
         with:
           path: openblas-lib
-          key: ci-openblas-${{ env.OPENBLAS_VERSION }}-${{ runner.os }}-${{ hashFiles('scripts/build_openblas.*') }}
+          key: ci-openblas-${{ env.OPENBLAS_VERSION }}-${{ runner.os }}-${{ env.OPENBLAS_X86_KERNELS }}-${{ hashFiles('scripts/build_openblas.*') }}
       - name: Build OpenBLAS (Linux, the release's x86-64 kernels; skipped where restored)
         if: runner.os == 'Linux'
-        run: scripts/build_openblas.sh openblas-lib "$OPENBLAS_VERSION" HASWELL "HASWELL SKYLAKEX ZEN"
+        run: scripts/build_openblas.sh openblas-lib "$OPENBLAS_VERSION" HASWELL "$OPENBLAS_X86_KERNELS"
       - uses: ilammy/msvc-dev-cmd@v1
         if: runner.os == 'Windows'
       - name: Build OpenBLAS (Windows; skipped where restored)

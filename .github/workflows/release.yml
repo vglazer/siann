@@ -163,7 +163,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: openblas-lib
-          key: openblas-${{ env.OPENBLAS_VERSION }}-${{ runner.os }}-${{ matrix.target }}-${{ hashFiles('scripts/build_openblas.*') }}
+          key: openblas-${{ env.OPENBLAS_VERSION }}-${{ runner.os }}-${{ matrix.target }}-${{ matrix.list }}-${{ hashFiles('scripts/build_openblas.*') }}
       - uses: ilammy/msvc-dev-cmd@v1
         if: runner.os == 'Windows'
       - name: Build OpenBLAS (Windows)

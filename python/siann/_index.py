@@ -104,7 +104,7 @@ class GraphTrace:
     hops: np.ndarray
     work: np.ndarray
 
-    def of(self, i: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    def seen_by(self, i: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Query i's (seen, distance, hop, parent)."""
         ends = np.cumsum(self.count, dtype=np.int64)
         a, b = int(ends[i] - self.count[i]), int(ends[i])
@@ -113,14 +113,14 @@ class GraphTrace:
     def computed(self, i: int) -> np.ndarray:
         """Query i's distances computed by the end of each hop (``hops[i] + 1`` values; an HNSW descent's counted
         from the start)."""
-        _, _, hop, _ = self.of(i)
+        _, _, hop, _ = self.seen_by(i)
         before = int(self.work[i]) - len(hop)                     # the descent's, beyond the vectors it traced
         return before + np.cumsum(np.bincount(hop, minlength=int(self.hops[i]) + 1))
 
     def kth(self, i: int, k: int) -> np.ndarray:
         """Query i's k-th nearest distance seen by the end of each hop (inf until k are seen)."""
         import heapq
-        _, dist, hop, _ = self.of(i)
+        _, dist, hop, _ = self.seen_by(i)
         out = np.full(int(self.hops[i]) + 1, np.inf)
         top: list[float] = []                                     # the k nearest, negated: the k-th on top
         j = 0
@@ -138,7 +138,7 @@ class GraphTrace:
     def changed(self, i: int, k: int) -> np.ndarray:
         """Whether each hop changed query i's k nearest seen (a vector seen during it entered them); index 0 is the
         starting vectors themselves (True where any was seen)."""
-        seen, dist, hop, _ = self.of(i)
+        seen, dist, hop, _ = self.seen_by(i)
         out = np.zeros(int(self.hops[i]) + 1, dtype=bool)
         order = np.lexsort((seen, dist))                           # nearest first, ties by id, as the search orders
         rank = np.empty(len(order), dtype=np.int64)
@@ -158,7 +158,7 @@ class GraphTrace:
 
     def nearest(self, i: int, hop: int, k: int) -> np.ndarray:
         """The ids of query i's k nearest seen by the end of ``hop``, nearest first (ties by id)."""
-        seen, dist, h, _ = self.of(i)
+        seen, dist, h, _ = self.seen_by(i)
         mask = h <= hop
         order = np.lexsort((seen[mask], dist[mask]))[:k]
         return seen[mask][order]

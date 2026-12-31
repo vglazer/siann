@@ -44,7 +44,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: openblas-lib
-          key: openblas-bench-${{ env.OPENBLAS_VERSION }}-${{ matrix.os }}-${{ hashFiles('scripts/build_openblas.*') }}
+          key: openblas-bench-${{ env.OPENBLAS_VERSION }}-${{ matrix.os }}-${{ matrix.list }}-${{ hashFiles('scripts/build_openblas.*') }}
       - name: Build OpenBLAS
         run: scripts/build_openblas.sh "$SIANN_OPENBLAS_DIR" "$OPENBLAS_VERSION" ${{ matrix.openblas }} "${{ matrix.list }}"
       - name: Build siann as the published wheels are built

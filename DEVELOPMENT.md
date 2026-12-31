@@ -42,6 +42,14 @@ container's view of the checkout and its build of siann checked first (its heade
 The interpreter is slow, and a sanity check only: run the tests a change touches (`-k`), not the whole file. The encoding flags make any text read or written
 without a named encoding an error, so always pass `encoding="utf-8"`.
 
+**The x86-64 wheels, debugged on a Mac with Apple silicon.** CI's runners are the check (real x86-64 CPUs); for
+investigating or trying a fix without a CI round, two scripts build siann from the checkout as the release builds the
+x86-64 wheels and run the smoke test and `kernel_coverage.py`'s CPU backend under emulation, which reaches AVX2 but
+not AVX-512: `scripts/qemu_x86.sh` for Linux (Docker, QEMU's user-mode emulator) and `scripts/windows_vm.sh` for
+Windows (a Windows 11 on ARM VM in UTM, Windows' own x86-64 emulation; its header says how to set the VM up; the
+OpenBLAS it links is the release's own build, from the workflow `openblas_windows.yml`, run by hand when OpenBLAS's
+version or build script changes). Each takes a few minutes; for correctness, never timings.
+
 **FAISS in tests computes in a process of its own.** FAISS is not a test dependency (siann reads its files itself);
 the tests that compare with FAISS skip without it. Its computations (searching, adding, training, building an index)
 start FAISS's OpenMP runtime, which aborts the whole test run on macOS once PyTorch's has started in the same process,

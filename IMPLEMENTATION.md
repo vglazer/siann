@@ -544,7 +544,8 @@ choosing the path to the final ranking, and every build step (k-means, the lists
 call through the bindings, which pass the arrays in and the results out. A Python program and a Rust service run
 the same code, so they find the same neighbors at the same speed. Exact L2 and inner product, and the IVF's batched coarse step, go through a BLAS the
 Rust code calls itself: Apple's Accelerate on macOS, and on Linux and Windows a single-threaded OpenBLAS built into
-the wheels (a build from source links none there and runs siann's own kernels), each called from siann's own threads so that no second thread pool competes with them (each thread
+the wheels (a build from source links none there and runs siann's own kernels; on Windows OpenBLAS's AVX2 kernels on
+every CPU, its AVX-512 ones left out because they crashed exact search in that build), each called from siann's own threads so that no second thread pool competes with them (each thread
 multiplies its own share: exact search a share of the base vectors, multiplying and ranking each in turn; the IVF's
 coarse step a share of the queries, or of the centroids where each thread would get only a few queries), so that
 multiplying and ranking overlap rather than take turns. NumPy's BLAS plays no part, so no thread setting such as

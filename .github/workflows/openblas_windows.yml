@@ -1,0 +1,32 @@
+name: OpenBLAS for x86-64 Windows
+
+# Builds the static OpenBLAS the release links into the Windows wheel (scripts/build_openblas.ps1, the same version,
+# on the same kind of runner) and keeps it as an artifact for scripts/windows_vm.sh, which builds siann in a Windows
+# VM on an ARM Mac, where OpenBLAS's own build would run under emulation. Run by hand when the OpenBLAS version or
+# build_openblas.ps1 changes: gh workflow run openblas_windows.yml --ref main
+on:
+  workflow_dispatch:
+
+env:
+  OPENBLAS_VERSION: "0.3.34"   # release.yml's (test_windows_vm.py keeps them equal)
+
+jobs:
+  openblas:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Build OpenBLAS
+        shell: pwsh
+        run: scripts/build_openblas.ps1 -Dir openblas-lib -Version $env:OPENBLAS_VERSION
+      - name: Name it by the version and the build script
+        id: key
+        shell: bash
+        # windows_vm.sh looks for the same name: the version and the first 12 hex digits of build_openblas.ps1's sha256
+        run: echo "name=openblas-windows-$OPENBLAS_VERSION-$(sha256sum scripts/build_openblas.ps1 | cut -c1-12)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.key.outputs.name }}
+          path: openblas-lib/openblas.lib
+          retention-days: 90
