@@ -206,3 +206,13 @@ def test_the_index_exports_take_the_type_too(tmp_path):
     assert read_hnsw(tmp_path / "g.faiss")["dtype"] == "float16"
     with pytest.raises(ValueError, match="only exactly"):
         index.to_cagra(tmp_path / "q.cagra", dtype="uint8")
+
+
+def test_float16_is_named_as_cuvs_names_it(tmp_path):
+    """cuVS reads half as RAFT writes it, kind 'e' ("<e2"), in the file's type string and in its records; NumPy's own
+    "<f2" it refuses ("Unsupported dtype in file", cuVS 26.06 on a T4, 2026-12-31). siann reads it back as float16."""
+    siann.convert(CUVS / "cuvs6_sqeuclidean_data.cagra", tmp_path / "h.cagra", dtype="float16", version=5)
+    raw = (tmp_path / "h.cagra").read_bytes()
+    assert raw[:4] == b"<e2\x00" and b"'descr': '<e2'" in raw and b"'<f2'" not in raw
+    g = read_cagra(tmp_path / "h.cagra")
+    assert g["dtype"] == "<f2" and g["vectors"].dtype == np.float16

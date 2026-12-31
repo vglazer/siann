@@ -11,7 +11,8 @@ from .ivf_build import nearest
 
 def kmeans(x: np.ndarray, k: int, niter: int = 10, seed: int = 1, device: str = "auto") -> np.ndarray:
     """``k`` centroids (float32, k x d) of the rows of ``x`` by ``niter`` iterations of Lloyd's
-    algorithm, starting from ``k`` rows chosen at random with ``seed``."""
+    algorithm, starting from ``k`` rows chosen at random with ``seed``; each step's nearest centroids found on
+    ``device``, as ``siann.ivf_build.nearest`` takes it ("mlx", "torch", "cpu" or "auto")."""
     x = np.ascontiguousarray(x, dtype=np.float32)
     n, d = x.shape
     if not 1 <= k <= n:

@@ -60,8 +60,11 @@ def cuvs_search(path: str, q: np.ndarray, width: int, metric: str) -> tuple[np.n
         index = cagra.Index()
         cagra.load(index, path, cagra.Dataset())
     qs = q / np.linalg.norm(q, axis=1, keepdims=True) if metric == "cosine" else q
+    with open(path, "rb") as f:                    # cuVS searches with queries of the type its vectors are stored as
+        kind = f.read(4).rstrip(b"\x00").decode("latin1")
+    qtype = {"<f4": np.float32, "<e2": np.float16, "|i1": np.int8, "|u1": np.uint8}[kind]
     _, found = cagra.search(cagra.SearchParams(itopk_size=int(width)), index,
-                            cp.asarray(np.ascontiguousarray(qs, dtype=np.float32)), K)
+                            cp.asarray(np.ascontiguousarray(qs, dtype=qtype)), K)
     out = cp.asnumpy(cp.asarray(found)).astype(np.int64)
     out[(out < 0) | (out >= 0xFFFFFFFF)] = -1
     return out, index

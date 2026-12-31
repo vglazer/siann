@@ -1624,7 +1624,7 @@ class Index:
         """Writes the index's graph to ``path`` as a FAISS file (``faiss.read_index`` reads it; siann's
         ``Index.from_hnsw`` too): a graph siann built or imported from a CAGRA file as FAISS's ``IndexHNSWCagra``
         (FAISS 1.9 on; layer 0 alone, ``base_level_only``, M half the graph's degree), a graph imported from FAISS's
-        HNSW with its upper layers as an ``IndexHNSWFlat``; the vectors as float32 rows in the index's order; by L2,
+        HNSW with its upper layers as an ``IndexHNSWFlat``; the vectors as float32 rows (``dtype`` below) in the index's order; by L2,
         inner product (cosine as inner product over the normalized vectors, the original norms not kept), L1 or
         L-infinity; FAISS's
         ``efSearch`` siann's calibrated width; inside an ``IndexIDMap`` where the index has ids. Added or removed
@@ -1664,7 +1664,7 @@ class Index:
         siann's ``Index.from_cagra`` too), of cuVS's format ``version``: 6 (cuVS 26.08 to 26.12), 5 (25.12 to 26.06)
         or 4 (25.08 to 25.10), each cuVS reading its own alone. The graph as it is (any degree; an empty slot as the
         all-ones id cuVS's search skips; an HNSW graph's upper layers left out, CAGRA having none), the vectors as
-        float32 rows in the index's order, by L2, inner product or cosine (over the normalized vectors, the original
+        float32 rows (``dtype`` below) in the index's order, by L2, inner product or cosine (over the normalized vectors, the original
         norms not kept). The index's ids, where it has them, as cuVS's source indices (formats 5 and 6, ids from 0 to
         2^32 - 2), which cuVS's searches return; otherwise beside the file (``path`` + ".ids.npy"). Added or removed
         vectors are merged first. The search settings (the calibrated widths, the early-termination rules, the routes)
@@ -1848,7 +1848,7 @@ class Index:
                   storage: str = "auto", calibration_queries: ArrayLike | None = None, stop: str | dict = "auto",
                   tune: bool = False, graph_degree: int | None = None, require_recall: bool = True) -> Index:
         """An index over an HNSW graph FAISS built: a file ``faiss.write_index`` wrote, read by siann itself (no
-        FAISS needed), or an index in memory (read through FAISS), by L2 or inner product: a ``faiss.IndexHNSWFlat``,
+        FAISS needed), or an index in memory (read through FAISS), by L2, inner product, L1 or L-infinity: a ``faiss.IndexHNSWFlat``,
         or a ``faiss.IndexHNSWCagra`` at float32 or float16 (read as float32, exactly; searched from its layer 0
         alone where FAISS's ``base_level_only`` says so, from siann's spread starting nodes), either inside a ``faiss.IndexIDMap`` (its ids become the
         index's) or not.

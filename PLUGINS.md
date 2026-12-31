@@ -173,14 +173,14 @@ index.to_cagra("graph.cagra")     # cuVS's: cuvs.neighbors.cagra.load reads it, 
 - **To FAISS** (`to_hnsw`): a CAGRA graph, built by siann or cuVS, as FAISS's `IndexHNSWCagra` (FAISS 1.9 on), which
   FAISS searches on its bottom layer alone (from the nearest of 256 random nodes); an HNSW graph imported from FAISS
   as an `IndexHNSWFlat` with its upper layers (FAISS's own file again, but for its efConstruction and efSearch). The
-  vectors are written as float32 rows in the index's order (merged first); by L2, inner product (cosine as inner
+  vectors are written as float32 rows (float16 with `dtype="float16"`) in the index's order (merged first); by L2, inner product (cosine as inner
   product over the normalized vectors, whose original norms are not kept), L1 or L-infinity; inside an `IndexIDMap` where the index has
   ids. FAISS's `efSearch` is set to siann's calibrated width. Tested against FAISS's own reader and search: FAISS
   1.10, 1.12 and 1.16 search a siann graph so exported at about the recall siann's calibration targeted.
 - **To cuVS** (`to_cagra`): any graph as it is, in cuVS's CAGRA format `version` 6 (cuVS 26.08 to 26.12; 5 for cuVS
   25.12 to 26.06, 4 for 25.08 to 25.10: each cuVS reads its own format alone); an empty slot (as HNSW leaves them) as
   the all-ones id cuVS's search skips; an HNSW graph's upper layers left out, CAGRA having none; the vectors included
-  as float32; by L2, inner product or cosine; the index's ids as cuVS's source indices, which its searches return
+  as float32 (or float16, int8, uint8: `dtype=`, below); by L2, inner product or cosine; the index's ids as cuVS's source indices, which its searches return
   (beside the file, `path.ids.npy`, where they do not fit in uint32, or in format 4). Written as cuVS writes: format 5
   byte for byte the files cuVS 26.06 wrote, format 6 those cuVS 26.12 wrote; cuVS 26.06 and 26.12 read siann's files in
   their formats with every link and the ids (on a T4, `nvidia_files.py`, `nvidia_format6.py`).
