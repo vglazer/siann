@@ -235,6 +235,13 @@ class Backend:
         """Whether a failure leaves the process unusable (the parent restarts it for the rest)."""
         return False
 
+    def required(self) -> tuple[dict[str, str], list[str]]:
+        """The kernels this build must run (a merge fails where one never ran), and lines naming any left out."""
+        return dict(self.kernels), []
+
+    def preflight(self) -> None:
+        """Refuses a run that cannot check what it is asked to (before any unit runs)."""
+
 
 class Nvidia(Backend):
     """siann's Triton kernels (through PyTorch, on CUDA, or on PyTorch's CPU device under Triton's interpreter)
@@ -327,8 +334,28 @@ class Cpu(Backend):
                                          "cpu-query-blas": "the IVF", "cpu-list": "the IVF",
                                          "graph": "the Rust graph search", "cpu-graph": "a graph index"}
 
+    BLAS_PATHS = ("exact-blas", "cpu-query-blas")
+
     def __init__(self):
         self.hits: set = set()
+
+    @staticmethod
+    def blas() -> bool:
+        """Whether this build of siann calls a BLAS: the release's wheels and the Mac's builds do; a plain build on
+        Linux or Windows (without the openblas feature) does not, and then its BLAS paths run siann's own kernels."""
+        from siann._cpu import blas_available
+        return bool(blas_available())
+
+    def required(self) -> tuple[dict[str, str], list[str]]:
+        if self.blas():
+            return dict(self.kernels), []
+        return ({k: v for k, v in self.kernels.items() if k not in self.BLAS_PATHS},
+                [f"no BLAS in this build: {', '.join(self.BLAS_PATHS)} not checked (siann's own kernels ran there)"])
+
+    def preflight(self) -> None:
+        if os.environ.get("SIANN_EXPECT_BLAS") == "1" and not self.blas():
+            raise SystemExit("SIANN_EXPECT_BLAS=1, but this build of siann calls no BLAS (built without the openblas "
+                             "feature?): its BLAS paths cannot be checked")
 
     def device(self) -> str:
         return "cpu"
@@ -345,8 +372,8 @@ class Cpu(Backend):
             xb, xq = _data(u)
             index = siann.Index(xb, u["metric"], device="cpu")
             dist, notes = _np_all(xq, xb, u["metric"]), []
-            cuts = (("exact", 1 << 40), ("exact-blas", 1)) if u["metric"] in ("l2", "ip", "cosine") else \
-                (("exact", None),)
+            cuts = (("exact", 1 << 40), ("exact-blas", 1)) if u["metric"] in ("l2", "ip", "cosine") and self.blas() \
+                else (("exact", None),)
             for name, cut in cuts:
                 if cut is not None:
                     index._core().set_cpu_choices(None, cut)
@@ -363,7 +390,7 @@ class Cpu(Backend):
             nlist = max(4, int(math.sqrt(u["n"])))
             ivf = IVF(xb, u["metric"], nlist, "uint8" if u["storage"] == "uint8" else "float", "cpu", gpu=None)
             paths, notes = ("cpu-split", "cpu-query", "cpu-query-blas", "cpu-list"), []
-            if u["metric"] not in ("l2", "ip"):
+            if u["metric"] not in ("l2", "ip") or not self.blas():
                 paths = tuple(p for p in paths if p != "cpu-query-blas")       # BLAS's coarse step: L2 and IP
             dist = _np_all(xq, xb, u["metric"])
             for k in (10, 64):
@@ -691,6 +718,8 @@ def _resume(progress: Path, key: dict) -> int:
 
 
 def run(share: str, backend: str) -> None:
+    if backend == "cpu":
+        BACKENDS[backend].preflight()          # the CPU backend's parent may import siann: it starts no GPU context
     mine_ = mine(units(backend), share)
     print(f"{stamp()} {backend}, share {share}: {len(mine_)} units, scale {SCALE}, {LIMIT} s a unit at most",
           flush=True)
@@ -737,7 +766,7 @@ def run(share: str, backend: str) -> None:
 def summary(shares: int, backend: str = "nvidia") -> tuple[bool, list[str]]:
     """The merged shares: whether every supported unit ran and passed and every kernel ran, and the lines saying so,
     the unsupported units named as gaps (exits naming a share whose results are missing)."""
-    kernels = BACKENDS[backend].kernels
+    kernels, left_out = BACKENDS[backend].required()
     results = merge(_key(backend), shares)
     missing = {u["id"] for u in units(backend)} - {r["id"] for r in results}
     bad = [r for r in results if r["pass"] is False]
@@ -759,7 +788,8 @@ def summary(shares: int, backend: str = "nvidia") -> tuple[bool, list[str]]:
                                          for r in gaps})))
     if missing:
         lines.append(f"not run: units {sorted(missing)}")
-    passed = not bad and not missing and ran == set(kernels)
+    lines += left_out
+    passed = not bad and not missing and set(kernels) <= ran
     lines.append(f"coverage ({backend}): "
                  f"{'every kernel ran and every supported unit passed' if passed else 'FAILED'}")
     return passed, lines

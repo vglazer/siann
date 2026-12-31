@@ -13,8 +13,8 @@
 # at SIANN_COVERAGE_SCALE=small unless set), from a folder inside the container, not the checkout; then merges it.
 #
 # Before running it checks that the container sees this checkout as it is (a Docker Desktop bind mount can serve
-# stale files: it restarts the container if so), rebuilds siann's wheel in the container where the Rust code has
-# changed since it was last built there, and copies the Python sources over the installed package. The tests default
+# stale files: it restarts the container if so), builds OpenBLAS there once and siann's wheel with it, as the release
+# builds its Linux ARM wheel (again where the Rust code has changed since it was last built there), and copies the Python sources over the installed package. The tests default
 # to python/tests/test_torch_nvidia.py; name others among the pytest arguments.
 #
 # Setup, once: a container (SIANN_CONTAINER, default siann-linux) with this checkout mounted at /src. Its virtual
@@ -91,14 +91,27 @@ if [[ "$have" != "$want" ]]; then
 fi
 rm -f "$REQS"
 
-# siann's wheel, built from this checkout's Rust code (rebuilt where it changed since the last build there)
+# OpenBLAS, as the release's Linux ARM wheel links it (scripts/build_openblas.sh: static, single-threaded, kernels for
+# these processors chosen at run time), built once and kept: without it siann's build calls no BLAS, and the BLAS
+# paths the tests and the coverage check would run siann's own kernels instead
+OPENBLAS=/tmp/openblas-arm
+openblas=$(awk -F'"' '/OPENBLAS_VERSION: "/ {print $2; exit}' "$ROOT/.github/workflows/release.yml")
+if ! docker exec "$CONTAINER" test -f "$OPENBLAS/libopenblas.a"; then
+  say "building OpenBLAS $openblas for ARM (ARMV8, kernels for ARMV8 NEOVERSEN1 NEOVERSEV1 NEOVERSEN2): several minutes, once"
+  docker exec "$CONTAINER" bash /src/scripts/build_openblas.sh "$OPENBLAS" "$openblas" ARMV8 \
+    "ARMV8 NEOVERSEN1 NEOVERSEV1 NEOVERSEN2" 2>&1 | stamp
+fi
+
+# siann's wheel, built from this checkout's Rust code as the release builds it (with OpenBLAS), rebuilt where the code
+# or that configuration changed since the last build there
 built=$(docker exec "$CONTAINER" bash -c "cat $VENV/.siann_rust_digest 2>/dev/null || true")
-digest=$(cd "$ROOT" && find crates -type f \( -name '*.rs' -o -name 'Cargo.toml' -o -name 'Cargo.lock' \) -print0 \
-           | sort -z | xargs -0 cat | md5 -q)
+digest=$( (cd "$ROOT" && find crates -type f \( -name '*.rs' -o -name 'Cargo.toml' -o -name 'Cargo.lock' \) -print0 \
+           | sort -z | xargs -0 cat; echo "openblas $openblas") | md5 -q)
 if [[ "$built" != "$digest" ]]; then
-  say "siann's Rust code changed since the container's wheel was built: building it there (a few minutes)"
+  say "siann's Rust code (or its build's configuration) changed since the container's wheel was built: building it there (a few minutes)"
   docker exec "$CONTAINER" bash -lc "set -e; cd /src; rm -rf /tmp/container-wheels     # a login shell: cargo's PATH
-    CARGO_TARGET_DIR=$TARGET $VENV/bin/maturin build --release -q -i $VENV/bin/python -o /tmp/container-wheels
+    SIANN_OPENBLAS_DIR=$OPENBLAS CARGO_TARGET_DIR=$TARGET $VENV/bin/maturin build --release -q --features openblas \
+      -i $VENV/bin/python -o /tmp/container-wheels
     python3 -m uv pip install -q -p $VENV --reinstall --no-deps /tmp/container-wheels/siann-*.whl
     echo $digest > $VENV/.siann_rust_digest" 2>&1 | grep -v "notice\]" | stamp
 fi

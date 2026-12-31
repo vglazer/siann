@@ -34,8 +34,10 @@ serving API) changes only with a new major version. Earlier releases are describ
   publishes no Windows wheels. Windows is supported on its CPU.
 - **Every platform's kernels are checked against one reference** (DEVELOPMENT): siann's search methods in plain NumPy
   (`siann._reference`, internal), which siann's CPU search matches query for query; each machine's CPU is held to it
-  (macOS, Linux on ARM and x86-64, Windows) and each GPU to its own machine's CPU (Apple's, NVIDIA's), by one script
-  with a backend per platform (`benchmarks/kernel_coverage.py`).
+  and each GPU to its own machine's CPU (Apple's, NVIDIA's), by one script with a backend per platform
+  (`benchmarks/kernel_coverage.py`). The CPU's BLAS paths are checked so on macOS (Accelerate) and Linux x86-64
+  (OpenBLAS); on Linux ARM and Windows by the release's smoke tests of their wheels (a BLAS linked, exact search
+  against NumPy), the coverage there having run siann's own kernels.
 
 ## 4.1.0
 

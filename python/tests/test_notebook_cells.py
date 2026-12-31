@@ -761,3 +761,31 @@ def test_a_share_resumes_only_for_the_same_siann(tmp_path):
     assert tc._resume(progress, {**key, "siann": "def"}) == 0         # another siann: started over
     assert progress.read_text(encoding="utf-8").count("pass") == 0
     assert len(tc.fingerprint()) == 16
+
+
+def test_a_build_without_a_blas_says_so_rather_than_counting_its_blas_paths(tmp_path, monkeypatch):
+    """A plain build on Linux or Windows calls no BLAS (siann-linux's did, 2026-12-31, while its coverage counted the
+    BLAS paths as run): the CPU backend leaves them out of what must run, names them in the summary, never counts
+    them, and with SIANN_EXPECT_BLAS=1 refuses to start."""
+    import kernel_coverage as tc
+    import shares
+    monkeypatch.setattr(shares, "WORK", tmp_path)
+    monkeypatch.setattr(tc, "SCALE", "small")
+    cpu = tc.BACKENDS["cpu"]
+    monkeypatch.setattr(type(cpu), "blas", staticmethod(lambda: False))
+    kernels, left_out = cpu.required()
+    assert "exact-blas" not in kernels and "cpu-query-blas" not in kernels and "no BLAS in this build" in left_out[0]
+    cpu.hits = set()
+    ok, why = cpu.check({"id": 0, "kind": "exact", "metric": "l2", "d": 17, "n": 300, "k": 10, "nq": 4}, "cpu")
+    assert ok and cpu.hits == {"exact"}, why
+    results = [{**u, "pass": True if cpu.supports(u) else None, "why": "", "seconds": 1.0,
+                "kernels": sorted(kernels) if cpu.supports(u) else []} for u in tc.units("cpu")]
+    shares.save("coverage-cpu", "1/1", results)
+    passed, lines = tc.summary(1, "cpu")
+    assert passed and any(line.startswith("no BLAS in this build") for line in lines)
+    monkeypatch.setenv("SIANN_EXPECT_BLAS", "1")
+    with pytest.raises(SystemExit, match="calls no BLAS"):
+        cpu.preflight()
+    monkeypatch.setattr(type(cpu), "blas", staticmethod(lambda: True))
+    cpu.preflight()                                                    # with a BLAS: nothing to refuse
+    assert cpu.required() == (dict(cpu.kernels), [])
