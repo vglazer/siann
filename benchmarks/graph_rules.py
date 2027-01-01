@@ -1,6 +1,6 @@
 """The CPU graph search's early-termination rules, timed against the width alone at matched recall: Adaptive Beam
 Search, Patience in Proximity and both together, as siann calibrates them, on siann's own graphs and on HNSW graphs
-FAISS built (searched by siann, `Index.from_hnsw`).
+FAISS built (searched by siann, `Index.from_hnsw`), by L2, cosine or L1.
 
 Per case (--cases): the index built once with the siann installed (`kind="graph"`, recall target 0.95, calibrated
 on the dataset's queries 0-999; siann's graphs with `graph_knn_scan="cpu"`, which builds the same graph every time,
@@ -20,7 +20,7 @@ search (`search(stop=...)`). Candidates: the width alone at the calibrated width
 matching each option's held-out recall. An A/B on one index: not tuned (`index.tune()` would time the same
 candidates). With --recalibrate, a loaded index is calibrated again on queries 0-999 (`index.calibrate`), so that
 it is timed as this siann calibrates (Terminus's depth tuned since 4.0.0), and calibration's own time is measured:
-with Terminus tuned at every depth of `siann._graph.TERMINUS_DEPTHS` against depth 10 alone, interleaved over
+with Terminus tuned at every depth of `siann._graph.RANK_DEPTHS` against depth 10 alone, interleaved over
 --cal-rounds rounds (the order reversed every other round), the index then calibrated with every depth for the
 timing. Each finished case is written to `results/graph_rules<suffix>.json` at once, and a rerun resumes after
 the cases written (--force starts over). The run stops itself at --budget seconds, keeping what it measured.
@@ -55,9 +55,14 @@ CASES = {"sift": ("sift", "l2", "siann"), "glove": ("glove", "cosine", "siann"),
          "hnsw32-sift": ("sift", "l2", "hnsw32"), "hnsw32-glove": ("glove", "cosine", "hnsw32"),
          "hnsw32-nytimes": ("nytimes", "cosine", "hnsw32"),
          "hnswbest-sift": ("sift", "l2", "hnswbest"), "hnswbest-glove": ("glove", "cosine", "hnswbest"),
-         "hnswbest-nytimes": ("nytimes", "cosine", "hnswbest")}
-OPTIONS = ("abs", "terminus", "both")
-NAMES = {"abs": "Adaptive Beam Search", "terminus": "Terminus", "both": "both"}
+         "hnswbest-nytimes": ("nytimes", "cosine", "hnswbest"),
+         # by L1 (the use case: an L1 graph FAISS built, searched by siann where cuVS has no L1 graph search); GloVe
+         # raw (its cosine copy is normalized), NYTimes and DBpedia as served for cosine (normalized), SIFT, GIST as is
+         "hnswbest-l1-glove": ("glove-raw", "l1", "hnswbest"), "hnswbest-l1-nytimes": ("nytimes", "l1", "hnswbest"),
+         "hnswbest-l1-sift": ("sift", "l1", "hnswbest"), "hnswbest-l1-gist": ("gist", "l1", "hnswbest"),
+         "hnswbest-l1-dbpedia": ("dbpedia", "l1", "hnswbest")}
+OPTIONS = ("distance", "rank", "both")
+NAMES = {"distance": "distance-based termination", "rank": "rank-based termination", "both": "both"}
 RESULTS = Path(__file__).resolve().parent / "results"
 SINGLE, BATCH = 300, 1000
 # FAISS's HNSW builds: (M, efConstruction); M 32 with efConstruction 40 as mac_faiss.py builds FAISS's own graphs
@@ -69,7 +74,7 @@ HNSW_BUILDS = {"hnsw": (16, 200), "hnsw32": (32, 40), "hnswbest": (32, 200)}   #
 FAISS_BUILD = """
 import sys, numpy as np, faiss
 xb = np.load(sys.argv[1], mmap_mode="r")
-f = faiss.IndexHNSWFlat(xb.shape[1], int(sys.argv[3]), faiss.METRIC_L2)
+f = faiss.IndexHNSWFlat(xb.shape[1], int(sys.argv[3]), {"l2": faiss.METRIC_L2, "l1": faiss.METRIC_L1}[sys.argv[5]])
 f.hnsw.efConstruction = int(sys.argv[4])
 f.add(np.ascontiguousarray(xb, dtype=np.float32))
 faiss.write_index(f, sys.argv[2])
@@ -101,7 +106,7 @@ def build(name: str, xb: np.ndarray, xq: np.ndarray, folder: Path,
             np.save(vectors, xb / np.linalg.norm(xb, axis=1, keepdims=True) if metric == "cosine" else xb)
             m, ef_construction = HNSW_BUILDS[graph]
             subprocess.run([sys.executable, "-c", FAISS_BUILD, str(vectors), str(faiss_file), str(m),
-                            str(ef_construction)], check=True)
+                            str(ef_construction), "l1" if metric == "l1" else "l2"], check=True)
             vectors.unlink()
         index = siann.Index.from_hnsw(faiss_file, metric, TARGET, calibration_queries=xq[:1000], stop="auto",
                                       storage=storage)
@@ -111,20 +116,20 @@ def build(name: str, xb: np.ndarray, xq: np.ndarray, folder: Path,
 
 
 def time_calibration(index: siann.Index, cal: np.ndarray, rounds: int) -> dict:
-    """Calibration's time on ``cal``, Terminus tuned at every depth of siann._graph.TERMINUS_DEPTHS against depth 10
+    """Calibration's time on ``cal``, Terminus tuned at every depth of siann._graph.RANK_DEPTHS against depth 10
     alone, interleaved (timing.interleaved; seconds, from its rates); the index left calibrated with every depth."""
     import siann._graph
-    grid = tuple(siann._graph.TERMINUS_DEPTHS)
+    grid = tuple(siann._graph.RANK_DEPTHS)
 
     def calibrate(depths):
         def run(r):
-            siann._graph.TERMINUS_DEPTHS = depths
+            siann._graph.RANK_DEPTHS = depths
             try:
                 t = time.perf_counter()
                 index.calibrate(cal)
                 return 1 / (time.perf_counter() - t)
             finally:
-                siann._graph.TERMINUS_DEPTHS = grid
+                siann._graph.RANK_DEPTHS = grid
         return run
     got = interleaved({"depths": calibrate(grid), "depth10": calibrate((10,))}, rounds=rounds, warm=False)
     index.calibrate(cal)                                  # every depth, for the timing
@@ -194,8 +199,8 @@ def main() -> None:
                 print(f"  {NAMES[opt]}: did not reach the target within ef {cap}", flush=True)
                 continue
             settings = {} if t["gamma"] is None else {"gamma": t["gamma"]}
-            if t["terminus"] is not None:
-                settings |= {"patience": t["terminus"]["patience"], "depth": t["terminus"]["depth"]}
+            if t["rank"] is not None:
+                settings |= {"patience": t["rank"]["patience"], "depth": t["rank"]["depth"]}
             r, d = stats(held, h_truth, cap, settings)
             match = next((w for w in ladder if alone[w][0] >= r), None)
             case["options"][opt] = {"settings": settings, "tune_recall": t["recall"], "recall": r, "distances": d,

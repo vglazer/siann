@@ -10,9 +10,14 @@ installed:
 - FAISS: siann's graph written by to_hnsw (IndexHNSWCagra) and FAISS's own graph written back, read by
   faiss.read_index and searched by FAISS (its efSearch siann's calibrated width).
 
+- cuVS's reading of the vectors' types siann.convert writes (--only convert): one graph's file as float32, then
+  converted to float16 and uint8 (SIFT: integers 0-218), and int8 (integers -64 to 63), each loaded and searched by
+  cuVS, its recall against the float32 file's.
+
 Each check runs on its own and prints its outcome or its error; the rest go on. Counts only: no timing.
 
     python nvidia_files.py --n 200000            # on an NVIDIA GPU with cuVS (Kaggle, Colab)
+    python nvidia_files.py --only convert        # the vectors' types alone
 """
 import argparse
 import os
@@ -55,11 +60,48 @@ def cuvs_search(path: str, q: np.ndarray, width: int, metric: str) -> tuple[np.n
         index = cagra.Index()
         cagra.load(index, path, cagra.Dataset())
     qs = q / np.linalg.norm(q, axis=1, keepdims=True) if metric == "cosine" else q
+    with open(path, "rb") as f:                    # cuVS searches with queries of the type its vectors are stored as
+        kind = f.read(4).rstrip(b"\x00").decode("latin1")
+    qtype = {"<f4": np.float32, "<e2": np.float16, "|i1": np.int8, "|u1": np.uint8}[kind]
     _, found = cagra.search(cagra.SearchParams(itopk_size=int(width)), index,
-                            cp.asarray(np.ascontiguousarray(qs, dtype=np.float32)), K)
+                            cp.asarray(np.ascontiguousarray(qs, dtype=qtype)), K)
     out = cp.asnumpy(cp.asarray(found)).astype(np.int64)
     out[(out < 0) | (out >= 0xFFFFFFFF)] = -1
     return out, index
+
+
+def convert_types(tmp: str, fmt: int, n: int) -> None:
+    """cuVS loads and searches each vector type siann.convert writes: float16 and uint8 from SIFT's first n (its
+    coordinates integers 0-218: uint8 exact, float16 exact too), int8 from integers -64 to 63; each against the float32
+    file of the same graph, at the same width."""
+    from siann._cuvs import read_cagra
+    rng = np.random.default_rng(2)
+    small = rng.integers(-64, 64, (20_000, 32)).astype(np.float32)
+    xb, xq = sift(n)
+    for name, x, q, types in (("SIFT", xb, xq[:300], ("float16", "uint8")),
+                              ("integers -64 to 63", small, rng.integers(-64, 64, (300, 32)).astype(np.float32),
+                               ("int8",))):
+        @check(f"cuVS reads siann.convert's {', '.join(types)} ({name})")
+        def _(x=x, q=q, types=types, name=name):
+            index = siann.Index(x, "l2", recall=0.95, kind="graph", calibration_queries=q[:200], device="cpu")
+            base = os.path.join(tmp, f"{types[0]}_f32.cagra")
+            index.to_cagra(base, version=fmt)
+            truth = siann.Index(x, "l2").search(q[200:], K).indices
+            width = max(index._ivf.graph.ef, 32)
+            ref, _ = cuvs_search(base, q[200:], width, "l2")
+            line = [f"float32 recall@10 {recall(ref, truth):.3f}"]
+            for t in types:
+                path = os.path.join(tmp, f"{t}.cagra")
+                wrote = siann.convert(base, path, dtype=t, version=fmt)
+                stored = read_cagra(path)["dtype"]
+                found, _ = cuvs_search(path, q[200:], width, "l2")
+                same = float(np.mean([np.array_equal(a, b) for a, b in zip(found, ref)]))
+                line.append(f"{t} ({wrote['vectors']}, stored {stored!r}): recall@10 {recall(found, truth):.3f}, the "
+                            f"float32 file's results on {same:.0%} of queries")
+                if recall(found, truth) < recall(ref, truth) - 0.01:
+                    raise RuntimeError(f"{t}: recall {recall(found, truth):.3f} against float32's {recall(ref, truth):.3f}")
+            print(f"cuVS reads siann.convert's files ({name}, {len(x):,} x {x.shape[1]}, format {fmt}, width "
+                  f"{width}): " + "; ".join(line), flush=True)
 
 
 def sift(n: int) -> tuple[np.ndarray, np.ndarray]:
@@ -79,12 +121,16 @@ def sift(n: int) -> tuple[np.ndarray, np.ndarray]:
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--n", type=int, default=200_000, help="SIFT's first n vectors")
+    p.add_argument("--only", choices=("convert",), help="one check alone")
     a = p.parse_args()
     from siann._cuvs import cuvs_version, format_for
     version = cuvs_version()
     fmt = format_for(version)
     print(f"siann {siann.__version__}; cuVS {version}, its format {fmt}", flush=True)
     tmp = tempfile.mkdtemp()
+    if a.only == "convert":
+        convert_types(tmp, fmt, a.n)
+        return
     rng = np.random.default_rng(1)
     g = rng.standard_normal((20_000, 32), dtype=np.float32)
     gq = rng.standard_normal((300, 32), dtype=np.float32)

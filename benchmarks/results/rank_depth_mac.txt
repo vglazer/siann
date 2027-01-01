@@ -1,0 +1,36 @@
+== sift try 1 14:27:57
+  sift: built or loaded in 25 s
+  sift: tuned {'patience': 10, 'depth': 10}, depth 10 {'patience': 10, 'depth': 10}, cap 35, width 23
+  sift: fixed width: recall 0.9580, 1,256 distances
+  sift: tuned depth: recall 0.9562, 1,182 distances
+  sift: depth 10: recall 0.9562, 1,182 distances
+  sift: batch 1: fixed width 1.00x, tuned depth 0.92x, depth 10 0.88x
+  sift: batch 1000: fixed width 1.00x, tuned depth 1.02x, depth 10 0.95x
+status 0 14:28:32
+== glove try 1 14:28:32
+  glove: built or loaded in 46 s
+  glove: tuned {'patience': 52, 'depth': 64}, depth 10 {'patience': 150, 'depth': 10}, cap 479, width 319
+  glove: fixed width: recall 0.9490, 11,620 distances
+  glove: tuned depth: recall 0.9511, 9,485 distances
+  glove: depth 10: recall 0.9494, 9,652 distances
+  glove: batch 1: fixed width 1.00x, tuned depth 1.16x, depth 10 1.16x
+  glove: batch 1000: fixed width 1.00x, tuned depth 1.19x, depth 10 1.19x
+status 0 14:30:01
+== music100-ip try 1 14:30:01
+  music100-ip: built or loaded in 26 s
+  music100-ip: tuned {'patience': 14, 'depth': 10}, depth 10 {'patience': 14, 'depth': 10}, cap 36, width 24
+  music100-ip: fixed width: recall 0.9485, 1,129 distances
+  music100-ip: tuned depth: recall 0.9450, 1,050 distances
+  music100-ip: depth 10: recall 0.9450, 1,050 distances
+  music100-ip: batch 1: fixed width 1.00x, tuned depth 0.93x, depth 10 0.90x
+  music100-ip: batch 1000: fixed width 1.00x, tuned depth 0.92x, depth 10 0.93x
+status 0 14:30:36
+== gist try 1 14:30:36
+  gist: built or loaded in 325 s
+  gist: tuned {'patience': 36, 'depth': 16}, depth 10 {'patience': 46, 'depth': 10}, cap 149, width 99
+  gist: fixed width: recall 0.9534, 4,762 distances
+  gist: tuned depth: recall 0.9540, 4,452 distances
+  gist: depth 10: recall 0.9539, 4,437 distances
+  gist: batch 1: fixed width 1.00x, tuned depth 1.05x, depth 10 1.06x
+  gist: batch 1000: fixed width 1.00x, tuned depth 1.07x, depth 10 1.08x
+status 0 14:38:17

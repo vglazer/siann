@@ -32,7 +32,7 @@ MAX_EF = 1024            # the widest CPU search
 # the target and save at least FEW_ENTRIES_GAIN of the distances (on a graph that is one connected mass; on one of
 # separate clusters, fewer would leave most clusters without an entry vector)
 FEW_ENTRIES_GAIN = 0.1
-# The CPU search's Adaptive Beam Search (siann::graph::Stop; Al-Jazzazi et al.): stop before a candidate more than (1 + gamma) times as far as
+# The CPU search's distance-based termination (siann::graph::DistanceRule; as in NGT's search and distance-based termination): stop before a candidate more than (1 + gamma) times as far as
 # the k-th nearest found, the width then a cap of STOP_CAP times the calibrated one; with stop="auto" (untuned) kept
 # only where it reaches the target with at least STOP_GAIN fewer distances per calibration query than the width alone
 # where the search reads bytes, STOP_GAIN_FLOAT where it reads float16 or float32 rows. Its bookkeeping costs about
@@ -58,33 +58,34 @@ GPU_STOP_CAP = 1.0
 STOP_ROUNDS = 5
 STOP_SECONDS = 0.05
 STOP_METRICS = ("l2", "l1", "linf")              # the IVF's metrics with distances (cosine arrives as L2)
-# The CPU search's Terminus (Lu, Cidon and Freedman, MLSys 2026; siann::graph::Terminus): stop after p expansions in
+# The CPU search's rank-based termination (siann::graph::RankRule; as in Proxima, Patience in Proximity, KBest and Terminus): stop after p expansions in
 # a row without progress, an expansion making progress where a node it reached entered the `depth` nearest found
-# (a step weight; Patience in Proximity, Teofili and Lin, is depth 10), counted per expansion (as good as per candidate
+# (a step weight; depth 10 by default), counted per expansion (as good as per candidate
 # visited or better on the CAGRA study's graphs: GloVe 0.825 of the fixed width's distances against 0.969); any score,
 # the inner product's included. Calibration tunes the depth on TERMINUS_DEPTHS and, at each, p the smallest up to
 # PATIENCE_MAX that reaches the target (a deeper depth saved 11-18% more than depth 10 on GloVe-100 and NYTimes-256 in
-# the CAGRA study, nothing elsewhere; Terminus's decaying weights did no better than the step, so they are used only
+# the CAGRA study, nothing elsewhere; decaying rank weights (the rank-based rule's) did no better than the step, so they are used only
 # where given: tau, beta, epsilon)
 PATIENCE_MAX = 4096
-TERMINUS_DEPTH = 10
-TERMINUS_DEPTHS = (10, 16, 32, 64)
-STOP_CHOICES = ("auto", "none", "abs", "terminus", "both")   # Index(stop=...): the rules calibration may choose among
+RANK_DEPTH = 10
+RANK_DEPTHS = (10, 16, 32, 64)
+STOP_CHOICES = ("auto", "none", "distance", "rank", "both")  # Index(stop=...): the rules calibration may choose among
+STOP_RENAMED = {"abs": "distance", "terminus": "rank"}     # siann 4.x's names, refused with the new one named
 STOP_KEYS = ("gamma", "patience", "depth", "tau", "beta", "epsilon")
 
 
-def terminus_of(given: dict) -> dict | None:
-    """Terminus's rule from checked stop= settings (check_stop): {"depth", "patience", "decay"} or None."""
+def rank_rule_of(given: dict) -> dict | None:
+    """The rank-based rule's rule from checked stop= settings (check_stop): {"depth", "patience", "decay"} or None."""
     if "patience" not in given:
         return None
     decay = None
     if "tau" in given:
         decay = {k: given[k] for k in ("tau", "beta", "epsilon")}
-    return {"depth": given.get("depth", TERMINUS_DEPTH), "patience": given["patience"], "decay": decay}
+    return {"depth": given.get("depth", RANK_DEPTH), "patience": given["patience"], "decay": decay}
 
 
-def terminus_core(t: dict | None) -> tuple | None:
-    """Terminus's rule as the core takes it: (depth, patience, (tau, beta, epsilon) or None), or None."""
+def rank_rule_core(t: dict | None) -> tuple | None:
+    """The rank-based rule's rule as the core takes it: (depth, patience, (tau, beta, epsilon) or None), or None."""
     if t is None:
         return None
     w = t.get("decay")
@@ -93,11 +94,15 @@ def terminus_core(t: dict | None) -> tuple | None:
 
 
 def check_stop(stop, metric: str):
-    """Index(stop=...) checked: one of STOP_CHOICES, or the rules' settings given: Adaptive Beam Search's "gamma", at
-    least 0, and Terminus's "patience" (expansions, at least 1) with its "depth" (at least 1; 10 if not given) and,
-    for its decaying weights, "tau", "beta" (positive) and "epsilon" (at least 0), all three together; either rule
-    or both; returned as a new dict. Adaptive Beam Search needs distances: no gamma with the inner product."""
+    """Index(stop=...) checked: one of STOP_CHOICES, or the rules' settings given: distance-based termination's
+    "gamma", at least 0, and rank-based termination's "patience" (expansions, at least 1) with its "depth" (at least 1;
+    10 if not given) and, for decaying rank weights, "tau", "beta" (positive) and "epsilon" (at least 0), all three
+    together; either rule or both; returned as a new dict. Distance-based termination needs distances: no gamma with
+    the inner product."""
     if isinstance(stop, str):
+        if stop in STOP_RENAMED:
+            raise ValueError(f"stop={stop!r} is stop={STOP_RENAMED[stop]!r} since siann 5.0: the rules are named by what "
+                             "they read, distances or ranks")
         if stop not in STOP_CHOICES:
             raise ValueError(f"stop must be one of {', '.join(STOP_CHOICES)} or the rules' settings, not {stop!r}")
         return stop
@@ -110,7 +115,7 @@ def check_stop(stop, metric: str):
         if isinstance(gamma, bool) or not isinstance(gamma, (int, float)) or not 0 <= gamma < float("inf"):
             raise ValueError(f"stop's gamma must be a number of at least 0, not {gamma!r}")
         if metric == "ip":
-            raise ValueError("stop's gamma sets Adaptive Beam Search, which needs distances: not with the inner product")
+            raise ValueError("stop's gamma sets distance-based termination, which needs distances: not with the inner product")
         given["gamma"] = float(gamma)
     if "patience" in stop:
         p = stop["patience"]
@@ -124,7 +129,7 @@ def check_stop(stop, metric: str):
         given["depth"] = int(dep)
     weights = [k for k in ("tau", "beta", "epsilon") if k in stop]
     if weights and len(weights) != 3:
-        raise ValueError("stop's tau, beta and epsilon set Terminus's decaying weights: give all three")
+        raise ValueError("stop's tau, beta and epsilon set decaying rank weights: give all three")
     for k in weights:
         v = stop[k]
         low_ok = (lambda v: v >= 0) if k == "epsilon" else (lambda v: v > 0)
@@ -133,7 +138,7 @@ def check_stop(stop, metric: str):
                              f", not {v!r}")
         given[k] = float(v)
     if ("depth" in given or weights) and "patience" not in given:
-        raise ValueError("stop's depth, tau, beta and epsilon belong to Terminus, which needs a patience")
+        raise ValueError("stop's depth, tau, beta and epsilon belong to rank-based termination, which needs a patience")
     return given
 METRICS = {"l2": "l2", "ip": "inner_product"}     # cuVS's CAGRA's: cosine arrives as L2 on unit vectors
 ALL_METRICS = ("l1", "l2", "linf", "ip")         # siann's own builder and searches: any of siann's metrics
@@ -220,10 +225,10 @@ class Graph:
         self.itopk = self.ef = None                    # the GPU's and the CPU's calibrated search widths
         from ._cpu import GRAPH_ENTRIES
         self.entries = GRAPH_ENTRIES                   # how many entry vectors the CPU's search starts from
-        self.stop = None                               # the CPU search's Adaptive Beam Search, its factor on scores (None: off)
-        self.terminus = None                           # the CPU search's Terminus (terminus_of's dict; None: off)
-        self.gpu_stop = None                           # siann's GPU search's own, tuned on the GPU (Apple's): its factor
-        self.gpu_terminus = None                       # and its Terminus (None: off)
+        self.distance_rule = None                               # the CPU search's distance-based termination, its factor on scores (None: off)
+        self.rank_rule = None                           # the CPU search's rank-based termination (terminus_of's dict; None: off)
+        self.gpu_distance_rule = None                           # siann's GPU search's own, tuned on the GPU (Apple's): its factor
+        self.gpu_rank_rule = None                       # and its rank-based termination (None: off)
         # HNSW's upper layers, for a graph imported from FAISS (Index.from_hnsw; None for a CAGRA graph): "entry",
         # "levels" (each node's top layer, uint32), "widths" (links per node on layers 1 up), "links" (int64, every
         # node's upper lists in turn); the CPU search starts where HNSW's greedy descent of them ends
@@ -294,11 +299,11 @@ class Graph:
         return self.siann_gpu and self.gpu_search == "siann"
 
     def kept_rules(self) -> tuple | None:
-        """The rules the GPU search applies by default, as the core takes them (Adaptive Beam Search's factor,
-        Terminus's (depth, patience, weights)): those calibration tuned on the GPU, where its search applies them."""
-        if not self.rules_on_gpu or (self.gpu_stop is None and self.gpu_terminus is None):
+        """The rules the GPU search applies by default, as the core takes them (the distance-based rule's factor,
+        the rank-based rule's (depth, patience, weights)): those calibration tuned on the GPU, where its search applies them."""
+        if not self.rules_on_gpu or (self.gpu_distance_rule is None and self.gpu_rank_rule is None):
             return None
-        return (self.gpu_stop, terminus_core(self.gpu_terminus))
+        return (self.gpu_distance_rule, rank_rule_core(self.gpu_rank_rule))
 
     def search_work(self, q: np.ndarray, k: int, width: int, rules: tuple | None) -> tuple[np.ndarray, np.ndarray]:
         """siann's search on the GPU in one call, with ``rules`` (as Graph.search takes them; None for none): each
@@ -393,6 +398,9 @@ class Graph:
                             rows = self._rows()
                         else:
                             rows = _backends.to_torch(np.ascontiguousarray(x), device)
+                        if triton_search(self.gpu):     # padded once to the kernel's multiple of coordinates
+                            from . import triton_graph
+                            rows = triton_graph.device_rows(rows)
                         dev = {"x": rows, "links": to_torch(self.gpu_links(), device)}
                     dev["entries"] = {}
                     self._dev = dev
@@ -480,8 +488,8 @@ class Graph:
                   searcher=self.searcher)
         g.builder, g.build_seconds, g.knn_scan = self.builder, self.build_seconds, self.knn_scan
         g.extends, g.extend_seconds = self.extends + 1, time.perf_counter() - t
-        g.itopk, g.ef, g.entries, g.stop, g.terminus = self.itopk, self.ef, self.entries, self.stop, self.terminus
-        g.gpu_stop, g.gpu_terminus = self.gpu_stop, self.gpu_terminus
+        g.itopk, g.ef, g.entries, g.distance_rule, g.rank_rule = self.itopk, self.ef, self.entries, self.distance_rule, self.rank_rule
+        g.gpu_distance_rule, g.gpu_rank_rule = self.gpu_distance_rule, self.gpu_rank_rule
         if self.layers is not None:                       # the new rows on layer 0 alone
             levels = np.zeros(len(x), dtype=np.uint32)
             levels[:len(self.layers["levels"])] = self.layers["levels"]

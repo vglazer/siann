@@ -45,7 +45,7 @@ its progress every few minutes. Copy the whole output back. Risks named: the Glo
 373 s with the old kernel's calibration; with the new one it should be shorter, not measured yet.
 """)
     s.shell("Which GPU", 0, "nvidia-smi --query-gpu=name,memory.total --format=csv")
-    s.code("Install siann, FAISS and cuVS", 3, install + 'pip("h5py", "pytest")\n' + CUVS + SELF_CHECK.format(
+    s.code("Install siann, FAISS and cuVS", 3, install + CUVS + SELF_CHECK.format(
         version=a.siann_test, sha=a.sha))
     s.code("Fetch siann's repository at the build's commit", 0, TESTS_FETCH.format(sha=a.sha))
     s.shell("siann's NVIDIA tests", 4, "python -m pytest -v -p no:cacheprovider "

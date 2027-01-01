@@ -282,23 +282,29 @@ Both land within a few thousandths of the target. They find different neighbors,
 on its own, so results can depend on the batch size's route; the plan says so.
 
 **Stopping each search when it is done.** One width serves every query, and it is set by the hardest; easier
-queries need far less. A graph search can also stop on its own evidence: *Adaptive Beam Search* stops once the
-next candidate lies well beyond the 10th nearest found, *Terminus* once the nearest found, down to some rank, have
-stayed the same for a number of expansions (at rank 10 it is Patience in Proximity). By default (`stop="auto"`) calibration tries Adaptive Beam Search and keeps it
-where it saves at least a tenth of the distances (a quarter where the search reads bytes, whose distances are cheap),
-and tries Terminus only where it saves less or cannot apply (the inner product); `stop=` names one, or both together (`"both"`), instead. Each
+queries need far less. A graph search can also stop on its own evidence: *distance-based termination* stops once
+the next candidate lies well beyond the 10th nearest found, *rank-based termination* once a number of expansions in
+a row have put nothing among the nearest found, down to some rank (the published rules, Adaptive Beam Search,
+Patience in Proximity, KBest's and Terminus among them, are settings of these two). By default (`stop="auto"`)
+calibration tries distance-based termination and keeps it where it saves at least a tenth of the distances (a
+quarter where the search reads bytes, whose distances are cheap), and tries rank-based termination only where it
+saves less or cannot apply (the inner product); `stop=` names one (`"distance"`, `"rank"`), or both together
+(`"both"`), instead. Each
 reaches the target; the distances a query computes (`index.graph_stats`) show what each saves on this data:
 """),
     code("""
-def rule_words(ix):                     # what the plan says about early termination
-    line = next(line for line in str(ix.plan).splitlines() if "graph index" in line)
-    for start in ("early termination tried", "Adaptive Beam Search", "Terminus"):
-        if start in line:
-            return line[line.index(start):].split(" (")[0]
-    return "the width alone"
+def rule_words(ix):                     # the rule the CPU search applies, as calibration kept it (index.stop)
+    names = {"distance": "distance-based termination", "rank": "rank-based termination", "both": "both rules"}
+    s = ix.stop
+    if s is None or s["choice"] == "none":
+        return "the width alone"
+    if s["rule"] != "none":
+        return names[s["rule"]]
+    asked = names.get(s["choice"], "early termination")
+    return f"{asked} not kept: the width alone"
 
 
-for stop in ("none", "abs", "terminus", "both", "auto"):
+for stop in ("none", "distance", "rank", "both", "auto"):
     ix = siann.Index(xb, "l2", recall=0.95, calibration_queries=xq[:1000], kind="graph", stop=stop,
                      graph_knn_scan="cpu")   # a named scan: the same graph every time, so only the rule differs
     print(f"stop={stop!r}: recall@10 {recall(ix.search(rest, 10, path='cpu-graph').indices, rest_truth):.3f}, "
@@ -401,6 +407,90 @@ else:
     stats = from_faiss.graph_stats(queries, 10, ef=24, stop="none")            # siann's search, 24 wide, no rule
     same = np.mean([np.array_equal(a, b) for a, b in zip(stats.indices, faiss_found["l2_ids24"])])
     print(f"width 24: siann's results equal FAISS's for {same:.1%} of the queries")
+"""),
+    md("""
+**End to end, on real data: a graph FAISS built, tuned and searched by siann.** On NYTimes-256 (290,000 news article
+vectors by cosine, from [ann-benchmarks](https://github.com/erikbern/ann-benchmarks); a 301 MB download), FAISS builds
+an HNSW graph (M 32, as FAISS users tune it); `Index.from_hnsw` imports it and calibrates it to recall 0.95 on 1,000 of
+the queries, keeping the early-termination rule that pays (`index.stop` says which, on the CPU and on the GPU).
+Calibration also records the width that reaches the target without a rule, `index.stop["ef_alone"]`: a search with
+`stop="none", ef=index.stop["ef_alone"]` is the same graph as calibrated without one, the fair comparison at the same
+recall (`stop="none"` alone keeps the rule's width, a cap wider than that; on the GPU the rules are tuned at its own
+width, so `stop="none"` is the fair comparison there). Both then search 2,000 other queries, one at a time on the
+CPU and as one batch on the GPU (Metal on a Mac, Triton on NVIDIA), interleaved. On an M3 Max, calibration kept
+Adaptive Beam Search on both; at recall 0.948 against the width alone's 0.950, single queries ran 1.9-2.0 times as
+fast on the CPU and the batch 1.7-1.8 times on the GPU (three runs). The cell needs FAISS and
+h5py (`pip install faiss-cpu h5py`) and runs in about a minute once the file is downloaded; set `NYTIMES = True`.
+FAISS builds in a process of its own: its OpenMP runtime and PyTorch's cannot share one on macOS.
+"""),
+    code("""
+import statistics
+import subprocess
+import sys
+import tempfile
+import urllib.request
+
+NYTIMES = False                                    # True: downloads 301 MB once, then runs in about a minute
+if not NYTIMES:
+    print("set NYTIMES = True to run this cell (it needs faiss-cpu and h5py)")
+else:
+    import h5py
+
+    folder = next((p for p in (Path("data"), Path("..") / "data") if p.is_dir()), Path("data"))
+    folder.mkdir(exist_ok=True)
+    file = folder / "nytimes-256-angular.hdf5"
+    if not file.exists():
+        urllib.request.urlretrieve("http://ann-benchmarks.com/nytimes-256-angular.hdf5", file)
+    with h5py.File(file, "r") as f:
+        base, queries = np.asarray(f["train"], np.float32), np.asarray(f["test"], np.float32)
+    base, queries = base[np.linalg.norm(base, axis=1) > 0], queries[np.linalg.norm(queries, axis=1) > 0]
+    base /= np.linalg.norm(base, axis=1, keepdims=True)          # cosine: unit vectors, by inner product in FAISS
+    queries /= np.linalg.norm(queries, axis=1, keepdims=True)
+    calibration, held_out = queries[:1000], queries[1000:3000]
+
+    build = '''
+import sys, numpy as np, faiss
+x = np.load(sys.argv[1])
+f = faiss.IndexHNSWFlat(x.shape[1], 32, faiss.METRIC_INNER_PRODUCT)
+f.hnsw.efConstruction = 200
+f.add(x)
+faiss.write_index(f, sys.argv[2])
+'''
+    with tempfile.TemporaryDirectory() as tmp:                    # the vectors for FAISS, and its graph
+        work = Path(tmp)
+        np.save(work / "base.npy", base)
+        t = time.perf_counter()
+        subprocess.run([sys.executable, "-c", build, str(work / "base.npy"), str(work / "nytimes.faiss")], check=True)
+        print(f"FAISS built its HNSW graph in {time.perf_counter() - t:.0f} s")
+        tuned = siann.Index.from_hnsw(work / "nytimes.faiss", "cosine", recall=0.95, calibration_queries=calibration)
+    s = tuned.stop
+    print(f"rule kept: CPU {s['rule']} (width {s['ef']}, a cap; {s['ef_alone']} without a rule) / GPU",
+          (s["gpu"] or {}).get("rule"))
+    alone = {"stop": "none", "ef": s["ef_alone"]}                 # the width calibrated without a rule
+    truth = siann.Index(base, "cosine").search(held_out, 10).indices
+    for name, kw in (("with the rule", {}), ("width alone", alone)):
+        found = tuned.search(held_out, 10, device="cpu", **kw).indices
+        print(f"{name}: held-out recall@10 {recall(found, truth):.3f}")
+
+    runs = {("cpu", "rule"): lambda q: [tuned.search(r[None], 10, device="cpu") for r in q[:300]],
+            ("cpu", "alone"): lambda q: [tuned.search(r[None], 10, device="cpu", **alone) for r in q[:300]]}
+    if siann.gpu_available():
+        runs[("gpu", "rule")] = lambda q: tuned.search(q, 10, device="gpu")
+        runs[("gpu", "alone")] = lambda q: tuned.search(q, 10, device="gpu", stop="none")
+    for run in runs.values():
+        run(held_out[:50])                                        # first calls compile and warm up
+    rates = {key: [] for key in runs}
+    rng = np.random.default_rng(0)
+    for r in range(7):                                            # interleaved: every run each round, order reversed
+        qs = held_out[rng.permutation(len(held_out))]
+        for key in (list(runs) if r % 2 == 0 else list(runs)[::-1]):
+            t = time.perf_counter()
+            runs[key](qs)
+            rates[key].append((300 if key[0] == "cpu" else len(qs)) / (time.perf_counter() - t))
+    for dev, what in (("cpu", "one query at a time on the CPU"), ("gpu", "a batch of 2,000 on the GPU")):
+        if (dev, "rule") in rates:
+            rule, base_rate = statistics.median(rates[(dev, "rule")]), statistics.median(rates[(dev, "alone")])
+            print(f"{what}: {rule:,.0f} queries/s with the rule, {base_rate:,.0f} without: x{rule / base_rate:.2f}")
 """),
     md(f"""
 A graph carries between the libraries through siann: `index.to_hnsw(path)` writes FAISS's format

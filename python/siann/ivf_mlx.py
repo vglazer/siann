@@ -61,7 +61,7 @@ class GpuIVF:
         self.metric = metric
         self.probe_metric = probe or metric   # the coarse step's metric; the scan uses `metric`
         if built is None:
-            built = build_lists(xb, nlist, metric, centroids=centroids, assign=assign, device="gpu")
+            built = build_lists(xb, nlist, metric, centroids=centroids, assign=assign, device="mlx")
         self.built = built
         self.centroids = mx.array(built.centroids)
         self.cnorms = mx.sum(self.centroids * self.centroids, axis=1)

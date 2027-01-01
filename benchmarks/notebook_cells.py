@@ -19,6 +19,8 @@ from pathlib import Path
 HERE = Path(__file__).parent
 
 SHELL = "from notebook_run import run\n\n_exit_code = run("     # how a shell step's body starts
+PARALLEL = "from notebook_run import run_jobs\n\n_exit_codes = run_jobs("     # and a parallel step's
+STEP_LOG = "__STEP_LOG__"      # a shell or parallel step's log name, "step-NN", filled in once the steps are numbered
 TOTAL = 300          # seconds: every notebook, run with Run All, finishes within this
 # a probe's --budget: what is left of the notebook's TOTAL, less a margin for the steps after it
 BUDGET = "{max(20, int(270 - (__import__('time').time() - NB_START)))}"
@@ -94,6 +96,23 @@ def uses_threads(code: str) -> bool:
     return False
 
 
+def lock_versions(*names: str) -> dict:
+    """The exact versions uv.lock pins for ``names`` (each pinned once): what every run of siann's installs, the
+    notebooks included."""
+    import tomllib
+    lock = tomllib.loads((HERE.parent / "uv.lock").read_text(encoding="utf-8"))
+    found = {}
+    for pkg in lock["package"]:
+        if pkg["name"] in names:
+            if found.get(pkg["name"], pkg["version"]) != pkg["version"]:
+                raise ValueError(f"uv.lock pins {pkg['name']} at more than one version")
+            found[pkg["name"]] = pkg["version"]
+    missing = set(names) - set(found)
+    if missing:
+        raise ValueError(f"uv.lock pins no {', '.join(sorted(missing))}")
+    return found
+
+
 SUBPROCESS_TEXT = ("run", "Popen", "check_output", "call", "check_call")
 
 
@@ -121,6 +140,17 @@ def text_io_without_encoding(tree) -> list[tuple[int, str]]:
     return out
 
 
+def _writes_faiss(call: ast.Call) -> bool:
+    """Whether a ``siann.convert`` call writes FAISS's format, on its face: ``to="faiss"``, or a target named
+    ``.faiss`` or ``.index``."""
+    for k in call.keywords:
+        if k.arg == "to" and isinstance(k.value, ast.Constant) and k.value.value == "faiss":
+            return True
+    target = call.args[1] if len(call.args) > 1 else next((k.value for k in call.keywords if k.arg == "target"), None)
+    return isinstance(target, ast.Constant) and isinstance(target.value, str) and \
+        target.value.lower().endswith((".faiss", ".index"))
+
+
 class Steps:
     """The notebook's cells in order; code steps are numbered once all are known."""
 
@@ -142,7 +172,29 @@ class Steps:
         # IPython's "!" expanded {expressions} in a command (BUDGET's); an f-string expands them alike
         text = f'f"""{command}"""' if "{" in command else repr(command)
         assert '"""' not in command
-        self._items.append(("step", title, minutes, f"{SHELL}{text})", optional))
+        self._items.append(("step", title, minutes, f"{SHELL}{text}, log={STEP_LOG})", optional))
+
+    def parallel(self, title, minutes, jobs, optional=False):
+        """A step running shell commands side by side, one per GPU (notebook_run.run_jobs: each pinned to its GPU,
+        the next started as one frees, every line labeled with its job): ``jobs`` is a list of (label, command),
+        ``minutes`` the step's expected wall time. Its outcome names the jobs that failed. Where there is one GPU or
+        none, the jobs run one after another."""
+        labels = [label for label, _ in jobs]
+        if not jobs or "" in labels or len(set(labels)) != len(labels):
+            raise ValueError(f"step {title!r}: a parallel step needs jobs with distinct, non-empty labels")
+        texts = []
+        for label, command in jobs:
+            command = pytest_flags(command, f"step {title!r}, job {label!r}")
+            assert '"""' not in command
+            texts.append(f"({label!r}, " + (f'f"""{command}"""' if "{" in command else repr(command)) + ")")
+        self._items.append(("step", title, minutes, f"{PARALLEL}[{', '.join(texts)}], log={STEP_LOG})", optional))
+
+    def shares(self, title, minutes, command, n=2, optional=False):
+        """A parallel step running ``command`` as ``n`` jobs (``--share 1/n`` to ``--share n/n``), one per GPU: a
+        script splitting its units through shares.py (Kaggle's sessions have two GPUs: n=2). The script's merge step
+        follows as a shell step of its own."""
+        self.parallel(title, minutes, [(f"share {i} of {n}", f"{command} --share {i}/{n}") for i in range(1, n + 1)],
+                      optional)
 
     def write(self, name, source):
         """A step writing a script to disk, with its size reported."""
@@ -154,8 +206,10 @@ class Steps:
 
     def summary(self):
         """A last step listing every step's outcome (a shell step by its exit code: a failed script does not stop
-        the notebook, and its error is easy to miss in the output)."""
-        self._items.append(("summary",))
+        the notebook, and its error is easy to miss in the output), with the resume cell before it. cells() adds
+        them where a generator did not: every notebook has both."""
+        if ("summary",) not in self._items:
+            self._items.append(("summary",))
 
     def check_imports(self):
         """Refuses a notebook whose embedded scripts import a module of benchmarks/ that it does not write too (as
@@ -179,8 +233,10 @@ class Steps:
 
     def check_cuvs_files(self):
         """Refuses a notebook whose scripts write a cuVS file without naming its format (``to_cagra`` or
-        ``write_cagra`` without ``version=``): each cuVS reads its own format alone, and the platform's may not be
-        the newest (Kaggle's 26.06 reads format 5; a script that wrote siann's default, 6, failed there)."""
+        ``write_cagra`` without ``version=``, or ``siann.convert`` without it where the target may be a cuVS file: no
+        ``to="faiss"`` and no target named ``.faiss`` or ``.index``): each cuVS reads its own format alone, and the
+        platform's may not be the newest (Kaggle's 26.06 reads format 5; a script that wrote siann's default, 6,
+        failed there)."""
         bad = []
         for name in self._written():
             if not name.endswith(".py"):
@@ -190,7 +246,8 @@ class Steps:
                 if isinstance(n, ast.Call):
                     f = n.func
                     called = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else None
-                    if called in ("to_cagra", "write_cagra") and not any(k.arg == "version" for k in n.keywords):
+                    versioned = any(k.arg == "version" for k in n.keywords)
+                    if called in ("to_cagra", "write_cagra") and not versioned or called == "convert" and not versioned and not _writes_faiss(n):
                         bad.append(f"{name}:{n.lineno} {called}")
         if bad:
             raise ValueError("cuVS files written without naming their format (pass version=format_for(cuvs_version()), "
@@ -229,7 +286,8 @@ class Steps:
 
     def _with_runner(self):
         """The items with notebook_run.py written before the first shell step (where there is one)."""
-        first = next((k for k, i in enumerate(self._items) if i[0] == "step" and i[3].startswith(SHELL)), None)
+        first = next((k for k, i in enumerate(self._items)
+                      if i[0] == "step" and i[3].startswith((SHELL, PARALLEL))), None)
         if first is None or "notebook_run.py" in self._written():
             return
         source = (HERE / "notebook_run.py").read_text(encoding="utf-8")
@@ -244,13 +302,27 @@ class Steps:
         if bad:
             raise ValueError("steps start threads of their own (use notebook_run.run's heartbeat): " + ", ".join(bad))
 
+    def check_shell_lines(self):
+        """Refuses a Python step with an IPython shell line ("!command") or magic ("%..."): it would run outside
+        notebook_run.run (no heartbeat, no noise filter, no exit code in the summary). Give it as a shell step."""
+        for item in self._items:
+            if item[0] == "step" and not item[3].startswith((SHELL, PARALLEL)):
+                bad = [line.strip() for line in item[3].splitlines() if line.lstrip().startswith(("!", "%"))]
+                if bad:
+                    raise ValueError(f"step {item[1]!r} runs {bad[0]!r} outside the runner: make it a shell step "
+                                     f"(Steps.shell, or a cell of its own starting with ! for numbered)")
+
     def cells(self):
+        if ("summary",) in self._items:
+            self._items.remove(("summary",))
+        self._items.append(("summary",))           # always, and always last: the resume cell and the summary
         self._with_gpu_skips()
         self._with_runner()
         self.check_imports()
         self.check_cuvs_files()
         self.check_no_threads()
         self.check_text_io()
+        self.check_shell_lines()
         steps = [i for i in self._items if i[0] == "step"]
         n = len(steps)
         out, k = [], 0
@@ -265,6 +337,7 @@ class Steps:
                 continue
             _, title, minutes, body, optional = item
             k += 1
+            body = body.replace(STEP_LOG, repr(f"step-{k:02d}"))     # notebook_run writes the step's lines there too
             nxt = steps[k] if k < n else None              # optional steps named too: Run all runs them
             after = (f"next: step {k + 1} of {n}{' (optional)' if nxt[4] else ''}, {nxt[1]}" if nxt
                      else "that was the last step")
@@ -276,9 +349,14 @@ class Steps:
                     f"print(f\"step {k} of {n}{tag}: {title}, {took}: started "
                     f"{{__import__('time').strftime('%H:%M:%S UTC', __import__('time').gmtime(_t0))}} "
                     f"({{(_t0 - NB_START) / 60:.1f}} min into the notebook's {self.total // 60})\", flush=True)\n")
-            shell = body.startswith(SHELL)
-            outcome = ("(\"ok\" if globals().get(\"_exit_code\", 0) == 0 else "
-                       "f\"FAILED (exit code {globals().get('_exit_code')})\")") if shell else "\"ok\""
+            if body.startswith(SHELL):
+                outcome = ("(\"ok\" if globals().get(\"_exit_code\", 0) == 0 else "
+                           "f\"FAILED (exit code {globals().get('_exit_code')})\")")
+            elif body.startswith(PARALLEL):
+                outcome = ("(\"ok\" if all(c == 0 for c in _exit_codes.values()) else \"FAILED (\" + \", \".join("
+                           "f\"{j}: exit code {c}\" for j, c in _exit_codes.items() if c) + \")\")")
+            else:
+                outcome = "\"ok\""
             tail = (f"\nSTEP_RESULTS = globals().get(\"STEP_RESULTS\", {{}})\n"
                     f"STEP_RESULTS[{k}] = ({title!r}, {outcome})\n"
                     f"print(f\"step {k} of {n}: {title}: {{STEP_RESULTS[{k}][1]}}, done "
@@ -308,7 +386,8 @@ def patch_cell(title, minutes, body="", command=None):
     if command:
         command = pytest_flags(command, f"patch cell {title!r}")
     took = "seconds" if minutes == 0 else f"about {minutes} min"
-    run = f"\nfrom notebook_run import run\n\n_rc = run({command!r})" if command else "\n_rc = 0"
+    slug = "".join(c if c.isalnum() else "-" for c in title.lower()).strip("-")[:40]
+    run = f"\nfrom notebook_run import run\n\n_rc = run({command!r}, log={'patch-' + slug!r})" if command else "\n_rc = 0"
     return (f"# patch: {title} ({took})\n"
             f"import time as _time\n"
             f"_p0 = _time.time()\n"

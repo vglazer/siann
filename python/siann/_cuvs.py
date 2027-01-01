@@ -23,7 +23,9 @@ import struct
 import numpy as np
 
 CAGRA_VERSION = 6        # the format written by default (cuVS 26.08 to 26.12)
-CUDA_TYPES = {"<f4": 0}  # cudaDataType: CUDA_R_32F (siann writes float32 alone)
+HALF = "<e2"             # RAFT's descriptor for half (kind 'e'), in the file's type string and its records: NumPy's own,
+                         # "<f2", is refused by cuVS ("Unsupported dtype", cuVS 26.06 on a T4, 2026-12-31)
+CUDA_TYPES = {"<f4": 0, "<f2": 2, "|i1": 3, "|u1": 8}   # cudaDataType: CUDA_R_32F, _16F, _8I, _8U (cuVS's dataset types)
 VERSIONS = (4, 5, 6)     # the formats read: 4 (cuVS 25.08-25.10), 5 (25.12-26.06), 6 (26.08-26.12)
 METRIC_CODES = {"l2": 0, "cosine": 2, "ip": 6}     # cuVS's DistanceType: L2Expanded, CosineExpanded, InnerProduct
 ROW_BY_ROW = 2           # how a file stores its vectors: row by row, uncompressed (other kinds compress them)
@@ -49,11 +51,12 @@ def _records(f) -> tuple[str, list]:
         major = f.read(2)[0]
         hlen = struct.unpack("<H" if major == 1 else "<I", f.read(2 if major == 1 else 4))[0]
         head = ast.literal_eval(f.read(hlen).decode("latin1"))
-        dt, shape = np.dtype(head["descr"]), head["shape"]
+        dt, shape = np.dtype("<f2" if head["descr"] == HALF else head["descr"]), head["shape"]
         count = int(np.prod(shape)) if shape else 1
         a = np.frombuffer(f.read(count * dt.itemsize), dtype=dt).reshape(shape)
         out.append(a.item() if not shape else a)
-    return prefix[:-1].decode("latin1"), out
+    kind = prefix[:-1].decode("latin1")
+    return ("<f2" if kind == HALF else kind), out
 
 
 def read_cagra(path) -> dict:
@@ -130,13 +133,16 @@ def cagra_bytes(links: np.ndarray, d: int, metric: str, dtype: str = "<f4", vers
     n, degree = links.shape
     graph = np.where(links >= 0, links, np.int64(0xFFFFFFFF)).astype("<u4")
     out = io.BytesIO()
-    out.write(dtype.encode("latin1").ljust(4, b"\x00"))
+    tag = HALF if np.dtype(dtype) == np.float16 else np.dtype(dtype).str     # as RAFT names the type
+    out.write(tag.encode("latin1").ljust(4, b"\x00"))
     records = [np.int32(version)]
     if version >= 6:                               # the dataset's kind: 1, CAGRA's padded layout, as cagra.build keeps it
         records.append(np.uint32(1 if vectors is not None else 0))
     records += [np.uint32(n), np.uint32(d), np.uint32(degree), np.int32(METRIC_CODES[metric]), graph]
     flags = (1 if vectors is not None else 0) | (2 if ids is not None else 0)
     records.append(np.bool_(vectors is not None) if version == 4 else np.uint32(flags))
+    if np.dtype(dtype).str not in CUDA_TYPES:
+        raise ValueError(f"cuVS's CAGRA files hold float32, float16, int8 and uint8 vectors, not {np.dtype(dtype)}")
     if vectors is not None:
         x = np.ascontiguousarray(vectors, dtype=dtype)
         if x.shape != (n, d):
@@ -155,9 +161,10 @@ def cagra_bytes(links: np.ndarray, d: int, metric: str, dtype: str = "<f4", vers
 
 def _record(a: np.ndarray) -> bytes:
     """A .npy record (format 1.0) as cuVS writes one: its header without NumPy's trailing comma, padded with
-    spaces to a multiple of 128 bytes."""
+    spaces to a multiple of 128 bytes; half named as RAFT names it (HALF)."""
     shape = "(" + ", ".join(str(s) for s in a.shape) + ("," if a.ndim == 1 else "") + ")"
-    head = f"{{'descr': '{a.dtype.str}', 'fortran_order': False, 'shape': {shape}}}"
+    descr = HALF if a.dtype == np.float16 else a.dtype.str
+    head = f"{{'descr': '{descr}', 'fortran_order': False, 'shape': {shape}}}"
     pad = -(10 + len(head) + 1) % 128
     head = (head + " " * pad + "\n").encode("latin1")
     return b"\x93NUMPY\x01\x00" + struct.pack("<H", len(head)) + head + np.ascontiguousarray(a).tobytes()

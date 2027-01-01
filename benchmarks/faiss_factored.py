@@ -123,7 +123,7 @@ def main() -> None:
         t_truth = cagra.search(xq[:1000], K, path="cpu-exact").indices
         tried = cagra._stop_tried
         c_width, c_cap = tried["width"], tried["cap"]
-        c_gamma = tried["tried"]["abs"]["gamma"] if tried["tried"].get("abs") else None
+        c_gamma = tried["tried"]["distance"]["gamma"] if tried["tried"].get("distance") else None
         own = cagra.stop                                     # the rule calibration kept, at its width (a cap)
 
         def s_rec(ix, ef, stop, q=held_q, truth=h_truth):
@@ -199,7 +199,7 @@ def main() -> None:
         faiss_ids = f32.search(held_fq, K)[1]
         siann_ids = hn32.search(held_q, K, ef=fw, path="cpu-graph", stop="none").indices
         same = float(np.mean([np.array_equal(x, y) for x, y in zip(faiss_ids, siann_ids, strict=True)]))
-        h_gamma = hn32._stop_tried["tried"]["abs"]["gamma"] if hn32._stop_tried["tried"].get("abs") else None
+        h_gamma = hn32._stop_tried["tried"]["distance"]["gamma"] if hn32._stop_tried["tried"].get("distance") else None
         h_cap = hn32._stop_tried["cap"]
         r_h_rule = None if h_gamma is None else s_rec(hn32, h_cap, {"gamma": h_gamma})
         fw_rule = None if r_h_rule is None else smallest(lambda ef: f_rec(f32, ef), r_h_rule)

@@ -4,6 +4,130 @@ siann's releases, newest first. From 1.0.0 the API (the names `siann` exports, a
 serving API) changes only with a new major version. Earlier releases are described on
 [GitHub](https://github.com/vglazer/siann/releases).
 
+## Unreleased (5.0.0)
+
+- **Breaking: the early-termination rules are named by what they read.** `stop="distance"` (distance-based
+  termination: a search stops once its next candidate lies well beyond the nearest found) and `stop="rank"`
+  (rank-based termination: once expansions have stopped putting nodes among the nearest found) replace 4.x's
+  `stop="abs"` and `stop="terminus"`; `"auto"`, `"none"`, `"both"` and the settings (`gamma`, `patience`, `depth`,
+  `tau`, `beta`, `epsilon`) are unchanged. The old values are refused with the new one named, at the build and for one
+  search; `index.stop["rule"]` returns `"distance"`, `"rank"`, `"both"` or `"none"`, and the plan names the rules the
+  same way. Each family's published rules are settings of it, credited in IMPLEMENTATION in order of appearance
+  (distance-based: NGT, GGNN, ParlayANN, Adaptive Beam Search; rank-based: Proxima, Patience in Proximity, KBest,
+  Terminus). Searches, results and defaults are unchanged.
+- **Breaking, the Rust crate:** the rules' types are named the same way: `DistanceRule` (was `Stop`), `RankRule` (was
+  `Terminus`), `RankWeights` (was `Decay`), `RANK_DEPTH` (was `TERMINUS_DEPTH`) and `REFERENCE_RANK` (was `STOP_K`);
+  `Rules`' fields are `distance_rule` and `rank_rule`, and `Graph::set_distance_rule` / `distance_rule` /
+  `set_rank_rule` / `rank_rule` and `Index::set_graph_rank_rule` replace the methods named after `stop` and `terminus`.
+- Indexes saved by siann 4.x (and 3.3) load as saved: what calibration tried under "abs" and "terminus" (or 3.3's
+  "pip") is read as "distance" and "rank", on the CPU and the GPU.
+
+## 4.3.1
+
+- **The trace records which vectors entered the search's best:** `GraphTrace.kept` (per vector seen, whether it
+  entered the `ef` best when seen; then it waited in the queue, pushed out later or not), with `kept_by(i)` and
+  `stopped_by(i, expanded)`, the candidate that ended a search. So the queue's contents at any step, and the
+  candidate a stopping rule that never fired is judged against, come from the trace directly. Nothing else changes.
+- `siann._reference` computes inner products with `matmul` and L2 as summed squared differences, as NumPy's users
+  do (siann's CPU search stands in for that), in place of `einsum`; `siann._reference.distances_einsum` computes them
+  without any BLAS, the cross-check for a disagreement on summed products, since BLAS libraries have had faults
+  (OpenBLAS's AVX-512 kernels in its Windows builds). The CPU coverage's failure report names it.
+
+## 4.3.0
+
+- **For existing users, nothing changes unless asked:** every search, file and default is 4.2.0's; tracing is a new
+  argument and a new class. One exception, in speed only: on x86-64 CPUs with AVX-512, the Windows wheel's OpenBLAS
+  now runs its AVX2 kernels (below); results are the same up to rounding.
+- **Fixed: a crash of the Windows wheel on CPUs with AVX-512** (4.2.0 and earlier). OpenBLAS's AVX-512 kernels crashed
+  exact search (L2, inner product, cosine) with several queries at large dimensions on every AVX-512 CPU tried (Intel
+  Xeon, AMD Zen 4 and 5), and passed with its AVX2 kernels on the same machines. They are left out of the Windows
+  wheel, which runs OpenBLAS's Haswell or Zen kernels on every CPU. The Linux wheel was not affected (on the same kinds
+  of CPU its AVX-512 kernels ran every case correctly) and keeps them.
+- **A graph search's trace:** `graph_stats(..., trace=True)` records every vector each query computed the distance of,
+  in order, with its distance, the hop during which it was seen and the vector whose expansion reached it
+  (`GraphStats.trace`, a `GraphTrace`, exported). The trace holds the search's whole state at every step, and
+  `GraphTrace`'s methods rebuild it (the distances so far, the k nearest, whether a hop changed them), so a stopping
+  rule can be replayed from one trace of the search without a rule, at any setting: a testbed for termination rules
+  on any graph siann searches, at the engine's speed. CPU only. Off by default, at no cost.
+- **The checks behind every release go further** (DEVELOPMENT): CI builds siann with OpenBLAS, as the release builds
+  its Linux and Windows wheels, so its CPU coverage checks the BLAS paths against siann's NumPy reference; a GPU's
+  float16 IVF lists are held to NumPy's exact search over the rounded vectors, and Apple's GPU graph search to the
+  reference run from its own starting nodes (the same vectors and expansions, query for query); Apple's Metal kernels
+  join NVIDIA's in the record of kernels verified on a real GPU, which a test holds every kernel on main to.
+
+## 4.2.0
+
+- **For existing users, nothing changes unless asked:** every search, file and default is 4.1.0's; the new features
+  below are new arguments and a new function. The IVF build's device name "gpu" still works.
+- **FAISS's HNSW graphs built by L1 or L-infinity** are read (`Index.from_hnsw(..., "l1")`) and written (`to_hnsw`),
+  as L2 and inner-product ones were: an L1 graph FAISS built on a CPU is searched by siann on the CPU, on Apple's GPU
+  or on an NVIDIA GPU, with the early-termination rules, where cuVS has no L1 graph search. siann's search of such a
+  graph finds exactly what FAISS's own search finds at the same width, and FAISS reads and searches the files siann
+  writes.
+- **`siann.convert` carries a graph between FAISS's and cuVS's formats without building an index** (no recall target,
+  no calibration), optionally pruned (`graph_degree=`), its ids and an HNSW graph's upper layers kept where the target
+  holds them; also from the command line, `python -m siann convert SOURCE TARGET`.
+- **float16, int8 and uint8 vectors in the graph files** (`dtype=` on `convert`, `Index.to_hnsw` and
+  `Index.to_cagra`): float16 in FAISS's `IndexHNSWCagra` (which `Index.from_hnsw` now reads too) and in cuVS's files
+  (named as cuVS names half), rounded; int8 and uint8 in cuVS's, written only where every coordinate is an integer in
+  range, so exactly.
+- **`index.stop["ef_alone"]`:** the width calibration found reaching the recall target without a rule. Where a rule
+  is kept, the CPU searches at the rule's cap, so `search(..., stop="none")` alone searches wider than the target
+  needs; `stop="none", ef=index.stop["ef_alone"]` is the search as calibrated without a rule, the comparison at the
+  same recall. The quickstart gains an end-to-end example on NYTimes-256: an HNSW graph FAISS built, imported and
+  tuned by siann (Adaptive Beam Search kept), searched on the CPU and the GPU against the width alone.
+- **On NVIDIA, exact search sizes its GPU calls from the memory free at each call,** as well as from the GPU's size:
+  a GPU another process shares gets smaller calls rather than an out-of-memory error. Results are unchanged.
+- **The IVF build's name for Apple's GPU through MLX is "mlx"** (`device=` of `siann.kmeans.kmeans`,
+  `siann.ivf_build.nearest` and `build_lists`), matching the MLX modules' names; "gpu", the former name, is still
+  accepted.
+- **NVIDIA GPUs on Windows are named as not supported** (PLATFORMS): siann's NVIDIA kernels are Triton's, which
+  publishes no Windows wheels. Windows is supported on its CPU.
+- **Every platform's kernels are checked against one reference** (DEVELOPMENT): siann's search methods in plain NumPy
+  (`siann._reference`, internal), which siann's CPU search matches query for query; each machine's CPU is held to it
+  and each GPU to its own machine's CPU (Apple's, NVIDIA's), by one script with a backend per platform
+  (`benchmarks/kernel_coverage.py`). The CPU's BLAS paths are checked so on macOS (Accelerate) and Linux x86-64
+  (OpenBLAS); on Linux ARM and Windows by the release's smoke tests of their wheels (a BLAS linked, exact search
+  against NumPy), the coverage there having run siann's own kernels.
+
+## 4.1.0
+
+- **The library's code is 4.0.1's.** What changes is how the package is made and described.
+- **The macOS wheel is built on the maintainer's Mac** (Apple silicon, macOS 11 or later, abi3, as before), from a
+  clean copy of the released commit, and smoke-tested there on Python 3.12 and 3.14; the release checks it was built
+  from the commit released before publishing anything (`scripts/local_wheel.py`). GitHub's macOS runners, which failed
+  to start a release's job twice in a row, are no longer in the release's path.
+- **Building from source uses the Rust toolchain siann is built and tested with:** the source distribution now
+  carries `rust-toolchain.toml`, so a toolchain installed with rustup switches to Rust 1.100.0 for the build
+  (DEVELOPMENT.md, "Building from source").
+- **PLATFORMS.md lists each platform's support:** macOS on Apple silicon, Linux on x86-64 and ARM, and Windows on x86-64
+  supported and tested; Google Cloud TPU VMs experimental; AMD GPUs on Linux (PyTorch's ROCm builds) possible in
+  principle but untested.
+- **PLATFORMS.md states the versions siann supports** (Python 3.13, with 3.12 and 3.14 for the wheels' basic
+  functions; PyTorch 2.14.1 with Triton 3.8.0; NumPy, MLX, JAX, TorchTPU, cuVS and Rust) beside the versions installing
+  siann accepts, newer ones untested, and why: Python 3.13 with PyTorch 2.14.1 is the newest combination its NVIDIA GPU
+  code supports (PyTorch 2.15 needs Triton 3.9, which has no wheel for Python 3.13 on Linux). Written from the files
+  that set the versions (`scripts/tested_versions.py`), so it cannot drift.
+- **Releases:** the crate is checked as crates.io would (`cargo publish --dry-run`) before anything is published; a
+  rehearsal takes its development number from the maintainer, so the macOS wheel built on the Mac and the wheels built
+  by GitHub share a version.
+
+## 4.0.1
+
+- **Nothing changes for users:** the library's code is 4.0.0's. This release carries the tooling around it.
+- **Releases test each commit once:** a release, or a rehearsal of one, skips the tests when CI or a rehearsal
+  already passed them on the same code, waiting for the commit's CI run if it is still going
+  (`scripts/ci_runs.py`); a CI or release run that fails only because GitHub gave jobs no runner is retried once
+  (`retry.yml`); a release that reached PyPI but not crates.io can publish its crate alone (`crate_tag`).
+- **GPU session notebooks use both of Kaggle's GPUs:** steps run side by side, one per GPU, and a script's units can
+  be shared over them (`benchmarks/notebook_run.py`, `benchmarks/shares.py`); every notebook ends with a resume cell
+  and a summary, and writes each step's output to a log file as well.
+- **Every Triton kernel is checked at real size** and at dimensions off the kernels' tiles (1 to 960), against the
+  CPU search, in the NVIDIA correctness notebook (`benchmarks/triton_coverage.py`), whose record now requires it; CI
+  runs a unit of each kind through Triton's interpreter.
+- **Checks:** American spelling across the repository (`scripts/spelling.py`); a test writing a shell-script stand-in
+  must skip on Windows.
+
 ## 4.0.0
 
 - **What breaks (hence 4.0.0):** Patience in Proximity is no longer a rule of its own: it is Terminus at depth 10
@@ -16,6 +140,14 @@ serving API) changes only with a new major version. Earlier releases are describ
   `siann.read_cagra` read cuVS's files alone (not mlxvs's safetensors files). siann's own builder and Metal search
   build and search graphs on Apple's GPU; cuVS stays the plug-in for NVIDIA GPUs. Indexes saved before 4.0.0 that
   chose mlxvs, or whose graph mlxvs built, still load, with siann's own code in its place (the plan says so).
+- **NVIDIA's graph search works at any dimension on current Triton:** the Triton graph kernel faulted on a T4 under
+  Triton 3.8 (PyTorch 2.14) where the dimension is not a multiple of 32 (GloVe-100), and now reads its vectors padded
+  with zeros to one (no distance changes), the padded copy kept on the GPU once (GloVe-100: 1.28 times its vectors'
+  memory there). Verified on a T4 at GloVe-100 and SIFT1M, every width against the CPU search.
+- **`siann[torch]` asks for PyTorch 2.14.1 or newer** (it asked for 2.15.0): the newest PyTorch that installs with
+  its Triton on Python 3.13 on Linux (PyTorch 2.15 needs Triton 3.9, which has no Python 3.13 wheel), as Kaggle's
+  NVIDIA images run; siann's tests pass on it on the Mac (MPS) and on an NVIDIA T4. Older PyTorch is not enough on the
+  Mac: on 2.11 siann's MPS kernels return wrong neighbors.
 - **Terminus** (Lu, Cidon and Freedman, MLSys 2026) **in place of Patience in Proximity:** a search stops after a
   number of expansions in a row that changed nothing among the nearest found down to a rank, its depth
   (`stop={"patience": ..., "depth": ...}`; `index.stop` gives both). At depth 10 it is Patience in Proximity.

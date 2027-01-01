@@ -10,8 +10,8 @@ import pytest
 RNG = np.random.default_rng(5)
 X = RNG.standard_normal((4000, 24), dtype=np.float32)
 Q = RNG.standard_normal((30, 24), dtype=np.float32)
-# "gpu" is the build's MLX device (Apple's GPU); NVIDIA's ("torch") is tested through backend="torch" elsewhere
-DEVICES = ["cpu"] + (["gpu"] if _backends.get("mlx").available() else [])
+# "mlx" is the build's device on Apple's GPU; NVIDIA's ("torch") is tested through backend="torch" elsewhere
+DEVICES = ["cpu"] + (["mlx"] if _backends.get("mlx").available() else [])
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -29,7 +29,7 @@ def test_nearest_agrees_across_devices(metric):
     if len(DEVICES) < 2:
         pytest.skip("no GPU available")
     c = X[:50]
-    np.testing.assert_array_equal(nearest(X, c, metric, "cpu"), nearest(X, c, metric, "gpu"))
+    np.testing.assert_array_equal(nearest(X, c, metric, "cpu"), nearest(X, c, metric, "mlx"))
 
 
 @pytest.mark.parametrize("metric", ["l1", "l2", "linf", "ip"])
@@ -52,3 +52,11 @@ def test_rust_ivf_takes_the_shared_lists(metric):
     assert np.array_equal(core.rows(Q, 10, "cpu-query", 32, "rust"), core.rows(Q, 10, "cpu-exact", 0, "rust"))
     with pytest.raises(ValueError, match="lists"):
         Core(X, metric).set_ivf(centroids, np.full(len(X), 99, dtype=np.int64), metric, False, 4)
+
+
+def test_the_former_device_name_still_works():
+    """"gpu", the build's former name for Apple's GPU through MLX, is still accepted as "mlx"."""
+    if len(DEVICES) < 2:
+        pytest.skip("no GPU available")
+    c = X[:50]
+    np.testing.assert_array_equal(nearest(X, c, "l2", "gpu"), nearest(X, c, "l2", "mlx"))

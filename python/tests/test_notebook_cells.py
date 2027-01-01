@@ -31,6 +31,12 @@ TypeError: 'NoneType' object is not callable
 STAMP = re.compile(r"^\d\d:\d\d:\d\d ", re.MULTILINE)
 
 
+@pytest.fixture(autouse=True)
+def _logs_in_tmp(tmp_path, monkeypatch):
+    """The runner's step logs written to the test's own folder, not the checkout's."""
+    monkeypatch.setattr(notebook_run, "LOGS", tmp_path / "logs")
+
+
 def unstamped(text):
     """The output without the time of day each line starts with (checked: every line has one)."""
     lines = text.splitlines()
@@ -80,7 +86,7 @@ def test_shell_steps_run_through_the_runner_which_the_notebook_writes_first():
     sources = ["".join(c["source"]) for c in cells]
     assert "Write notebook_run.py" in sources[1] and "Run (" in sources[2]
     assert sum(t.startswith("# Step") and ": Write notebook_run.py (" in t.splitlines()[0] for t in sources) == 1
-    assert "from notebook_run import run\n\n_exit_code = run('python -u x.py --budget 10')" in sources[2]
+    assert "from notebook_run import run\n\n_exit_code = run('python -u x.py --budget 10', log='step-03')" in sources[2]
     for t in sources:                                 # every cell is valid Python (no IPython "!")
         compile(t, "cell", "exec")
     assert "started {__import__('time').strftime('%H:%M:%S UTC'" in sources[2]     # the time of day, start and end
@@ -105,6 +111,22 @@ def test_a_cuvs_file_without_its_format_is_refused(tmp_path, monkeypatch):
     s.check_cuvs_files()
     s.write("bad.py", "")
     with pytest.raises(ValueError, match=r"bad\.py:1 to_cagra"):
+        s.check_cuvs_files()
+
+
+
+def test_a_conversion_to_cuvs_without_its_format_is_refused(tmp_path, monkeypatch):
+    """siann.convert writes FAISS's format or cuVS's: a call that may write cuVS's names its version; one that
+    plainly writes FAISS's (to="faiss", a .faiss or .index target) needs none."""
+    (tmp_path / "ok.py").write_text("siann.convert(a, 'g.faiss')\nsiann.convert(a, b, to='faiss')\n"
+                                    "siann.convert(a, path, dtype='int8', version=fmt)\n", encoding="utf-8")
+    (tmp_path / "unnamed.py").write_text("siann.convert(a, path, dtype='int8')\n", encoding="utf-8")
+    monkeypatch.setattr(notebook_cells, "HERE", tmp_path)
+    s = notebook_cells.Steps()
+    s.write("ok.py", "")
+    s.check_cuvs_files()
+    s.write("unnamed.py", "")
+    with pytest.raises(ValueError, match=r"unnamed\.py:1 convert"):
         s.check_cuvs_files()
 
 
@@ -156,6 +178,24 @@ def test_run_turns_the_kernels_diagnostics_on(capsys):
     assert unstamped(capsys.readouterr().out).strip() == "1 1 1"
 
 
+def _still_running(marker: str) -> bool:
+    """Whether a process whose command line names ``marker`` is alive: /proc where it exists (Linux; the container
+    has no pgrep), pgrep elsewhere (macOS)."""
+    import os
+    import subprocess
+    if os.path.isdir("/proc"):
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                with open(f"/proc/{pid}/cmdline", "rb") as f:
+                    if marker.encode() in f.read():
+                        return True
+            except OSError:
+                continue
+        return False
+    return bool(subprocess.run(["pgrep", "-f", marker], capture_output=True, text=True, encoding="utf-8",
+                               check=False).stdout.strip())
+
+
 @posix_runner
 def test_run_leaves_nothing_running_when_interrupted():
     """A cell stopped mid-command: the command's whole process group is killed, nothing left on the GPU."""
@@ -167,9 +207,7 @@ def test_run_leaves_nothing_running_when_interrupted():
     timer.start()
     with pytest.raises(KeyboardInterrupt):
         notebook_run.run(f"bash -c 'exec -a {marker} sleep 30'")
-    import subprocess
-    left = subprocess.run(["pgrep", "-f", marker], capture_output=True, text=True, encoding="utf-8", check=False).stdout.strip()
-    assert not left
+    assert not _still_running(marker)
 
 
 def test_steps_and_patch_cells_start_no_threads_of_their_own():
@@ -204,6 +242,7 @@ def test_pytest_reports_why_tests_did_not_pass():
     assert "Write gpu_skips.py" in "".join("".join(c["source"]) for c in s.cells())   # the plugin goes with them
 
 
+@posix_runner                              # its stand-in nvidia-smi is a shell script; the plugin runs on Linux
 def test_a_gpu_test_skipped_on_a_gpu_machine_fails_the_run(tmp_path):
     """gpu_skips.py: where nvidia-smi lists a GPU, a test skipped for want of one fails pytest's run (on a T4, every
     NVIDIA test once skipped and the step passed); other skips, or no GPU, leave the run as it was."""
@@ -281,3 +320,506 @@ def test_the_resume_cell_runs_the_steps_not_yet_run(capsys):
     assert g["MARK"] == ["first", "second"] and set(g["STEP_RESULTS"]) == {1, 2}
     exec(compile(resume, "resume", "exec"), g)  # noqa: S102 - again: nothing left
     assert "resume: 0 of 2 steps not yet run" in capsys.readouterr().out
+
+
+def test_every_notebook_ends_with_the_resume_cell_and_the_summary():
+    """By construction, not by each generator remembering summary() (17 of 21 notebooks lacked both, 2026-12-27)."""
+    s = notebook_cells.Steps()
+    s.code("Only", 0, "x = 1")
+    s.md("A note after the last step")
+    cells = ["".join(c["source"]) for c in s.cells() if c["cell_type"] == "code"]
+    assert cells[-2].startswith("\n# Resume") or cells[-2].lstrip().startswith("# Resume")
+    assert cells[-1].lstrip().startswith("# Summary")
+    again = notebook_cells.Steps()
+    again.code("Only", 0, "x = 1")
+    again.summary()
+    again.summary()
+    assert sum("# Summary" in "".join(c["source"]) for c in again.cells()) == 1
+
+
+GENERATORS = sorted(BENCHMARKS.glob("make_notebook_*.py"))
+NOTEBOOKS = sorted((BENCHMARKS / "notebooks").glob("*.ipynb"))
+
+
+@pytest.mark.parametrize("generator", GENERATORS, ids=lambda p: p.name)
+def test_every_generator_builds_its_notebooks_with_steps(generator):
+    """Steps (or numbered, which builds one) gives each notebook its numbered steps, runner, resume cell, summary
+    and generation-time checks; a generator assembling cells another way would have none of them."""
+    source = generator.read_text(encoding="utf-8")
+    assert re.search(r"^from notebook_cells import .*\b(Steps|numbered)\b", source, re.MULTILINE), generator.name
+
+
+@pytest.mark.parametrize("path", NOTEBOOKS, ids=lambda p: p.name)
+def test_every_committed_notebook_has_the_steps_machinery(path):
+    """Every code cell a numbered step, then the resume cell and the summary, last; and some generator writes it
+    (a notebook no generator makes cannot be regenerated)."""
+    import json
+    cells = json.loads(path.read_text(encoding="utf-8"))["cells"]
+    code = ["".join(c["source"]).lstrip() for c in cells if c["cell_type"] == "code"]
+    assert code[-2].startswith("# Resume") and code[-1].startswith("# Summary"), path.name
+    assert all(re.match(r"# Step \d+ of \d+", c) for c in code[:-2]), path.name
+    assert any(path.name in g.read_text(encoding="utf-8") for g in GENERATORS), path.name
+
+
+def test_a_shell_line_inside_a_python_step_is_refused():
+    """An IPython "!command" in a Python step would bypass notebook_run.run (cuvs_cagra.ipynb had one until
+    2026-12-27); a shell step is the way."""
+    s = notebook_cells.Steps()
+    s.code("Mixed", 1, "import os\n!python -u probe.py")
+    with pytest.raises(ValueError, match="outside the runner"):
+        s.cells()
+    ok = notebook_cells.Steps()
+    ok.shell("Probe", 1, "python -u probe.py")
+    ok.cells()
+
+
+def _meet(me, other, folder):
+    """A job that marks itself started, then succeeds only if the other job starts within 5 s: both succeed only
+    when they run at the same time."""
+    return (f"touch {folder}/{me}; met=3; for i in $(seq 50); do [ -f {folder}/{other} ] && {{ met=0; break; }}; "
+            f"sleep 0.1; done; [ $met = 0 ] || exit 3")
+
+
+@posix_runner
+def test_jobs_on_two_gpus_run_at_the_same_time_each_pinned_to_its_own(tmp_path, capsys):
+    codes = notebook_run.run_jobs([("glove", _meet("a", "b", tmp_path) + "; echo gpu=$CUDA_VISIBLE_DEVICES"),
+                                   ("sift", _meet("b", "a", tmp_path) + "; echo gpu=$CUDA_VISIBLE_DEVICES")],
+                                  devices=["0", "1"])
+    assert codes == {"glove": 0, "sift": 0}
+    out = unstamped(capsys.readouterr().out)
+    assert "[glove, GPU 0] gpu=0" in out and "[sift, GPU 1] gpu=1" in out
+    assert "> glove, GPU 0: started" in out and "> sift, GPU 1: ok in" in out
+
+
+@posix_runner
+def test_jobs_beyond_the_gpus_wait_for_one_to_free(tmp_path, capsys):
+    """Three jobs on two GPUs: the third starts when a GPU frees; on one device they run one after another (so the
+    two that wait for each other cannot meet: the first fails, which shows they did not overlap)."""
+    codes = notebook_run.run_jobs([("a", "sleep 0.5"), ("b", "sleep 0.5"), ("c", "echo third on $CUDA_VISIBLE_DEVICES")],
+                                  devices=["0", "1"])
+    assert codes == {"a": 0, "b": 0, "c": 0}
+    assert re.search(r"\[c, GPU [01]\] third on [01]", unstamped(capsys.readouterr().out))
+    one = notebook_run.run_jobs([("x", _meet("x", "y", tmp_path)), ("y", _meet("y", "x", tmp_path))], devices=["0"])
+    assert one == {"x": 3, "y": 0}
+
+
+@posix_runner
+def test_a_failed_job_leaves_the_others_running_and_is_named(capsys):
+    codes = notebook_run.run_jobs([("bad", "echo oops; exit 2"), ("good", "sleep 0.3; echo fine")], devices=["0", "1"])
+    assert codes == {"bad": 2, "good": 0}
+    out = unstamped(capsys.readouterr().out)
+    assert "> bad, GPU 0: FAILED (exit code 2)" in out and "[good, GPU 1] fine" in out
+
+
+@posix_runner
+def test_run_jobs_leaves_nothing_running_on_any_gpu_when_interrupted():
+    import os
+    import signal
+    import threading
+    marker = f"siann-orphans-{os.getpid()}"
+    timer = threading.Timer(1.0, lambda: os.kill(os.getpid(), signal.SIGINT))
+    timer.start()
+    with pytest.raises(KeyboardInterrupt):
+        notebook_run.run_jobs([(g, f"bash -c 'exec -a {marker}-{g} sleep 30'") for g in ("one", "two")],
+                              devices=["0", "1"])
+    assert not _still_running(marker)
+
+
+def test_the_gpus_come_from_nb_gpus_or_nvidia_smi(monkeypatch):
+    monkeypatch.setenv("NB_GPUS", "0, 1")
+    assert notebook_run.gpus() == ["0", "1"]
+    monkeypatch.setenv("NB_GPUS", "")
+    assert notebook_run.gpus() == [None]                    # none: one slot, the machine as it is
+
+
+@posix_runner
+def test_a_parallel_step_records_each_job_and_names_the_failed(monkeypatch, capsys):
+    """The generated cell itself, run as the notebook runs it, on two stand-in GPUs."""
+    monkeypatch.setenv("NB_GPUS", "0,1")
+    s = notebook_cells.Steps()
+    s.parallel("Checks", 1, [("glove", "echo glove done"), ("sift", "echo sift failed; exit 4")])
+    cells = ["".join(c["source"]) for c in s.cells() if c["cell_type"] == "code"]
+    step = next(c for c in cells if ": Checks (" in c.splitlines()[0])
+    assert "Write notebook_run.py" in cells[0]                 # the runner written before the parallel step
+    g = {}
+    exec(compile(step, "step", "exec"), g)  # noqa: S102 - the generated step, as the notebook runs it
+    assert g["STEP_RESULTS"][2] == ("Checks", "FAILED (sift: exit code 4)")
+    assert re.search(r"^\d\d:\d\d:\d\d \[glove, GPU 0\] glove done$", capsys.readouterr().out, re.MULTILINE)
+
+
+def test_a_parallel_step_needs_distinct_labels():
+    s = notebook_cells.Steps()
+    with pytest.raises(ValueError, match="distinct"):
+        s.parallel("Twice", 1, [("a", "true"), ("a", "true")])
+    with pytest.raises(ValueError, match="distinct"):
+        s.parallel("None", 1, [])
+
+
+@posix_runner
+def test_the_heartbeat_names_every_running_job(capsys):
+    assert notebook_run.run_jobs([("a", "sleep 2.5"), ("b", "sleep 2.5")], devices=["0", "1"], heartbeat=1) == \
+        {"a": 0, "b": 0}
+    beats = [line for line in unstamped(capsys.readouterr().out).splitlines() if line.startswith(". still running")]
+    assert beats and all("a, GPU 0 " in b and " | b, GPU 1 " in b and "without a line" in b for b in beats)
+
+
+@posix_runner
+def test_the_leftover_check_sees_a_live_process():
+    """The control for the interrupt tests: their check finds a process that is running, and not once it is gone."""
+    import os
+    import subprocess
+    marker = f"siann-live-check-{os.getpid()}"
+    p = subprocess.Popen(["bash", "-c", f"exec -a {marker} sleep 30"])
+    try:
+        deadline = __import__("time").time() + 5
+        while not _still_running(marker) and __import__("time").time() < deadline:
+            __import__("time").sleep(0.05)
+        assert _still_running(marker)
+    finally:
+        p.kill()
+        p.wait()
+    assert not _still_running(marker)
+
+
+def test_the_gpu_check_records_a_pass_only_with_every_dataset_checked(tmp_path, monkeypatch):
+    """GloVe and SIFT are checked side by side, so each saves its widths to a file of its own (one shared file,
+    read and rewritten by both, could lose one's), and a dataset whose results are missing fails the record."""
+    import nvidia_gpu_check as g
+    monkeypatch.setattr(g, "WORK", tmp_path)
+    g.save_results("glove", [{"width": 10, "pass": True}])
+    assert g.load_results() == ({"glove": [{"width": 10, "pass": True}]}, False)      # sift not checked: no pass
+    g.save_results("sift", [{"width": 10, "pass": True}, {"width": 16, "pass": False}])
+    assert g.load_results()[1] is False                                              # a failed width
+    g.save_results("sift", [{"width": 10, "pass": True}])
+    assert g.load_results()[1] is True
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["results_glove.json", "results_sift.json"]
+
+
+@pytest.mark.skipif(__import__("shutil").which("git") is None,
+                    reason="the NVIDIA generators list siann's files with git (the Linux container has none)")
+def test_the_correctness_notebook_checks_its_datasets_side_by_side():
+    """The generator's steps, without its build check (which needs GitHub and TestPyPI): GloVe and SIFT built, then
+    checked, each as one parallel step over the datasets the record requires."""
+    import make_notebook_nvidia_check as m
+    import nvidia_gpu_check as g
+    s = m.steps("4.0.0.dev99", "0" * 40)
+    cells = ["".join(c["source"]) for c in s.cells() if c["cell_type"] == "code"]
+    parallel = [c for c in cells if notebook_cells.PARALLEL in c]
+    assert len(parallel) == 3 and m.DATASETS == g.DATASETS
+    assert all(f"('{name}', 'python -u nvidia_gpu_check.py " in c for c in parallel[:2] for name in g.DATASETS)
+    shares = [f"('share {i} of 2', 'python -u kernel_coverage.py run --share {i}/2')" for i in (1, 2)]
+    assert all(s in parallel[2] for s in shares) and g.COVERAGE_SHARES == 2
+    assert any("kernel_coverage.py merge --shares 2" in c for c in cells)
+    assert "Write kernel_coverage.py" in "".join(cells) and "Write shares.py" in "".join(cells)
+
+
+def test_shares_split_units_evenly_and_merge_only_when_all_are_in(tmp_path, monkeypatch):
+    import shares
+    monkeypatch.setattr(shares, "WORK", tmp_path)
+    units = list(range(7))
+    assert shares.mine(units, "1/2") == [0, 2, 4, 6] and shares.mine(units, "2/2") == [1, 3, 5]
+    assert sorted(shares.mine(units, "1/3") + shares.mine(units, "2/3") + shares.mine(units, "3/3")) == units
+    for bad in ("0/2", "3/2", "two"):
+        with pytest.raises(ValueError):
+            shares.parse(bad)
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "1")
+    shares.save("x", "2/2", [{"id": 1}])
+    with pytest.raises(SystemExit, match="share 1/2"):               # a share's job that never finished
+        shares.merge("x", 2)
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
+    shares.save("x", "1/2", [{"id": 0}])
+    assert shares.merge("x", 2) == [{"id": 0, "gpu": "0"}, {"id": 1, "gpu": "1"}]
+
+
+def test_a_timing_share_must_time_every_candidate(tmp_path, monkeypatch):
+    """Two GPUs are two devices: candidates are compared within a GPU, never one on each."""
+    import shares
+    monkeypatch.setattr(shares, "WORK", tmp_path)
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
+    shares.save("t", "1/2", [{"candidate": "a", "s": 1.0}, {"candidate": "b", "s": 2.0}])
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "1")
+    shares.save("t", "2/2", [{"candidate": "a", "s": 1.1}])
+    with pytest.raises(SystemExit, match="did not time b"):
+        shares.merge_timing("t", 2, ["a", "b"])
+    shares.save("t", "2/2", [{"candidate": "a", "s": 1.1}, {"candidate": "b", "s": 2.1}])
+    assert sorted(shares.merge_timing("t", 2, ["a", "b"])) == ["0", "1"]
+
+
+def test_a_shares_step_runs_one_job_per_share():
+    s = notebook_cells.Steps()
+    s.shares("Units", 3, "python -u x.py run", n=2)
+    body = s._items[-1][3]
+    assert body.startswith(notebook_cells.PARALLEL)
+    assert "('share 1 of 2', 'python -u x.py run --share 1/2')" in body and "--share 2/2" in body
+
+
+def test_the_coverage_passes_only_with_every_unit_and_kernel(tmp_path, monkeypatch):
+    import kernel_coverage as tc
+    import nvidia_gpu_check as g
+    import shares
+    monkeypatch.setattr(shares, "WORK", tmp_path)
+    all_units = tc.units()
+    kernels = tc.BACKENDS["nvidia"].kernels
+    every = [{**u, "pass": True, "why": "", "seconds": 1.0, "kernels": sorted(kernels)} for u in all_units]
+    shares.save("coverage-nvidia", "1/2", tc.mine(every, "1/2"))
+    shares.save("coverage-nvidia", "2/2", tc.mine(every, "2/2"))
+    assert tc.summary(2)[0] is True
+    assert g.coverage() == (False, "not run")                         # the CPU's check (the anchor) not run
+    cpu = tc.BACKENDS["cpu"]
+    cpu_results = [{**u, "pass": True if cpu.supports(u) else None, "why": "", "seconds": 1.0,
+                    "kernels": sorted(cpu.kernels) if cpu.supports(u) else []} for u in tc.units("cpu")]
+    shares.save("coverage-cpu", "1/1", cpu_results)
+    passed, how = g.coverage()
+    assert passed and "coverage (cpu)" in how and "coverage (nvidia)" in how
+    shares.save("coverage-cpu", "1/1", [{**r, "pass": False} if r["id"] == 0 else r for r in cpu_results])
+    assert g.coverage()[0] is False                                    # a CPU failure fails the record too
+    shares.save("coverage-cpu", "1/1", cpu_results)
+    no_beam = [{**r, "kernels": [k for k in r["kernels"] if k != "_beam"]} for r in every]
+    shares.save("coverage-nvidia", "2/2", tc.mine(no_beam, "2/2"))
+    shares.save("coverage-nvidia", "1/2", tc.mine(no_beam, "1/2"))
+    passed, lines = tc.summary(2)
+    assert not passed and "triton_graph.py _beam: NEVER RAN" in lines
+    failed = [{**r, "pass": r["id"] != 5} for r in every]
+    shares.save("coverage-nvidia", "1/2", tc.mine(failed, "1/2"))
+    shares.save("coverage-nvidia", "2/2", tc.mine(failed, "2/2"))
+    assert tc.summary(2)[0] is False
+    (tmp_path / "coverage-nvidia.2-of-2.json").unlink()
+    assert g.coverage() == (False, "not run")                         # a share missing: the record cannot pass
+
+
+def test_a_unit_a_backend_does_not_support_is_a_gap_not_a_failure(tmp_path, monkeypatch):
+    """A backend reports the units it cannot run (pass None) as gaps, named in the summary; the merge passes when every
+    supported unit passed and every kernel ran, and fails on a failure as before."""
+    import kernel_coverage as tc
+    import shares
+    monkeypatch.setattr(shares, "WORK", tmp_path)
+
+    class NoL1(tc.Backend):
+        name, kernels = "test-backend", {"_k": "k.py"}
+
+        def supports(self, u):
+            return u["metric"] != "l1"
+    monkeypatch.setitem(tc.BACKENDS, "test-backend", NoL1())
+    results = [{**u, "pass": True if u["metric"] != "l1" else None, "why": "", "seconds": 1.0,
+                "kernels": ["_k"] if u["metric"] != "l1" else []} for u in tc.units()]
+    shares.save("coverage-test-backend", "1/1", results)
+    passed, lines = tc.summary(1, "test-backend")
+    gap = next(line for line in lines if line.startswith("not supported by test-backend"))
+    assert passed and "exact l1" in gap and "graph l1" in gap and "l2" not in gap
+    results[0]["pass"] = False
+    shares.save("coverage-test-backend", "1/1", results)
+    assert tc.summary(1, "test-backend")[0] is False
+
+
+def test_ci_s_smoke_coverage_takes_a_unit_of_each_kind(monkeypatch):
+    """CI runs these through the interpreter (a minute): one of each kind launches all four kernels; the graph index
+    is left out (its calibration takes minutes interpreted)."""
+    import kernel_coverage as tc
+    monkeypatch.setattr(tc, "ONLY", "smoke")
+    smoke = tc.units()
+    assert [u["kind"] for u in smoke] == ["exact", "dense", "ivf", "graph"]
+    monkeypatch.setattr(tc, "ONLY", "")
+    every = tc.units()
+    assert all(every[u["id"]] == u for u in smoke)                    # the same units, seeds and all
+
+
+@pytest.mark.skipif(not __import__("os").path.isdir("/proc"), reason="the heartbeat counts CPU from Linux's /proc")
+def test_the_heartbeat_s_cpu_counts_exited_children_and_never_goes_negative(capsys):
+    """A step running each piece in a process of its own (the GPU check's widths): when one ends, its CPU time stays
+    counted (it read "its CPU -9 s in 30 s" on Kaggle, 2026-12-26)."""
+    busy = f"{sys.executable} -c \"import time; t = time.time()\nwhile time.time() - t < 1.5: pass\""
+    assert notebook_run.run(f"{busy}; sleep 1.2; {busy}; sleep 2.5", heartbeat=1) == 0
+    used = [int(m) for m in re.findall(r"its CPU (-?\d+) s in", unstamped(capsys.readouterr().out))]
+    assert used and min(used) >= 0
+    assert sum(used) >= 2                         # the two busy children's 3 s, less the last beat's rounding
+
+
+@posix_runner
+def test_a_step_s_lines_are_also_written_to_its_log(capsys):
+    """Kaggle's display can freeze while cells run on (2026-12-26): each step's lines are kept in a file too."""
+    assert notebook_run.run("echo one; echo GDS is unavailable; echo two", log="step-04") == 0
+    shown = capsys.readouterr().out
+    logged = (notebook_run.LOGS / "step-04.log").read_text(encoding="utf-8")
+    assert logged == shown and "one" in logged and "GDS" not in logged     # as shown: stamped, noise left out
+
+
+@posix_runner
+def test_a_parallel_step_logs_its_display_and_each_job(capsys):
+    notebook_run.run_jobs([("glove", "echo g"), ("sift", "echo s")], devices=["0", "1"], log="step-05")
+    shown = capsys.readouterr().out
+    step = (notebook_run.LOGS / "step-05.log").read_text(encoding="utf-8")
+    assert sorted(step.splitlines()) == sorted(shown.splitlines())          # jobs interleaved, as shown
+    assert "[glove, GPU 0] g" in (notebook_run.LOGS / "step-05.glove.log").read_text(encoding="utf-8")
+    assert "[sift, GPU 1] s" in (notebook_run.LOGS / "step-05.sift.log").read_text(encoding="utf-8")
+
+
+def test_steps_and_patch_cells_name_their_logs():
+    s = notebook_cells.Steps()
+    s.code("Setup", 0, "x = 1")
+    s.shell("Run", 1, "echo hi")
+    s.parallel("Both", 1, [("a", "true"), ("b", "true")])
+    cells = ["".join(c["source"]) for c in s.cells() if c["cell_type"] == "code"]
+    assert any("run('echo hi', log='step-03')" in c for c in cells)         # step 2 writes the runner
+    assert any("log='step-04')" in c and "run_jobs(" in c for c in cells)
+    assert not any(notebook_cells.STEP_LOG in c for c in cells)
+    assert "log='patch-rerun-the-tests')" in notebook_cells.patch_cell("Rerun the tests", 1, command="echo x")
+
+
+def test_the_cpu_coverage_catches_a_wrong_answer(monkeypatch):
+    """The CPU backend's checks against NumPy fail where siann's CPU search is wrong: an exact search whose last
+    neighbor is replaced, an IVF path that differs from siann._reference's, a graph search that does not find the
+    reference's rows."""
+    import siann
+    import siann._cpu
+
+    import kernel_coverage as tc
+    import numpy as np
+    monkeypatch.setattr(tc, "SCALE", "small")
+    cpu = tc.BACKENDS["cpu"]
+    exact = {"id": 0, "kind": "exact", "metric": "l2", "d": 33, "n": 500, "k": 10, "nq": 5}
+    assert cpu.check(exact, "cpu")[0] is True
+    real = siann.Index.search
+
+    def wrong(self, xq, k, **kw):
+        r = real(self, xq, k, **kw)
+        r.indices[:, -1] = (r.indices[:, -1] + 1) % self.n                    # a neighbor that is not the 10th
+        return r
+    monkeypatch.setattr(siann.Index, "search", wrong)
+    ok, why = cpu.check(exact, "cpu")
+    assert not ok and ("differ from NumPy" in why or "repeated" in why), why
+    monkeypatch.setattr(siann.Index, "search", real)
+    from siann._ivf import IVF
+    real_ivf = IVF.search
+    def one_path_off(self, q, k, nprobe, path, *a, **kw):
+        found = real_ivf(self, q, k, nprobe, path, *a, **kw)
+        return (found + 1) % len(self.x) if path == "cpu-list" else found          # cpu-list alone wrong
+    monkeypatch.setattr(IVF, "search", one_path_off)
+    ivf = {"id": 1, "kind": "ivf", "metric": "l1", "storage": "float32", "d": 3, "n": 800, "nq": 5}
+    ok, why = cpu.check(ivf, "cpu")
+    assert not ok and "cpu-list" in why, why
+    graph = {"id": 2, "kind": "graph", "metric": "l2", "d": 33, "n": 3000, "nq": 12}
+    ok, why = cpu.check(graph, "cpu")
+    assert ok, why                                       # siann's graph search: the reference's rows, query for query
+    real_graph = siann._cpu.graph_candidates
+    monkeypatch.setattr(siann._cpu, "graph_candidates", lambda x, links, metric, xq, k, ef: (np.asarray(
+        real_graph(x, links, metric, xq, k, ef)) + 1) % len(x))            # valid, unique, but not the neighbors
+    ok, why = cpu.check(graph, "cpu")
+    assert not ok and "the reference's rows on 0%" in why, why
+    assert cpu.supports({"kind": "dense"}) is False and cpu.supports({"kind": "ivf", "storage": "float16"}) is False
+
+
+def test_numpy_s_distances_are_the_metrics():
+    import kernel_coverage as tc
+    import numpy as np
+    rng = np.random.default_rng(0)
+    q, b = rng.standard_normal((3, 5)), rng.standard_normal((4, 5))
+    for metric, want in (("l2", ((q[:, None] - b[None]) ** 2).sum(-1)), ("l1", np.abs(q[:, None] - b[None]).sum(-1)),
+                         ("linf", np.abs(q[:, None] - b[None]).max(-1)), ("ip", -(q @ b.T)),
+                         ("cosine", -(q / np.linalg.norm(q, axis=1, keepdims=True))
+                          @ (b / np.linalg.norm(b, axis=1, keepdims=True)).T)):
+        np.testing.assert_allclose(tc._np_distances(q, b, metric), want, atol=1e-12)
+
+
+def test_the_apple_coverage_catches_a_wrong_gpu_answer(monkeypatch):
+    """On Apple's GPU (skipped elsewhere): the Apple backend passes a correct exact search on each framework and fails
+    one whose GPU result is off, naming the framework."""
+    import siann
+
+    import kernel_coverage as tc
+
+    apple = tc.BACKENDS["apple"]
+    if not apple.frameworks():
+        pytest.skip("no Apple GPU framework (MLX, or PyTorch with MPS)")
+    monkeypatch.setattr(tc, "SCALE", "small")
+    exact = {"id": 0, "kind": "exact", "metric": "l1", "d": 33, "n": 500, "k": 10, "nq": 5}
+    ok, why = apple.check(exact, "mps")
+    assert ok, why
+    real = siann.Index.search
+
+    def gpu_off(self, xq, k, device=None, **kw):
+        r = real(self, xq, k, device=device, **kw)
+        if device == "gpu":
+            r.indices[:, -1] = (r.indices[:, -1] + 1) % self.n
+        return r
+    monkeypatch.setattr(siann.Index, "search", gpu_off)
+    ok, why = apple.check(exact, "mps")
+    assert not ok and why.split(":")[0] in ("mlx", "torch"), why
+    assert apple.supports({"kind": "dense"}) is False
+
+
+def test_a_share_resumes_only_for_the_same_siann(tmp_path):
+    """A stopped share resumes its units; results written for another siann (or scale, or selection) are discarded,
+    so a run on frozen code never passes on an older commit's results."""
+    import json
+
+    import kernel_coverage as tc
+    progress = tmp_path / "p.jsonl"
+    key = {"siann": "abc", "scale": "full", "only": ""}
+    assert tc._resume(progress, key) == 0 and json.loads(progress.read_text(encoding="utf-8")) == {"run": key}
+    tc._append(progress, {"id": 0, "pass": True})
+    assert tc._resume(progress, key) == 1                             # the same siann: resumed
+    assert tc._resume(progress, {**key, "siann": "def"}) == 0         # another siann: started over
+    assert progress.read_text(encoding="utf-8").count("pass") == 0
+    assert len(tc.fingerprint()) == 16
+
+
+def test_a_build_without_a_blas_says_so_rather_than_counting_its_blas_paths(tmp_path, monkeypatch):
+    """A plain build on Linux or Windows calls no BLAS (siann-linux's did, 2026-12-31, while its coverage counted the
+    BLAS paths as run): the CPU backend leaves them out of what must run, names them in the summary, never counts
+    them, and with SIANN_EXPECT_BLAS=1 refuses to start."""
+    import kernel_coverage as tc
+    import shares
+    monkeypatch.setattr(shares, "WORK", tmp_path)
+    monkeypatch.setattr(tc, "SCALE", "small")
+    cpu = tc.BACKENDS["cpu"]
+    monkeypatch.setattr(type(cpu), "blas", staticmethod(lambda: False))
+    kernels, left_out = cpu.required()
+    assert "exact-blas" not in kernels and "cpu-query-blas" not in kernels and "no BLAS in this build" in left_out[0]
+    cpu.hits = set()
+    ok, why = cpu.check({"id": 0, "kind": "exact", "metric": "l2", "d": 17, "n": 300, "k": 10, "nq": 4}, "cpu")
+    assert ok and cpu.hits == {"exact"}, why
+    results = [{**u, "pass": True if cpu.supports(u) else None, "why": "", "seconds": 1.0,
+                "kernels": sorted(kernels) if cpu.supports(u) else []} for u in tc.units("cpu")]
+    shares.save("coverage-cpu", "1/1", results)
+    passed, lines = tc.summary(1, "cpu")
+    assert passed and any(line.startswith("no BLAS in this build") for line in lines)
+    monkeypatch.setenv("SIANN_EXPECT_BLAS", "1")
+    with pytest.raises(SystemExit, match="calls no BLAS"):
+        cpu.preflight()
+    monkeypatch.setattr(type(cpu), "blas", staticmethod(lambda: True))
+    cpu.preflight()                                                    # with a BLAS: nothing to refuse
+    assert cpu.required() == (dict(cpu.kernels), [])
+
+
+def test_the_exact_gpu_checks_catch_a_wrong_answer(monkeypatch):
+    """A float16 IVF held to NumPy's exact search over the rounded vectors fails on a wrong row; on Apple's GPU (skipped
+    elsewhere), a graph search held to siann._reference from its own starts fails where its expansions differ."""
+    import kernel_coverage as tc
+    import numpy as np
+    rng = np.random.default_rng(0)
+    xb, xq = rng.standard_normal((400, 9), dtype=np.float32), rng.standard_normal((5, 9), dtype=np.float32)
+    dist = tc._np_all(xq, xb.astype(np.float16).astype(np.float32), "l2")
+    right = np.argsort(dist, axis=1)[:, :10]
+    assert tc._rounded_exact(xb, xq, right, 10, "l2")[0]
+    wrong = right.copy()
+    wrong[:, -1] = np.argsort(dist, axis=1)[:, 50]                     # a far vector for the 10th
+    assert not tc._rounded_exact(xb, xq, wrong, 10, "l2")[0]
+    apple = tc.BACKENDS["apple"]
+    if "mlx" not in apple.frameworks():
+        pytest.skip("no Apple GPU through MLX")
+    from siann import graph_metal
+    monkeypatch.setattr(tc, "SCALE", "small")
+    unit = {"id": 122, "kind": "graph", "metric": "l2", "d": 3, "n": 1500, "nq": 6}
+    monkeypatch.setattr(apple, "frameworks", lambda: ["mlx"])
+    ok, why = apple.check(unit, "mps")
+    assert ok, why
+    real = graph_metal.mlx_search
+
+    def one_expansion_more(*a, **kw):
+        found, work = real(*a, **kw)
+        work = work.copy()
+        work[0, 0] += 1
+        return found, work
+    monkeypatch.setattr(graph_metal, "mlx_search", one_expansion_more)
+    ok, why = apple.check(unit, "mps")
+    assert not ok and "expansions" in why, why

@@ -43,7 +43,7 @@ def works(stmt):
     return subprocess.run([sys.executable, "-c", stmt], check=False, capture_output=True).returncode == 0
 
 
-pip("h5py")
+# h5py at uv.lock's version: INSTALL installs it
 if SIANN_TEST:                     # the release candidate, whole: its wheel from TestPyPI, the rest from PyPI
     pip("--index-url", "https://test.pypi.org/simple/", "--extra-index-url", "https://pypi.org/simple/",
         f"siann=={{SIANN_TEST}}")

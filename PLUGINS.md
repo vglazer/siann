@@ -123,7 +123,7 @@ build. On a Tesla T4, 200,000 SIFT vectors (`benchmarks/notebooks/nvidia_cuvs.ip
 
 An HNSW graph [FAISS](https://github.com/facebookresearch/faiss) built (`faiss.IndexHNSWFlat`, or
 `faiss.IndexHNSWCagra` at float32, searched from its bottom layer alone where its `base_level_only` says so; either
-inside a `faiss.IndexIDMap`, whose ids the index keeps; by L2 or inner product) becomes a siann index too, searched by siann's engine with its early-termination rules, which FAISS's own
+inside a `faiss.IndexIDMap`, whose ids the index keeps; by L2, inner product, L1 or L-infinity) becomes a siann index too, searched by siann's engine with its early-termination rules, which FAISS's own
 HNSW search does not have (it stops by the width alone):
 
 ```python
@@ -133,7 +133,7 @@ index = siann.Index.from_hnsw("graph.faiss", "l2", recall=0.95, calibration_quer
 - **Searched as HNSW searches:** each query descends the upper layers greedily from HNSW's entry point, then siann's
   search runs on layer 0 from where the descent ends, over layer 0's links as built (2M per vector, none pruned).
   At the same width it finds what FAISS's own search finds, up to ties and rounding (tested), and faster: on the
-  same storage 0.97-1.5 times FAISS's speed, and with Adaptive Beam Search 1.2-2.3 times at the same recall; as siann
+  same storage 0.97-1.5 times FAISS's speed, and with distance-based termination 1.2-2.3 times at the same recall; as siann
   runs by default (its compressed rows and the rule its calibration keeps), 1.9-5.4 times on FAISS's best-tuned
   graphs of SIFT1M, GloVe-100 and NYTimes-256 (`benchmarks/faiss_factored.py`, `faiss_hnsw_rules.py`, an M3 Max). FAISS builds; siann never calls its search.
 - **siann reads compressed rows by itself** (bytes where every coordinate is a whole number 0-255, float16 copies from
@@ -147,7 +147,9 @@ index = siann.Index.from_hnsw("graph.faiss", "l2", recall=0.95, calibration_quer
   index is not FAISS's, and loads, and is served from Rust, without FAISS. A FAISS index that stores its vectors
   compressed is refused.
 - **The metric** must suit the graph: `"l2"` from an L2 graph, `"ip"` from an inner-product one, `"cosine"` from
-  either (sensible where its vectors were normalized when it was built).
+  either (sensible where its vectors were normalized when it was built), `"l1"` and `"linf"` from an L1 and an
+  L-infinity graph. An L1 graph FAISS built on a CPU is thus searched on an NVIDIA GPU with siann's rules, where cuVS
+  has no L1 graph search (its CAGRA takes L2, inner product and cosine).
 - **On the GPU, layer 0 alone:** the descent runs on the CPU; siann's GPU search (Metal, Triton) takes layer 0 as
   a graph from spread starting nodes, as it takes a CAGRA graph (the upper layers matter little there), its links
   padded to one of the GPU's degrees (FAISS's default M 12 gives 24, padded to 32 with empty slots, which change
@@ -171,14 +173,14 @@ index.to_cagra("graph.cagra")     # cuVS's: cuvs.neighbors.cagra.load reads it, 
 - **To FAISS** (`to_hnsw`): a CAGRA graph, built by siann or cuVS, as FAISS's `IndexHNSWCagra` (FAISS 1.9 on), which
   FAISS searches on its bottom layer alone (from the nearest of 256 random nodes); an HNSW graph imported from FAISS
   as an `IndexHNSWFlat` with its upper layers (FAISS's own file again, but for its efConstruction and efSearch). The
-  vectors are written as float32 rows in the index's order (merged first); by L2 or inner product (cosine as inner
-  product over the normalized vectors, whose original norms are not kept); inside an `IndexIDMap` where the index has
+  vectors are written as float32 rows (float16 with `dtype="float16"`) in the index's order (merged first); by L2, inner product (cosine as inner
+  product over the normalized vectors, whose original norms are not kept), L1 or L-infinity; inside an `IndexIDMap` where the index has
   ids. FAISS's `efSearch` is set to siann's calibrated width. Tested against FAISS's own reader and search: FAISS
   1.10, 1.12 and 1.16 search a siann graph so exported at about the recall siann's calibration targeted.
 - **To cuVS** (`to_cagra`): any graph as it is, in cuVS's CAGRA format `version` 6 (cuVS 26.08 to 26.12; 5 for cuVS
   25.12 to 26.06, 4 for 25.08 to 25.10: each cuVS reads its own format alone); an empty slot (as HNSW leaves them) as
   the all-ones id cuVS's search skips; an HNSW graph's upper layers left out, CAGRA having none; the vectors included
-  as float32; by L2, inner product or cosine; the index's ids as cuVS's source indices, which its searches return
+  as float32 (or float16, int8, uint8: `dtype=`, below); by L2, inner product or cosine; the index's ids as cuVS's source indices, which its searches return
   (beside the file, `path.ids.npy`, where they do not fit in uint32, or in format 4). Written as cuVS writes: format 5
   byte for byte the files cuVS 26.06 wrote, format 6 those cuVS 26.12 wrote; cuVS 26.06 and 26.12 read siann's files in
   their formats with every link and the ids (on a T4, `nvidia_files.py`, `nvidia_format6.py`).
@@ -189,26 +191,36 @@ index.to_cagra("graph.cagra")     # cuVS's: cuvs.neighbors.cagra.load reads it, 
 ### Converting between FAISS and cuVS
 
 siann reads and writes both libraries' graph files itself, so a graph moves between them on any machine, with no
-NVIDIA GPU and neither library installed for the conversion:
+NVIDIA GPU and neither library installed for the conversion. `siann.convert` carries a graph without building an
+index (no recall target, no calibration, no queries):
 
 ```python
-# a graph cuVS built (cuvs.neighbors.cagra.save on an NVIDIA GPU), for FAISS's HNSW search on a CPU
-index = siann.Index.from_cagra("graph.cagra", "l2", 0.95, xb=vectors, graph_degree=32)
-index.to_hnsw("graph.faiss")
-
-# a FAISS HNSW index, for cuVS's search on an NVIDIA GPU
-index = siann.Index.from_hnsw("index.faiss", "l2", 0.95, graph_degree=32)
-index.to_cagra("graph.cagra", version=5)       # the format the cuVS that will read it reads (5: cuVS 25.12-26.06)
+siann.convert("graph.cagra", "graph.faiss")                  # cuVS's graph for FAISS's search on a CPU
+siann.convert("index.faiss", "graph.cagra", graph_degree=32, version=5)   # FAISS's HNSW for cuVS (5: cuVS 25.12-26.06)
 ```
 
-- **Pruning** (`graph_degree=`, 16, 32 or 64): links pruned as siann's own build prunes its candidates, to a smaller
+or from the command line, `python -m siann convert graph.cagra graph.faiss` (`--degree`, `--version`, `--ef-search`,
+`--xb` for a cuVS file saved without its vectors). The format written follows the name (`.faiss` or `.index`, `.cagra`)
+or `to=`. To also have FAISS's search width calibrated to a recall target, go through an index:
+
+```python
+index = siann.Index.from_cagra("graph.cagra", "l2", 0.95, xb=vectors, graph_degree=32)
+index.to_hnsw("graph.faiss")                   # efSearch: siann's width calibrated to 0.95
+```
+
+- **Pruning** (`graph_degree=`, 16, 32, 64 or 128, fewer than the graph has): links pruned as siann's own build prunes its candidates, to a smaller
   graph without rebuilding it. An HNSW graph's upper layers are left out when its layer 0 is pruned (their links
   assume M); cuVS has none.
-- **What is calibrated:** both imports calibrate siann's search width to the recall target on the calibration
-  queries; `to_hnsw` writes it as FAISS's `efSearch`, close to the target under FAISS's own search, which starts
+- **What is calibrated:** `siann.convert` calibrates nothing: FAISS's `efSearch` is written as the FAISS source's
+  own, else FAISS's default (16), unless `ef_search=` sets it. Both imports calibrate siann's search width to the
+  recall target on the calibration queries; `to_hnsw` writes it as FAISS's `efSearch`, close to the target under FAISS's own search, which starts
   from other vectors than siann's. cuVS's file holds no search setting: its `itopk_size` is set when searching.
-- **What is lost:** the vectors are written as float32 (FAISS's and cuVS's compressed storage is neither read nor
-  written); an HNSW graph's upper layers do not go to cuVS; no search setting goes to cuVS.
+- **The vectors' type** (`dtype=`, on `convert`, `to_hnsw` and `to_cagra`): by default `convert` keeps the
+  source's where the target holds it, else float32. float16 is written in either format (FAISS's `IndexHNSWCagra` at
+  Float16, FAISS 1.12 on), rounded; int8 and uint8 in cuVS's, only where every coordinate is an integer in range, so
+  exactly: siann does not quantize.
+- **What is lost:** FAISS's and cuVS's compressed storage (product and scalar quantizers beyond float16) is neither
+  read nor written; an HNSW graph's upper layers do not go to cuVS; no search setting goes to cuVS.
 - **Without siann:** FAISS's GPU build with cuVS converts a CAGRA graph it holds to an `IndexHNSWCagra`
   (`GpuIndexCagra.copyTo`), on the NVIDIA machine and at the degree built; cuVS's `cuvs.neighbors.hnsw.from_cagra`
   writes hnswlib's format. Neither converts FAISS's HNSW to a cuVS file, prunes, or reads a file the other wrote.

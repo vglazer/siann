@@ -23,15 +23,15 @@ Python module) whenever its sources change.
 ## Tests and linting
 
 ```sh
-uv run python -X warn_default_encoding -m pytest -W error::EncodingWarning   # Python tests
+uv run python -X warn_default_encoding -m pytest   # Python tests (conftest: siann's missing encodings fail)
 uv run --only-group lint ruff check .                                          # lint the Python code
 for c in siann siann-py; do (cd crates/$c && cargo fmt --check && cargo clippy --release --all-targets -- -D warnings); done
 (cd crates/siann && cargo test --release)                                       # the Rust engine's tests
 ```
 
-CI runs the tests and the Rust checks on Linux, macOS and Windows, and ruff on Linux. The GPU backend runs
-only on Apple silicon and GitHub's Mac runners may lack a usable GPU, so the GPU tests skip in CI; run them
-locally on a Mac before each release. A further job runs the PyTorch backend's and the TPU's code paths on
+CI runs the tests and the Rust checks on Linux and Windows, and ruff on Linux. macOS has no CI job: the GPU backend runs only on Apple
+silicon, GitHub's Mac runners lack a usable GPU and have failed to start jobs, so everything runs locally on a Mac
+before each release (below). A further job runs the PyTorch backend's and the TPU's code paths on
 PyTorch's CPU device through Triton's and Pallas's interpreters (`test_backends.py`, `test_tpu.py`). The NVIDIA graph
 search's tests (`test_torch_nvidia.py`) are not run in CI: an interpreter checks a kernel's logic, not how it runs on
 a GPU, so they run on a real NVIDIA GPU before a kernel change counts as done and before each release. On a Mac,
@@ -41,6 +41,26 @@ line stamped with the time of day, a timeout of three times the estimate applied
 container's view of the checkout and its build of siann checked first (its header says how to set the container up).
 The interpreter is slow, and a sanity check only: run the tests a change touches (`-k`), not the whole file. The encoding flags make any text read or written
 without a named encoding an error, so always pass `encoding="utf-8"`.
+
+**The x86-64 wheels, debugged on a Mac with Apple silicon.** CI's runners are the check (real x86-64 CPUs); for
+investigating or trying a fix without a CI round, two scripts build siann from the checkout as the release builds the
+x86-64 wheels and run the smoke test and `kernel_coverage.py`'s CPU backend under emulation, which reaches AVX2 but
+not AVX-512: `scripts/qemu_x86.sh` for Linux (Docker, QEMU's user-mode emulator) and `scripts/windows_vm.sh` for
+Windows (a Windows 11 on ARM VM in UTM, Windows' own x86-64 emulation; its header says how to set the VM up; the
+OpenBLAS it links is the release's own build, from the workflow `openblas_windows.yml`, run by hand when OpenBLAS's
+version or build script changes). Each takes a few minutes; for correctness, never timings.
+
+**FAISS in tests computes in a process of its own.** FAISS is not a test dependency (siann reads its files itself);
+the tests that compare with FAISS skip without it. Its computations (searching, adding, training, building an index)
+start FAISS's OpenMP runtime, which aborts the whole test run on macOS once PyTorch's has started in the same process,
+so a test runs them in a subprocess, through `test_hnsw.py`'s `faiss_search` and `faiss_vectors`. Reading a FAISS
+file or an index's structure starts neither and may stay in the test's process. `test_faiss_in_tests.py` enforces it
+on every platform.
+
+The CPU checks hold siann to ordinary NumPy (`matmul`, through whatever BLAS NumPy links), which siann's CPU search
+stands in for. BLAS libraries have had faults (OpenBLAS's AVX-512 kernels in its Windows builds overran a buffer:
+wrong products, then crashes), so a failure on L2, the inner product or cosine is cross-checked without a BLAS,
+`siann._reference.distances_einsum`, before siann is blamed; the coverage's failure report says so.
 
 After any change to a kernel, also run every kernel and index against NumPy's exact search:
 
@@ -76,20 +96,30 @@ packages installed so that the plug-in and PyTorch tests run too:
 
 ```sh
 uv sync --group dev --group bench
-uv run python -X warn_default_encoding -m pytest -W error::EncodingWarning    # the GPU tests run here, not in CI
+uv run python -X warn_default_encoding -m pytest    # the GPU tests run here, not in CI
 cd benchmarks && uv run python check_kernels.py                                 # every kernel, k up to 64
+# the whole grid at full size: the CPU against siann's NumPy reference, then Apple's GPU against the CPU (4 minutes each)
+for b in cpu apple; do uv run python -u kernel_coverage.py run --backend $b && uv run python -u kernel_coverage.py merge --backend $b; done
+uv run python -u kernel_coverage.py record --backend apple   # Apple's kernel files verified: results/gpu_verified.json
 ```
 
-Both must pass, with no Apple GPU, MLX, PyTorch or plug-in test skipped (the NVIDIA tests skip on a Mac; the
-release rehearsal runs NVIDIA's code path through Triton's interpreter: create the release from the rehearsed commit). Then commit the new version, push, and create a release
-on GitHub whose tag is `v` followed by the version (for example `v0.1.0`). The release workflow
-(`.github/workflows/release.yml`) checks that the tag matches the version, runs CI, builds a wheel (a built
-package, so that users need no Rust compiler) for each platform:
+All must pass, with no Apple GPU, MLX, PyTorch or plug-in test skipped (the coverage runs from a frozen commit: they find what
+nobody reran since the code changed, as 4.0.1's check found three scripts broken by a rename; the same CPU check runs
+in the Linux containers, `scripts/container_tests.sh --coverage cpu` and `scripts/qemu_x86.sh`, and in CI at small size; the NVIDIA tests skip on a Mac; the
+release rehearsal runs NVIDIA's code path through Triton's interpreter: create the release from the rehearsed commit, or from one that differs from it only in the release machinery, below). Then commit the new version and push;
+create the GitHub release as a draft at that commit, its tag `v` followed by the version
+(`gh release create v0.1.0 --draft --target <commit>`); build the macOS wheel on the Mac and attach it
+(`python scripts/local_wheel.py build --release v0.1.0`: from a clean copy of the commit, smoke-tested on Python 3.12
+and 3.14, attached with a record of its commit and hash); then publish the draft. The release workflow
+(`.github/workflows/release.yml`) checks that the tag matches the version, runs CI (unless a CI run or a rehearsal,
+below, already passed it on the same code), builds the Linux and Windows wheels (built packages, so that users need
+no Rust compiler), checks the macOS wheel against its record (built from the commit released, at its version, as tested), and
+checks the crate as crates.io would, before publishing anything:
 
 | Platform | Wheel |
 | --- | --- |
 | Linux, x86-64 and ARM | manylinux: glibc-based distributions (most; not Alpine); x86-64 needs AVX2 |
-| macOS, Apple silicon | macOS 11 or later; installs MLX, the GPU backend |
+| macOS, Apple silicon | macOS 11 or later; installs MLX, the GPU backend; built on the maintainer's Mac |
 | Windows, x86-64 | needs AVX2 |
 
 The x86-64 wheels are compiled for x86-64-v3, which requires AVX2 and FMA (Intel processors from Haswell,
@@ -107,10 +137,45 @@ packages from this workflow without a stored token.
 
 After it publishes, check the published package, not only the wheels the workflow built: install `siann==VERSION`
 from PyPI into a fresh environment on macOS and on Linux, and from outside the repository's `python/` folder run
-`SIANN_EXPECT_BLAS=1 python scripts/smoke_test.py`; and check that crates.io lists the version.
+`SIANN_EXPECT_BLAS=1 python scripts/smoke_test.py`; and check that crates.io lists the version. If PyPI has it
+but crates.io does not, run the workflow by hand with `crate_tag` set to the release's tag (for example
+`v4.0.0`): it publishes that tag's crate and nothing else, once PyPI has the version.
 
-To rehearse, run the workflow by hand (Actions, Release, Run workflow): it does the same, but publishes to
-TestPyPI, with the version `VERSION.devN`, N the run number, since an index accepts each version only once.
+To rehearse, choose a development number N (a time such as 202612271800 is unique), build the macOS wheel with it
+(`python scripts/local_wheel.py build --release rehearsal-VERSION.devN --dev N`, which creates that draft release),
+and run the workflow by hand (Actions, Release, Run workflow) with publish "testpypi", wheels "all", dev N and
+mac_wheel_release `rehearsal-VERSION.devN`: it does the same, but publishes to TestPyPI as `VERSION.devN`, since an
+index accepts each version only once; delete the draft afterwards. A rehearsal is needed where it can find what the
+release cannot: when the release workflow, the packaging or the build changed since the last release, or when a
+notebook needs a build (a notebook's development build, wheels "linux-x86_64", takes the run number and needs no macOS
+wheel). `scripts/gpu_session.py NOTEBOOK` runs a GPU session from main's pushed head: that build, the notebook
+generated for it, the run on Kaggle started at once (`scripts/kaggle_run.py`; `--by-hand` to run it yourself), the
+commit's CI watched meanwhile; the notebook is committed after CI passes, since pushing it would cancel that run.
+
+The tests run once per commit. A release, or a rehearsal with wheels "all", skips CI's tests when a CI run or a
+rehearsal already passed every test job on its commit, or on an ancestor that differs from it only in the release
+machinery (`release.yml`, `retry.yml` and `scripts/ci_runs.py`); if the commit's own CI run is still going, it
+waits for it, so a rehearsal can be started right after the push. `scripts/ci_runs.py tested`, the workflow's first
+job, decides and writes what it found to the run's summary; without such a run, or if the lookup fails, the
+workflow runs the tests. When a CI or release run fails only because GitHub canceled jobs it never gave a runner
+(no runner, no steps, canceled after 15 minutes), `retry.yml` reruns them once (`scripts/ci_runs.py retry`); a
+run with any real failure is left alone. A test that writes a shell-script stand-in (text starting `#!`) must skip
+on Windows, which has no POSIX shell; `python/tests/test_stand_ins.py` refuses one that does not.
+
+## Building from source
+
+Where no wheel fits (an x86-64 processor without AVX2, a Mac with an Intel processor, another platform), build siann
+from the source distribution, which needs a Rust toolchain:
+
+```sh
+pip install --no-binary siann siann
+```
+
+siann is built and tested with Rust 1.100.0 (`rust-toolchain.toml`, which the source distribution carries, so a
+toolchain installed with [rustup](https://rustup.rs) switches to that version for the build). The crate states 1.88
+as its minimum, but no version before 1.100.0 is tested: with another toolchain, use 1.100.0. Except on macOS
+(Accelerate), such a build links no BLAS: exact L2 and inner product search and the IVF's coarse step run on siann's
+own Rust code instead of OpenBLAS. Builds from source are untested.
 
 ## Consistency
 
@@ -195,6 +260,7 @@ flowchart TB
 | `python/siann/_memory.py` | The GPU memory budget, MLX's cache cap and whether an index fits on the GPU |
 | `python/siann/_pace.py` | GPU calls sized by time: at most half a second each, by the rate measured |
 | `python/siann/_backends.py` | The GPU backends (MLX, PyTorch on MPS or CUDA) behind the same operations |
+| `python/siann/_reference.py` | siann's search methods in plain NumPy (exact search, the IVF, the CPU graph search with its rules and HNSW's descent), step for step, so that they find what siann finds: the reference the tests and `benchmarks/kernel_coverage.py` check siann's CPU against; internal and slow, never a way to search |
 | `python/siann/triton_kernels.py` | Exact search on NVIDIA GPUs: the Triton selection and L1/L-infinity kernels |
 | `python/siann/triton_graph.py` | Graph search on NVIDIA GPUs: the Triton beam search |
 | `python/siann/ivf_triton.py` | The IVF on NVIDIA GPUs: the Triton scan |

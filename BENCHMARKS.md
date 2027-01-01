@@ -17,7 +17,7 @@ Every ratio compares the same device: siann's CPU against FAISS's CPU, siann's G
 
 - **Graph search on a Mac's CPU, one factor at a time** (FAISS's HNSW tuned): end to end, siann as it runs by
   default is 1.1-1.7 times FAISS's fastest configuration; on FAISS's own HNSW graph, siann's search is 0.97-1.5
-  times FAISS's on the same storage, 1.2-2.3 times with Adaptive Beam Search, and 1.9-5.4 times as siann runs by
+  times FAISS's on the same storage, 1.2-2.3 times with distance-based termination, and 1.9-5.4 times as siann runs by
   default; under one engine, siann's CAGRA graph is level with FAISS's best HNSW graph on SIFT and GloVe at matched
   degree and slower on NYTimes ([Graph search on a Mac's CPU](#graph-search-on-a-macs-cpu-one-factor-at-a-time)).
 - **Approximate search on a Mac, each library's fastest path** (FAISS's HNSW in its default build): siann's CPU leads
@@ -98,7 +98,7 @@ times (`faiss_factored_*.json`, `faiss_hnsw_rules_best.json`, `graph_degree_*.js
 | --- | ---: | ---: | ---: |
 | End to end: siann as by default / FAISS's fastest (data, recall) | **1.28 / 1.12** | **1.70 / 1.62** | **1.36 / 1.52** |
 | Engine: siann / FAISS on FAISS's graph (graph, float32 rows, width) | **1.13 / 1.13** | **1.50 / 1.34** | 0.97 / **1.06** |
-| siann with Adaptive Beam Search / FAISS on FAISS's graph (graph, float32 rows, recall) | **1.18 / 1.19** | **2.22 / 2.00** | **2.16 / 2.30** |
+| siann with distance-based termination / FAISS on FAISS's graph (graph, float32 rows, recall) | **1.18 / 1.19** | **2.22 / 2.00** | **2.16 / 2.30** |
 | siann as by default / FAISS on FAISS's graph (graph, recall) | **2.25 / 2.41** | **2.20 / 1.95** | **3.35 / 5.36** |
 | Graph: siann's CAGRA, 32 links / FAISS's best HNSW (siann's engine, storage, recall) | **1.12 / 1.03** | 0.77 / 0.82 | 0.49 / 0.51 |
 | Graph: siann's CAGRA, 64 links / FAISS's best HNSW (the same) | **1.08 / 1.05** | 0.97 / 0.97 | 0.64 / 0.65 |

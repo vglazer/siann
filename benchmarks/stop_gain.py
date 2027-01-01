@@ -70,10 +70,10 @@ def main() -> None:
         held = xq[1000:]
         truth = ix.search(held, K, path="cpu-exact").indices
         t = ix._stop_tried
-        if not t["tried"].get("abs"):
+        if not t["tried"].get("distance"):
             print(f"{name}: no Adaptive Beam Search setting reached the target", flush=True)
             continue
-        cap, gamma = t["cap"], t["tried"]["abs"]["gamma"]
+        cap, gamma = t["cap"], t["tried"]["distance"]["gamma"]
         rule = ix.graph_stats(held, K, ef=cap, stop={"gamma": gamma})
         r_rule = float(recall(rule.indices, truth).mean())
         w = smallest(lambda ef: float(recall(ix.search(held, K, ef=ef, path="cpu-graph", stop="none").indices,

@@ -14,6 +14,10 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  OPENBLAS_VERSION: "0.3.34"   # release.yml's (test_ci_openblas.py keeps them equal)
+  # Linux's x86-64 kernels (release.yml's list); build_openblas.ps1 names Windows's, AVX2 only: OpenBLAS's AVX-512
+  # kernels (SKYLAKEX) crash siann's exact search on AVX-512 CPUs in the Windows build alone
+  OPENBLAS_X86_KERNELS: "HASWELL SKYLAKEX ZEN"
 
 jobs:
   lint:
@@ -44,7 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -69,13 +73,18 @@ jobs:
 
   python:
     name: Python (${{ matrix.os }})
-    # the CPU path everywhere; GitHub's Mac runners may lack a usable GPU, and MLX runs only on Apple
-    # silicon, so the GPU tests skip where MLX finds none, and run locally before each release
+    # Linux and Windows; macOS runs on the maintainer's Mac before each release (GitHub's Mac runners lack a usable
+    # GPU and have failed to start jobs)
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
+    env:
+      # siann built as the release builds its Linux and Windows wheels: with a static OpenBLAS (a plain build calls no
+      # BLAS, and its BLAS paths would go unchecked); every step that rebuilds the package builds it so
+      SIANN_OPENBLAS_DIR: ${{ github.workspace }}/openblas-lib
+      MATURIN_PEP517_ARGS: --features openblas
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -85,18 +94,43 @@ jobs:
             crates/siann
             crates/siann-py
       - uses: astral-sh/setup-uv@v10.3.3
+      - name: Restore OpenBLAS
+        uses: actions/cache@v6
+        with:
+          path: openblas-lib
+          key: ci-openblas-${{ env.OPENBLAS_VERSION }}-${{ runner.os }}-${{ env.OPENBLAS_X86_KERNELS }}-${{ hashFiles('scripts/build_openblas.*') }}
+      - name: Build OpenBLAS (Linux, the release's x86-64 kernels; skipped where restored)
+        if: runner.os == 'Linux'
+        run: scripts/build_openblas.sh openblas-lib "$OPENBLAS_VERSION" HASWELL "$OPENBLAS_X86_KERNELS"
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - name: Build OpenBLAS (Windows; skipped where restored)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: scripts/build_openblas.ps1 -Dir openblas-lib -Version $env:OPENBLAS_VERSION
       - name: Build the package
         run: uv sync --group dev
+      - name: Check that siann calls a BLAS (built with OpenBLAS)
+        run: uv run python -c "from siann._cpu import blas_available; assert blas_available(), 'no BLAS linked'"
       - name: Tests
         # fail on text I/O that relies on the platform's default encoding (cp1252 on Windows)
-        run: uv run python -X warn_default_encoding -m pytest -v -W error::EncodingWarning
+        run: uv run python -X warn_default_encoding -m pytest -v
+      - name: The CPU against siann's NumPy reference, every CPU path (kernel_coverage.py, the whole grid at small size)
+        # the same check the Mac, the Linux containers and the Kaggle notebook run at full size
+        working-directory: benchmarks
+        env:
+          SIANN_COVERAGE_SCALE: small
+          SIANN_EXPECT_BLAS: "1"                   # the BLAS paths checked: a build without one fails here
+        run: |
+          uv run python -X warn_default_encoding -u kernel_coverage.py run --backend cpu --share 1/1
+          uv run python -X warn_default_encoding -u kernel_coverage.py merge --backend cpu --shares 1
       - name: siann's reading and writing of FAISS's files against FAISS's own
         # FAISS is not a test dependency (siann reads its files itself); on one runner it is installed after the
         # tests, for the tests that compare siann's reading with FAISS's (they skip without it)
         if: matrix.os == 'ubuntu-latest'
         run: |
           uv pip install faiss-cpu
-          uv run --no-sync python -X warn_default_encoding -m pytest -v -W error::EncodingWarning python/tests/test_hnsw.py -k "read_as_faiss or faiss_reads_and_searches"
+          uv run --no-sync python -X warn_default_encoding -m pytest -v python/tests/test_hnsw.py -k "read_as_faiss or faiss_reads_and_searches"
 
   interpreters:
     name: PyTorch's and the TPU's code paths (on the CPU, through their interpreters)
@@ -115,13 +149,24 @@ jobs:
       - uses: astral-sh/setup-uv@v10.3.3
       - name: Build the package
         run: uv sync --group dev
-      - name: PyTorch (CPU) and Triton
+      - name: PyTorch (CPU) and Triton, the versions every run of siann's uses (benchmarks/platforms.json)
         run: |
-          uv pip install --index-url https://download.pytorch.org/whl/cpu torch==2.15.0
-          uv pip install triton==3.9.0
-          uv pip install "jax>=0.11"    # the TPU backend's tests, on PyTorch's CPU device (python/tests/test_tpu.py)
+          torch=$(jq -r .torch benchmarks/platforms.json); triton=$(jq -r .triton benchmarks/platforms.json)
+          uv pip install --index-url https://download.pytorch.org/whl/cpu "torch==$torch"
+          uv pip install "triton==$triton"
       - name: Tests
         env:
           SIANN_TORCH_DEVICE: cpu
           TRITON_INTERPRET: "1"
-        run: uv run --no-sync python -X warn_default_encoding -m pytest -v -W error::EncodingWarning python/tests/test_backends.py python/tests/test_tpu.py
+        run: uv run --no-sync python -X warn_default_encoding -m pytest -v python/tests/test_backends.py python/tests/test_tpu.py
+      - name: The kernel coverage script (NVIDIA's Triton kernels), a unit of each kind, every kernel (the Kaggle correctness notebook runs it all)
+        # catches the script breaking before a GPU session needs it; size- and dimension-dependent faults need a GPU
+        working-directory: benchmarks
+        env:
+          SIANN_TORCH_DEVICE: cpu
+          TRITON_INTERPRET: "1"
+          SIANN_COVERAGE_SCALE: small
+          SIANN_COVERAGE_ONLY: smoke
+        run: |
+          uv run --no-sync python -X warn_default_encoding -u kernel_coverage.py run --share 1/1
+          uv run --no-sync python -X warn_default_encoding -u kernel_coverage.py merge --shares 1

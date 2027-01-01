@@ -163,6 +163,15 @@ def _beam(q_ptr, x_ptr, links_ptr, entries_ptr, out_ptr, work_ptr, d, width, max
     tl.store(work_ptr + qi * 2 + 1, ndist)
 
 
+def device_rows(x: torch.Tensor) -> torch.Tensor:
+    """``x`` as the kernel reads it: its rows padded with zeros to a multiple of DCH coordinates (zeros change no
+    distance by any metric), ``x`` itself where they already are. On Triton 3.8 the kernel faulted on a T4 at
+    GloVe-100's 100 dimensions and ran at the same vectors padded to 128 (2026-12-26; the cause inside the kernel
+    not found): so it never sees a dimension that is not a multiple of DCH."""
+    pad = (-x.shape[1]) % DCH
+    return x if pad == 0 else torch.nn.functional.pad(x, (0, pad)).contiguous()
+
+
 def blocks(width: int) -> int:
     """The kept set's size in the kernel: ``width`` rounded up to a power of two, 16 at least."""
     return max(16, triton.next_power_of_2(int(width)))
@@ -187,11 +196,16 @@ def search(x: torch.Tensor, links: torch.Tensor, ent: torch.Tensor, q: np.ndarra
     """Each query's k nearest rows of x found (int64, nearest first; -1 where fewer were found), searching
     ``width`` (at least k) candidates wide over the graph's ``links`` (n x degree int32) from ``ent``: its first
     ``count`` (``width`` by default; ``entries``), or more (``cuvs_entries``), the nearest ``width`` of them kept.
+    ``x`` padded to a multiple of DCH coordinates (``device_rows``) where it is not already, the queries with it.
     ``rules``: the early-termination rules as siann's CPU core takes them (Adaptive Beam Search's factor on scores,
     Terminus's (depth, patience, weights), either None for off), checked as siann's CPU search checks them.
     ``work``: also each query's expansions and distances computed, (nq, 2) int64."""
     from ._cpu import GRAPH_STOP_K
-    nq, d = q.shape
+    x = device_rows(x)                      # a copy only where the caller has not padded them (siann's graph has)
+    nq = q.shape[0]
+    if q.shape[1] < x.shape[1]:             # the queries padded with zeros as the rows are
+        q = np.pad(np.asarray(q, dtype=np.float32), ((0, 0), (0, x.shape[1] - q.shape[1])))
+    d = x.shape[1]
     out = torch.empty((nq, k), dtype=torch.int32, device=x.device)
     done = torch.zeros((nq, 2), dtype=torch.int32, device=x.device)
     factor, terminus = rules if rules is not None else (None, None)

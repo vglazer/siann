@@ -171,6 +171,16 @@ pub struct GraphStats {
     pub distances: Vec<u32>,
     pub found_at: Vec<i64>,
     pub expanded: Vec<i64>,
+    /// Where traced: every vector each query computed the distance of, in order, one query's after another's
+    /// (`seen_count[i]` for query i): its id, its distance (the search's score), the hop it was seen during and the
+    /// id of the vector whose expansion reached it (-1 for a starting vector), and whether it entered the best `ef`
+    /// when seen (`seen_kept`). Empty where not traced.
+    pub seen: Vec<i64>,
+    pub seen_distance: Vec<f32>,
+    pub seen_at: Vec<u32>,
+    pub parent: Vec<i64>,
+    pub seen_kept: Vec<bool>,
+    pub seen_count: Vec<u32>,
 }
 
 /// An index searched on the CPU: loaded from a file the siann Python package saved, or built from its parts.
@@ -334,31 +344,31 @@ impl Index {
         Ok(())
     }
 
-    /// Sets the graph search's stopping rule beside its width (`siann::graph::Stop`: its factor on scores; None:
+    /// Sets the graph search's stopping rule beside its width (`siann::graph::DistanceRule`: its factor on scores; None:
     /// the width alone).
-    #[doc(hidden)] // the Python package's: a prototype of Adaptive Beam Search's stop, not part of the crate's API
-    pub fn set_graph_stop(&mut self, factor: Option<f32>) -> Result<(), Error> {
+    #[doc(hidden)] // the Python package's: a prototype of distance-based termination, not part of the crate's API
+    pub fn set_graph_distance_rule(&mut self, factor: Option<f32>) -> Result<(), Error> {
         let (g, _) = self
             .approx
             .as_mut()
             .and_then(|a| a.graph.as_mut())
             .ok_or("the index has no graph")?;
-        g.set_stop(factor.map(|factor| crate::graph::Stop { factor }))?;
+        g.set_distance_rule(factor.map(|factor| crate::graph::DistanceRule { factor }))?;
         Ok(())
     }
 
-    /// Sets the graph search's Terminus rule beside its width (`siann::graph::Graph::set_terminus`; None: off).
+    /// Sets the graph search's rank-based termination beside its width (`siann::graph::Graph::set_rank_rule`; None: off).
     #[doc(hidden)] // the Python package's, as set_graph_stop
-    pub fn set_graph_terminus(
+    pub fn set_graph_rank_rule(
         &mut self,
-        terminus: Option<crate::graph::Terminus>,
+        rank_rule: Option<crate::graph::RankRule>,
     ) -> Result<(), Error> {
         let (g, _) = self
             .approx
             .as_mut()
             .and_then(|a| a.graph.as_mut())
             .ok_or("the index has no graph")?;
-        g.set_terminus(terminus)?;
+        g.set_rank_rule(rank_rule)?;
         Ok(())
     }
 
@@ -456,26 +466,26 @@ impl Index {
                 index.set_graph(&links, degree, ef, half, entries)?;
                 // the search's early termination, as calibration kept it
                 if let Some(f) = g.get("stop").and_then(Value::as_f64) {
-                    index.set_graph_stop(Some(f as f32))?;
+                    index.set_graph_distance_rule(Some(f as f32))?;
                 }
-                // Terminus's patience, depth and weights (a file from siann 3.3 records a patience alone: depth 10,
-                // which is its Patience in Proximity)
+                // the rank-based rule's patience, depth and weights (a file from siann 3.3 records a patience alone:
+                // depth 10)
                 if let Some(p) = g.get("patience").and_then(Value::as_u64) {
                     let depth = g
                         .get("depth")
                         .and_then(Value::as_u64)
-                        .map_or(crate::graph::TERMINUS_DEPTH, |d| d as u32);
+                        .map_or(crate::graph::RANK_DEPTH, |d| d as u32);
                     let decay = g.get("decay").filter(|w| !w.is_null()).map(|w| {
                         let num = |key: &str| {
                             w.get(key).and_then(Value::as_f64).unwrap_or(f64::NAN) as f32
                         };
-                        crate::graph::Decay {
+                        crate::graph::RankWeights {
                             tau: num("tau"),
                             beta: num("beta"),
                             epsilon: num("epsilon"),
                         }
                     });
-                    index.set_graph_terminus(Some(crate::graph::Terminus {
+                    index.set_graph_rank_rule(Some(crate::graph::RankRule {
                         depth,
                         patience: p as u32,
                         decay,
@@ -591,9 +601,9 @@ impl Index {
             .and_then(|a| a.graph.as_ref().map(|g| g.1))
     }
 
-    /// The graph search's early-termination rules, as calibration kept them (None without a graph): Adaptive Beam
-    /// Search ([`crate::Stop`]: a search stops before a candidate whose score is more than its factor times
-    /// the 10th nearest found's; squared distances for L2 and cosine) and Terminus ([`crate::Terminus`]: a
+    /// The graph search's early-termination rules, as calibration kept them (None without a graph): distance-based
+    /// termination ([`crate::DistanceRule`]: a search stops before a candidate whose score is more than its factor times
+    /// the 10th nearest found's; squared distances for L2 and cosine) and rank-based termination ([`crate::RankRule`]: a
     /// search stops after its patience in expansions in a row without progress among the nearest found); either,
     /// both or neither. [`Index::search_with_rules`] searches by others.
     pub fn graph_rules(&self) -> Option<crate::Rules> {
@@ -639,8 +649,8 @@ impl Index {
     /// As [`Index::search_with`], the graph's search applying `rules` in place of the early-termination rules the
     /// index keeps, where given (as Python's `search(stop=...)`): `Some(Rules::default())` searches by the width
     /// alone; `None` keeps the index's ([`Index::graph_rules`]). Rules apply only where the search takes the graph,
-    /// and are refused where they cannot apply (Adaptive Beam Search's factor below 1 or on the inner product,
-    /// Terminus's patience or depth 0).
+    /// and are refused where they cannot apply (the distance-based rule's factor below 1 or on the inner product,
+    /// the rank-based rule's patience or depth 0).
     pub fn search_with_rules(
         &self,
         queries: &[f32],
@@ -698,9 +708,11 @@ impl Index {
     }
 
     /// Each query's k nearest by the graph's search on the CPU, `ef` candidates wide (the calibrated width where
-    /// None), with the search's work counted ([`GraphStats`]), and where `expanded`, the vectors each query
-    /// expanded. The neighbors are those of `search_with(queries, k, Method::Graph { ef })`.
+    /// None), with the search's work counted ([`GraphStats`]), where `expanded` the vectors each query expanded,
+    /// and where `trace` every vector it computed the distance of. The neighbors are those of
+    /// `search_with(queries, k, Method::Graph { ef })`.
     #[doc(hidden)] // the Python package's Index.graph_stats; not part of the crate's API
+    #[allow(clippy::too_many_arguments)] // the search's settings and what to record
     pub fn graph_stats(
         &self,
         queries: &[f32],
@@ -708,6 +720,7 @@ impl Index {
         ef: Option<usize>,
         expanded: bool,
         rules: Option<crate::graph::Rules>,
+        trace: bool,
     ) -> Result<GraphStats, Error> {
         if k == 0 {
             return Err("k must be positive".into());
@@ -730,7 +743,14 @@ impl Index {
         let kk = k.min(self.n);
         let q = self.as_ranked(queries)?;
         let rules = rules.unwrap_or_else(|| g.rules());
-        let st = g.search_stats_with(&q, kk, ef.unwrap_or(*calibrated).max(kk), rules, expanded)?;
+        let st = g.search_stats_with(
+            &q,
+            kk,
+            ef.unwrap_or(*calibrated).max(kk),
+            rules,
+            expanded,
+            trace,
+        )?;
         let rows: Vec<i64> = st
             .nearest
             .iter()
@@ -749,17 +769,31 @@ impl Index {
                 }
             }
         }
-        let expanded = st
-            .expanded
-            .iter()
-            .map(|&r| self.ids.as_ref().map_or(r as i64, |own| own[r as usize]))
-            .collect();
+        let label = |r: u32| -> i64 {
+            if r == u32::MAX {
+                -1
+            } else {
+                self.ids.as_ref().map_or(r as i64, |own| own[r as usize])
+            }
+        };
+        let expanded = st.expanded.iter().map(|&r| label(r)).collect();
+        let seen = st.seen.iter().map(|s| label(s.id)).collect();
+        let seen_distance = st.seen.iter().map(|s| s.distance).collect();
+        let seen_at = st.seen.iter().map(|s| s.hop).collect();
+        let parent = st.seen.iter().map(|s| label(s.parent)).collect();
+        let seen_kept = st.seen.iter().map(|s| s.kept).collect();
         Ok(GraphStats {
             neighbors: self.label(ranked, scores, nq, kk, k),
             hops: st.hops,
             distances: st.distances,
             found_at,
             expanded,
+            seen,
+            seen_distance,
+            seen_at,
+            parent,
+            seen_kept,
+            seen_count: st.seen_count,
         })
     }
 

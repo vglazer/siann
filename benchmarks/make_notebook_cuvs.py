@@ -99,12 +99,9 @@ downloading SIFT1M (about 500 MB: Colab's network usually takes under a minute).
 back, and download
 `cagra_sift.cuvs` and `cagra_sift_links.npy` (Colab: the file browser on the left; Kaggle: the Output panel).
 """, [
-        code('''
-import os
-
-out = "/kaggle/working" if os.path.isdir("/kaggle/working") else "."     # Kaggle keeps only /kaggle/working
-!python -u cuvs_probe.py --cagra --out {out} --budget {max(20, int(270 - (__import__('time').time() - NB_START)))}
-'''),
+        # Kaggle keeps only /kaggle/working; a shell step, so it runs through the runner like every other command
+        code("!python -u cuvs_probe.py --cagra --out $(test -d /kaggle/working && echo /kaggle/working || echo .) "
+             "--budget " + BUDGET),
     ], [("CAGRA on SIFT1M", 4)])
 
 

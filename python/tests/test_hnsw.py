@@ -41,7 +41,7 @@ def recall(found: np.ndarray, truth: np.ndarray) -> float:
     return float(np.mean([len(set(a) & set(t)) / 10 for a, t in zip(found, truth, strict=True)]))
 
 
-@pytest.mark.parametrize("metric", ["l2", "ip"])
+@pytest.mark.parametrize("metric", ["l2", "ip", "l1", "linf"])
 def test_siann_finds_what_faiss_finds_at_the_same_width(metric):
     index = siann.Index.from_hnsw(FILES / f"hnsw_{metric}.faiss", metric, 0.9, calibration_queries=Q[:200],
                                   stop="none")
@@ -70,9 +70,9 @@ def test_from_a_file_calibrated_and_planned():
 
 
 def test_saved_loaded_and_served_from_rust_with_its_layers_and_rule(tmp_path):
-    index = siann.Index.from_hnsw(FILES / "hnsw_l2.faiss", "l2", 0.95, calibration_queries=Q[:200], stop="terminus")
+    index = siann.Index.from_hnsw(FILES / "hnsw_l2.faiss", "l2", 0.95, calibration_queries=Q[:200], stop="rank")
     g = index._ivf.graph
-    assert g.terminus is not None
+    assert g.rank_rule is not None
     found = index.search(Q, 10, path="cpu-graph").indices
     path = tmp_path / "i.siann"
     index.save(path)
@@ -131,6 +131,18 @@ def test_files_from_several_faiss_versions(path):
     assert recall(index.search(Q[200:], 10, path="cpu-graph").indices, truth) >= 0.95 - 0.03
 
 
+def test_an_index_hnsw_cagra_at_float16_is_read_exactly(tmp_path):
+    """FAISS's IndexHNSWCagra at Float16 (its vectors in FAISS's scalar quantizer at QT_fp16) is read as float32,
+    exactly: the float16 values themselves, as FAISS's own reconstruction gives them."""
+    from siann._faiss import read_hnsw
+    h = read_hnsw(FILES / "cagra_fp16.faiss")
+    assert h["dtype"] == "float16" and h["layers"] is not None        # base_level_only off: HNSW's upper layers
+    np.testing.assert_array_equal(h["x"].astype(np.float16).astype(np.float32), h["x"])
+    pytest.importorskip("faiss")
+    np.testing.assert_array_equal(h["x"], faiss_vectors(FILES / "cagra_fp16.faiss", tmp_path)["x"])
+    assert siann.Index.from_hnsw(FILES / "cagra_fp16.faiss", "l2", 0.9).n == len(h["x"])
+
+
 def test_the_errors(tmp_path):
     with pytest.raises(TypeError, match="not a FAISS HNSW index"):
         siann.Index.from_hnsw(FILES / "flat.faiss", "l2", 0.9)
@@ -140,8 +152,6 @@ def test_the_errors(tmp_path):
         siann.Index.from_hnsw(FILES / "sq.faiss", "l2", 0.9)
     with pytest.raises(ValueError, match="metric must be one of"):
         siann.Index.from_hnsw(FILES / "hnsw_l2.faiss", "hamming", 0.9)
-    with pytest.raises(TypeError, match="IndexHNSWCagra at float16, whose vectors are stored compressed"):
-        siann.Index.from_hnsw(FILES / "cagra_fp16.faiss", "l2", 0.9)
     cut = tmp_path / "cut.faiss"
     cut.write_bytes((FILES / "hnsw_l2.faiss").read_bytes()[:100_000])
     with pytest.raises(ValueError, match="ends early"):
@@ -219,13 +229,13 @@ def test_to_hnsw_writes_faiss_s_own_file_back(tmp_path):
     assert h["ef_search"] == out["ef_search"] and np.array_equal(h["links"], read_hnsw(FILES / "hnsw_l2.faiss")["links"])
 
 
-@pytest.mark.parametrize("metric", ["l2", "ip", "cosine"])
+@pytest.mark.parametrize("metric", ["l2", "ip", "cosine", "l1", "linf"])
 def test_to_hnsw_writes_a_siann_graph_as_index_hnsw_cagra(metric, tmp_path):
     """A graph siann built, written by to_hnsw as FAISS's IndexHNSWCagra (layer 0 alone): read back by siann with the
     same links and vectors (cosine as inner product over the normalized vectors), and searched as well."""
     index = siann.Index(X, metric, recall=0.95, kind="graph", calibration_queries=Q[:200], stop="none")
     out = index.to_hnsw(tmp_path / "g.faiss")
-    assert out["format"] == "IndexHNSWCagra" and out["metric"] == ("l2" if metric == "l2" else "ip")
+    assert out["format"] == "IndexHNSWCagra" and out["metric"] == {"cosine": "ip"}.get(metric, metric)
     h = read_hnsw(tmp_path / "g.faiss")
     g = index._ivf.graph
     assert h["kind"] == "IndexHNSWCagra" and h["layers"] is None and np.array_equal(h["links"], g.links())
@@ -235,7 +245,7 @@ def test_to_hnsw_writes_a_siann_graph_as_index_hnsw_cagra(metric, tmp_path):
     assert recall(back.search(Q[200:], 10, path="cpu-graph").indices, truth) >= 0.95 - 0.03
 
 
-def test_to_hnsw_keeps_ids_merges_first_and_refuses_what_faiss_cannot_hold(tmp_path):
+def test_to_hnsw_keeps_ids_merges_first_and_refuses_an_index_without_a_graph(tmp_path):
     index = siann.Index.from_hnsw(FILES / "hnsw_idmap_l2.faiss", "l2", 0.9, calibration_queries=Q[:200], stop="none")
     out = index.to_hnsw(tmp_path / "ids.faiss")
     assert out["ids"] and np.array_equal(read_hnsw(tmp_path / "ids.faiss")["ids"], 1_000_000 + 7 * np.arange(500))
@@ -243,8 +253,6 @@ def test_to_hnsw_keeps_ids_merges_first_and_refuses_what_faiss_cannot_hold(tmp_p
     grown.add(X[1500:])
     grown.to_hnsw(tmp_path / "grown.faiss")                           # merged first: every vector written
     assert len(read_hnsw(tmp_path / "grown.faiss")["x"]) == len(X)
-    with pytest.raises(ValueError, match="take L2 and inner product"):
-        siann.Index(X, "l1", recall=0.9, kind="graph").to_hnsw(tmp_path / "l1.faiss")
     with pytest.raises(ValueError, match="has none"):
         siann.Index(X, "l2").to_hnsw(tmp_path / "exact.faiss")
 
@@ -265,6 +273,23 @@ np.savez(out, found=f.search(np.load(queries), 10)[1], kind=kind, base=base)
 """
 
 
+FAISS_VECTORS = """
+import sys, numpy as np, faiss
+owner = faiss.read_index(sys.argv[1])
+f = faiss.downcast_index(owner)
+np.savez(sys.argv[2], x=f.reconstruct_n(0, f.ntotal), base=bool(getattr(f, "base_level_only", False)))
+"""
+
+
+def faiss_vectors(path, tmp_path) -> dict:
+    """The vectors FAISS reconstructs from a file, and its base_level_only, in a process of its own (as above)."""
+    import subprocess
+    import sys
+    subprocess.run([sys.executable, "-c", FAISS_VECTORS, str(path), str(tmp_path / "v.npz")], check=True)
+    with np.load(tmp_path / "v.npz") as r:
+        return {"x": r["x"], "base": bool(r["base"])}
+
+
 def faiss_search(path, queries: np.ndarray, ef: int, tmp_path) -> dict:
     import subprocess
     import sys
@@ -275,22 +300,24 @@ def faiss_search(path, queries: np.ndarray, ef: int, tmp_path) -> dict:
         return {"found": r["found"], "kind": str(r["kind"]), "base": bool(r["base"])}
 
 
-@pytest.mark.parametrize("source", ["hnsw", "siann", "ids"])
-def test_faiss_reads_and_searches_what_to_hnsw_writes(source, tmp_path):
+@pytest.mark.parametrize("source, metric", [("hnsw", "l2"), ("siann", "l2"), ("ids", "l2"), ("hnsw", "l1"),
+                                            ("siann", "l1")])
+def test_faiss_reads_and_searches_what_to_hnsw_writes(source, metric, tmp_path):
     """With FAISS installed: FAISS reads each file to_hnsw writes and searches it (in a process of its own). FAISS's
     search of its own graph written back finds what it found before; of a siann graph (IndexHNSWCagra, from random
     entries, so not siann's exact results), the recall siann's own search reaches; with ids, it answers in them."""
     pytest.importorskip("faiss")
     if source == "hnsw":
-        index = siann.Index.from_hnsw(FILES / "hnsw_l2.faiss", "l2", 0.95, calibration_queries=Q[:200], stop="none")
+        index = siann.Index.from_hnsw(FILES / f"hnsw_{metric}.faiss", metric, 0.95, calibration_queries=Q[:200],
+                                      stop="none")
     elif source == "siann":
-        index = siann.Index(X, "l2", recall=0.95, kind="graph", calibration_queries=Q[:200], stop="none")
+        index = siann.Index(X, metric, recall=0.95, kind="graph", calibration_queries=Q[:200], stop="none")
     else:
         index = siann.Index.from_hnsw(FILES / "hnsw_idmap_l2.faiss", "l2", 0.95, calibration_queries=Q[:200],
                                       stop="none")
     index.to_hnsw(tmp_path / "f.faiss")
     if source == "hnsw":
-        assert np.array_equal(faiss_search(tmp_path / "f.faiss", Q, 24, tmp_path)["found"], FOUND["l2_ids24"])
+        assert np.array_equal(faiss_search(tmp_path / "f.faiss", Q, 24, tmp_path)["found"], FOUND[f"{metric}_ids24"])
         return
     r = faiss_search(tmp_path / "f.faiss", Q[200:], 0, tmp_path)
     if index._ivf.graph.layers is None:                              # a CAGRA graph: IndexHNSWCagra, layer 0 alone
@@ -318,7 +345,7 @@ def test_from_hnsw_keeps_a_short_graph_on_request(monkeypatch):
 
 
 @pytest.mark.skipif(not _backends.get("mlx").available(), reason="no Apple GPU (MLX)")
-@pytest.mark.parametrize("metric", ["l2", "ip"])
+@pytest.mark.parametrize("metric", ["l2", "ip", "l1", "linf"])
 def test_layer_zero_searched_on_the_gpu(metric, tmp_path):
     """siann's GPU search takes an HNSW graph's layer 0 from spread starting nodes, its 24 links (M 12) padded to 32
     with empty slots, which change nothing (64 finds the same); calibrated on its own, saved, loaded."""

@@ -13,7 +13,7 @@ Each probe's budget is what is left of the notebook's 5 minutes when it starts.
 import json
 from pathlib import Path
 
-from notebook_cells import BUDGET, Steps, notebook
+from notebook_cells import BUDGET, Steps, lock_versions, notebook
 
 HERE = Path(__file__).parent
 
@@ -27,21 +27,58 @@ for var in ("TPU_ACCELERATOR_TYPE", "TPU_NAME", "COLAB_TPU_ADDR"):
     print(var, os.environ.get(var))
 print("accelerator devices:", sorted(f for f in os.listdir("/dev") if f.startswith(("accel", "vfio"))))
 '''
-JAX_INSTALL = '''
-# JAX for TPUs (Colab's TPU runtimes come with it; reinstalled only if it cannot see the TPU)
+_PLATFORM = json.loads((Path(__file__).parent / "platforms.json").read_text(encoding="utf-8"))
+PINS = {k: _PLATFORM[k] for k in ("python", "torch", "jax", "torch_tpu")}
+LOCKED = lock_versions("numpy")      # every other package the TPU notebooks use, at uv.lock's exact version
+# the versions every run of siann's uses (benchmarks/platforms.json), installed before anything imports them
+PLATFORM_INSTALL = f'''
+# the versions every run of siann's uses (benchmarks/platforms.json): Colab's Python checked (it cannot be changed
+# there); PyTorch (CPU build, as TorchTPU uses), JAX with its TPU build and TorchTPU installed where they differ
 import subprocess
 import sys
+from importlib import metadata
+
+PLATFORM = {PINS!r}
+if f"{{sys.version_info[0]}}.{{sys.version_info[1]}}" != PLATFORM["python"]:
+    raise RuntimeError(f"siann's runs use Python {{PLATFORM['python']}}; this runtime has {{sys.version.split()[0]}}: "
+                       "update benchmarks/platforms.json (and every run with it)")
+
+
+def version(name):
+    try:
+        return metadata.version(name).split("+")[0]
+    except metadata.PackageNotFoundError:
+        return None
+
+
+PLATFORM.update({LOCKED!r})
+for name, spec, extra in ((n, f"{{n}}=={{v}}", []) for n, v in {LOCKED!r}.items()):
+    if version(name) != PLATFORM[name]:
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", spec, *extra], check=False)
+    if version(name) != PLATFORM[name]:
+        raise RuntimeError(f"{{name}} {{version(name)}} installed, {{PLATFORM[name]}} wanted (uv.lock)")
+for name, spec, extra in (("torch", f"torch=={{PLATFORM['torch']}}", ["--index-url", "https://download.pytorch.org/whl/cpu"]),
+                          ("jax", f"jax[tpu]=={{PLATFORM['jax']}}", []),
+                          ("torch_tpu", f"torch_tpu=={{PLATFORM['torch_tpu']}}",
+                           ["--extra-index-url", "https://download.pytorch.org/whl/cpu"])):
+    if version(name) != PLATFORM[name]:
+        print(f"{{name}} {{version(name)}} here; installing {{PLATFORM[name]}}", flush=True)
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", spec, *extra], check=False)
+    if version(name) != PLATFORM[name]:
+        raise RuntimeError(f"{{name}} {{version(name)}} installed, {{PLATFORM[name]}} wanted (benchmarks/platforms.json)")
+print("Python", sys.version.split()[0], "| PyTorch", version("torch"), "| JAX", version("jax"), "| TorchTPU",
+      version("torch_tpu"), ": the versions every run of siann's uses", flush=True)
+'''
+JAX_INSTALL = PLATFORM_INSTALL + '''
+# JAX can see the TPU (installed at the pinned version above)
 
 r = subprocess.run([sys.executable, "-c", "import jax; print(jax.__version__, jax.devices())"], check=False,
                    capture_output=True, text=True, encoding="utf-8")
 if "Tpu" not in r.stdout and "TPU" not in r.stdout:
-    print("JAX cannot see a TPU:", (r.stdout + r.stderr).strip().splitlines()[-1:] or "?")
-    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-U", "jax[tpu]"], check=False)
-    r = subprocess.run([sys.executable, "-c", "import jax; print(jax.__version__, jax.devices())"], check=False,
-                       capture_output=True, text=True, encoding="utf-8")
+    print("JAX cannot see a TPU:", (r.stdout + r.stderr).strip().splitlines()[-1:] or "?", flush=True)
 print((r.stdout + r.stderr).strip())
 '''
-TORCH_INSTALL = '''
+TORCH_INSTALL = PLATFORM_INSTALL + '''
 # TorchTPU (validated on TPU v5e, v5p, v6e and v7); where it cannot run here, PyTorch/XLA if the runtime has it
 import subprocess
 import sys
@@ -55,10 +92,8 @@ def works(stmt):
 TPU = "import torch\\ntry:\\n    import torch_tpu\\nexcept ImportError:\\n    pass\\ntorch.ones(1, device='tpu')"
 ok, why = works(TPU)
 if not ok:
-    r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "psutil", "torch_tpu",
-                        "--extra-index-url", "https://download.pytorch.org/whl/cpu"],
+    r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "psutil"],   # TorchTPU's at the pinned version above
                        check=False, capture_output=True, text=True, encoding="utf-8")
-    print("torch_tpu", "installed" if r.returncode == 0 else "not installed: " + (r.stderr.strip().splitlines() or ["?"])[-1])
     ok, why = works(TPU)
 print("TorchTPU", "works" if ok else f"does not work here: {why}")
 if not ok:

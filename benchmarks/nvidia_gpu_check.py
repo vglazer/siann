@@ -25,16 +25,19 @@ from pathlib import Path
 import numpy as np
 
 WORK = Path("gpu_check")
+COVERAGE_SHARES = 2           # kernel_coverage.py's shares, one per T4 (Kaggle's GPU T4 x2)
+DATASETS = ("glove", "sift")   # the record passes only with every one checked (the notebook checks them side by side)
 DEVICE = __import__("os").environ.get("SIANN_CHECK_DEVICE", "cuda")      # "cpu" for a dry run through the interpreter
 SIZE = int(__import__("os").environ.get("SIANN_CHECK_N", "0"))            # the first SIZE vectors (0: all)
 QUERIES = int(__import__("os").environ.get("SIANN_CHECK_Q", "1000"))
 WIDTHS = tuple(int(w) for w in __import__("os").environ.get(
     "SIANN_CHECK_WIDTHS", "10,16,37,64,100,128,160,200,257,332,500,700,1000").split(","))
-LIMIT = 90               # seconds for one width's search, every query (its compilation included)
+LIMIT = 180              # seconds for one width: loading the graph, compiling, the GPU search and the CPU's (runs vary up to 2x)
 TOLERANCE = 0.03
 COMPARABLE = 32          # the width from which the GPU's and the CPU's recalls are compared
-# what the platform ran when siann's GPU kernels were last verified there (the GPU sessions facts)
-EXPECTED = {"triton": "3.6.0", "torch": "2.11"}
+# the versions every run of siann's uses (platforms.json, written beside this script by the notebook)
+_PLATFORM = json.loads((Path(__file__).parent / "platforms.json").read_text(encoding="utf-8"))
+EXPECTED = {k: _PLATFORM[k] for k in ("torch", "triton", "cuvs")}
 KERNELS = ("triton_graph.py", "triton_kernels.py", "ivf_triton.py")
 
 
@@ -56,8 +59,8 @@ def versions() -> None:
     found["gpu"] = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "none"
     for k, v in found.items():
         want = EXPECTED.get(k)
-        note = "" if want is None else (" (as expected)" if v.startswith(want) else f" (DIFFERS: expected {want}: "
-                                        "update the GPU sessions facts, and the container to match)")
+        note = "" if want is None else (" (as expected)" if v.startswith(want) else f" (DIFFERS: expected {want}, "
+                                        "benchmarks/platforms.json)")
         print(f"{k}: {v}{note}", flush=True)
 
 
@@ -101,7 +104,7 @@ def search_one(name: str, width: int) -> None:
     d = np.load(WORK / f"{name}.npz")
     xb, xq, links, truth, metric = d["xb"], d["xq"], d["links"], d["truth"], str(d["metric"])
     t = time.time()
-    found = tg.search(torch.from_numpy(xb).to(DEVICE), torch.from_numpy(links).to(DEVICE),
+    found = tg.search(torch.from_numpy(np.array(xb)).to(DEVICE), torch.from_numpy(np.array(links)).to(DEVICE),
                       tg.entries(len(xb), width, DEVICE), xq, 10, width, metric)
     seconds = time.time() - t
     cpu = np.asarray(graph_candidates(xb, np.ascontiguousarray(links, dtype=np.int64), metric, xq, 10, width))[:, :10]
@@ -121,10 +124,7 @@ def check(name: str) -> None:
         results.append(r)
         ok = r.get("pass", False)
         print(f"{stamp()} {name} width {width:4d}: {'pass' if ok else 'FAIL'}: {r.get('why', '')}", flush=True)
-    path = WORK / "results.json"
-    done = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    done[name] = results
-    path.write_text(json.dumps(done, indent=1), encoding="utf-8")
+    save_results(name, results)
     print(f"{stamp()} {name}: {sum(r.get('pass', False) for r in results)} of {len(results)} widths pass", flush=True)
     if not all(r.get("pass", False) for r in results):
         sys.exit(1)                           # a failing width fails the step, so the summary shows it
@@ -152,19 +152,55 @@ def _limited(name: str, width: int) -> dict:
     return res
 
 
+def save_results(name: str, results: list[dict]) -> None:
+    """One dataset's widths, in a file of its own: the datasets are checked side by side, one per GPU, and a file
+    they shared (read, updated, written) could lose one's results."""
+    WORK.mkdir(exist_ok=True)
+    (WORK / f"results_{name}.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
+
+
+def load_results() -> tuple[dict, bool]:
+    """Every dataset's widths, and whether the record may pass: every dataset in DATASETS checked, every width passed
+    (a dataset missing, its check never finished, fails the record rather than leaving it out)."""
+    results = {name: json.loads((WORK / f"results_{name}.json").read_text(encoding="utf-8"))
+               for name in DATASETS if (WORK / f"results_{name}.json").exists()}
+    passed = set(results) == set(DATASETS) and all(r.get("pass", False) for rs in results.values() for r in rs)
+    return results, passed
+
+
+def coverage() -> tuple[bool, str]:
+    """Whether kernel_coverage.py's runs on this machine (written beside this script by the notebook) all ran and
+    passed: the CPU against siann's NumPy reference (the anchor), then the NVIDIA shares against the CPU. The record
+    passes only with both: every CPU path, and every Triton kernel at odd dimensions."""
+    try:
+        import kernel_coverage
+        cpu_passed, cpu_lines = kernel_coverage.summary(1, "cpu")
+        gpu_passed, gpu_lines = kernel_coverage.summary(COVERAGE_SHARES, "nvidia")
+    except (ImportError, SystemExit) as e:                    # not written, or a share's results missing
+        print(f"{stamp()} coverage not run: {e}", flush=True)
+        return False, "not run"
+    how = f"{cpu_lines[-1]}; {gpu_lines[-1]}"
+    print(f"{stamp()} {how}", flush=True)
+    return cpu_passed and gpu_passed, how
+
+
 def record(commit: str, build_name: str) -> None:
     import siann
 
     import torch
     import triton
-    results = json.loads((WORK / "results.json").read_text(encoding="utf-8"))
-    passed = all(r.get("pass", False) for rs in results.values() for r in rs)
+    results, passed = load_results()
+    if set(results) != set(DATASETS):
+        print(f"{stamp()} not checked: {', '.join(sorted(set(DATASETS) - set(results)))}", flush=True)
+    covered, how = coverage()
+    passed = passed and covered
     where = Path(siann.__file__).parent
     entry = {"commit": commit, "build": build_name, "date": time.strftime("%Y-%m-%d", time.gmtime()),
              "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "none (a dry run)",
              "triton": triton.__version__,
              "outcome": "pass" if passed else "fail",
-             "evidence": f"make_notebook_nvidia_check.py: {', '.join(results)}; widths {list(WIDTHS)}"}
+             "evidence": f"make_notebook_nvidia_check.py: {', '.join(results)}; widths {list(WIDTHS)}; "
+                         f"kernel_coverage.py: {how}"}
     files = {f"python/siann/{k}": [{"sha256": hashlib.sha256((where / k).read_bytes()).hexdigest(), **entry}]
              for k in KERNELS}
     print(f"{stamp()} outcome: {entry['outcome']}; the record to add to benchmarks/results/gpu_verified.json:", flush=True)

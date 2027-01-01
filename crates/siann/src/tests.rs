@@ -4,7 +4,7 @@
 
 use super::elem::widen_half;
 use super::flat::Flat;
-use super::graph::{ENTRIES, FEW_ENTRIES, Graph, Layers, Rows, Stop};
+use super::graph::{DistanceRule, ENTRIES, FEW_ENTRIES, Graph, Layers, Rows};
 use super::ivf::{Ivf, Stored};
 use super::kernels::TopK;
 use super::metric::{Kind, score};
@@ -332,7 +332,7 @@ fn counting_a_graph_search_changes_nothing_it_finds() {
 fn the_distance_rule_only_stops_a_search_earlier() {
     // with the rule, a search takes the plain search's steps until it stops: never more distances at the same
     // width, the same search where the rule never fires, and at k = 1 a search measured against the 10th found
-    // (STOP_K) as at k = 10; the inner product (scores, not distances) and factors below 1 are refused
+    // (REFERENCE_RANK) as at k = 10; the inner product (scores, not distances) and factors below 1 are refused
     let (n, d, deg) = (1500, 8, 24);
     let x = data(n, d, 21);
     let q = data(60, d, 22);
@@ -356,17 +356,28 @@ fn the_distance_rule_only_stops_a_search_earlier() {
         .unwrap();
         let plain = g.search_stats(&q, 10, 64, false).unwrap();
         if matches!(kind, Kind::Ip) {
-            assert!(g.set_stop(Some(Stop { factor: 1.1 })).is_err());
+            assert!(
+                g.set_distance_rule(Some(DistanceRule { factor: 1.1 }))
+                    .is_err()
+            );
             continue;
         }
-        assert!(g.set_stop(Some(Stop { factor: 0.5 })).is_err());
-        assert!(g.set_stop(Some(Stop { factor: f32::NAN })).is_err());
-        g.set_stop(Some(Stop { factor: 1e30 })).unwrap();
+        assert!(
+            g.set_distance_rule(Some(DistanceRule { factor: 0.5 }))
+                .is_err()
+        );
+        assert!(
+            g.set_distance_rule(Some(DistanceRule { factor: f32::NAN }))
+                .is_err()
+        );
+        g.set_distance_rule(Some(DistanceRule { factor: 1e30 }))
+            .unwrap();
         let never = g.search_stats(&q, 10, 64, false).unwrap();
         assert_eq!(never.nearest, plain.nearest);
         assert_eq!(never.distances, plain.distances);
-        g.set_stop(Some(Stop { factor: 1.02 })).unwrap();
-        assert_eq!(g.stop(), Some(Stop { factor: 1.02 }));
+        g.set_distance_rule(Some(DistanceRule { factor: 1.02 }))
+            .unwrap();
+        assert_eq!(g.distance_rule(), Some(DistanceRule { factor: 1.02 }));
         let ruled = g.search_stats(&q, 10, 64, false).unwrap();
         assert!(
             ruled
@@ -381,7 +392,7 @@ fn the_distance_rule_only_stops_a_search_earlier() {
         for i in 0..60 {
             assert_eq!(one.nearest[i], ruled.nearest[i * 10]);
         }
-        g.set_stop(None).unwrap();
+        g.set_distance_rule(None).unwrap();
         assert_eq!(
             g.search_stats(&q, 10, 64, false).unwrap().nearest,
             plain.nearest
@@ -414,10 +425,10 @@ fn rule_graph(kind: Kind, seed: u64) -> (Graph, Vec<f32>) {
     (g, q)
 }
 
-/// Terminus with a step weight at its default depth (Patience in Proximity).
-fn steps(patience: u32) -> super::graph::Terminus {
-    super::graph::Terminus {
-        depth: super::graph::TERMINUS_DEPTH,
+/// Rank-based termination with a step weight at its default depth.
+fn steps(patience: u32) -> super::graph::RankRule {
+    super::graph::RankRule {
+        depth: super::graph::RANK_DEPTH,
         patience,
         decay: None,
     }
@@ -431,8 +442,8 @@ fn leaving_out_candidates_beyond_the_rules_bound_changes_nothing() {
         let (mut g, q) = rule_graph(kind, 31);
         for factor in [1.0, 1.02, 1.1, 1.5] {
             for patience in [None, Some(3)] {
-                g.set_stop(Some(Stop { factor })).unwrap();
-                g.set_terminus(patience.map(steps)).unwrap();
+                g.set_distance_rule(Some(DistanceRule { factor })).unwrap();
+                g.set_rank_rule(patience.map(steps)).unwrap();
                 g.set_prune(false);
                 let full = g.search_stats(&q, 10, 64, true).unwrap();
                 g.set_prune(true);
@@ -447,19 +458,19 @@ fn leaving_out_candidates_beyond_the_rules_bound_changes_nothing() {
 
 #[test]
 fn terminus_only_stops_a_search_earlier() {
-    // with Terminus (here its step weight at depth 10, Patience in Proximity), a search takes the plain search's steps until it stops: never more distances at
+    // with rank-based termination (here its step weight at depth 10), a search takes the plain search's steps until it stops: never more distances at
     // the same width, the same search where it never fires, fewer distances overall where it does; any score,
     // the inner product's included; a patience of 0 is refused; with the distance rule too, never more than either
     for kind in [Kind::L2, Kind::L1, Kind::Linf, Kind::Ip] {
         let (mut g, q) = rule_graph(kind, 41);
         let plain = g.search_stats(&q, 10, 64, false).unwrap();
-        assert!(g.set_terminus(Some(steps(0))).is_err());
-        g.set_terminus(Some(steps(1_000_000))).unwrap();
+        assert!(g.set_rank_rule(Some(steps(0))).is_err());
+        g.set_rank_rule(Some(steps(1_000_000))).unwrap();
         let never = g.search_stats(&q, 10, 64, false).unwrap();
         assert_eq!(never.nearest, plain.nearest);
         assert_eq!(never.distances, plain.distances);
-        g.set_terminus(Some(steps(2))).unwrap();
-        assert_eq!(g.terminus(), Some(steps(2)));
+        g.set_rank_rule(Some(steps(2))).unwrap();
+        assert_eq!(g.rank_rule(), Some(steps(2)));
         let patient = g.search_stats(&q, 10, 64, false).unwrap();
         assert!(
             patient
@@ -470,9 +481,10 @@ fn terminus_only_stops_a_search_earlier() {
         );
         assert!(patient.distances.iter().sum::<u32>() < plain.distances.iter().sum::<u32>());
         if !matches!(kind, Kind::Ip) {
-            g.set_stop(Some(Stop { factor: 1.02 })).unwrap();
+            g.set_distance_rule(Some(DistanceRule { factor: 1.02 }))
+                .unwrap();
             let both = g.search_stats(&q, 10, 64, false).unwrap();
-            g.set_terminus(None).unwrap();
+            g.set_rank_rule(None).unwrap();
             let rule = g.search_stats(&q, 10, 64, false).unwrap();
             assert!(
                 both.distances
@@ -486,9 +498,9 @@ fn terminus_only_stops_a_search_earlier() {
                     .zip(&patient.distances)
                     .all(|(a, b)| a <= b)
             );
-            g.set_stop(None).unwrap();
+            g.set_distance_rule(None).unwrap();
         }
-        g.set_terminus(None).unwrap();
+        g.set_rank_rule(None).unwrap();
         assert_eq!(
             g.search_stats(&q, 10, 64, false).unwrap().nearest,
             plain.nearest
@@ -504,14 +516,14 @@ fn terminus_waits_longer_for_a_deeper_change_and_stops_sooner_on_a_higher_thresh
     let total = |s: &super::graph::Stats| s.distances.iter().sum::<u32>();
     for kind in [Kind::L2, Kind::Ip] {
         let (mut g, q) = rule_graph(kind, 61);
-        let at = |g: &mut Graph, t: super::graph::Terminus| {
-            g.set_terminus(Some(t)).unwrap();
+        let at = |g: &mut Graph, t: super::graph::RankRule| {
+            g.set_rank_rule(Some(t)).unwrap();
             g.search_stats(&q, 10, 64, false).unwrap()
         };
         let shallow = at(&mut g, steps(3));
         let deep = at(
             &mut g,
-            super::graph::Terminus {
+            super::graph::RankRule {
                 depth: 32,
                 ..steps(3)
             },
@@ -523,10 +535,10 @@ fn terminus_waits_longer_for_a_deeper_change_and_stops_sooner_on_a_higher_thresh
                 .all(|(a, b)| a >= b)
         );
         assert!(total(&deep) > total(&shallow));
-        let decay = |epsilon| super::graph::Terminus {
-            depth: super::graph::TERMINUS_DEPTH,
+        let decay = |epsilon| super::graph::RankRule {
+            depth: super::graph::RANK_DEPTH,
             patience: 3,
-            decay: Some(super::graph::Decay {
+            decay: Some(super::graph::RankWeights {
                 tau: 1.8,
                 beta: 0.5,
                 epsilon,
@@ -547,24 +559,24 @@ fn terminus_waits_longer_for_a_deeper_change_and_stops_sooner_on_a_higher_thresh
             (1.8, 0.5, -0.1),
             (f32::NAN, 0.5, 0.1),
         ] {
-            let t = super::graph::Terminus {
-                decay: Some(super::graph::Decay {
+            let t = super::graph::RankRule {
+                decay: Some(super::graph::RankWeights {
                     tau: bad.0,
                     beta: bad.1,
                     epsilon: bad.2,
                 }),
                 ..steps(3)
             };
-            assert!(g.set_terminus(Some(t)).is_err());
+            assert!(g.set_rank_rule(Some(t)).is_err());
         }
         assert!(
-            g.set_terminus(Some(super::graph::Terminus {
+            g.set_rank_rule(Some(super::graph::RankRule {
                 depth: 0,
                 ..steps(3)
             }))
             .is_err()
         );
-        g.set_terminus(None).unwrap();
+        g.set_rank_rule(None).unwrap();
     }
 }
 
@@ -846,31 +858,36 @@ fn rules_given_for_a_search_are_the_graphs_rules_for_that_search() {
     // graph; the graph's own rules are untouched; rules it cannot apply are refused
     let (mut g, q) = rule_graph(Kind::L2, 51);
     let given = super::graph::Rules {
-        stop: Some(Stop { factor: 1.2 }),
-        terminus: Some(steps(4)),
+        distance_rule: Some(DistanceRule { factor: 1.2 }),
+        rank_rule: Some(steps(4)),
     };
-    let with = g.search_stats_with(&q, 10, 64, given, false).unwrap();
+    let with = g
+        .search_stats_with(&q, 10, 64, given, false, false)
+        .unwrap();
     assert_eq!(g.rules(), super::graph::Rules::default());
-    g.set_stop(given.stop).unwrap();
-    g.set_terminus(given.terminus).unwrap();
+    g.set_distance_rule(given.distance_rule).unwrap();
+    g.set_rank_rule(given.rank_rule).unwrap();
     let set = g.search_stats(&q, 10, 64, false).unwrap();
     assert_eq!(with.nearest, set.nearest);
     assert_eq!(with.distances, set.distances);
     let off = g
-        .search_stats_with(&q, 10, 64, super::graph::Rules::default(), false)
+        .search_stats_with(&q, 10, 64, super::graph::Rules::default(), false, false)
         .unwrap();
     assert!(off.distances.iter().sum::<u32>() >= set.distances.iter().sum::<u32>());
     let bad = super::graph::Rules {
-        stop: None,
-        terminus: Some(steps(0)),
+        distance_rule: None,
+        rank_rule: Some(steps(0)),
     };
-    assert!(g.search_stats_with(&q, 10, 64, bad, false).is_err());
+    assert!(g.search_stats_with(&q, 10, 64, bad, false, false).is_err());
     let (ip, q2) = rule_graph(Kind::Ip, 52);
     let abs = super::graph::Rules {
-        stop: Some(Stop { factor: 1.1 }),
-        terminus: None,
+        distance_rule: Some(DistanceRule { factor: 1.1 }),
+        rank_rule: None,
     };
-    assert!(ip.search_stats_with(&q2, 10, 64, abs, false).is_err());
+    assert!(
+        ip.search_stats_with(&q2, 10, 64, abs, false, false)
+            .is_err()
+    );
 }
 
 #[test]

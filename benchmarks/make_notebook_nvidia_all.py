@@ -39,6 +39,17 @@ if not works("import cupy; from cuvs.neighbors import cagra"):
     print("cuVS missing: installing it", flush=True)
     pip_within(f"cuvs-cu{cuda}", f"cupy-cuda{cuda}x", "--extra-index-url=https://pypi.nvidia.com", timeout=120)
 print("cuVS", "works" if works("import cupy; from cuvs.neighbors import cagra") else "does not work")
+# CuPy and cuVS at the versions every run of siann's uses (benchmarks/platforms.json, written into INSTALL as PLATFORM)
+for _mod in ("cupy", "cuvs"):
+    _want = globals().get("PLATFORM", {}).get(_mod)
+    try:
+        _have = __import__(_mod).__version__
+    except Exception as _e:  # noqa: BLE001 (the message says what failed)
+        _have = f"not importable ({type(_e).__name__})"
+    if _want and not str(_have).startswith(_want):
+        raise RuntimeError(f"{_mod} {_have} here, {_want} wanted (benchmarks/platforms.json): Kaggle's image changed; "
+                           "install the wanted version, or update the file (and every run with it)")
+    print(_mod, _have, "as benchmarks/platforms.json wants" if _want else "", flush=True)
 '''
 
 
@@ -60,7 +71,7 @@ nvidia_graph.py one after another, each within {RUN_BUDGET // 60} minutes, at si
 then cuVS as siann's plug-in (nvidia_cuvs.py). Copy the whole output back.
 """)
     s.shell("Which GPU", 0, "nvidia-smi --query-gpu=name,memory.total --format=csv")
-    s.code("Install siann and FAISS", 2, install + 'pip("h5py")\n')
+    s.code("Install siann and FAISS", 2, install)
     s.write("timing.py", (HERE / "timing.py").read_text(encoding="utf-8"))
     s.write("provenance.py", (HERE / "provenance.py").read_text(encoding="utf-8"))   # which siann ran
     for name in ("nvidia_exact.py", "nvidia_graph.py", "nvidia_ivf.py", "nvidia_cuvs.py"):

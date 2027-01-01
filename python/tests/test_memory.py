@@ -1,5 +1,5 @@
 """GPU memory: an index too large for the GPU stays on the CPU (and says so), searches split to stay within the
-budget return exactly what one call returns, MLX's cache cap leaves a lower cap of the program's own, and the engine
+budget (which follows the memory free on NVIDIA) return exactly what one call returns, MLX's cache cap leaves a lower cap of the program's own, and the engine
 reads the index's vectors in place."""
 import siann
 from siann import _backends, _index, _ivf, _memory
@@ -95,6 +95,34 @@ def test_budget_follows_the_working_set(monkeypatch):
     assert _memory.budget("mlx") == 2 << 30                           # a quarter of 8 GB
     monkeypatch.setattr(_memory, "working_set", lambda backend: None)
     assert _memory.budget("mlx") == _memory.GPU_BUDGET and _memory.fits(1 << 50, "mlx")
+
+
+def test_budget_follows_the_memory_free_now(monkeypatch):
+    """On NVIDIA the budget is at most half the memory free at the call, read each time (another process on the GPU
+    then gets smaller calls rather than an out-of-memory error); a backend that reports nothing keeps the cap."""
+    torch = _backends.get("torch")
+    monkeypatch.setattr(_memory, "working_set", lambda backend: 16 << 30)
+    free = [None]
+    monkeypatch.setattr(type(torch), "free", lambda self: free[0])
+    assert _memory.budget("torch") == _memory.GPU_BUDGET              # nothing reported: a quarter of 16 GB
+    free[0] = 3 << 30                                                 # another process holds most of the GPU
+    assert _memory.budget("torch") == 3 << 29
+    free[0] = 64 << 30
+    assert _memory.budget("torch") == _memory.GPU_BUDGET              # plenty free: the cap holds
+    free[0] = 0
+    assert _memory.budget("torch") == 1 and _index._exact_tile(1_000_000, "torch") == 1
+    assert _backends.get("mlx").free() is None                        # Apple's GPU: the working set bounds it
+
+
+def test_the_free_reading_counts_pytorch_s_own_cache(monkeypatch):
+    """What PyTorch's allocator holds unused counts as free (siann's next call reuses it)."""
+    torch_mod = pytest.importorskip("torch")
+    backend = _backends.get("torch")
+    monkeypatch.setattr(type(backend), "device", lambda self: "cuda")
+    monkeypatch.setattr(torch_mod.cuda, "mem_get_info", lambda *a: (1 << 30, 16 << 30))
+    monkeypatch.setattr(torch_mod.cuda, "memory_reserved", lambda *a: 5 << 30)
+    monkeypatch.setattr(torch_mod.cuda, "memory_allocated", lambda *a: 2 << 30)
+    assert backend.free() == 4 << 30
 
 
 @mlx_only
