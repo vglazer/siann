@@ -309,9 +309,10 @@ instead, for comparisons with cuVS from the same starts: for a search w wide, no
 rounded up to a multiple of 32, as cuVS rounds its list) is xorshift64(i ^ 0x128394) mod n (cuVS's single-CTA
 search with its default seeding, one node expanded per step, as read in cuVS 26.12), repeats left out, and the
 nearest w begin the search; the GPU searches merge the starts past their width in as they merge an expansion's links.
-Where it pays, the search also stops on distance, by Adaptive Beam Search's condition (Al-Jazzazi et al.): before it
-expands a candidate more than (1 + gamma) times as far as the 10th nearest found so far (the k-th where a search asks
-for more than 10). Al-Jazzazi et al. drop the width and measure against the k-th nearest with gamma tuned for each
+Where it pays, the search also stops on distance, by Adaptive Beam Search's condition (Al-Jazzazi et al., who named
+and analyzed it; NGT's search, Iwasaki and Miyazaki 2018, stops by the same condition, and GGNN's, Groh et al. 2019,
+by an added margin in place of the factor): before it expands a candidate more than (1 + gamma) times as far as the
+10th nearest found so far (the k-th where a search asks for more than 10). Al-Jazzazi et al. drop the width and measure against the k-th nearest with gamma tuned for each
 k. siann keeps the width as a bound, a cap of 1.5 times the calibrated one, and stops on whichever condition comes
 first: without a bound, a search whose candidates lie at nearly the same distance runs long. It measures against
 the 10th so that one gamma, tuned at k = 10, serves every k: measured against the first, a search for one neighbor
