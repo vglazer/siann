@@ -22,7 +22,10 @@ Each graph is saved as cuVS saves it (`cagra.save`, without the vectors: they ar
 record (`cuvs_export.records`), and checked: recall@10 of cuVS's own search (itopk 64) against cuVS's brute force on
 1,000 of the dataset's queries. Written to OUT (/kaggle/working/cuvs_graphs where it exists): `<graph>.cagra` and
 `<graph>.json` (the rows' shape and hash, the metric and transform, cuVS's version and parameters, the build's
-seconds, the check's recall, the file's size and hash). Downloads go to --data, outside the output.
+seconds, the check's recall, the file's size and hash). Downloads go to --data, outside the output. With --searches,
+also `<graph>-searches.npz`: cuVS's single-CTA search of the check's queries (saved beside, as searched) at each
+itopk of SEARCH_ITOPK, its ids and distances, for a reimplementation of that search to be compared with it query by
+query on the same graph file.
 
     python cuvs_graphs.py sift --data /tmp/cuvs-data        # on an NVIDIA GPU with cuVS (Kaggle)
 """
@@ -59,6 +62,7 @@ DBPEDIA_FILES = [
 GIST_HELD_OUT = 2000
 K = 10
 CHECK_QUERIES = 1000
+SEARCH_ITOPK = (32, 64, 128, 256)   # --searches: the list sizes cuVS's own search is saved at
 MIN_RECALL = 0.5          # cuVS's own search at itopk 64 below this: the build failed (the study's graphs: 0.81-0.97)
 # the raw float32 rows of each dataset as the study's graphs index them (shape, SHA-256), from the study's files
 EXPECTED = {
@@ -163,6 +167,7 @@ def main() -> None:
     p.add_argument("--data", type=Path, default=Path("/tmp/cuvs-data"), help="downloads (outside the output)")
     p.add_argument("--out", type=Path, default=Path("/kaggle/working/cuvs_graphs") if Path("/kaggle/working").exists()
                    else Path("cuvs_graphs"))
+    p.add_argument("--searches", action="store_true", help="also save cuVS's single-CTA search of the check's queries")
     a = p.parse_args()
     a.data.mkdir(parents=True, exist_ok=True)
     a.out.mkdir(parents=True, exist_ok=True)
@@ -209,6 +214,13 @@ def main() -> None:
             raise SystemExit(f"{name}: recall@10 {rec:.4f} below {MIN_RECALL}: cuVS's build failed; nothing saved")
         path = a.out / f"{name}.cagra"
         cagra.save(str(path), index, include_dataset=False)
+        if a.searches:
+            saved = {"queries": q}
+            for itopk in SEARCH_ITOPK:
+                d, i = cagra.search(cagra.SearchParams(itopk_size=itopk, algo="single_cta"), index, qd, K)
+                saved[f"ids_{itopk}"], saved[f"distances_{itopk}"] = cp.asnumpy(i), cp.asnumpy(d)
+            np.savez(a.out / f"{name}-searches.npz", **saved)
+            say(f"{name}: cuVS's single-CTA search saved at itopk {', '.join(map(str, SEARCH_ITOPK))}")
         for line in records(str(path)):
             print(f"  {line}", flush=True)
         manifest = {"graph": name, "dataset": a.dataset, "rows": list(xb.shape), "rows_sha256": got,

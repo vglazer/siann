@@ -149,7 +149,7 @@ def main() -> None:
             table[k].append(stats[k])
         print(f"  batch {bs:,}: " + "; ".join(f"{k} {s.median:,.0f}" for k, s in stats.items())
               + f" q/s ({now()})", flush=True)
-    print("queries per second, Metal (median of the interleaved rounds [lowest, highest]):", flush=True)
+    print("queries per second, the GPU (median of the interleaved rounds [lowest, highest]):", flush=True)
     print(" " * 26 + "".join(f"{bs:>24,}" for bs in a.batches), flush=True)
     for k, cells in table.items():
         print(f"{k:<26}" + "".join(f"{s.median:>10,.0f} [{s.low:,.0f}-{s.high:,.0f}]".rjust(24) for s in cells),

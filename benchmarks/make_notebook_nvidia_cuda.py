@@ -1,13 +1,15 @@
-"""Writes benchmarks/notebooks/nvidia_cuda.ipynb, for Kaggle with a T4 GPU: the experiment that decides whether
-siann's NVIDIA graph search should be CUDA (siann.cuda_graph, the Metal kernel's design compiled through NVRTC)
-rather than Triton. siann from TestPyPI (--siann-test, a development build of the commit --sha), cuda_graph.py added to
-the installed package, then, most important first: CuPy and NVRTC on the platform, the kernel compiled and run on
-random data; on GloVe-100 (1.18M, cosine, the hard case) and then SIFT1M, the graph built on the GPU, the CUDA search
-against the CPU's at a dozen widths (nvidia_gpu_check.py's criteria), and CUDA, Triton and cuVS timed on the same
-graph at the same widths by batch size, interleaved (nvidia_cuda_graph.py). Every step reports as it goes; a last
-step lists every step's outcome.
+"""Writes benchmarks/notebooks/nvidia_cuda.ipynb, for Kaggle's T4 x2: the early-termination rules timed in siann's
+CUDA graph search on CAGRA graphs NVIDIA's cuVS built, and cuVS's own search saved query by query on those graphs.
 
-    python make_notebook_nvidia_cuda.py --siann-test 4.0.0.dev38 --sha <commit>
+siann from TestPyPI (--siann-test, a development build of the commit --sha). cuvs_graphs.py builds each dataset's
+graph with cuVS's defaults (out-degree 64) over the study's rows, twice for the datasets timed (one build per T4, the
+second into /tmp: only the first is downloaded), the first with cuVS's single-CTA search of 1,000 queries saved at
+several list sizes (``--searches``). Then metal_rules_timing.py (device-neutral: it searches through siann's GPU
+graph search, which on NVIDIA is the CUDA kernel) times, per dataset, the width alone against the rule calibration
+keeps at the GPU's own width, both builds, in interleaved rounds by batch size, on the first T4. The output to keep is
+/kaggle/working/cuvs_graphs (the graphs, their manifests and cuVS's searches) and /kaggle/working/cuda_timing.
+
+    python make_notebook_nvidia_cuda.py --siann-test 5.0.0.dev60 --sha <commit>
 """
 import argparse
 import json
@@ -19,59 +21,61 @@ from make_notebook_nvidia_release import SELF_CHECK, check_build
 from notebook_cells import Steps, notebook
 
 HERE = Path(__file__).parent
-SCRIPTS = ("timing.py", "provenance.py", "nvidia_graph.py", "nvidia_degree_rules.py", "nvidia_gpu_check.py",
-           "nvidia_cuda_graph.py")
-# the widths timed: about the calibrated width for recall 0.95 at 64 links, and a narrower one
-WIDTHS = {"glove": (128, 332), "sift": (32, 64)}
+SCRIPTS = ("cuvs_export.py", "prepare_dbpedia.py", "cuvs_graphs.py", "datasets.py", "provenance.py", "timing.py",
+           "metal_rules_timing.py")
+DATA = "/tmp/cuvs-data"                  # downloads, outside the output; datasets.py reads them through SIANN_DATA
+OUT1, OUT2 = "/kaggle/working/cuvs_graphs", "/tmp/cuvs_graphs2"
+# the datasets timed, in the order the story needs them (largest saving first, DBpedia, the largest, last), each with
+# its graph's name and minutes estimated (metal_rules_timing.py's Mac runs, 1-4 minutes a graph, its CPU calibration
+# scaled by 4.5 for Kaggle's CPU, padded where a dataset is large)
+TIMED = {"nytimes": ("nytimes-cosine", 4), "glove": ("glove-cosine", 7), "gist": ("gist-l2", 12),
+         "sift": ("sift-l2", 5), "dbpedia": ("dbpedia-cosine", 18)}
+BATCHES = {"gist": " --batches 1 100 1000"}   # GIST has 2,000 queries, 1,000 of them held out
 
-ADD_KERNEL = '''
-# siann.cuda_graph, which the installed build does not have, added to it (the branch's file, verbatim)
-from pathlib import Path
 
-import siann
+def steps(version: str, sha: str) -> Steps:
+    install = INSTALL.replace('SIANN_TEST = ""', f"SIANN_TEST = {version!r}", 1)
+    assert install != INSTALL
+    s = Steps(75 * 60)
+    s.md(f"""
+# The early-termination rules in siann's CUDA graph search, on cuVS's CAGRA graphs
 
-source = {source}
-target = Path(siann.__file__).parent / "cuda_graph.py"
-target.write_text(source, encoding="utf-8", newline="\\n")
-print(f"wrote {{target}}: {{len(source.splitlines())}} lines", flush=True)
-'''
+siann {version}. Run on Kaggle (GPU T4 x2, internet on), then Run all: about an hour (the downloads and cuVS's builds
+measured in the session of 2027-01-01, 6 minutes, padded; each timing estimated from its Mac run, its calibration
+scaled by Kaggle's slower CPU, and padded: unmeasured on Kaggle). cuVS builds each dataset's graph with its defaults over the study's rows (checked by hash),
+saves it, and saves its own single-CTA search of 1,000 queries; the datasets timed get a second build on the other
+T4. siann then reads both builds (`Index.from_cagra`), calibrates each (recall target 0.95), and times the width alone
+against the rule it keeps, on the first T4, interleaved by batch size. If Run all stops partway, run the resume cell.
+""")
+    s.shell("Which GPUs", 0, "nvidia-smi --query-gpu=index,name,memory.total --format=csv && free -g && "
+            "df -h /tmp /kaggle/working")
+    s.code("Install siann, FAISS and cuVS", 3, install + CUVS + SELF_CHECK.format(version=version, sha=sha))
+    for name in SCRIPTS:
+        s.write(name, (HERE / name).read_text(encoding="utf-8"))
+    s.parallel("cuVS's graphs of five datasets with its searches saved, side by side", 4,
+               [(d, f"python -u cuvs_graphs.py {d} --data {DATA} --out {OUT1} --searches")
+                for d in ("gist", "music100", "glove", "sift", "nytimes")])
+    s.shell("DBpedia's graph alone (the largest download and memory)", 5,
+            f"python -u cuvs_graphs.py dbpedia --data {DATA} --out {OUT1} --searches")
+    s.parallel("A second build of each dataset timed, side by side (into /tmp: not downloaded)", 4,
+               [(d, f"python -u cuvs_graphs.py {d} --data {DATA} --out {OUT2}") for d in TIMED])
+    for d, (graph, minutes) in TIMED.items():
+        s.shell(f"{d}: the width alone against the rule calibration keeps, CUDA, both builds", minutes,
+                f"mkdir -p /kaggle/working/cuda_timing && CUDA_VISIBLE_DEVICES=0 SIANN_DATA={DATA} "
+                f"python -u metal_rules_timing.py --dataset {d} --cuvs {OUT1}/{graph}.cagra {OUT2}/{graph}.cagra"
+                f"{BATCHES.get(d, '')} | tee /kaggle/working/cuda_timing/{graph}.txt")
+    s.shell("What was saved", 0, f"ls -l {OUT1} /kaggle/working/cuda_timing")
+    s.summary()
+    return s
 
 
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("--siann-test", required=True, help="the development build on TestPyPI, such as 4.0.0.dev38")
+    p.add_argument("--siann-test", required=True, help="the development build on TestPyPI, such as 5.0.0.dev60")
     p.add_argument("--sha", required=True, help="the commit it was built from")
     a = p.parse_args()
     check_build(a.siann_test, a.sha)
-    install = INSTALL.replace('SIANN_TEST = ""', f"SIANN_TEST = {a.siann_test!r}", 1)
-    assert install != INSTALL
-    kernel = (HERE.parent / "python" / "siann" / "cuda_graph.py").read_text(encoding="utf-8")
-    s = Steps(30 * 60)
-    s.md(f"""
-# siann's graph search in CUDA against Triton and cuVS, on an NVIDIA GPU
-
-siann {a.siann_test} with `siann.cuda_graph` added (the Metal kernel's design translated to CUDA, compiled at run time
-through NVRTC). Run on Kaggle (Settings, Accelerator, GPU T4; internet on), then Run all: about 30 minutes, most
-important first (the platform, then GloVe-100, the hard case, then SIFT1M); if Run all stops partway, run the resume
-cell near the end. Each width of the correctness check runs in a process of its own with a time limit, so a hang costs
-one width and is named. Risk not covered by earlier sessions: CuPy's NVRTC on Kaggle's image (the first step checks
-it). Copy the whole output back.
-""")
-    s.shell("Which GPU", 0, "nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv")
-    s.code("Install siann, FAISS and cuVS", 3, install + CUVS + SELF_CHECK.format(
-        version=a.siann_test, sha=a.sha))
-    s.code("Add siann.cuda_graph to the installed siann", 0, ADD_KERNEL.format(source=json.dumps(kernel)))
-    for name in SCRIPTS:
-        s.write(name, (HERE / name).read_text(encoding="utf-8"))
-    s.shell("CuPy and NVRTC; the CUDA kernel compiled and run on random data", 1, "python -u nvidia_cuda_graph.py env")
-    for name in ("glove", "sift"):
-        s.shell(f"{name}: the graph built on the GPU, exact neighbors of 10,000 queries", 3,
-                f"SIANN_CHECK_Q=10000 python -u nvidia_gpu_check.py build {name}")
-        s.shell(f"{name}: the CUDA search against the CPU's, a dozen widths, 1,000 queries", 5,
-                f"python -u nvidia_cuda_graph.py check {name}")
-        s.shell(f"{name}: CUDA, Triton and cuVS at widths {', '.join(map(str, WIDTHS[name]))}, by batch size", 6,
-                f"python -u nvidia_cuda_graph.py time {name} {' '.join(map(str, WIDTHS[name]))}")
-    s.summary()
+    s = steps(a.siann_test, a.sha)
     out = HERE / "notebooks" / "nvidia_cuda.ipynb"
     out.write_text(json.dumps(notebook(s.cells(), "GPU"), indent=1) + "\n", encoding="utf-8")
     print(out)

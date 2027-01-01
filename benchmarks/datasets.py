@@ -6,6 +6,7 @@ Morozov and Babenko's ip-nsw, in data/music-100/ as raw float32; DBpedia OpenAI 
 NYTimes-256 (nytimes, article vectors, cosine, served normalized, its zero vectors left out: cosine is undefined for
 them) and GIST-960 (gist, image descriptors, L2; its file has 1,000 test queries, so 2,000 of its base vectors, drawn
 with seed 1, are held out as the queries and the rest are the base)."""
+import os
 from pathlib import Path
 
 import h5py
@@ -17,7 +18,7 @@ FILES = {"sift": "sift-128-euclidean.hdf5", "glove": "glove-100-angular.hdf5",
 GIST_HELD_OUT = 2000   # GIST's base vectors held out as queries (its file has only 1,000 test queries)
 
 
-DATA = Path(__file__).resolve().parent.parent / "data"
+DATA = Path(os.environ.get("SIANN_DATA", Path(__file__).resolve().parent.parent / "data"))   # a notebook's downloads
 
 
 def load(name: str, queries: int) -> tuple[np.ndarray, np.ndarray]:
