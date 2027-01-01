@@ -149,9 +149,9 @@ def test_graph_kernel_with_fewer_vectors_than_k(kernel):
     import torch
     dev = torch_backend.device()
     x = torch.from_numpy(np.arange(12, dtype=np.float32).reshape(3, 4)).to(dev)
-    links = torch.tensor([[1, 2], [0, 2], [0, 1]], dtype=torch.int32, device=dev)
-    found = kernel.search(x, links, triton_graph.entries(3, 10, dev), np.zeros((1, 4), np.float32), 5, 10,
-                                "l2")
+    links = torch.full((3, 16), -1, dtype=torch.int32, device=dev)   # 16 links, as siann's smallest degree, most empty
+    links[:, :2] = torch.tensor([[1, 2], [0, 2], [0, 1]], dtype=torch.int32, device=dev)
+    found = kernel.search(x, links, triton_graph.entries(3, 10, dev), np.zeros((1, 4), np.float32), 5, 10, "l2")
     assert found[0].tolist() == [0, 1, 2, -1, -1]
 
 

@@ -521,6 +521,8 @@ def test_the_correctness_notebook_checks_its_datasets_side_by_side():
     shares = [f"('share {i} of 2', 'python -u kernel_coverage.py run --share {i}/2')" for i in (1, 2)]
     assert all(s in parallel[3] for s in shares) and g.COVERAGE_SHARES == 2
     assert any("kernel_coverage.py merge --shares 2" in c for c in cells)
+    tests = next(c for c in cells if "python -m pytest" in c)        # the record passes only after the tests did
+    assert f"&& mkdir -p gpu_check && touch gpu_check/{g.TESTS_PASSED}" in tests
     assert "Write kernel_coverage.py" in "".join(cells) and "Write shares.py" in "".join(cells)
 
 

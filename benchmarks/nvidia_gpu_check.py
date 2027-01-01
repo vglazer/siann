@@ -25,6 +25,7 @@ from pathlib import Path
 import numpy as np
 
 WORK = Path("gpu_check")
+TESTS_PASSED = "tests_passed"   # written by the notebook's test step when siann's NVIDIA tests all passed
 COVERAGE_SHARES = 2           # kernel_coverage.py's shares, one per T4 (Kaggle's GPU T4 x2)
 DATASETS = ("glove", "sift")   # the record passes only with every one checked (the notebook checks them side by side)
 DEVICE = __import__("os").environ.get("SIANN_CHECK_DEVICE", "cuda")      # "cpu" for a dry run through the interpreter
@@ -196,7 +197,10 @@ def record(commit: str, build_name: str) -> None:
     if set(results) != set(DATASETS):
         print(f"{stamp()} not checked: {', '.join(sorted(set(DATASETS) - set(results)))}", flush=True)
     covered, how = coverage()
-    passed = passed and covered
+    tested = (WORK / TESTS_PASSED).exists()
+    if not tested:
+        print(f"{stamp()} siann's NVIDIA tests did not pass (or did not run): the record fails", flush=True)
+    passed = passed and covered and tested
     where = Path(siann.__file__).parent
     entry = {"commit": commit, "build": build_name, "date": time.strftime("%Y-%m-%d", time.gmtime()),
              "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "none (a dry run)",

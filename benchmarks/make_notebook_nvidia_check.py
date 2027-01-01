@@ -18,7 +18,11 @@ from make_notebook_nvidia import INSTALL
 from make_notebook_nvidia_all import CUVS
 from make_notebook_nvidia_release import SELF_CHECK, TESTS, TESTS_FETCH, check_build
 from notebook_cells import Steps, notebook
-from nvidia_gpu_check import COVERAGE_SHARES, DATASETS  # what the record requires
+from nvidia_gpu_check import (  # what the record requires
+    COVERAGE_SHARES,
+    DATASETS,
+    TESTS_PASSED,
+)
 
 HERE = Path(__file__).parent
 SCRIPTS = ("platforms.json", "timing.py", "provenance.py", "nvidia_graph.py", "nvidia_degree_rules.py",
@@ -58,7 +62,8 @@ Copy the whole output back.
     s.code("Install siann, FAISS and cuVS", 3, install + CUVS + SELF_CHECK.format(version=version, sha=sha))
     s.code("Fetch siann's repository at the build's commit", 0, TESTS_FETCH.format(sha=sha))
     s.shell("siann's NVIDIA tests", 4, "python -m pytest -v -p no:cacheprovider "
-            + " ".join(f"siann-src/*/python/tests/{t}" for t in TESTS))
+            + " ".join(f"siann-src/*/python/tests/{t}" for t in TESTS)
+            + f" && mkdir -p gpu_check && touch gpu_check/{TESTS_PASSED}")   # the record passes only with it
     for name in SCRIPTS:
         s.write(name, (HERE / name).read_text(encoding="utf-8"))
     s.shell("The platform's versions against those last verified", 0, "python -u nvidia_gpu_check.py versions")

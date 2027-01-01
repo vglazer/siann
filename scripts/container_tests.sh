@@ -137,7 +137,7 @@ if [[ -n "$COVERAGE" ]]; then
   say "exit code $code"
   exit "$code"
 fi
-if [[ ${#ARGS[@]} -eq 0 || ! " ${ARGS[*]} " =~ \.py ]]; then ARGS=(python/tests/test_torch_nvidia.py "${ARGS[@]}"); fi
+if [[ ${#ARGS[@]} -eq 0 || ! " ${ARGS[*]} " =~ \.py ]]; then ARGS=(python/tests/test_torch_nvidia.py ${ARGS[@]+"${ARGS[@]}"}); fi   # empty ARGS: bash 3.2 under set -u
 QUOTED=$(printf '%q ' "${ARGS[@]}")
 say "running on $WORKERS workers, expected about $MINUTES min, stopped after $(( LIMIT / 60 )) min: $QUOTED"
 set +e

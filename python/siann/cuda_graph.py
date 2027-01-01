@@ -8,7 +8,9 @@ memory, ``simdgroup_barrier`` ``__syncwarp``. Its threadgroup form only: a searc
 (``graph_metal.wide``) is refused. Takes the same arguments as siann.triton_graph.search."""
 from __future__ import annotations
 
+import contextlib
 import functools
+import warnings
 
 from siann import graph_metal as gm
 
@@ -231,8 +233,19 @@ def source(metric: str, x_type: str, d: int, k: int, wmax: int, hs: int, deg: in
 @functools.cache
 def _kernel(metric: str, x_type: str, d: int, k: int, wmax: int, hs: int, deg: int, xs: int):
     import cupy as cp
-    return cp.RawModule(code=source(metric, x_type, d, k, wmax, hs, deg, xs), options=("--std=c++14",)).get_function(
-        "graph_beam")
+    with _cupy_quiet():
+        return cp.RawModule(code=source(metric, x_type, d, k, wmax, hs, deg, xs),
+                            options=("--std=c++14",)).get_function("graph_beam")
+
+
+@contextlib.contextmanager
+def _cupy_quiet():
+    """CuPy's compile cache opens its files without naming an encoding (CuPy 14.0.1): the EncodingWarning is CuPy's,
+    not siann's, though Python attributes it to this module (the nearest Python frame). Compiling happens at the first
+    launch too, so both are wrapped."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", EncodingWarning)
+        yield
 
 
 def _x_type(x) -> str:
@@ -275,7 +288,8 @@ def search(x, links, ent, q: np.ndarray, k: int, width: int, metric: str, count:
     args = [cp.from_dlpack(t) for t in (qt, x, links, e, out, done)]
     args += [u(nq), u(width), u(10 * w), u(width if count is None else count), *(u(s) for s in sizes)]
     torch.cuda.synchronize()                             # PyTorch's copies done before CuPy's stream reads them
-    kern((nq,), (32,), tuple(args))
+    with _cupy_quiet():
+        kern((nq,), (32,), tuple(args))
     cp.cuda.get_current_stream().synchronize()
     found = out.cpu().numpy().astype(np.int64).reshape(nq, k)
     return (found, done.cpu().numpy().astype(np.int64).reshape(nq, 2)) if work else found
