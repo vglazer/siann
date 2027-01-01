@@ -87,7 +87,7 @@ def replay_abs(t, i, expanded, factor, k=10):
     before each expansion, stop where the candidate lies beyond factor times the max(k, 10)-th nearest."""
     seen, dist, _, _ = t.seen_by(i)
     score = dict(zip(seen.tolist(), dist.tolist()))
-    kth, work = t.kth(i, max(k, ref.STOP_K)), t.computed(i)
+    kth, work = t.kth(i, max(k, ref.REFERENCE_RANK)), t.computed(i)
     for h, node in enumerate(expanded):                                # hop h + 1 expands node, after hop h's state
         if np.isfinite(kth[h]) and kth[h] > 0 and score[node] > factor * kth[h]:
             return work[h]

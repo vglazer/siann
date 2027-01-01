@@ -392,13 +392,13 @@ def _check_links_fit(x: np.ndarray, links: np.ndarray, metric: str) -> None:
                          f"linked vectors are no nearer than random ones (vectors in another order than the graph's?)")
 
 
-def _saved_terminus(graph: dict) -> dict | None:
+def _saved_rank_rule(graph: dict) -> dict | None:
     """A saved graph's rank-based rule (siann._graph.terminus_of's dict), or None: a file from siann 3.3 records a
     patience alone, the rank-based rule at depth 10; older files, no rule."""
-    from ._graph import TERMINUS_DEPTH
+    from ._graph import RANK_DEPTH
     if graph.get("patience") is None:
         return None
-    return {"depth": int(graph.get("depth") or TERMINUS_DEPTH), "patience": int(graph["patience"]),
+    return {"depth": int(graph.get("depth") or RANK_DEPTH), "patience": int(graph["patience"]),
             "decay": graph.get("decay")}
 
 
@@ -408,7 +408,7 @@ def _saved_tried(tried: dict | None) -> dict | None:
     names the rank rule "pip" and records its patience alone, which here is the rank rule at depth 10."""
     if not tried:
         return tried
-    from ._graph import TERMINUS_DEPTH
+    from ._graph import RANK_DEPTH
     rename = {"pip": "rank", "terminus": "rank", "abs": "distance"}
 
     def entry(v: dict | None) -> dict | None:
@@ -420,7 +420,7 @@ def _saved_tried(tried: dict | None) -> dict | None:
             return {**{k: x for k, x in v.items() if k != "terminus"}, "rank": v["terminus"]}
         p = v.get("patience")
         return {"gamma": v.get("gamma"), "recall": v.get("recall"), "work": v.get("work"),
-                "rank": None if p is None else {"depth": TERMINUS_DEPTH, "patience": int(p), "decay": None}}
+                "rank": None if p is None else {"depth": RANK_DEPTH, "patience": int(p), "decay": None}}
     out = dict(tried)
     out["choice"] = rename.get(tried.get("choice"), tried.get("choice"))
     out["kept"] = rename.get(tried.get("kept"), tried.get("kept"))
@@ -642,17 +642,17 @@ class Index:
         if g is None:
             return None
         gamma = None
-        if g.stop is not None:
-            gamma = float(np.sqrt(g.stop) - 1 if self._ivf.metric == "l2" else g.stop - 1)
-        t = g.terminus
+        if g.distance_rule is not None:
+            gamma = float(np.sqrt(g.distance_rule) - 1 if self._ivf.metric == "l2" else g.distance_rule - 1)
+        t = g.rank_rule
         rule = {(True, True): "both", (True, False): "distance", (False, True): "rank", (False, False): "none"}[
-            (g.stop is not None, t is not None)]
+            (g.distance_rule is not None, t is not None)]
         choice = self._stop_choice
         tried = getattr(self, "_stop_tried", None)
         alone = int(tried["width"]) if tried else (int(g.ef) if rule == "none" else None)
         gpu = None
         if g.rules_on_gpu and g.itopk is not None:
-            gs, gt = g.gpu_stop, g.gpu_terminus
+            gs, gt = g.gpu_distance_rule, g.gpu_rank_rule
             gpu = {"rule": {(True, True): "both", (True, False): "distance", (False, True): "rank",
                             (False, False): "none"}[(gs is not None, gt is not None)],
                    "gamma": None if gs is None else float(np.sqrt(gs) - 1 if self._ivf.metric == "l2" else gs - 1),
@@ -994,13 +994,13 @@ class Index:
         tried = getattr(self, "_stop_tried_gpu", None)
         if rules is None:
             return ""
-        factor, terminus = rules
+        factor, rank_rule = rules
         parts = []
         if factor is not None:
             gamma = float(np.sqrt(factor) - 1 if self._ivf.metric == "l2" else factor - 1)
             parts.append(f"distance-based termination (gamma {gamma:.3f})")
-        if terminus is not None:
-            parts.append(f"rank-based termination (depth {terminus[0]}, patience {terminus[1]})")
+        if rank_rule is not None:
+            parts.append(f"rank-based termination (depth {rank_rule[0]}, patience {rank_rule[1]})")
         saved = ""
         if tried and tried.get("kept"):
             saved = f": {1 - tried['tried'][tried['kept']]['work'] / tried['fixed_work']:.0%} fewer distances"
@@ -1019,11 +1019,11 @@ class Index:
             return (f"saved {saved:.0%} of the distances" if saved > 0 else "saved none of the distances"
                     if saved == 0 else f"computed {-saved:.0%} more distances")
 
-        t = g.terminus
-        if g.stop is not None or t is not None:
+        t = g.rank_rule
+        if g.distance_rule is not None or t is not None:
             parts = []
-            if g.stop is not None:
-                parts.append(f"once its next candidate is beyond {g.stop:.4f} times the 10th found's score "
+            if g.distance_rule is not None:
+                parts.append(f"once its next candidate is beyond {g.distance_rule:.4f} times the 10th found's score "
                              "(the k-th for k above 10)")
             if t is not None:
                 w = t.get("decay")
@@ -1031,7 +1031,7 @@ class Index:
                           if w is None else f"scored at most {w['epsilon']:g} by decaying rank weights (tau "
                           f"{w['tau']:g}, beta {w['beta']:g})")
                 parts.append(f"after {t['patience']} expansion{'s' if t['patience'] != 1 else ''} in a row that {change}")
-            rules = " and ".join(n for n, on in (("distance-based termination", g.stop is not None),
+            rules = " and ".join(n for n, on in (("distance-based termination", g.distance_rule is not None),
                                                  ("rank-based termination", t is not None)) if on)
             words = f", {rules}: stopping a search " + ", or ".join(parts)
             if tried and tried.get("kept"):
@@ -1067,13 +1067,13 @@ class Index:
         (None where it cannot search it), and the CPU's."""
         from ._cpu import GRAPH_ENTRIES
         g.entries = "cuvs" if self._entries == "cuvs" and g.layers is None else GRAPH_ENTRIES
-        g.gpu_stop = g.gpu_terminus = None           # the GPU's width alone first, as the CPU's
+        g.gpu_distance_rule = g.gpu_rank_rule = None           # the GPU's width alone first, as the CPU's
         reached_gpu = None
         if g.on_gpu and self._approx_gpu() and dev == "gpu":
             g.itopk, r, _, _ = self._calibrate(self._ivf, self._cal_q, self._cal_ids, k1, self.recall, "gpu",
                                                graph="gpu")
             reached_gpu = {g.gpu_search: r}
-        g.stop = g.terminus = None                   # the width alone: a rule kept before (a recalibration, a merge)
+        g.distance_rule = g.rank_rule = None                   # the width alone: a rule kept before (a recalibration, a merge)
         g.ef, reached_cpu, _, _ = self._calibrate(self._ivf, self._cal_q, self._cal_ids, k1, self.recall, dev,
                                                   graph="cpu")
         if reached_cpu >= self.recall:
@@ -1087,13 +1087,13 @@ class Index:
 
     def _stopping_rules(self, g, k1: int, reached: float) -> float:
         """The CPU search's early-termination rules, calibrated on the calibration sample (STOP_CAP, STOP_GAIN,
-        STOP_GAIN_FLOAT, PATIENCE_MAX, TERMINUS_DEPTHS in siann._graph): the width becomes a cap of STOP_CAP times the
+        STOP_GAIN_FLOAT, PATIENCE_MAX, RANK_DEPTHS in siann._graph): the width becomes a cap of STOP_CAP times the
         calibrated one, and each rule the ``stop`` choice allows is tuned to the smallest setting that reaches the
-        target: Adaptive Beam Search's gamma (bisection; not for the inner product, whose scores are not distances),
-        Terminus's patience (bisection over expansions) at each depth of TERMINUS_DEPTHS, shallowest first, each
+        target: the distance-based rule's gamma (bisection; not for the inner product, whose scores are not distances),
+        the rank-based rule's patience (bisection over expansions) at each depth of RANK_DEPTHS, shallowest first, each
         within the patience the last found (a deeper depth never needs a longer one), the depth computing fewest
-        distances kept, and with stop="both" both together (gamma tuned with Terminus at that depth and twice its
-        patience). With stop="auto", Adaptive Beam Search is tried where there are distances, and Terminus only where
+        distances kept, and with stop="both" both together (gamma tuned with rank-based termination at that depth and twice its
+        patience). With stop="auto", distance-based termination is tried where there are distances, and rank-based termination only where
         it does not save stop_gain(rows) of the distances (or cannot apply: the inner product); each alone (together
         they never saved more); the option of fewest distances per calibration query is kept where it saves at least
         stop_gain(rows) of them (more where the search reads bytes, whose distances are cheap); a named rule is kept
@@ -1105,11 +1105,11 @@ class Index:
             return reached
         core = self._ivf.core
 
-        def search(ef: int, factor: float | None, terminus: dict | None):
-            g.stop, g.terminus = factor, terminus
+        def search(ef: int, factor: float | None, rank_rule: dict | None):
+            g.distance_rule, g.rank_rule = factor, rank_rule
             found = g.search_cpu(self._cal_q, k1, ef)            # rows, as calibration counts them
             dists = core("graph").graph_stats(self._cal_q, k1, ef)[3]       # the distances each query computed
-            g.stop = g.terminus = None
+            g.distance_rule = g.rank_rule = None
             return found, float(np.mean(dists))
 
         rows = "bytes" if self._storage == "uint8" else g.cpu_rows
@@ -1128,14 +1128,14 @@ class Index:
         computed vectors saves some recomputing, Triton has none): so every GPU keeps the same rules for the same data.
         Records what was tried (self._stop_tried_gpu); returns the recall reached."""
         from . import _graph
-        from ._graph import STOP_METRICS, stop_gain, terminus_core
+        from ._graph import STOP_METRICS, rank_rule_core, stop_gain
         self._stop_tried_gpu = None
-        g.gpu_stop = g.gpu_terminus = None
+        g.gpu_distance_rule = g.gpu_rank_rule = None
         if self._stop_choice == "none" or not g.rules_on_gpu:
             return reached
 
-        def search(ef: int, factor: float | None, terminus: dict | None):
-            found, work = g.search_work(self._cal_q, k1, ef, (factor, terminus_core(terminus)))
+        def search(ef: int, factor: float | None, rank_rule: dict | None):
+            found, work = g.search_work(self._cal_q, k1, ef, (factor, rank_rule_core(rank_rule)))
             return found, float(g.gpu_starts(ef) + work[:, 0].mean() * g.degree)
 
         tried = self._tune_rules(search, g.itopk, reached, k1, stop_gain("bytes" if self._storage == "uint8" else
@@ -1147,14 +1147,14 @@ class Index:
             return reached
         kept = tried["tried"][name]
         gamma = kept["gamma"]
-        g.gpu_stop = None if gamma is None else float((1 + gamma) ** 2 if tried["square"] else 1 + gamma)
-        g.gpu_terminus = kept["rank"]
+        g.gpu_distance_rule = None if gamma is None else float((1 + gamma) ** 2 if tried["square"] else 1 + gamma)
+        g.gpu_rank_rule = kept["rank"]
         g.itopk = tried["cap"]
         return tried["width_recall"] if name == "given" else kept["recall"]
 
     def _tune_rules(self, search, width: int, reached: float, k1: int, gain: float, distances: bool,
                     cap_scale: float | None = None) -> dict:
-        """The tuning behind _stopping_rules, for a search ``search(ef, factor, terminus) -> (rows found on the
+        """The tuning behind _stopping_rules, for a search ``search(ef, factor, rank_rule) -> (rows found on the
         calibration sample, mean distances per query)`` calibrated alone to ``width`` (recall ``reached``): the
         width a cap of ``cap_scale`` (STOP_CAP by default) times it, each rule the ``stop`` choice allows tuned and the kept one chosen as
         _stopping_rules says. A setting reaches the target only where the whole calibration sample does and each half
@@ -1163,7 +1163,7 @@ class Index:
         see. Returns what was tried (the form
         self._stop_tried takes)."""
         from ._cpu import without_own
-        from ._graph import MAX_EF, PATIENCE_MAX, STOP_CAP, TERMINUS_DEPTHS, terminus_of
+        from ._graph import MAX_EF, PATIENCE_MAX, RANK_DEPTHS, STOP_CAP, rank_rule_of
         from ._ivf import CALIBRATION_K, recall_of
         choice = self._stop_choice
         given = choice if isinstance(choice, dict) else None
@@ -1183,9 +1183,9 @@ class Index:
         def factor(gamma: float) -> float:
             return float((1 + gamma) ** 2 if square else 1 + gamma)
 
-        def evaluate(ef: int, gamma: float | None, terminus: dict | None):
+        def evaluate(ef: int, gamma: float | None, rank_rule: dict | None):
             """Recall on the whole sample, on each half (its even and its odd queries), and the work."""
-            found, work = search(ef, None if gamma is None else factor(gamma), terminus)
+            found, work = search(ef, None if gamma is None else factor(gamma), rank_rule)
             if ids is not None:
                 found = without_own(np.ascontiguousarray(found, dtype=np.int64),
                                     np.ascontiguousarray(ids, dtype=np.int64), CALIBRATION_K)
@@ -1193,13 +1193,13 @@ class Index:
             halves = [recall_of(found[h::2], kth[h::2], sc[h::2], larger) for h in (0, 1)]
             return recall_of(found, kth, sc, larger), halves, work
 
-        def run(ef: int, gamma: float | None, terminus: dict | None) -> tuple[float, float]:
-            r, _, work = evaluate(ef, gamma, terminus)
+        def run(ef: int, gamma: float | None, rank_rule: dict | None) -> tuple[float, float]:
+            r, _, work = evaluate(ef, gamma, rank_rule)
             return r, work
 
         floor = []
 
-        def reaches(ef: int, gamma: float | None, terminus: dict | None) -> bool:
+        def reaches(ef: int, gamma: float | None, rank_rule: dict | None) -> bool:
             """Whether a setting reaches the target on the whole sample and holds it on each half (its even and its
             odd queries): there, the target or what the width alone reaches at the cap, whichever is lower, within
             one standard error of a half's recall (sqrt(t (1 - t) / (n k)): about 0.003 for halves of 500 queries at
@@ -1211,7 +1211,7 @@ class Index:
                 _, base, _ = evaluate(cap, None, None)
                 se = float(np.sqrt(self.recall * (1 - self.recall) / (max(1, len(q) // 2) * CALIBRATION_K)))
                 floor.extend(min(self.recall, b) - se for b in base)
-            whole, halves, _ = evaluate(ef, gamma, terminus)
+            whole, halves, _ = evaluate(ef, gamma, rank_rule)
             return whole >= self.recall and all(h >= f for h, f in zip(halves, floor, strict=True))
 
         def steps(depth: int, patience: int) -> dict:
@@ -1219,15 +1219,15 @@ class Index:
 
         _, fixed_work = run(width, None, None)
         cap = min(MAX_EF, max(width, int(np.ceil((STOP_CAP if cap_scale is None else cap_scale) * width))))
-        def tune_gamma(terminus: dict | None):
+        def tune_gamma(rank_rule: dict | None):
             lo, hi = 0.0, 1.0
-            if not reaches(cap, hi, terminus):
+            if not reaches(cap, hi, rank_rule):
                 return None
             for _ in range(16):
                 mid = (lo + hi) / 2
-                lo, hi = (lo, mid) if reaches(cap, mid, terminus) else (mid, hi)
-            r, w = run(cap, hi, terminus)
-            return {"gamma": hi, "rank": terminus, "recall": r, "work": w}
+                lo, hi = (lo, mid) if reaches(cap, mid, rank_rule) else (mid, hi)
+            r, w = run(cap, hi, rank_rule)
+            return {"gamma": hi, "rank": rank_rule, "recall": r, "work": w}
 
         def tune_patience(depth: int, hi: int | None = None):
             """The smallest patience reaching the target at ``depth`` by bisection, within ``hi`` where it is known to
@@ -1244,9 +1244,9 @@ class Index:
             r, w = run(cap, None, steps(depth, hi))
             return {"gamma": None, "rank": steps(depth, hi), "recall": r, "work": w}
 
-        def tune_terminus():
+        def tune_rank_rule():
             found, hi = [], None
-            for d in sorted(TERMINUS_DEPTHS):           # shallow first: each depth's bisection within the last's
+            for d in sorted(RANK_DEPTHS):           # shallow first: each depth's bisection within the last's
                 t = tune_patience(d, hi)
                 if t is not None:
                     found.append(t)
@@ -1255,16 +1255,16 @@ class Index:
 
         tried = {}
         if given is not None:                       # the settings as given, kept whatever they reach
-            terminus = terminus_of(given)
-            r, w = run(cap, given.get("gamma"), terminus)
-            tried["given"] = {"gamma": given.get("gamma"), "rank": terminus, "recall": r, "work": w}
+            rank_rule = rank_rule_of(given)
+            r, w = run(cap, given.get("gamma"), rank_rule)
+            tried["given"] = {"gamma": given.get("gamma"), "rank": rank_rule, "recall": r, "work": w}
         if distances and choice in ("auto", "distance", "both"):
             tried["distance"] = tune_gamma(None)
-        # "auto" tries Terminus only where Adaptive Beam Search does not pay (or cannot apply): it never did better
-        # where Adaptive Beam Search paid, and tuning it there only costs calibration time
+        # "auto" tries rank-based termination only where distance-based termination does not pay (or cannot apply): it never did better
+        # where distance-based termination paid, and tuning it there only costs calibration time
         abs_pays = tried.get("distance") is not None and tried["distance"]["work"] <= (1 - gain) * fixed_work
         if choice in ("rank", "both") or (choice == "auto" and not abs_pays):
-            tried["rank"] = tune_terminus()
+            tried["rank"] = tune_rank_rule()
         if distances and choice == "both" and tried.get("rank"):    # named only: together never paid more
             t = tried["rank"]["rank"]
             tried["both"] = tune_gamma(steps(t["depth"], min(PATIENCE_MAX, 2 * t["patience"])))
@@ -1288,13 +1288,13 @@ class Index:
         tried = self._stop_tried
         name = tried["kept"]
         if name is None:
-            g.stop = g.terminus = None
+            g.distance_rule = g.rank_rule = None
             g.ef = tried["width"]
             return tried["width_recall"]
         kept = tried["tried"][name]
         gamma = kept["gamma"]
-        g.stop = None if gamma is None else float((1 + gamma) ** 2 if tried["square"] else 1 + gamma)
-        g.terminus = kept["rank"]
+        g.distance_rule = None if gamma is None else float((1 + gamma) ** 2 if tried["square"] else 1 + gamma)
+        g.rank_rule = kept["rank"]
         g.ef = tried["cap"]
         return tried["width_recall"] if name == "given" else kept["recall"]
 
@@ -1844,12 +1844,12 @@ class Index:
                              "short": sorted(graph.short),
                              "rows": graph.cpu_rows, "reached_recall": self._graph_reached,
                              "reached_recalls": self._graph_reached_all,
-                             "knn_scan": graph.knn_scan, "entries": graph.entries, "stop": graph.stop,
-                             "gpu_stop": graph.gpu_stop, "gpu_terminus": graph.gpu_terminus,
+                             "knn_scan": graph.knn_scan, "entries": graph.entries, "stop": graph.distance_rule,
+                             "gpu_stop": graph.gpu_distance_rule, "gpu_terminus": graph.gpu_rank_rule,
                              "stop_tried_gpu": getattr(self, "_stop_tried_gpu", None),
-                             "patience": None if graph.terminus is None else graph.terminus["patience"],
-                             "depth": None if graph.terminus is None else graph.terminus["depth"],
-                             "decay": None if graph.terminus is None else graph.terminus.get("decay"),
+                             "patience": None if graph.rank_rule is None else graph.rank_rule["patience"],
+                             "depth": None if graph.rank_rule is None else graph.rank_rule["depth"],
+                             "decay": None if graph.rank_rule is None else graph.rank_rule.get("decay"),
                              "stop_tried": getattr(self, "_stop_tried", None),
                              "hnsw": None if graph.layers is None else {"entry": int(graph.layers["entry"]),
                                                                         "widths": list(graph.layers["widths"])}}
@@ -2119,11 +2119,11 @@ class Index:
                 g.itopk, g.ef = widths.get(g.gpu_search), meta["graph"].get("ef")
                 g.builder, g.knn_scan = meta["graph"].get("builder"), meta["graph"].get("knn_scan")
                 g.entries = meta["graph"].get("entries", g.entries)    # files from before the choice: the default
-                g.stop = meta["graph"].get("stop")                     # files from before the rule: off
-                g.gpu_stop = meta["graph"].get("gpu_stop")             # before 4.0.0: the GPU without rules
-                g.gpu_terminus = meta["graph"].get("gpu_terminus")
+                g.distance_rule = meta["graph"].get("stop")                     # files from before the rule: off
+                g.gpu_distance_rule = meta["graph"].get("gpu_stop")             # before 4.0.0: the GPU without rules
+                g.gpu_rank_rule = meta["graph"].get("gpu_terminus")
                 self._stop_tried_gpu = _saved_tried(meta["graph"].get("stop_tried_gpu"))
-                g.terminus = _saved_terminus(meta["graph"])
+                g.rank_rule = _saved_rank_rule(meta["graph"])
                 self._stop_tried = _saved_tried(meta["graph"].get("stop_tried"))   # what calibration tried
                 self._ivf.graph = g
                 self._graph_reached = meta["graph"].get("reached_recall")
@@ -2143,7 +2143,7 @@ class Index:
                     # no width saved for this search (another machine's, or none): calibrated here, and the
                     # rules tuned where this GPU's search applies them, as at the build
                     using = g.gpu_search
-                    g.gpu_stop = g.gpu_terminus = None
+                    g.gpu_distance_rule = g.gpu_rank_rule = None
                     w, reached, _, _ = self._calibrate(self._ivf, self._cal_q, self._cal_ids, k1, self.recall,
                                                        "gpu", graph="gpu")
                     g.itopk = w
@@ -2259,7 +2259,7 @@ class Index:
         for off."""
         if stop is None:
             return None
-        from ._graph import check_stop, terminus_core, terminus_of
+        from ._graph import check_stop, rank_rule_core, rank_rule_of
         if self._ivf is None or self._ivf.graph is None:
             raise ValueError("stop sets a graph search's early termination, and this index has no graph")
         given = check_stop(stop, self.metric)
@@ -2270,7 +2270,7 @@ class Index:
             return (None, None)
         gamma = given.get("gamma")
         factor = None if gamma is None else float((1 + gamma) ** 2 if self._ivf.metric == "l2" else 1 + gamma)
-        return (factor, terminus_core(terminus_of(given)))
+        return (factor, rank_rule_core(rank_rule_of(given)))
 
     def graph_stats(self, xq: ArrayLike, k: int = 10, *, ef: int | None = None,
                     expanded: bool = False, stop: str | dict | None = None, trace: bool = False) -> GraphStats:

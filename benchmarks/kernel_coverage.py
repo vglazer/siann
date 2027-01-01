@@ -469,7 +469,7 @@ class Cpu(Backend):
             st = index.graph_stats(xq, 10)
             want = reference.graph(xb, g.links(), xq, 10, st.ef, u["metric"],
                                    starts=reference.entries(reference.prepared(xb, u["metric"]), g.entries),
-                                   layers=g.layers, factor=g.stop, terminus=g.terminus, rows=g.cpu_rows)
+                                   layers=g.layers, factor=g.distance_rule, rank_rule=g.rank_rule, rows=g.cpu_rows)
             same = float(np.mean([np.array_equal(a, b) for a, b in zip(st.indices, want["ids"])]))
             work = float(np.mean((st.distances == want["distances"]) & (st.hops == want["hops"])))
             rule = index.stop["rule"]

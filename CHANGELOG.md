@@ -15,6 +15,10 @@ serving API) changes only with a new major version. Earlier releases are describ
   same way. Each family's published rules are settings of it, credited in IMPLEMENTATION in order of appearance
   (distance-based: NGT, GGNN, ParlayANN, Adaptive Beam Search; rank-based: Proxima, Patience in Proximity, KBest,
   Terminus). Searches, results and defaults are unchanged.
+- **Breaking, the Rust crate:** the rules' types are named the same way: `DistanceRule` (was `Stop`), `RankRule` (was
+  `Terminus`), `RankWeights` (was `Decay`), `RANK_DEPTH` (was `TERMINUS_DEPTH`) and `REFERENCE_RANK` (was `STOP_K`);
+  `Rules`' fields are `distance_rule` and `rank_rule`, and `Graph::set_distance_rule` / `distance_rule` /
+  `set_rank_rule` / `rank_rule` and `Index::set_graph_rank_rule` replace the methods named after `stop` and `terminus`.
 - Indexes saved by siann 4.x (and 3.3) load as saved: what calibration tried under "abs" and "terminus" (or 3.3's
   "pip") is read as "distance" and "rank", on the CPU and the GPU.
 

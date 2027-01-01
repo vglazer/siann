@@ -9,11 +9,11 @@ Each function follows siann's algorithm step for step, so that it finds what sia
 - ``graph``: siann's CPU graph search (``crates/siann/src/graph.rs``, ``Graph::one``): the entry vectors (the vector
   nearest the mean and every ceil(n / (count - 1))-th row) or, with HNSW's upper layers, where their greedy descent
   ends; a candidate queue, nearest first, and the ``ef`` nearest found; expansion until the nearest candidate is
-  beyond the ef-th found, or Terminus's patience runs out, or Adaptive Beam Search's bound is passed; candidates beyond
+  beyond the ef-th found, or the rank-based rule's patience runs out, or the distance-based rule's bound is passed; candidates beyond
   that bound never queued. It returns each query's work too, as ``siann.Index.graph_stats`` counts it.
 
 Distances as siann's kernels compute them, smaller nearer: squared L2, L1, L-infinity and the negated inner product;
-cosine as squared L2 on unit vectors (so Adaptive Beam Search's factor applies to those scores, as in siann). The graph
+cosine as squared L2 on unit vectors (so the distance-based rule's factor applies to those scores, as in siann). The graph
 and the IVF compute in float32, as siann does, so that their ranks match siann's; a near-tie that float32 rounding
 breaks one way in siann's grouped sums and another here can still make a search diverge, rarely.
 """
@@ -24,7 +24,7 @@ import math
 
 import numpy as np
 
-STOP_K = 10                       # Adaptive Beam Search reads the max(k, STOP_K)-th nearest found (graph.rs, STOP_K)
+REFERENCE_RANK = 10                       # distance-based termination reads the max(k, REFERENCE_RANK)-th nearest found (graph.rs, REFERENCE_RANK)
 
 
 def kernel_metric(metric: str) -> str:
@@ -174,11 +174,11 @@ class Layers:
 
 def graph(x: np.ndarray, links: np.ndarray, xq: np.ndarray, k: int, ef: int, metric: str,
           starts: np.ndarray | None = None, layers: dict | None = None, factor: float | None = None,
-          terminus: dict | None = None, rows: str = "float32", prune: bool = True, trace: bool = False) -> dict:
+          rank_rule: dict | None = None, rows: str = "float32", prune: bool = True, trace: bool = False) -> dict:
     """siann's CPU graph search (graph.rs, ``Graph::one``) over ``links`` (n, degree; -1 for an empty slot), each
     query searched ``ef`` wide (at least k) from ``starts`` (``entries(x, count)``) or, with ``layers``, from where
-    HNSW's descent ends. ``factor``: Adaptive Beam Search's bound on scores (siann's ``Graph.stop``: (1 + gamma)^2 for
-    L2 and cosine, 1 + gamma otherwise); ``terminus``: Terminus's ``{"depth", "patience", "decay"}`` (decay
+    HNSW's descent ends. ``factor``: the distance-based rule's bound on scores (siann's ``Graph.distance_rule``: (1 + gamma)^2 for
+    L2 and cosine, 1 + gamma otherwise); ``rank_rule``: the rank-based rule's ``{"depth", "patience", "decay"}`` (decay
     ``{"tau", "beta", "epsilon"}`` or None); ``rows``: what the search reads, "float32" or "float16" (siann's
     ``Graph.cpu_rows``), which decide the rows found; those are then ranked by their exact float32 scores, ties by row,
     as siann's core finishes every search. Returns {"ids" (nq, k), "distances" and "hops" per query}, as
@@ -199,7 +199,7 @@ def graph(x: np.ndarray, links: np.ndarray, xq: np.ndarray, k: int, ef: int, met
     traces = []
     for i, q in enumerate(qs):
         seen_log: list | None = [] if trace else None
-        ids, computed, hops = _graph_one(xs, lk, q, k, ef, m, starts, hnsw, factor, terminus, prune, seen_log)
+        ids, computed, hops = _graph_one(xs, lk, q, k, ef, m, starts, hnsw, factor, rank_rule, prune, seen_log)
         if trace:
             traces.append(seen_log)
         if ids:                                        # siann's finish: the rows found ranked by exact scores
@@ -213,18 +213,18 @@ def graph(x: np.ndarray, links: np.ndarray, xq: np.ndarray, k: int, ef: int, met
     return result
 
 
-def _graph_one(xs, links, q, k, ef, metric, starts, hnsw, factor, terminus, prune, seen_log=None):
+def _graph_one(xs, links, q, k, ef, metric, starts, hnsw, factor, rank_rule, prune, seen_log=None):
     def dist(j: int) -> float:
         return float(distances(q, xs[j:j + 1], metric)[0, 0])
 
     seen = set()
     todo: list[tuple[float, int]] = []                 # candidates to expand, nearest first
     best: list[tuple[float, int]] = []                 # the ef nearest found, as (-d, -row): the farthest on top
-    kr = max(k, STOP_K)
-    topk: list[tuple[float, int]] = []                 # Adaptive Beam Search's max(k, 10) nearest, farthest on top
-    decay = None if terminus is None else terminus.get("decay")
-    ranks = 0 if terminus is None else (ef if decay else max(int(terminus["depth"]), k))
-    ranked: list[tuple[float, int]] = []               # Terminus's nearest found, in order
+    kr = max(k, REFERENCE_RANK)
+    topk: list[tuple[float, int]] = []                 # The distance-based rule's max(k, 10) nearest, farthest on top
+    decay = None if rank_rule is None else rank_rule.get("decay")
+    ranks = 0 if rank_rule is None else (ef if decay else max(int(rank_rule["depth"]), k))
+    ranked: list[tuple[float, int]] = []               # The rank-based rule's nearest found, in order
     epsilon = 0.5 if not decay else float(decay["epsilon"])
     stalled = 0
 
@@ -282,7 +282,7 @@ def _graph_one(xs, links, q, k, ef, metric, starts, hnsw, factor, terminus, prun
         c = heapq.heappop(todo)
         if len(best) >= ef and c > worst():
             break
-        if terminus is not None and stalled >= int(terminus["patience"]):
+        if rank_rule is not None and stalled >= int(rank_rule["patience"]):
             break
         b = bound()
         if b is not None and c[0] > b:

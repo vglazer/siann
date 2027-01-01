@@ -20,7 +20,7 @@ search (`search(stop=...)`). Candidates: the width alone at the calibrated width
 matching each option's held-out recall. An A/B on one index: not tuned (`index.tune()` would time the same
 candidates). With --recalibrate, a loaded index is calibrated again on queries 0-999 (`index.calibrate`), so that
 it is timed as this siann calibrates (Terminus's depth tuned since 4.0.0), and calibration's own time is measured:
-with Terminus tuned at every depth of `siann._graph.TERMINUS_DEPTHS` against depth 10 alone, interleaved over
+with Terminus tuned at every depth of `siann._graph.RANK_DEPTHS` against depth 10 alone, interleaved over
 --cal-rounds rounds (the order reversed every other round), the index then calibrated with every depth for the
 timing. Each finished case is written to `results/graph_rules<suffix>.json` at once, and a rerun resumes after
 the cases written (--force starts over). The run stops itself at --budget seconds, keeping what it measured.
@@ -116,20 +116,20 @@ def build(name: str, xb: np.ndarray, xq: np.ndarray, folder: Path,
 
 
 def time_calibration(index: siann.Index, cal: np.ndarray, rounds: int) -> dict:
-    """Calibration's time on ``cal``, Terminus tuned at every depth of siann._graph.TERMINUS_DEPTHS against depth 10
+    """Calibration's time on ``cal``, Terminus tuned at every depth of siann._graph.RANK_DEPTHS against depth 10
     alone, interleaved (timing.interleaved; seconds, from its rates); the index left calibrated with every depth."""
     import siann._graph
-    grid = tuple(siann._graph.TERMINUS_DEPTHS)
+    grid = tuple(siann._graph.RANK_DEPTHS)
 
     def calibrate(depths):
         def run(r):
-            siann._graph.TERMINUS_DEPTHS = depths
+            siann._graph.RANK_DEPTHS = depths
             try:
                 t = time.perf_counter()
                 index.calibrate(cal)
                 return 1 / (time.perf_counter() - t)
             finally:
-                siann._graph.TERMINUS_DEPTHS = grid
+                siann._graph.RANK_DEPTHS = grid
         return run
     got = interleaved({"depths": calibrate(grid), "depth10": calibrate((10,))}, rounds=rounds, warm=False)
     index.calibrate(cal)                                  # every depth, for the timing

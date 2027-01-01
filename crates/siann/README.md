@@ -23,7 +23,7 @@ let found = index.search(&queries, 10)?;      // queries: row by row, index.dim(
   (nprobe, the graph's ef) and with the graph search's early-termination rules calibration kept (distance-based
   and rank-based termination; `Index::graph_rules` reads them, and `ef` is then a cap); `search_with` names a method and a width instead,
   or one path (`Method::Path`, `Index::paths`), as Python's `search(path=...)` does, and `search_with_rules` other
-  rules (`Rules`, `Stop`, `Terminus`), as Python's `search(stop=...)` does.
+  rules (`Rules`, `DistanceRule`, `RankRule`), as Python's `search(stop=...)` does.
 - **Scores** are each metric's natural value: the distance for L2, L1 and L-infinity, the similarity for cosine
   and inner product.
 - **Checked end to end:** the Python package's tests save indexes of every kind and metric, load each file here,

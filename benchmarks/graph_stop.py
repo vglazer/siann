@@ -4,7 +4,7 @@ recall.
 The rule (`graph.rs`, `Stop`) stops a search before it expands a candidate more than (1 + gamma) times as far
 as the k-th nearest found so far, beside the width, which becomes a cap; on scores, factor (1 + gamma)^2 for L2
 and cosine (searched as L2 over unit vectors), 1 + gamma for L1 and L-infinity. It is switched on per index with
-the prototype's `index._ivf.core("graph").set_graph_stop(factor)` (None: off).
+the prototype's `index._ivf.core("graph").set_graph_distance_rule(factor)` (None: off).
 
 Per case (--cases; SIFT1M by L2, L1 and L-infinity, GloVe-100 by cosine): the index built once with the siann installed (`kind="graph"`, recall
 target 0.95, `graph_knn_scan="cpu"`, which builds the same graph each time, calibrated on the dataset's test
@@ -83,7 +83,7 @@ def main() -> None:
             index.save(path)
         del xb
         core = index._ivf.core("graph")
-        core.set_graph_stop(None)
+        core.set_graph_distance_rule(None)
         tune, held = xq[:1000], xq[1000:]
         t_truth = index.search(tune, K, path="cpu-exact").indices
         h_truth = index.search(held, K, path="cpu-exact").indices
@@ -92,9 +92,9 @@ def main() -> None:
         case = {"metric": metric, "n": index.n, "calibrated_width": cal, "build_seconds": built, "rules": {}}
 
         def stats(q, truth, ef, f):
-            core.set_graph_stop(f)
+            core.set_graph_distance_rule(f)
             st = index.graph_stats(q, K, ef=ef)
-            core.set_graph_stop(None)
+            core.set_graph_distance_rule(None)
             return float(recall(st.indices, truth).mean()), float(st.distances.mean())
 
         case["fixed"] = dict(zip(("recall", "distances"), stats(held, h_truth, cal, None), strict=True))
@@ -131,7 +131,7 @@ def main() -> None:
             def run(r):
                 q = held[(max(r, 0) * (SINGLE if batch == 1 else BATCH)) % (len(held) - BATCH):][
                     :SINGLE if batch == 1 else BATCH]
-                core.set_graph_stop(f)
+                core.set_graph_distance_rule(f)
                 t = time.perf_counter()
                 if batch == 1:
                     for i in range(len(q)):
@@ -139,7 +139,7 @@ def main() -> None:
                 else:
                     index.search(q, K, ef=ef, path="cpu-graph")
                 dt = time.perf_counter() - t
-                core.set_graph_stop(None)
+                core.set_graph_distance_rule(None)
                 return len(q) / dt
             return run
 

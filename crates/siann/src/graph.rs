@@ -2,7 +2,7 @@
 //! cuVS or mlxvs, or the bottom layer of an HNSW graph FAISS built), searched best first from a spread set of entry
 //! vectors (as CAGRA starts from many: a graph's clusters need not be linked to each other), or on an HNSW graph
 //! from where a greedy descent of its upper layers ([`Layers`]) ends, keeping the `ef` nearest found so far, as
-//! HNSW searches its bottom layer, and stopping earlier where a rule says ([`Stop`], [`Terminus`]). One thread per query; a query's visited vectors are marked in a
+//! HNSW searches its bottom layer, and stopping earlier where a rule says ([`DistanceRule`], [`RankRule`]). One thread per query; a query's visited vectors are marked in a
 //! per-thread array of epochs, so that nothing is cleared between queries.
 
 use rayon::prelude::*;
@@ -254,53 +254,55 @@ thread_local! {
     static VISITED: RefCell<(u8, Vec<u8>)> = const { RefCell::new((0, Vec::new())) };
 }
 
-/// A stopping rule for the graph search beside its width (Adaptive Beam Search, Al-Jazzazi et al.): stop before expanding a
-/// candidate whose score is more than `factor` times the [`STOP_K`]-th nearest found so far's (the k-th where a
+/// Distance-based termination beside the graph search's width (as in NGT's search, Iwasaki and Miyazaki 2018, and
+/// Adaptive Beam Search, Al-Jazzazi et al. 2025): stop before expanding a
+/// candidate whose score is more than `factor` times the [`REFERENCE_RANK`]-th nearest found so far's (the k-th where a
 /// search asks for more). A rule on distances, stop
 /// beyond (1 + gamma) times the k-th's distance, is factor (1 + gamma)^2 on squared L2 (and so on cosine, searched
 /// as L2 over unit vectors) and 1 + gamma on L1 and L-infinity; the inner product's scores are not distances, and
 /// it has no such rule.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Stop {
+pub struct DistanceRule {
     pub factor: f32,
 }
 
-/// Terminus's decaying weights (Lu, Cidon and Freedman, "When Enough Is Enough: Rank-Aware Early Termination for
-/// Vector Search", MLSys 2026): a node entering the nearest found at rank r (0 the nearest) weighs
+/// Decaying rank weights for rank-based termination (Terminus's: Lu, Cidon and Freedman, "When Enough Is Enough:
+/// Rank-Aware Early Termination for Vector Search", MLSys 2026): a node entering the nearest found at rank r (0 the nearest) weighs
 /// exp(-(r / tau)^beta), and an expansion whose weights sum to at most `epsilon` counts as one without progress.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Decay {
+pub struct RankWeights {
     pub tau: f32,
     pub beta: f32,
     pub epsilon: f32,
 }
 
-/// Terminus's rule (Lu, Cidon and Freedman, MLSys 2026): a search stops after `patience` expansions in a row without
+/// Rank-based termination (as in Proxima, 2023; Patience in Proximity, Teofili and Lin 2025; KBest, 2025; Terminus,
+/// Lu, Cidon and Freedman 2026): a search stops after `patience` expansions in a row without
 /// progress. By default (`decay` None, a step weight) an expansion makes progress where a node it reached entered the
-/// `depth` nearest found (at least the k a search asks for); Patience in Proximity (Teofili and Lin) is depth
-/// [`TERMINUS_DEPTH`]. With `decay`, Terminus's decaying weights decide instead, over the whole width's ranks.
+/// `depth` nearest found (at least the k a search asks for); the default depth is [`RANK_DEPTH`]. With `decay`,
+/// decaying rank weights decide instead, over the whole width's ranks.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Terminus {
+pub struct RankRule {
     pub depth: u32,
     pub patience: u32,
-    pub decay: Option<Decay>,
+    pub decay: Option<RankWeights>,
 }
 
-/// Terminus's default depth: a change among the 10 nearest found (the k calibration tunes at).
-pub const TERMINUS_DEPTH: u32 = 10;
+/// Rank-based termination's default depth: a change among the 10 nearest found (the k calibration tunes at).
+pub const RANK_DEPTH: u32 = 10;
 
-/// The early-termination rules a search applies beside its width: Adaptive Beam Search ([`Stop`]) and Terminus
-/// ([`Terminus`]), either, both or neither.
+/// The early-termination rules a search applies beside its width: distance-based ([`DistanceRule`]) and rank-based
+/// ([`RankRule`]) termination, either, both or neither.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rules {
-    pub stop: Option<Stop>,
-    pub terminus: Option<Terminus>,
+    pub distance_rule: Option<DistanceRule>,
+    pub rank_rule: Option<RankRule>,
 }
 
 /// The nearest found that the stopping rule measures against, at least (the k calibration tunes it at): measured
 /// against the first found, a search for one neighbor stopped almost at once (recall@1 0.76 against the width's
 /// 0.97 on GloVe-100, the rule tuned at 10).
-pub const STOP_K: usize = 10;
+pub const REFERENCE_RANK: usize = 10;
 
 /// HNSW's upper layers (Malkov and Yashunin), above the graph's own links (its layer 0): a search descends them
 /// greedily from `entry`, as HNSW does, and starts its best-first search on layer 0 from where the descent ends,
@@ -414,9 +416,9 @@ pub struct Graph {
     /// HNSW's upper layers, if any: then every search starts where its descent of them ends, not at `entries`.
     layers: Option<Layers>,
     /// The stopping rule every search applies beside its width, if any.
-    stop: Option<Stop>,
-    /// Terminus's rule beside the width, if any.
-    terminus: Option<Terminus>,
+    distance_rule: Option<DistanceRule>,
+    /// Rank-based termination beside the width, if any.
+    rank_rule: Option<RankRule>,
     /// Whether a found candidate already beyond the stopping rule's bound is left out of the queue of candidates to
     /// expand (it would stop the search when reached, so leaving it out changes nothing but the queue's size; off
     /// only in a test that checks exactly that).
@@ -500,8 +502,8 @@ impl Graph {
                 .collect(),
             entries,
             layers: None,
-            stop: None,
-            terminus: None,
+            distance_rule: None,
+            rank_rule: None,
             prune: true,
         })
     }
@@ -523,20 +525,20 @@ impl Graph {
     }
 
     /// Sets the stopping rule every search applies beside its width (None: the width alone).
-    pub fn set_stop(&mut self, stop: Option<Stop>) -> Result<()> {
+    pub fn set_distance_rule(&mut self, distance_rule: Option<DistanceRule>) -> Result<()> {
         self.check_rules(Rules {
-            stop,
-            terminus: None,
+            distance_rule,
+            rank_rule: None,
         })?;
-        self.stop = stop;
+        self.distance_rule = distance_rule;
         Ok(())
     }
 
-    /// Whether `rules` can apply to this graph's searches: Adaptive Beam Search's factor finite and at least 1, and
-    /// not on the inner product (its scores are not distances); Terminus's depth and patience at least 1, its
+    /// Whether `rules` can apply to this graph's searches: the distance-based rule's factor finite and at least 1, and
+    /// not on the inner product (its scores are not distances); the rank-based rule's depth and patience at least 1, its
     /// decaying weights' tau and beta positive and epsilon at least 0, all finite.
     pub fn check_rules(&self, rules: Rules) -> Result<()> {
-        if let Some(s) = rules.stop {
+        if let Some(s) = rules.distance_rule {
             if !(s.factor.is_finite() && s.factor >= 1.0) {
                 return Err("a stopping rule needs a finite factor of at least 1".into());
             }
@@ -546,12 +548,12 @@ impl Graph {
                 );
             }
         }
-        if let Some(t) = rules.terminus {
+        if let Some(t) = rules.rank_rule {
             if t.patience == 0 {
-                return Err("Terminus's patience must be at least 1 expansion".into());
+                return Err("the rank-based rule's patience must be at least 1 expansion".into());
             }
             if t.depth == 0 {
-                return Err("Terminus's depth must be at least 1".into());
+                return Err("the rank-based rule's depth must be at least 1".into());
             }
             if let Some(w) = t.decay
                 && !(w.tau.is_finite()
@@ -562,7 +564,7 @@ impl Graph {
                     && w.epsilon >= 0.0)
             {
                 return Err(
-                    "Terminus's weights need a positive tau and beta and an epsilon of at least 0"
+                    "decaying rank weights need a positive tau and beta and an epsilon of at least 0"
                         .into(),
                 );
             }
@@ -573,29 +575,29 @@ impl Graph {
     /// The early-termination rules every search applies unless it is given others.
     pub fn rules(&self) -> Rules {
         Rules {
-            stop: self.stop,
-            terminus: self.terminus,
+            distance_rule: self.distance_rule,
+            rank_rule: self.rank_rule,
         }
     }
 
     /// The stopping rule every search applies beside its width, if any.
-    pub fn stop(&self) -> Option<Stop> {
-        self.stop
+    pub fn distance_rule(&self) -> Option<DistanceRule> {
+        self.distance_rule
     }
 
-    /// Sets Terminus's rule beside the width ([`Terminus`]; None: off). Any score, the inner product's included.
-    pub fn set_terminus(&mut self, terminus: Option<Terminus>) -> Result<()> {
+    /// Sets rank-based termination beside the width ([`RankRule`]; None: off). Any score, the inner product's included.
+    pub fn set_rank_rule(&mut self, rank_rule: Option<RankRule>) -> Result<()> {
         self.check_rules(Rules {
-            stop: None,
-            terminus,
+            distance_rule: None,
+            rank_rule,
         })?;
-        self.terminus = terminus;
+        self.rank_rule = rank_rule;
         Ok(())
     }
 
-    /// Terminus's rule beside the width, if any.
-    pub fn terminus(&self) -> Option<Terminus> {
-        self.terminus
+    /// Rank-based termination beside the width, if any.
+    pub fn rank_rule(&self) -> Option<RankRule> {
+        self.rank_rule
     }
 
     #[cfg(test)]
@@ -834,24 +836,24 @@ impl Graph {
             let mut todo: BinaryHeap<std::cmp::Reverse<Near>> = BinaryHeap::new();
             let (mut ids, mut dists) = ([0u32; MAX_DEGREE], [0.0f32; MAX_DEGREE]);
             let mut best: BinaryHeap<Near> = BinaryHeap::with_capacity(ef + 1);
-            // the max(k, STOP_K) nearest found, farthest on top: kept only for Adaptive Beam Search
-            let stop = rules.stop;
-            let kr = k.max(STOP_K);
+            // the max(k, REFERENCE_RANK) nearest found, farthest on top: kept only for the distance-based rule
+            let distance_rule = rules.distance_rule;
+            let kr = k.max(REFERENCE_RANK);
             let mut topk: BinaryHeap<Near> =
-                BinaryHeap::with_capacity(if stop.is_some() { kr + 1 } else { 0 });
+                BinaryHeap::with_capacity(if distance_rule.is_some() { kr + 1 } else { 0 });
             let keep = |topk: &mut BinaryHeap<Near>, c: Near| {
-                if stop.is_some() && (topk.len() < kr || c < *topk.peek().unwrap()) {
+                if distance_rule.is_some() && (topk.len() < kr || c < *topk.peek().unwrap()) {
                     topk.push(c);
                     if topk.len() > kr {
                         topk.pop();
                     }
                 }
             };
-            // Terminus: the nearest found in order, as many as its weights read (the depth, at least k, for a step;
+            // the rank-based rule: the nearest found in order, as many as its weights read (the depth, at least k, for a step;
             // the whole width for decaying weights), and the expansions in a row without progress
-            let terminus = rules.terminus;
-            let ranks = match terminus {
-                Some(Terminus { decay: Some(_), .. }) => ef,
+            let rank_rule = rules.rank_rule;
+            let ranks = match rank_rule {
+                Some(RankRule { decay: Some(_), .. }) => ef,
                 Some(t) => (t.depth as usize).max(k),
                 None => 0,
             };
@@ -867,12 +869,12 @@ impl Graph {
                 Some(r)
             };
             let weight = |r: usize| -> f64 {
-                match terminus.and_then(|t| t.decay) {
+                match rank_rule.and_then(|t| t.decay) {
                     Some(w) => (-(r as f64 / f64::from(w.tau)).powf(f64::from(w.beta))).exp(),
                     None => 1.0,
                 }
             };
-            let epsilon = terminus
+            let epsilon = rank_rule
                 .and_then(|t| t.decay)
                 .map_or(0.5, |w| f64::from(w.epsilon));
             let mut stalled: u32 = 0;
@@ -941,12 +943,13 @@ impl Graph {
                 if best.len() >= ef && c > *best.peek().unwrap() {
                     break;
                 }
-                if let Some(t) = terminus
+                if let Some(t) = rank_rule
                     && stalled >= t.patience
                 {
                     break;
                 }
-                if let (Some(s), Some(kth)) = (stop, topk.peek().filter(|_| topk.len() >= kr))
+                if let (Some(s), Some(kth)) =
+                    (distance_rule, topk.peek().filter(|_| topk.len() >= kr))
                     && kth.0 > 0.0
                     && c.0 > s.factor * kth.0
                 {
@@ -1032,7 +1035,7 @@ impl Graph {
                         // a candidate beyond the stopping rule's bound would stop the search when reached
                         // (the bound only falls), so it need not wait in the queue (Al-Jazzazi et al.)
                         let beyond = self.prune
-                            && matches!((stop, topk.peek().filter(|_| topk.len() >= kr)),
+                            && matches!((distance_rule, topk.peek().filter(|_| topk.len() >= kr)),
                                 (Some(s), Some(kth)) if kth.0 > 0.0 && cand.0 > s.factor * kth.0);
                         if !beyond {
                             todo.push(std::cmp::Reverse(cand));

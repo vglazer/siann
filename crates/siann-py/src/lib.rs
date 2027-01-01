@@ -239,24 +239,24 @@ fn scores<'py>(
 
 /// Ids and scores, both (nq, k).
 type Ranked<'py> = (Bound<'py, PyArray2<i64>>, Bound<'py, PyArray2<f32>>);
-/// Terminus's rule as Python passes it: (depth, patience, decaying weights (tau, beta, epsilon) or None).
-type PyTerminus = (u32, u32, Option<(f32, f32, f32)>);
-/// A graph search's early-termination rules as Python passes them: (Adaptive Beam Search's factor, Terminus's rule),
+/// Rank-based termination as Python passes it: (depth, patience, decaying weights (tau, beta, epsilon) or None).
+type PyRankRule = (u32, u32, Option<(f32, f32, f32)>);
+/// A graph search's early-termination rules as Python passes them: (the distance-based rule's factor, the rank-based rule),
 /// either None for off.
-type PyRules = (Option<f32>, Option<PyTerminus>);
+type PyRules = (Option<f32>, Option<PyRankRule>);
 
-fn as_terminus((depth, patience, decay): PyTerminus) -> siann::graph::Terminus {
-    siann::graph::Terminus {
+fn as_rank_rule((depth, patience, decay): PyRankRule) -> siann::graph::RankRule {
+    siann::graph::RankRule {
         depth,
         patience,
-        decay: decay.map(|(tau, beta, epsilon)| siann::graph::Decay { tau, beta, epsilon }),
+        decay: decay.map(|(tau, beta, epsilon)| siann::graph::RankWeights { tau, beta, epsilon }),
     }
 }
 
-fn as_rules((factor, terminus): PyRules) -> siann::graph::Rules {
+fn as_rules((factor, rank_rule): PyRules) -> siann::graph::Rules {
     siann::graph::Rules {
-        stop: factor.map(|factor| siann::graph::Stop { factor }),
-        terminus: terminus.map(as_terminus),
+        distance_rule: factor.map(|factor| siann::graph::DistanceRule { factor }),
+        rank_rule: rank_rule.map(as_rank_rule),
     }
 }
 
@@ -659,16 +659,18 @@ impl Core {
     /// The graph search's stopping rule beside its width (siann::Index::set_graph_stop): stop before a candidate
     /// whose score is more than `factor` times the k-th nearest found's; None: the width alone.
     #[pyo3(signature = (factor = None))]
-    fn set_graph_stop(&self, factor: Option<f32>) -> PyResult<()> {
-        self.get_mut()?.set_graph_stop(factor).map_err(core_error)
+    fn set_graph_distance_rule(&self, factor: Option<f32>) -> PyResult<()> {
+        self.get_mut()?
+            .set_graph_distance_rule(factor)
+            .map_err(core_error)
     }
 
-    /// The graph search's Terminus rule beside its width (siann::Index::set_graph_terminus): (depth, patience,
+    /// The graph search's rank-based termination beside its width (siann::Index::set_graph_rank_rule): (depth, patience,
     /// decaying weights or None); None: off.
-    #[pyo3(signature = (terminus = None))]
-    fn set_graph_terminus(&self, terminus: Option<PyTerminus>) -> PyResult<()> {
+    #[pyo3(signature = (rank_rule = None))]
+    fn set_graph_rank_rule(&self, rank_rule: Option<PyRankRule>) -> PyResult<()> {
         self.get_mut()?
-            .set_graph_terminus(terminus.map(as_terminus))
+            .set_graph_rank_rule(rank_rule.map(as_rank_rule))
             .map_err(core_error)
     }
 
@@ -723,7 +725,7 @@ impl Core {
     /// Each query's k nearest as a Rust service searches (siann::Index::search_with): (ids, scores). `method` is
     /// "auto", "exact", "ivf", "graph" or a CPU path (siann::Method::Path: "cpu-list" and so on); `width` the IVF's
     /// nprobe or the graph's ef (the calibrated one where None); `rules`, a graph search's early termination in
-    /// place of the index's (siann::Index::search_with_rules): (Adaptive Beam Search's factor, Terminus's
+    /// place of the index's (siann::Index::search_with_rules): (the distance-based rule's factor, the rank-based rule's
     /// (depth, patience, weights)), either None for off; None: the index's own.
     #[pyo3(signature = (xq, k, method = "auto", width = None, rules = None))]
     fn search<'py>(
@@ -1116,7 +1118,10 @@ fn _cpu(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("GRAPH_ENTRIES", siann::graph::ENTRIES)?;
     m.add("GRAPH_FEW_ENTRIES", siann::graph::FEW_ENTRIES)?;
     m.add("GRAPH_CUVS_ENTRIES", siann::graph::CUVS_ENTRIES)?;
-    m.add("GRAPH_STOP_K", siann::graph::STOP_K)?;
+    m.add("GRAPH_REFERENCE_RANK", siann::graph::REFERENCE_RANK)?;
+    // the verified GPU kernel files (triton_graph.py, graph_metal.py) still import the 4.x name; it goes when the GPU
+    // kernel work re-verifies them (the register of exceptions)
+    m.add("GRAPH_STOP_K", siann::graph::REFERENCE_RANK)?;
     m.add("FORMAT", siann::FORMAT)?;
     m.add("FORMAT_VERSION", siann::FORMAT_VERSION)?;
     m.add_class::<Routes>()?;

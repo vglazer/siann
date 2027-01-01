@@ -39,13 +39,13 @@ def test_the_graph_search_is_siann_s_query_for_query(metric, rule):
     x, q = data(0)
     index = siann.Index(x, metric, recall=0.9, kind="graph", device="cpu", calibration_queries=q[:20], stop="none")
     g = index._ivf.graph
-    stop, factor, terminus = RULES[rule]
+    stop, factor, rank_rule = RULES[rule]
     if factor:
         factor = 1.1 ** 2 if metric in ("l2", "cosine") else 1.1       # siann compares squared scores for these
     starts = ref.entries(ref.prepared(x, metric), g.entries)
     for ef in (16, 64):
         same(index.graph_stats(q, 10, ef=ef, stop=stop),
-             ref.graph(x, g.links(), q, 10, ef, metric, starts=starts, factor=factor, terminus=terminus,
+             ref.graph(x, g.links(), q, 10, ef, metric, starts=starts, factor=factor, rank_rule=rank_rule,
                        rows=g.cpu_rows))
 
 

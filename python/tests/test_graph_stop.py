@@ -46,7 +46,7 @@ def check_kept_and_saved(index, q, tmp_path):
     path = tmp_path / "i.siann"
     index.save(path)
     loaded = siann.Index.load(path)
-    assert loaded._ivf.graph.stop == g.stop and loaded._ivf.graph.terminus == g.terminus
+    assert loaded._ivf.graph.distance_rule == g.distance_rule and loaded._ivf.graph.rank_rule == g.rank_rule
     assert loaded._stop_choice == index._stop_choice
     assert np.array_equal(loaded.search(q, 10, path="cpu-graph").indices, found)
 
@@ -58,7 +58,7 @@ def test_adaptive_beam_search_named_is_kept_and_saved(metric, monkeypatch, tmp_p
     plain_width = build(x, q, metric)._ivf.graph.ef
     index = build(x, q, metric, stop="distance")
     g = index._ivf.graph
-    assert g.stop is not None and g.stop >= 1.0 and g.terminus is None
+    assert g.distance_rule is not None and g.distance_rule >= 1.0 and g.rank_rule is None
     assert g.ef == min(siann._graph.MAX_EF, max(plain_width, int(np.ceil(siann._graph.STOP_CAP * plain_width))))
     assert "distance-based termination: stopping a search once its next candidate is beyond" in graph_line(index)
     check_kept_and_saved(index, q, tmp_path)
@@ -69,9 +69,9 @@ def test_terminus_named_is_kept_and_saved(metric, tmp_path):
     x, q = data(4)
     index = build(x, q, metric, stop="rank")
     g = index._ivf.graph
-    t = g.terminus
-    assert g.stop is None and t is not None and 1 <= t["patience"] <= siann._graph.PATIENCE_MAX
-    assert t["depth"] in siann._graph.TERMINUS_DEPTHS and t["decay"] is None
+    t = g.rank_rule
+    assert g.distance_rule is None and t is not None and 1 <= t["patience"] <= siann._graph.PATIENCE_MAX
+    assert t["depth"] in siann._graph.RANK_DEPTHS and t["decay"] is None
     assert "rank-based termination: stopping a search after" in graph_line(index)
     check_kept_and_saved(index, q, tmp_path)
 
@@ -80,10 +80,10 @@ def test_both_named_are_kept_together_and_saved(tmp_path):
     x, q = data(5)
     index = build(x, q, "l2", stop="both")
     g = index._ivf.graph
-    if g.stop is None:                                                  # could not reach the target together
+    if g.distance_rule is None:                                                  # could not reach the target together
         assert "not used" in graph_line(index)
         return
-    assert g.terminus is not None
+    assert g.rank_rule is not None
     assert "distance-based termination and rank-based termination: stopping a search" in graph_line(index)
     check_kept_and_saved(index, q, tmp_path)
 
@@ -93,7 +93,7 @@ def test_auto_keeps_the_cheapest_rule_that_saves_enough(monkeypatch):
     set_gain(monkeypatch, -1.0)             # any rule that reaches the target is kept
     index = build(x, q, "l2")                                           # (small random data saves little)
     g = index._ivf.graph
-    assert g.stop is not None or g.terminus is not None
+    assert g.distance_rule is not None or g.rank_rule is not None
     tried = index._stop_tried
     kept = tried["tried"][tried["kept"]]
     assert kept["work"] == min(v["work"] for v in tried["tried"].values() if v is not None)
@@ -103,14 +103,14 @@ def test_a_rule_that_saves_too_little_is_not_used(monkeypatch):
     set_gain(monkeypatch, 1.0)              # no rule saves every distance
     x, q = data(2)
     index = build(x, q, "l2")
-    assert index._ivf.graph.stop is None and index._ivf.graph.terminus is None
+    assert index._ivf.graph.distance_rule is None and index._ivf.graph.rank_rule is None
     assert "early termination tried, none used" in graph_line(index)
 
 
 def test_stop_none_tries_nothing_and_a_bad_choice_is_refused():
     x, q = data(7)
     index = build(x, q, "l2", stop="none")
-    assert index._ivf.graph.stop is None and index._ivf.graph.terminus is None
+    assert index._ivf.graph.distance_rule is None and index._ivf.graph.rank_rule is None
     assert "stopping a search" not in graph_line(index) and "early termination" not in graph_line(index)
     with pytest.raises(ValueError, match="stop must be one of"):
         build(x, q, "l2", stop="sometimes")
@@ -121,10 +121,10 @@ def test_the_inner_product_is_not_offered_adaptive_beam_search(monkeypatch):
     x, q = data(3)
     for stop in ("auto", "distance"):                                        # named, it falls back to patience
         index = build(x, q, "ip", stop=stop)
-        assert index._ivf.graph.stop is None
+        assert index._ivf.graph.distance_rule is None
         assert "distance-based termination" not in graph_line(index)
     with pytest.raises(ValueError, match="not distances"):
-        index._ivf.core("graph").set_graph_stop(1.1)
+        index._ivf.core("graph").set_graph_distance_rule(1.1)
 
 
 @pytest.mark.parametrize(("used", "baseline", "words"), [
@@ -139,7 +139,7 @@ def test_the_plan_says_what_the_unused_rules_saved(used, baseline, words):
     index._stop_tried = {"choice": "auto", "cap": 60, "fixed_work": baseline, "kept": None,
                          "tried": {"distance": {"gamma": 0.1, "rank": None, "recall": 0.95, "work": used},
                                    "rank": None}}
-    g = SimpleNamespace(stop=None, terminus=None, ef=40)
+    g = SimpleNamespace(distance_rule=None, rank_rule=None, ef=40)
     words_out = index._stop_words(g)
     assert f"distance-based termination {words}" in words_out
     assert "rank-based termination did not reach the target within ef 60" in words_out
@@ -172,8 +172,8 @@ def test_settings_given_are_kept_as_given_and_saved(metric, stop, tmp_path):
     index = build(x, q, metric, stop=stop)
     g = index._ivf.graph
     square = metric in ("l2", "cosine")
-    assert g.stop == (None if "gamma" not in stop else (1 + stop["gamma"]) ** (2 if square else 1))
-    assert g.terminus == siann._graph.terminus_of(stop)
+    assert g.distance_rule == (None if "gamma" not in stop else (1 + stop["gamma"]) ** (2 if square else 1))
+    assert g.rank_rule == siann._graph.rank_rule_of(stop)
     assert g.ef == min(siann._graph.MAX_EF, max(plain_width, int(np.ceil(siann._graph.STOP_CAP * plain_width))))
     line = graph_line(index)
     assert "as given (stop=)" in line
@@ -183,7 +183,7 @@ def test_settings_given_are_kept_as_given_and_saved(metric, stop, tmp_path):
     index.save(path)
     loaded = siann.Index.load(path)
     assert loaded._stop_choice == stop and graph_line(loaded) == line
-    assert loaded._ivf.graph.stop == g.stop and loaded._ivf.graph.terminus == g.terminus
+    assert loaded._ivf.graph.distance_rule == g.distance_rule and loaded._ivf.graph.rank_rule == g.rank_rule
 
 
 @pytest.mark.parametrize("bad", [{}, {"gama": 0.1}, {"gamma": -0.1}, {"gamma": float("inf")}, {"gamma": "0.1"},
@@ -225,7 +225,7 @@ def test_tune_times_the_rules_against_the_width_and_keeps_the_faster(pick, monke
     g = index._ivf.graph
     line = graph_line(index)
     if pick == "none":
-        assert tried["kept"] is None and g.stop is None and g.terminus is None and g.ef == tried["width"]
+        assert tried["kept"] is None and g.distance_rule is None and g.rank_rule is None and g.ef == tried["width"]
         assert "none used" in line and "measurably faster on this machine" in line
         assert f"ef {tried['width']} reaches {tried['width_recall']:.3f}" in line
     else:
@@ -248,7 +248,7 @@ def test_index_stop_says_what_calibration_kept(tmp_path):
     given = build(x, q, "l1", stop={"gamma": 0.3, "patience": 9})
     s = given.stop
     assert s["choice"] == {"gamma": 0.3, "patience": 9} and s["rule"] == "both" and s["patience"] == 9
-    assert s["depth"] == siann._graph.TERMINUS_DEPTH and s["decay"] is None
+    assert s["depth"] == siann._graph.RANK_DEPTH and s["decay"] is None
     assert s["gamma"] == pytest.approx(0.3) and s["ef"] == given._ivf.graph.ef
     squared = build(x, q, "l2", stop={"gamma": 0.2})
     assert squared.stop["rule"] == "distance" and squared.stop["gamma"] == pytest.approx(0.2)   # squared L2 inside
@@ -379,7 +379,7 @@ def test_a_file_from_siann_3_3_loads_its_patience_as_terminus_at_depth_10(tmp_pa
     with open(old, "wb") as f:                                          # np.savez would add ".npz" to a name
         np.savez(f, **arrays)
     loaded = siann.Index.load(old)
-    assert loaded._ivf.graph.terminus == {"depth": 10, "patience": 6, "decay": None}
+    assert loaded._ivf.graph.rank_rule == {"depth": 10, "patience": 6, "decay": None}
     assert loaded.stop["rule"] == "rank"
     assert np.array_equal(loaded.graph_stats(q, 10).distances, index.graph_stats(q, 10).distances)
     assert "rank-based termination" in graph_line(loaded) and "Patience in Proximity" not in graph_line(loaded)
@@ -390,13 +390,13 @@ def test_calibrate_recalibrates_the_graph_and_its_rule(monkeypatch):
     (here Terminus, built with depth 10 alone allowed and calibrated with depth 64 alone): the plan's graph line is
     replaced, not added to."""
     x, q = data(18)
-    monkeypatch.setattr(siann._graph, "TERMINUS_DEPTHS", (10,))
+    monkeypatch.setattr(siann._graph, "RANK_DEPTHS", (10,))
     index = build(x, q, "l2", stop="rank")
-    assert index._ivf.graph.terminus["depth"] == 10
-    monkeypatch.setattr(siann._graph, "TERMINUS_DEPTHS", (64,))
+    assert index._ivf.graph.rank_rule["depth"] == 10
+    monkeypatch.setattr(siann._graph, "RANK_DEPTHS", (64,))
     index.calibrate(q)
     g = index._ivf.graph
-    assert g.terminus is not None and g.terminus["depth"] == 64 and index.stop["depth"] == 64
+    assert g.rank_rule is not None and g.rank_rule["depth"] == 64 and index.stop["depth"] == 64
     lines = [line for line in str(index.plan).splitlines() if "graph index" in line]
     assert len(lines) == 1 and "the 64 nearest found" in lines[0]
 
@@ -409,7 +409,7 @@ def test_a_merge_recalibrates_the_width_without_the_kept_rule():
     index.add(x[3500:])
     index._merge("test")
     g = index._ivf.graph
-    assert index._graph_reached is None and g.terminus == {"depth": 10, "patience": 2, "decay": None}
+    assert index._graph_reached is None and g.rank_rule == {"depth": 10, "patience": 2, "decay": None}
     assert g.ef < siann._graph.MAX_EF and "kept below the target" not in str(index.plan)
 
 
@@ -436,8 +436,8 @@ def test_terminus_s_depths_are_tuned_within_the_last_one_s_patience(monkeypatch)
     warm = build(x, q, "l2", stop="rank")
     warm_calls = len(calls)
     per_depth = {}
-    for d in siann._graph.TERMINUS_DEPTHS:          # each depth alone: a bisection from PATIENCE_MAX
-        monkeypatch.setattr(siann._graph, "TERMINUS_DEPTHS", (d,))
+    for d in siann._graph.RANK_DEPTHS:          # each depth alone: a bisection from PATIENCE_MAX
+        monkeypatch.setattr(siann._graph, "RANK_DEPTHS", (d,))
         calls.clear()
         alone = build(x, q, "l2", stop="rank")
         per_depth[d] = (alone._stop_tried["tried"]["rank"], len(calls))
