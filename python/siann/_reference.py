@@ -42,17 +42,20 @@ def prepared(x: np.ndarray, metric: str, dtype=np.float32) -> np.ndarray:
 
 def distances(q: np.ndarray, x: np.ndarray, metric: str) -> np.ndarray:
     """(nq, n) distances by the kernel ``metric`` ("l2", "l1", "linf" or "ip"), in the inputs' type, smaller nearer.
-    The inputs are already prepared (cosine normalized: pass "l2"). Summed by NumPy's own loops (``einsum``, not
-    ``@``), never through a BLAS: siann's BLAS paths call the same library NumPy links (Accelerate on a Mac), so a
-    reference through it would share their faults."""
+    The inputs are already prepared (cosine normalized: pass "l2"). Computed as NumPy's users compute them, which
+    siann's CPU search stands in for: inner products by ``matmul`` (through whatever BLAS NumPy links: Accelerate,
+    OpenBLAS or MKL), L2 as the squared differences summed; catching faults in the BLAS library itself is not its
+    aim. But BLAS libraries have had them (OpenBLAS's AVX-512 kernels in its Windows builds overran a buffer: wrong
+    products, then crashes; OpenBLAS #6232, #6236): where siann and this disagree on summed products, recompute with
+    ``distances_einsum``, which uses no BLAS, before blaming siann (kernel_coverage.py's failure report says so)."""
     q, x = np.atleast_2d(q), np.atleast_2d(x)
     if metric == "ip":
-        return -np.einsum("id,jd->ij", q, x)
+        return -(q @ x.T)
     if metric == "l2":
         out = np.empty((len(q), len(x)), dtype=np.result_type(q, x))
         for i, row in enumerate(q):
             diff = x - row
-            out[i] = np.einsum("ij,ij->i", diff, diff)
+            out[i] = (diff * diff).sum(axis=1)
         return out
     out = np.empty((len(q), len(x)), dtype=np.result_type(q, x))
     for i, row in enumerate(q):
@@ -60,6 +63,17 @@ def distances(q: np.ndarray, x: np.ndarray, metric: str) -> np.ndarray:
         out[i] = diff.sum(axis=1) if metric == "l1" else diff.max(axis=1)
     return out
 
+
+
+def distances_einsum(q: np.ndarray, x: np.ndarray, metric: str) -> np.ndarray:
+    """``distances`` for "ip" and "l2" by NumPy's own loops (``einsum``), never through a BLAS: the cross-check for a
+    disagreement on summed products (``distances`` goes through whatever BLAS NumPy links, which has had faults)."""
+    q, x = np.atleast_2d(q), np.atleast_2d(x)
+    if metric == "ip":
+        return -np.einsum("id,jd->ij", q, x)
+    if metric == "l2":
+        return np.stack([np.einsum("ij,ij->i", x - row, x - row) for row in q])
+    raise ValueError(f"distances_einsum: {metric!r} sums no products (use distances)")
 
 def _ranked(dist: np.ndarray, k: int, ids: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
     """Each row's k smallest, nearest first, ties to the lower id: (ids, distances), -1 and inf past the row's

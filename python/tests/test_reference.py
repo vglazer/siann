@@ -88,3 +88,13 @@ def test_exact_search_is_siann_s(metric):
     ids, dists = ref.exact(x, q, 10, metric)
     np.testing.assert_array_equal(siann.Index(x, metric).search(q, 10).indices, ids)
     assert (np.diff(dists, axis=1) >= 0).all()
+
+
+@pytest.mark.parametrize("metric", ["l2", "ip"])
+def test_the_cross_check_without_a_blas_agrees(metric):
+    """distances_einsum, the cross-check for a disagreement on summed products (BLAS libraries have had faults), gives
+    the reference's distances by NumPy's own loops; it refuses the metrics that sum no products."""
+    x, q = data(5, n=300, d=33, nq=8)
+    np.testing.assert_allclose(ref.distances_einsum(q, x, metric), ref.distances(q, x, metric), rtol=1e-5, atol=1e-4)
+    with pytest.raises(ValueError):
+        ref.distances_einsum(q, x, "l1")

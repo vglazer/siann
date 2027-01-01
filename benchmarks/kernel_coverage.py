@@ -276,6 +276,16 @@ class Nvidia(Backend):
 
 # --- the CPU against NumPy in float64 (an independent reference) ---------------------------------------------------
 
+# NumPy's answer is ordinary NumPy (matmul, through whatever BLAS it links), what siann stands in for. BLAS libraries
+# have real faults (OpenBLAS's AVX-512 kernels in its Windows builds overran a buffer: wrong products, then crashes,
+# OpenBLAS #6232 and #6236), so a failure where products are summed is cross-checked without any BLAS before siann is
+# blamed (user, 2026-12-31).
+CROSS_CHECKED = ("l2", "ip", "cosine")
+CROSS_CHECK = ("A failure where products are summed (L2, inner product, cosine): before blaming siann, recompute "
+               "NumPy's answer without a BLAS, siann._reference.distances_einsum (NumPy's own loops), and see "
+               "which side it agrees with; BLAS libraries have had faults (OpenBLAS #6232, #6236).")
+
+
 def _np_distances(xq: np.ndarray, xb: np.ndarray, metric: str) -> np.ndarray:
     """Distances in float64, smaller nearer: squared L2, L1, L-infinity, the negated inner product, and for cosine
     the negated cosine."""
@@ -826,6 +836,8 @@ def summary(shares: int, backend: str = "nvidia") -> tuple[bool, list[str]]:
     for r in bad:
         where = "" if backend == "cpu" else f" (GPU {r['gpu']})"
         lines.append(f"FAIL {describe(r)}{where}: {r['why']}")
+    if any(r.get("metric") in CROSS_CHECKED for r in bad):
+        lines.append(CROSS_CHECK)
     if gaps:
         lines.append(f"not supported by {backend} ({len(gaps)} units): "
                      + "; ".join(sorted({" ".join(str(r[f]) for f in ("kind", "metric", "storage") if f in r)

@@ -4,6 +4,13 @@ siann's releases, newest first. From 1.0.0 the API (the names `siann` exports, a
 serving API) changes only with a new major version. Earlier releases are described on
 [GitHub](https://github.com/vglazer/siann/releases).
 
+## Unreleased
+
+- `siann._reference` computes inner products with `matmul` and L2 as summed squared differences, as NumPy's users
+  do (siann's CPU search stands in for that), in place of `einsum`; `siann._reference.distances_einsum` computes them
+  without any BLAS, the cross-check for a disagreement on summed products, since BLAS libraries have had faults
+  (OpenBLAS's AVX-512 kernels in its Windows builds). The CPU coverage's failure report names it.
+
 ## 4.3.0
 
 - **For existing users, nothing changes unless asked:** every search, file and default is 4.2.0's; tracing is a new

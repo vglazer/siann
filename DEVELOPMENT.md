@@ -57,6 +57,11 @@ so a test runs them in a subprocess, through `test_hnsw.py`'s `faiss_search` and
 file or an index's structure starts neither and may stay in the test's process. `test_faiss_in_tests.py` enforces it
 on every platform.
 
+The CPU checks hold siann to ordinary NumPy (`matmul`, through whatever BLAS NumPy links), which siann's CPU search
+stands in for. BLAS libraries have had faults (OpenBLAS's AVX-512 kernels in its Windows builds overran a buffer:
+wrong products, then crashes), so a failure on L2, the inner product or cosine is cross-checked without a BLAS,
+`siann._reference.distances_einsum`, before siann is blamed; the coverage's failure report says so.
+
 After any change to a kernel, also run every kernel and index against NumPy's exact search:
 
 ```sh
