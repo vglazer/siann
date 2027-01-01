@@ -70,7 +70,7 @@ def test_from_a_file_calibrated_and_planned():
 
 
 def test_saved_loaded_and_served_from_rust_with_its_layers_and_rule(tmp_path):
-    index = siann.Index.from_hnsw(FILES / "hnsw_l2.faiss", "l2", 0.95, calibration_queries=Q[:200], stop="terminus")
+    index = siann.Index.from_hnsw(FILES / "hnsw_l2.faiss", "l2", 0.95, calibration_queries=Q[:200], stop="rank")
     g = index._ivf.graph
     assert g.terminus is not None
     found = index.search(Q, 10, path="cpu-graph").indices

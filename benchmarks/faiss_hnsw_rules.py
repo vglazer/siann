@@ -114,7 +114,7 @@ def main() -> None:
         siann_ids = index.search(held_q, K, ef=width, path="cpu-graph", stop="none").indices
         same = float(np.mean([np.array_equal(x, y) for x, y in zip(faiss_ids, siann_ids, strict=True)]))
         tried = index._stop_tried
-        abs_ = tried["tried"].get("abs")
+        abs_ = tried["tried"].get("distance")
         if abs_ is None:
             print(f"{name}: Adaptive Beam Search did not reach the target within ef {tried['cap']}", flush=True)
             continue
@@ -132,7 +132,7 @@ def main() -> None:
         if cagra is not None:
             ct = cagra._stop_tried
             c_width, c_cap = ct["width"], ct["cap"]
-            c_gamma = ct["tried"]["abs"]["gamma"] if ct["tried"].get("abs") else None
+            c_gamma = ct["tried"]["distance"]["gamma"] if ct["tried"].get("distance") else None
             c_plain = float(recall(cagra.search(held_q, K, ef=c_width, path="cpu-graph", stop="none").indices,
                                    h_truth).mean())
             c_rule = None if c_gamma is None else float(recall(cagra.search(

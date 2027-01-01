@@ -13,8 +13,8 @@ import pytest
 
 FAISS = Path(__file__).parent / "faiss_files"
 RULES = {"none": ("none", None, None),
-         "abs": ({"gamma": 0.1}, "factor", None),
-         "terminus": ({"patience": 5, "depth": 16}, None, {"depth": 16, "patience": 5, "decay": None}),
+         "distance": ({"gamma": 0.1}, "factor", None),
+         "rank": ({"patience": 5, "depth": 16}, None, {"depth": 16, "patience": 5, "decay": None}),
          "decay": ({"patience": 4, "depth": 16, "tau": 2.0, "beta": 1.0, "epsilon": 0.01}, None,
                    {"depth": 16, "patience": 4, "decay": {"tau": 2.0, "beta": 1.0, "epsilon": 0.01}})}
 
@@ -34,7 +34,7 @@ def same(st, r) -> None:
 @pytest.mark.parametrize("metric", ["l2", "ip", "cosine", "l1", "linf"])
 @pytest.mark.parametrize("rule", list(RULES))
 def test_the_graph_search_is_siann_s_query_for_query(metric, rule):
-    if rule == "abs" and metric == "ip":
+    if rule == "distance" and metric == "ip":
         pytest.skip("Adaptive Beam Search needs distances: siann refuses it for the inner product")
     x, q = data(0)
     index = siann.Index(x, metric, recall=0.9, kind="graph", device="cpu", calibration_queries=q[:20], stop="none")

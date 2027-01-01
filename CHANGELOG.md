@@ -4,6 +4,20 @@ siann's releases, newest first. From 1.0.0 the API (the names `siann` exports, a
 serving API) changes only with a new major version. Earlier releases are described on
 [GitHub](https://github.com/vglazer/siann/releases).
 
+## Unreleased (5.0.0)
+
+- **Breaking: the early-termination rules are named by what they read.** `stop="distance"` (distance-based
+  termination: a search stops once its next candidate lies well beyond the nearest found) and `stop="rank"`
+  (rank-based termination: once expansions have stopped putting nodes among the nearest found) replace 4.x's
+  `stop="abs"` and `stop="terminus"`; `"auto"`, `"none"`, `"both"` and the settings (`gamma`, `patience`, `depth`,
+  `tau`, `beta`, `epsilon`) are unchanged. The old values are refused with the new one named, at the build and for one
+  search; `index.stop["rule"]` returns `"distance"`, `"rank"`, `"both"` or `"none"`, and the plan names the rules the
+  same way. Each family's published rules are settings of it, credited in IMPLEMENTATION in order of appearance
+  (distance-based: NGT, GGNN, ParlayANN, Adaptive Beam Search; rank-based: Proxima, Patience in Proximity, KBest,
+  Terminus). Searches, results and defaults are unchanged.
+- Indexes saved by siann 4.x (and 3.3) load as saved: what calibration tried under "abs" and "terminus" (or 3.3's
+  "pip") is read as "distance" and "rank", on the CPU and the GPU.
+
 ## 4.3.1
 
 - **The trace records which vectors entered the search's best:** `GraphTrace.kept` (per vector seen, whether it

@@ -309,50 +309,56 @@ instead, for comparisons with cuVS from the same starts: for a search w wide, no
 rounded up to a multiple of 32, as cuVS rounds its list) is xorshift64(i ^ 0x128394) mod n (cuVS's single-CTA
 search with its default seeding, one node expanded per step, as read in cuVS 26.12), repeats left out, and the
 nearest w begin the search; the GPU searches merge the starts past their width in as they merge an expansion's links.
-Where it pays, the search also stops on distance, by Adaptive Beam Search's condition (Al-Jazzazi et al., who named
-and analyzed it; NGT's search, Iwasaki and Miyazaki 2018, stops by the same condition, and GGNN's, Groh et al. 2019,
-by an added margin in place of the factor): before it expands a candidate more than (1 + gamma) times as far as the
-10th nearest found so far (the k-th where a search asks for more than 10). Al-Jazzazi et al. drop the width and measure against the k-th nearest with gamma tuned for each
-k. siann keeps the width as a bound, a cap of 1.5 times the calibrated one, and stops on whichever condition comes
-first: without a bound, a search whose candidates lie at nearly the same distance runs long. It measures against
-the 10th so that one gamma, tuned at k = 10, serves every k: measured against the first, a search for one neighbor
-would stop almost at once. A candidate found already beyond that bound is never queued for expansion (it would
-stop the search when reached, and the bound only falls), as Al-Jazzazi et al. recommend: the queue stays smaller and
-nothing else changes, which a test checks result for result. The search can also stop by **Terminus** (Lu, Cidon
-and Freedman, MLSys 2026): after p expansions in a row without progress, an expansion making progress where a node it
-reached entered the nearest found down to a rank, its depth (at least k). Terminus weighs each node by the rank it
-enters at, exp(-(r/tau)^beta), and counts an expansion whose weights sum to at most epsilon as one without progress;
-by default siann uses a step instead (weight 1 down to the depth, 0 beyond), with which the rule needs two settings,
-the depth and the patience: in the CAGRA study the decaying weights did no better than the step, whose depth they
-in effect choose, so they apply only where given (`stop={"patience": ..., "tau": ..., "beta": ..., "epsilon": ...}`).
-At depth 10 the rule is **Patience in Proximity** (Teofili and Lin): stop once the 10 nearest found have stayed the
-same for p expansions. Teofili and Lin count candidates visited rather than expansions; at k = 10 one visit replaces
-at most one of the 10, and counted per expansion it did as well or better on the CAGRA study's graphs, at one check
-per expansion. A deeper depth computed 11-18% fewer distances than depth 10 on GloVe-100 and NYTimes-256 there, and
-0-4% fewer elsewhere. Terminus needs no distance, so it applies to the inner product too, where Adaptive Beam Search
-does not: on the inner product, whose scores are not distances, the search never stops on distance. With both, a
-search stops on whichever fires first. Calibration (`stop="auto"`) tunes Adaptive Beam Search where there are
-distances, and Terminus only where Adaptive Beam Search saves too little to be kept or cannot apply (Terminus never
-did better where Adaptive Beam Search paid, and tuning it costs calibration time), each alone on the calibration
-sample to the smallest setting that reaches the target, gamma by bisection, Terminus's patience over expansions up
-to 4,096 at each depth of 10, 16, 32 and 64, shallowest first, each depth's bisection within the patience the last
-needed (a deeper depth counts at least as much as progress, so it never needs a longer one: the same settings for
-fewer searches), the depth of fewest distances kept (together the two rules never saved
-more than Adaptive Beam Search alone, so "auto" does not try them together), then keeps the one that computes fewest distances where it saves at least 10% of them, or 25% where
-the search reads bytes: the rules' bookkeeping costs about the same per step whatever a distance costs, so cheap
-distances need the larger saving (13% fewer distances ran 1.00-1.02 times as fast on SIFT1M's bytes, 1.05-1.08 times
-on its float32 rows and 1.11-1.17 times on GIST-960's, `stop_gain.py`, `stop_gain.json`); `stop="abs"`, `"terminus"` or
-`"both"` (both together, Terminus's patience at twice its own) keeps that rule wherever it reaches the target,
-`stop="none"` none, and `stop={"gamma": ..., "patience": ..., "depth": ...}` (Adaptive Beam Search's key, Terminus's,
-or both; depth 10 if not given) keeps the settings given, whatever recall they reach, the plan stating it. With `tune=True` or `index.tune()`, `"auto"` instead times each option that
+Where it pays, the search also stops early, by one of two families of rules, named by the evidence they read, each
+with published instances credited here in order of appearance.
+**Distance-based termination** stops a search before it expands a candidate more than (1 + gamma) times as far as the
+10th nearest found so far (the k-th where a search asks for more than 10). NGT's search (Iwasaki and Miyazaki, 2018)
+stops by this condition, measured from the k-th nearest; GGNN's (Groh et al., 2019) by an added margin in place of
+the factor, scaled by the nearest found, which loses where queries have duplicates among the data (the CAGRA study);
+ParlayANN (2024) uses NGT's; Al-Jazzazi et al. (2025) named it Adaptive Beam Search, analyzed it, and drop the width,
+tuning gamma for each k. siann keeps the width as a bound, a cap of 1.5 times the calibrated one, and stops on
+whichever condition comes first: without a bound, a search whose candidates lie at nearly the same distance runs long.
+It measures against the 10th so that one gamma, tuned at k = 10, serves every k: measured against the first, a search
+for one neighbor would stop almost at once. A candidate found already beyond that bound is never queued for expansion
+(it would stop the search when reached, and the bound only falls), as Al-Jazzazi et al. recommend: the queue stays
+smaller and nothing else changes, which a test checks result for result. It needs distances: on the inner product,
+whose scores are not distances, the search never stops on distance.
+**Rank-based termination** stops a search after p expansions in a row without progress (its patience), an expansion
+making progress where a node it reached entered the nearest found down to a rank (its depth, at least k). It needs
+ranks only, so it applies to the inner product too. Proxima (Xu et al., 2023) stops once its k nearest have held for
+several iterations; Patience in Proximity (Teofili and Lin, 2025) counts candidates visited and lets a share of the k
+nearest change (at k = 10, any share above 90% means unchanged); KBest (Ma et al., 2025) stops after a patience of
+insertions beyond a depth; Terminus (Lu, Cidon and Freedman, 2026) weighs each node by the rank it enters at,
+exp(-(r/tau)^beta), and counts an expansion whose weights sum to at most epsilon as one without progress. By default
+siann uses a step (weight 1 down to the depth, 0 beyond), with which the rule needs two settings, the depth and the
+patience: in the CAGRA study the decaying weights did no better than the step, whose depth they in effect choose, so
+they apply only where given (`stop={"patience": ..., "tau": ..., "beta": ..., "epsilon": ...}`). siann counts
+expansions rather than candidates visited: at k = 10 one visit replaces at most one of the 10, and counted per
+expansion the rule did as well or better on the CAGRA study's graphs, at one check per expansion. A deeper depth than
+10 computed 11-18% fewer distances on GloVe-100 and NYTimes-256 there, and 0-4% fewer elsewhere.
+With both, a search stops on whichever fires first. Calibration (`stop="auto"`) tunes distance-based termination
+where there are distances, and rank-based termination only where the distance-based saves too little to be kept or
+cannot apply (the rank-based never did better where the distance-based paid, and tuning it costs calibration time),
+each alone on the calibration sample to the smallest setting that reaches the target, gamma by bisection, the
+patience over expansions up to 4,096 at each depth of 10, 16, 32 and 64, shallowest first, each depth's bisection
+within the patience the last needed (a deeper depth counts at least as much as progress, so it never needs a longer
+one: the same settings for fewer searches), the depth of fewest distances kept (together the two rules never saved
+more than the distance-based alone, so "auto" does not try them together), then keeps the one that computes fewest
+distances where it saves at least 10% of them, or 25% where the search reads bytes: the rules' bookkeeping costs about
+the same per step whatever a distance costs, so cheap distances need the larger saving (13% fewer distances ran
+1.00-1.02 times as fast on SIFT1M's bytes, 1.05-1.08 times on its float32 rows and 1.11-1.17 times on GIST-960's,
+`stop_gain.py`, `stop_gain.json`); `stop="distance"`, `"rank"` or `"both"` (both together, the rank-based patience at
+twice its own) keeps that rule wherever it reaches the target, `stop="none"` none, and `stop={"gamma": ...,
+"patience": ..., "depth": ...}` (the distance-based key, the rank-based, or both; depth 10 if not given) keeps the
+settings given, whatever recall they reach, the plan stating it. With `tune=True` or `index.tune()`, `"auto"` instead times each option that
 reaches the target against the width alone on the calibration queries (interleaved, five rounds) and keeps a rule
 only where it is measurably faster on this machine (the margin routing uses), since what the bookkeeping costs differs
 by machine and dimension. A rule is tuned on the calibration sample, like the width, but a setting counts as reaching the
 target only where the whole sample does and each half of it (alternate queries) reaches the target or, where the
 width alone falls short of it on that half, the width alone's recall there, within one standard error of a half's
 recall (sqrt(t (1 - t) / (n k)): about 0.003 for halves of 500 queries at k 10). The whole sample alone let a rule
-spend the sample's luck: Terminus on Music-100 kept a patience that reached 0.95 there and 0.9434 on held-out
-queries, against the width alone's 0.9504; with the halves, 0.9466, and Adaptive Beam Search within 0.001 of the
+spend the sample's luck: rank-based termination on Music-100 kept a patience that reached 0.95 there and 0.9434 on held-out
+queries, against the width alone's 0.9504; with the halves, 0.9466, and distance-based termination within 0.001 of the
 width alone on GloVe-100 and NYTimes-256 on the CPU and the GPU (`rules_calibration_check.py`,
 `rules_calibration_check_mac.txt`). So on other queries a rule's recall varies about the width alone's, without a
 margin (a test checks it within sampling error). The saved
@@ -365,15 +371,14 @@ changes at that width; `index.stop["ef_alone"]`, the width calibration found rea
 passed as `ef=` beside it, gives the search as calibrated without one, the comparison at the same recall (the GPU's
 rules are tuned at its own width, so there `stop="none"` alone is that comparison). The rules cost
 bookkeeping beside each step, so smaller savings do not pay. At matched held-out recall on a Mac (M3 Max, seven
-interleaved rounds, batches of 1,000, single queries within a few percent), Adaptive Beam Search as calibration
+interleaved rounds, batches of 1,000, single queries within a few percent), distance-based termination as calibration
 tunes it searches SIFT1M (L2) 1.01 times as fast for 14% fewer distances and GIST-960 1.19 times for 15%, but
 GloVe-100 1.53 times for 36% and NYTimes-256 1.72 times for 47%; on HNSW graphs FAISS built, searched by siann,
-SIFT1M 1.06 times and GloVe-100 1.58 times for 38% fewer, and the two rules together no more than Adaptive Beam
-Search alone (`graph_rules.py`, `graph_rules.json`). Terminus, its depth tuned with its patience, gains less:
+SIFT1M 1.06 times and GloVe-100 1.58 times for 38% fewer, and the two rules together no more than distance-based termination alone (`graph_rules.py`, `graph_rules.json`). Rank-based termination, its depth tuned with its patience, gains less:
 GloVe-100 1.19-1.23 times (depth 16), NYTimes-256 1.39-1.41 times (depth 64), FAISS's HNSW of GloVe-100 1.29-1.32
-times (depth 32), GIST-960 1.03-1.09 times (depth 64), and on SIFT1M 0.83-0.93 times, where Adaptive Beam Search is
-kept instead; at depth 10 (Patience in Proximity) it had gained 1.11 times on GloVe-100 and 1.21 on NYTimes-256
-(`graph_rules.json`; Terminus: `graph_rules.py --recalibrate`, `graph_rules_terminus.json`, the same seven
+times (depth 32), GIST-960 1.03-1.09 times (depth 64), and on SIFT1M 0.83-0.93 times, where distance-based termination is
+kept instead; at depth 10 it had gained 1.11 times on GloVe-100 and 1.21 on NYTimes-256
+(`graph_rules.json`; the rank-based rule: `graph_rules.py --recalibrate`, `graph_rules_terminus.json`, the same seven
 interleaved rounds). SIFT1M by L1 and
 L-infinity save 11-14% of the distances and search 0.92-1.11 times as fast (`graph_stop.py`,
 `graph_stop_sift_l1_linf.json`). Against FAISS on the CPU, one factor at a time (`faiss_factored.py`, `faiss_factored_*.json`;
@@ -381,7 +386,7 @@ SIFT1M, GloVe-100, NYTimes-256, recall 0.95 held out, single queries and batches
 M 16 and 32, efConstruction 40 and 200, float32 and compressed: siann's search of FAISS's own graph, both reading
 float32 rows at FAISS's width (the same results up to ties and rounding), is 1.13 times FAISS's on SIFT1M,
 1.34-1.50 times on GloVe-100 and 0.97-1.06 times on NYTimes-256, whose graph (M 32, 64 links a vector on its bottom
-layer) leaves the least to gain; with Adaptive Beam Search, at matched recall, 1.18-2.30 times. With the engine,
+layer) leaves the least to gain; with distance-based termination, at matched recall, 1.18-2.30 times. With the engine,
 storage and recall the same, the graph decides too: siann searches its own CAGRA graph (32 links a vector) 1.03-1.12
 times as fast as FAISS's best-tuned HNSW graph on SIFT1M, but 0.77-0.82 times on GloVe-100 and 0.49-0.51 times on
 NYTimes-256, where HNSW's denser graph (64 links on its bottom layer, efConstruction 200) does better; a weakly
@@ -416,7 +421,7 @@ then (one it turned away was worse than its worst, which only falls), so the tra
 every step: the distances so far, the k nearest, whether a hop changed them, the vectors waiting in its queue and the
 candidate that ended the search (`GraphTrace`'s methods). A stopping rule that would have stopped the search
 sooner can be replayed from one trace of it without a rule, at any setting, at the engine's speed: the tests replay
-Adaptive Beam Search and Terminus that way and find exactly the distances siann's search with the rule computes. The
+Distance-based termination and rank-based termination that way and find exactly the distances siann's search with the rule computes. The
 trace is the CPU's (the GPU searches are not traced) and is checked step for step against `siann._reference`. Its
 neighbors are the search's; the counting is compiled out of ordinary searches.
 
@@ -430,7 +435,7 @@ instead (the same neighbors, a test checks, at slower access), so the GPU search
 (1,024); a GPU search that cannot reach the target even then is left out while the CPU's keeps the graph. On
 both GPUs the search also applies the early-termination rules, checked before each expansion as the CPU's search
 checks them: from the same starts and at the same width, the Metal and Triton searches and the CPU's find the same
-neighbors in the same number of expansions, query for query, under Adaptive Beam Search and Terminus (a step at any
+neighbors in the same number of expansions, query for query, under distance-based termination and rank-based termination (a step at any
 depth, or decaying weights; `test_metal_rules.py`, and `test_torch_nvidia.py` through Triton's interpreter). Calibration tunes the GPU's own settings, as it tunes the CPU's: the
 GPU's search starts from as many vectors as its width, so the settings that pay can differ from the CPU's. Its work
 is counted as its starting vectors plus its expansions times the degree, which the Metal and the Triton search share
@@ -440,12 +445,12 @@ CPU's cap of 1.5 times it: a GPU kernel's cost per expansion grows with the widt
 Triton scans it), so a wider cap can cost more than the rule saves, where on the CPU it costs a heap operation. On
 GloVe-100 at 64 links, a cap of 1.5 ran at 0.70-0.82 of the width alone's speed on an NVIDIA T4 (`nvidia_degree_rules.py
 --rows rules`, `nvidia_release_t4_2.txt`) and at 0.70-1.49 on Apple's M3 Max by batch size; at the GPU's own width
-Adaptive Beam Search ran 1.00-1.17 times as fast as the width alone on the M3 Max, at the same recall
+Distance-based termination ran 1.00-1.17 times as fast as the width alone on the M3 Max, at the same recall
 (`metal_rules_timing.py`, `metal_rules_timing_mac.txt`); on NYTimes-256 1.00-1.38 times, at recall 0.9436 against
-0.9441; and Terminus, on Music-100 by inner product, 1.02-1.14 times, at held-out recall 0.9466 against the width
+0.9441; and rank-based termination, on Music-100 by inner product, 1.02-1.14 times, at held-out recall 0.9466 against the width
 alone's 0.9504 (`metal_rules_timing_nytimes_mac.txt`,
 `metal_rules_timing_music100_mac.txt`; at batches of 100 every rule ran level with the width alone). On GloVe-100's first 200,000 vectors the GPU keeps gamma
-0.079, saving 28% of its work, against the CPU's 0.065 saving 23% of its distances; Terminus at depth 64, patience 42
+0.079, saving 28% of its work, against the CPU's 0.065 saving 23% of its distances; rank-based termination at depth 64, patience 42
 against the CPU's 23, 19% against 14% (`metal_rules.py`, `metal_rules_mac.txt`). `index.stop["gpu"]` gives them.
 Triton's search is slow at wide beams (about 140 queries per second at width 329 on the T4): it compares each new
 link with every kept candidate and inserts candidates one at a time, where Metal's checks a table of computed vectors

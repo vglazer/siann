@@ -29,7 +29,7 @@ def describe(tried, unit: str) -> str:
         return "no rule kept"
     kept = tried["tried"][tried["kept"]]
     setting = (f"gamma {kept['gamma']:.3f}" if kept["gamma"] is not None else "") + (
-        f" depth {kept['terminus']['depth']} patience {kept['terminus']['patience']}" if kept["terminus"] else "")
+        f" depth {kept['rank']['depth']} patience {kept['rank']['patience']}" if kept["rank"] else "")
     return f"{tried['kept']} ({setting.strip()}), {1 - kept['work'] / tried['fixed_work']:.0%} less {unit}"
 
 

@@ -234,7 +234,7 @@ def test_graph_kernel_starts_from_cuvs_s_nodes(metric):
     assert np.mean([len(set(a) & set(b)) / 10 for a, b in zip(read, found, strict=True)]) >= 0.9
 
 
-RULE_CASES = [("abs", ((1.1) ** 2, None), {"gamma": 0.1}),
+RULE_CASES = [("distance", ((1.1) ** 2, None), {"gamma": 0.1}),
               ("step", (None, (16, 5, None)), {"patience": 5, "depth": 16}),
               ("pip", (None, (10, 2, None)), {"patience": 2}),
               ("decay", (None, (10, 3, (1.8, 0.5, 0.3))), {"patience": 3, "tau": 1.8, "beta": 0.5, "epsilon": 0.3})]
@@ -292,12 +292,12 @@ def test_a_graph_index_tunes_the_gpu_s_own_rules(tmp_path):
     xb = rng.standard_normal((1000, 16), dtype=np.float32)
     xq = rng.standard_normal((90, 16), dtype=np.float32)
     index = siann.Index(xb, "l2", backend="torch", recall=0.95, kind="graph", calibration_queries=xq[:60],
-                        stop="abs")
+                        stop="distance")
     g = index._ivf.graph
     if g.itopk is None:
         pytest.skip("the Triton search does not search this index")
     gpu = index.stop["gpu"]
-    assert gpu["rule"] == "abs" and gpu["width"] == g.itopk
+    assert gpu["rule"] == "distance" and gpu["width"] == g.itopk
     found = index.search(xq[60:], 10, path="gpu-graph").indices
     index.save(tmp_path / "t.siann")
     back = siann.Index.load(tmp_path / "t.siann", backend="torch")

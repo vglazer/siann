@@ -21,6 +21,7 @@ INTERLEAVED = re.compile(r"\binterleaved\(")
 SINGLE = {
     "build_memory.py": "memory by phase over one build; the clock only places the samples",
     "cuvs_export.py": "builds cuVS graphs and saves them; times the download and the builds for the log",
+    "cuvs_graphs.py": "builds cuVS's graphs of cagra-structure's datasets; times the download and the builds for the log",
     "gpu_timeout_check.py": "checks that a GPU timeout is retried; the times are for the log",
     "graph_optimize_time.py": "one function's time, with a fingerprint of its output",
     "notebook_cells.py": "writes cells that report their own duration; compares nothing",

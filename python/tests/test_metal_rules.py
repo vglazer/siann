@@ -12,7 +12,7 @@ has_mlx = _backends.get("mlx").available()
 pytestmark = pytest.mark.skipif(not has_mlx, reason="no Apple GPU (MLX)")
 
 CASES = [("none", None, "none"),
-         ("abs", ((1.1) ** 2, None), {"gamma": 0.1}),
+         ("distance", ((1.1) ** 2, None), {"gamma": 0.1}),
          ("step", (None, (16, 5, None)), {"patience": 5, "depth": 16}),
          ("pip", (None, (10, 2, None)), {"patience": 2}),
          ("decay", (None, (10, 3, (1.8, 0.5, 0.3))), {"patience": 3, "tau": 1.8, "beta": 0.5, "epsilon": 0.3})]
@@ -81,12 +81,12 @@ def hard():
 
 def test_calibration_tunes_the_gpu_s_own_rules(tmp_path):
     x, q = hard()
-    index = siann.Index(x, "l2", recall=0.95, kind="graph", calibration_queries=q[:500], stop="abs")
+    index = siann.Index(x, "l2", recall=0.95, kind="graph", calibration_queries=q[:500], stop="distance")
     g = index._ivf.graph
     if not g.rules_on_gpu or g.itopk is None:
         pytest.skip("siann's Metal search does not search this index")
     gpu = index.stop["gpu"]
-    assert gpu["rule"] == "abs" and gpu["gamma"] is not None and gpu["width"] == g.itopk
+    assert gpu["rule"] == "distance" and gpu["gamma"] is not None and gpu["width"] == g.itopk
     assert "tuned for it" in str(index.plan)
     found = index.search(q[500:], 10, path="gpu-graph").indices
     alone = index.search(q[500:], 10, path="gpu-graph", stop="none").indices

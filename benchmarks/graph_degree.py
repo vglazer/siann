@@ -103,7 +103,7 @@ def main() -> None:
             rows = "bytes" if ix._storage == "uint8" else ix._ivf.graph.cpu_rows
             w = smallest(lambda ef, ix=ix: rec(ix, ef, "none"), want)
             t = ix._stop_tried
-            gamma = t["tried"]["abs"]["gamma"] if t["tried"].get("abs") else None
+            gamma = t["tried"]["distance"]["gamma"] if t["tried"].get("distance") else None
             r_rule = None if gamma is None else rec(ix, t["cap"], {"gamma": gamma})
             res["graphs"][name] = {"links": int(ix._ivf.graph.links().shape[1]), "rows": rows,
                                    "calibrated_width": t["width"], "width_matching": w, "cap": t["cap"],

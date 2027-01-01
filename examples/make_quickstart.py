@@ -282,23 +282,26 @@ Both land within a few thousandths of the target. They find different neighbors,
 on its own, so results can depend on the batch size's route; the plan says so.
 
 **Stopping each search when it is done.** One width serves every query, and it is set by the hardest; easier
-queries need far less. A graph search can also stop on its own evidence: *Adaptive Beam Search* stops once the
-next candidate lies well beyond the 10th nearest found, *Terminus* once the nearest found, down to some rank, have
-stayed the same for a number of expansions (at rank 10 it is Patience in Proximity). By default (`stop="auto"`) calibration tries Adaptive Beam Search and keeps it
-where it saves at least a tenth of the distances (a quarter where the search reads bytes, whose distances are cheap),
-and tries Terminus only where it saves less or cannot apply (the inner product); `stop=` names one, or both together (`"both"`), instead. Each
+queries need far less. A graph search can also stop on its own evidence: *distance-based termination* stops once
+the next candidate lies well beyond the 10th nearest found, *rank-based termination* once a number of expansions in
+a row have put nothing among the nearest found, down to some rank (the published rules, Adaptive Beam Search,
+Patience in Proximity, KBest's and Terminus among them, are settings of these two). By default (`stop="auto"`)
+calibration tries distance-based termination and keeps it where it saves at least a tenth of the distances (a
+quarter where the search reads bytes, whose distances are cheap), and tries rank-based termination only where it
+saves less or cannot apply (the inner product); `stop=` names one (`"distance"`, `"rank"`), or both together
+(`"both"`), instead. Each
 reaches the target; the distances a query computes (`index.graph_stats`) show what each saves on this data:
 """),
     code("""
 def rule_words(ix):                     # what the plan says about early termination
     line = next(line for line in str(ix.plan).splitlines() if "graph index" in line)
-    for start in ("early termination tried", "Adaptive Beam Search", "Terminus"):
+    for start in ("early termination tried", "distance-based termination", "rank-based termination"):
         if start in line:
             return line[line.index(start):].split(" (")[0]
     return "the width alone"
 
 
-for stop in ("none", "abs", "terminus", "both", "auto"):
+for stop in ("none", "distance", "rank", "both", "auto"):
     ix = siann.Index(xb, "l2", recall=0.95, calibration_queries=xq[:1000], kind="graph", stop=stop,
                      graph_knn_scan="cpu")   # a named scan: the same graph every time, so only the rule differs
     print(f"stop={stop!r}: recall@10 {recall(ix.search(rest, 10, path='cpu-graph').indices, rest_truth):.3f}, "

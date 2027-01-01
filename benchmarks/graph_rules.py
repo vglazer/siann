@@ -61,8 +61,8 @@ CASES = {"sift": ("sift", "l2", "siann"), "glove": ("glove", "cosine", "siann"),
          "hnswbest-l1-glove": ("glove-raw", "l1", "hnswbest"), "hnswbest-l1-nytimes": ("nytimes", "l1", "hnswbest"),
          "hnswbest-l1-sift": ("sift", "l1", "hnswbest"), "hnswbest-l1-gist": ("gist", "l1", "hnswbest"),
          "hnswbest-l1-dbpedia": ("dbpedia", "l1", "hnswbest")}
-OPTIONS = ("abs", "terminus", "both")
-NAMES = {"abs": "Adaptive Beam Search", "terminus": "Terminus", "both": "both"}
+OPTIONS = ("distance", "rank", "both")
+NAMES = {"distance": "distance-based termination", "rank": "rank-based termination", "both": "both"}
 RESULTS = Path(__file__).resolve().parent / "results"
 SINGLE, BATCH = 300, 1000
 # FAISS's HNSW builds: (M, efConstruction); M 32 with efConstruction 40 as mac_faiss.py builds FAISS's own graphs
@@ -199,8 +199,8 @@ def main() -> None:
                 print(f"  {NAMES[opt]}: did not reach the target within ef {cap}", flush=True)
                 continue
             settings = {} if t["gamma"] is None else {"gamma": t["gamma"]}
-            if t["terminus"] is not None:
-                settings |= {"patience": t["terminus"]["patience"], "depth": t["terminus"]["depth"]}
+            if t["rank"] is not None:
+                settings |= {"patience": t["rank"]["patience"], "depth": t["rank"]["depth"]}
             r, d = stats(held, h_truth, cap, settings)
             match = next((w for w in ladder if alone[w][0] >= r), None)
             case["options"][opt] = {"settings": settings, "tune_recall": t["recall"], "recall": r, "distances": d,

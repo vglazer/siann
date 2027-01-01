@@ -69,7 +69,8 @@ STOP_METRICS = ("l2", "l1", "linf")              # the IVF's metrics with distan
 PATIENCE_MAX = 4096
 TERMINUS_DEPTH = 10
 TERMINUS_DEPTHS = (10, 16, 32, 64)
-STOP_CHOICES = ("auto", "none", "abs", "terminus", "both")   # Index(stop=...): the rules calibration may choose among
+STOP_CHOICES = ("auto", "none", "distance", "rank", "both")  # Index(stop=...): the rules calibration may choose among
+STOP_RENAMED = {"abs": "distance", "terminus": "rank"}     # siann 4.x's names, refused with the new one named
 STOP_KEYS = ("gamma", "patience", "depth", "tau", "beta", "epsilon")
 
 
@@ -93,11 +94,15 @@ def terminus_core(t: dict | None) -> tuple | None:
 
 
 def check_stop(stop, metric: str):
-    """Index(stop=...) checked: one of STOP_CHOICES, or the rules' settings given: Adaptive Beam Search's "gamma", at
-    least 0, and Terminus's "patience" (expansions, at least 1) with its "depth" (at least 1; 10 if not given) and,
-    for its decaying weights, "tau", "beta" (positive) and "epsilon" (at least 0), all three together; either rule
-    or both; returned as a new dict. Adaptive Beam Search needs distances: no gamma with the inner product."""
+    """Index(stop=...) checked: one of STOP_CHOICES, or the rules' settings given: distance-based termination's
+    "gamma", at least 0, and rank-based termination's "patience" (expansions, at least 1) with its "depth" (at least 1;
+    10 if not given) and, for decaying rank weights, "tau", "beta" (positive) and "epsilon" (at least 0), all three
+    together; either rule or both; returned as a new dict. Distance-based termination needs distances: no gamma with
+    the inner product."""
     if isinstance(stop, str):
+        if stop in STOP_RENAMED:
+            raise ValueError(f"stop={stop!r} is stop={STOP_RENAMED[stop]!r} since siann 5.0: the rules are named by what "
+                             "they read, distances or ranks")
         if stop not in STOP_CHOICES:
             raise ValueError(f"stop must be one of {', '.join(STOP_CHOICES)} or the rules' settings, not {stop!r}")
         return stop
@@ -110,7 +115,7 @@ def check_stop(stop, metric: str):
         if isinstance(gamma, bool) or not isinstance(gamma, (int, float)) or not 0 <= gamma < float("inf"):
             raise ValueError(f"stop's gamma must be a number of at least 0, not {gamma!r}")
         if metric == "ip":
-            raise ValueError("stop's gamma sets Adaptive Beam Search, which needs distances: not with the inner product")
+            raise ValueError("stop's gamma sets distance-based termination, which needs distances: not with the inner product")
         given["gamma"] = float(gamma)
     if "patience" in stop:
         p = stop["patience"]
@@ -124,7 +129,7 @@ def check_stop(stop, metric: str):
         given["depth"] = int(dep)
     weights = [k for k in ("tau", "beta", "epsilon") if k in stop]
     if weights and len(weights) != 3:
-        raise ValueError("stop's tau, beta and epsilon set Terminus's decaying weights: give all three")
+        raise ValueError("stop's tau, beta and epsilon set decaying rank weights: give all three")
     for k in weights:
         v = stop[k]
         low_ok = (lambda v: v >= 0) if k == "epsilon" else (lambda v: v > 0)
@@ -133,7 +138,7 @@ def check_stop(stop, metric: str):
                              f", not {v!r}")
         given[k] = float(v)
     if ("depth" in given or weights) and "patience" not in given:
-        raise ValueError("stop's depth, tau, beta and epsilon belong to Terminus, which needs a patience")
+        raise ValueError("stop's depth, tau, beta and epsilon belong to rank-based termination, which needs a patience")
     return given
 METRICS = {"l2": "l2", "ip": "inner_product"}     # cuVS's CAGRA's: cosine arrives as L2 on unit vectors
 ALL_METRICS = ("l1", "l2", "linf", "ip")         # siann's own builder and searches: any of siann's metrics

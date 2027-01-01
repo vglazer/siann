@@ -40,7 +40,7 @@ Start with the [quickstart notebook](https://github.com/vglazer/siann/blob/main/
 - **The same answer on each device:** every metric (L2, cosine, inner product, L1, L-infinity) on each; exact search
   finds the same neighbors, approximate search the same recall ([BACKENDS](BACKENDS.md)).
 - **Tuned for you:** each search calibrated to your recall target on a sample of your queries, stopped early by a
-  published rule (Adaptive Beam Search or Terminus), which neither FAISS nor cuVS has, where one pays, and each batch
+  rule (distance-based or rank-based termination), which neither FAISS nor cuVS has, where one pays, and each batch
   sent to the faster device; every choice can be overridden ([TUNING](TUNING.md), [IMPLEMENTATION](IMPLEMENTATION.md)).
 
 ## How it is built

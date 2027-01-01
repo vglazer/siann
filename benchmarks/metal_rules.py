@@ -1,5 +1,5 @@
 """The early-termination rules on Apple's GPU, tuned there: GloVe-100's first 200,000 vectors by cosine, recall
-target 0.95 (calibration on test queries 0-999), with stop="auto" and stop="terminus": what calibration keeps for
+target 0.95 (calibration on test queries 0-999), with stop="auto" and stop="rank": what calibration keeps for
 siann's Metal search and for the CPU's, what each saves against its width alone on the calibration sample (the CPU's distances; the GPU's starting vectors
 plus expansions times the degree, the work its rules are tuned on),
 and recall@10 on held-out queries (1,000-2,999). Counts only: no timing.
@@ -24,7 +24,7 @@ def main() -> None:
 
     def recall(found):
         return np.mean([len(set(a) & set(t)) / 10 for a, t in zip(found, truth, strict=True)])
-    for stop in ("auto", "terminus"):
+    for stop in ("auto", "rank"):
         index = siann.Index(xb, "cosine", recall=0.95, kind="graph", calibration_queries=cal, stop=stop)
         s = index.stop
         print(f"stop={stop!r}: CPU {s['rule']} (gamma {s['gamma']}, depth {s['depth']}, patience {s['patience']}), "

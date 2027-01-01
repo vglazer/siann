@@ -133,7 +133,7 @@ index = siann.Index.from_hnsw("graph.faiss", "l2", recall=0.95, calibration_quer
 - **Searched as HNSW searches:** each query descends the upper layers greedily from HNSW's entry point, then siann's
   search runs on layer 0 from where the descent ends, over layer 0's links as built (2M per vector, none pruned).
   At the same width it finds what FAISS's own search finds, up to ties and rounding (tested), and faster: on the
-  same storage 0.97-1.5 times FAISS's speed, and with Adaptive Beam Search 1.2-2.3 times at the same recall; as siann
+  same storage 0.97-1.5 times FAISS's speed, and with distance-based termination 1.2-2.3 times at the same recall; as siann
   runs by default (its compressed rows and the rule its calibration keeps), 1.9-5.4 times on FAISS's best-tuned
   graphs of SIFT1M, GloVe-100 and NYTimes-256 (`benchmarks/faiss_factored.py`, `faiss_hnsw_rules.py`, an M3 Max). FAISS builds; siann never calls its search.
 - **siann reads compressed rows by itself** (bytes where every coordinate is a whole number 0-255, float16 copies from
