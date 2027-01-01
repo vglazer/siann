@@ -7,8 +7,10 @@ calibration did before 2026-12-25), and tuned at the GPU's own width (cap 1.0, t
 --rounds rounds, the order reversed every other round, the test queries rotated alike for every row): the width alone
 (its rules off), the rules with the 1.5 cap, and the rules at the GPU's own width. Each build and each batch size
 prints as it finishes, with the time of day. With --variants own (the default since 2026-12-25), the width alone against the rules at the GPU's own width alone,
-one index a build. Writes `results/metal_rules_timing_<dataset>_mac.txt` through `tee` (GloVe's first run, with both
-variants: `metal_rules_timing_mac.txt`).
+one index a build. With --cuvs, each build is a graph NVIDIA's cuVS built (cuvs_graphs.py's files, read by
+`Index.from_cagra` with the dataset's vectors) instead of siann's; --dataset also takes sift, gist and dbpedia. Writes
+`results/metal_rules_timing_<dataset>_mac.txt` through `tee` (GloVe's first run, with both variants:
+`metal_rules_timing_mac.txt`).
 Run on mains power, nothing else heavy running.
 
     uv run --group bench python metal_rules_timing.py --dataset nytimes | tee results/metal_rules_timing_nytimes_mac.txt
@@ -49,13 +51,17 @@ def rate(call, q: np.ndarray, b: int, seconds: float) -> float:
     return done / (time.perf_counter() - start)
 
 
-METRIC = {"glove": "cosine", "nytimes": "cosine", "music100": "ip"}
+METRIC = {"glove": "cosine", "nytimes": "cosine", "music100": "ip", "sift": "l2", "gist": "l2", "dbpedia": "cosine"}
 
 
-def build(xb, cal, cap: float, metric: str):
+def build(xb, cal, cap: float, metric: str, cuvs: str | None = None):
+    """siann's graph at 64 links, or with ``cuvs`` a graph NVIDIA's cuVS built (its file, read by ``from_cagra`` with these
+    vectors, which siann checks against the graph), calibrated alike."""
     default = siann._graph.GPU_STOP_CAP
     siann._graph.GPU_STOP_CAP = cap
     try:
+        if cuvs:
+            return siann.Index.from_cagra(cuvs, metric, TARGET, xb=xb, calibration_queries=cal)
         return siann.Index(xb, metric, recall=TARGET, kind="graph", calibration_queries=cal, graph_degree=64)
     finally:
         siann._graph.GPU_STOP_CAP = default
@@ -72,7 +78,11 @@ def main() -> None:
     p.add_argument("--rounds", type=int, default=5)
     p.add_argument("--seconds", type=float, default=0.5, help="timed seconds per measurement")
     p.add_argument("--batches", type=int, nargs="+", default=[1, 100, 1000, 9000])
+    p.add_argument("--cuvs", nargs="+", help="graphs NVIDIA's cuVS built of the dataset (cuvs_graphs.py's files), one "
+                   "build each, in place of siann's builds")
     a = p.parse_args()
+    if a.cuvs:
+        a.builds = len(a.cuvs)
     print(f"# siann {siann_label()}, {platform.platform()}; started {now()}", flush=True)
     metric = METRIC[a.dataset]
     print(f"{a.dataset}: {metric}", flush=True)
@@ -83,8 +93,11 @@ def main() -> None:
     rows = {}
     for b in range(a.builds):
         t = time.perf_counter()
-        own = build(xb, cal, 1.0, metric)
-        capped = build(xb, cal, 1.5, metric) if a.variants == "both" else None
+        source = a.cuvs[b] if a.cuvs else None
+        if source:
+            print(f"  build {b + 1}: cuVS's graph {source}", flush=True)
+        own = build(xb, cal, 1.0, metric, source)
+        capped = build(xb, cal, 1.5, metric, source) if a.variants == "both" else None
         same = capped is None or np.array_equal(capped._ivf.graph.links(), own._ivf.graph.links())
         for label, index in (("cap 1.5", capped), ("own width", own)):
             if index is None:
