@@ -1,0 +1,420 @@
+{
+ "cases": {
+  "nytimes": {
+   "dataset": "nytimes",
+   "metric": "cosine",
+   "n": 289761,
+   "build_seconds": 22.07293604197912,
+   "cap": 524,
+   "width": 349,
+   "tuned": {
+    "patience": 173,
+    "depth": 10
+   },
+   "depth_10": {
+    "patience": 173,
+    "depth": 10
+   },
+   "calibration_seconds": {
+    "every depth": 11.17376552108908,
+    "depth 10": 7.759665312478319
+   },
+   "held_out": {
+    "fixed width": {
+     "recall": 0.9441997553108663,
+     "distances": 10066.221999777556,
+     "ef": 349,
+     "stop": "none"
+    },
+    "tuned depth": {
+     "recall": 0.9425870314759203,
+     "distances": 7417.055611166722,
+     "ef": 524,
+     "stop": {
+      "patience": 173,
+      "depth": 10
+     }
+    },
+    "depth 10": {
+     "recall": 0.9425870314759203,
+     "distances": 7417.055611166722,
+     "ef": 524,
+     "stop": {
+      "patience": 173,
+      "depth": 10
+     }
+    }
+   },
+   "timing": {
+    "1": {
+     "fixed width": {
+      "qps_median": 1282.542512046667,
+      "qps_low": 1259.092573691303,
+      "qps_high": 1310.4802525275722
+     },
+     "tuned depth": {
+      "qps_median": 1650.579250218865,
+      "qps_low": 1563.5970259561068,
+      "qps_high": 1743.709567439221
+     },
+     "depth 10": {
+      "qps_median": 1718.212654887649,
+      "qps_low": 1573.9628102982208,
+      "qps_high": 1744.0111386488002
+     }
+    },
+    "1000": {
+     "fixed width": {
+      "qps_median": 13876.337551411294,
+      "qps_low": 13762.328036859724,
+      "qps_high": 13998.095019127639
+     },
+     "tuned depth": {
+      "qps_median": 17834.75674323584,
+      "qps_low": 17530.058574412335,
+      "qps_high": 18303.173877403944
+     },
+     "depth 10": {
+      "qps_median": 17698.08383900808,
+      "qps_low": 16533.51454665198,
+      "qps_high": 18280.89529678803
+     }
+    }
+   }
+  },
+  "sift": {
+   "dataset": "sift",
+   "metric": "l2",
+   "n": 1000000,
+   "build_seconds": 23.653926500002854,
+   "cap": 35,
+   "width": 23,
+   "tuned": {
+    "patience": 10,
+    "depth": 10
+   },
+   "depth_10": {
+    "patience": 10,
+    "depth": 10
+   },
+   "calibration_seconds": {
+    "every depth": 2.0214057919802144,
+    "depth 10": 1.8583379584597424
+   },
+   "held_out": {
+    "fixed width": {
+     "recall": 0.9580333333333333,
+     "distances": 1255.6327777777778,
+     "ef": 23,
+     "stop": "none"
+    },
+    "tuned depth": {
+     "recall": 0.9561666666666667,
+     "distances": 1182.2278888888889,
+     "ef": 35,
+     "stop": {
+      "patience": 10,
+      "depth": 10
+     }
+    },
+    "depth 10": {
+     "recall": 0.9561666666666667,
+     "distances": 1182.2278888888889,
+     "ef": 35,
+     "stop": {
+      "patience": 10,
+      "depth": 10
+     }
+    }
+   },
+   "timing": {
+    "1": {
+     "fixed width": {
+      "qps_median": 25724.39250590932,
+      "qps_low": 23067.679965862797,
+      "qps_high": 27264.361938398535
+     },
+     "tuned depth": {
+      "qps_median": 23675.643616063982,
+      "qps_low": 22163.051687451014,
+      "qps_high": 24564.325002049187
+     },
+     "depth 10": {
+      "qps_median": 22716.802301789365,
+      "qps_low": 21742.084383350983,
+      "qps_high": 24254.919370415053
+     }
+    },
+    "1000": {
+     "fixed width": {
+      "qps_median": 274082.08658271184,
+      "qps_low": 262467.19798091217,
+      "qps_high": 292176.9913527197
+     },
+     "tuned depth": {
+      "qps_median": 279238.5860602646,
+      "qps_low": 263007.90970927884,
+      "qps_high": 288149.89759027696
+     },
+     "depth 10": {
+      "qps_median": 261292.74129321243,
+      "qps_low": 253004.43111623576,
+      "qps_high": 288239.83884753654
+     }
+    }
+   }
+  },
+  "glove": {
+   "dataset": "glove",
+   "metric": "cosine",
+   "n": 1183514,
+   "build_seconds": 44.28837733308319,
+   "cap": 479,
+   "width": 319,
+   "tuned": {
+    "patience": 52,
+    "depth": 64
+   },
+   "depth_10": {
+    "patience": 150,
+    "depth": 10
+   },
+   "calibration_seconds": {
+    "every depth": 10.135661833453923,
+    "depth 10": 6.904998520505615
+   },
+   "held_out": {
+    "fixed width": {
+     "recall": 0.9490444444444444,
+     "distances": 11619.897333333332,
+     "ef": 319,
+     "stop": "none"
+    },
+    "tuned depth": {
+     "recall": 0.9510555555555555,
+     "distances": 9484.721222222222,
+     "ef": 479,
+     "stop": {
+      "patience": 52,
+      "depth": 64
+     }
+    },
+    "depth 10": {
+     "recall": 0.9493666666666666,
+     "distances": 9652.491666666667,
+     "ef": 479,
+     "stop": {
+      "patience": 150,
+      "depth": 10
+     }
+    }
+   },
+   "timing": {
+    "1": {
+     "fixed width": {
+      "qps_median": 1599.3115884929746,
+      "qps_low": 1587.0157391904759,
+      "qps_high": 1617.2332370579797
+     },
+     "tuned depth": {
+      "qps_median": 1859.3932064986907,
+      "qps_low": 1814.3295674450344,
+      "qps_high": 1905.7979934811672
+     },
+     "depth 10": {
+      "qps_median": 1861.149939160878,
+      "qps_low": 1838.6929961507828,
+      "qps_high": 1886.026867830502
+     }
+    },
+    "1000": {
+     "fixed width": {
+      "qps_median": 15577.031746761944,
+      "qps_low": 15476.662004228181,
+      "qps_high": 15768.5181531638
+     },
+     "tuned depth": {
+      "qps_median": 18534.407339429177,
+      "qps_low": 18380.691564299683,
+      "qps_high": 19179.194537134357
+     },
+     "depth 10": {
+      "qps_median": 18553.922836312737,
+      "qps_low": 18315.60532778534,
+      "qps_high": 19005.459880970797
+     }
+    }
+   }
+  },
+  "music100-ip": {
+   "dataset": "music100",
+   "metric": "ip",
+   "n": 1000000,
+   "build_seconds": 24.868273791042157,
+   "cap": 36,
+   "width": 24,
+   "tuned": {
+    "patience": 14,
+    "depth": 10
+   },
+   "depth_10": {
+    "patience": 14,
+    "depth": 10
+   },
+   "calibration_seconds": {
+    "every depth": 1.6226317920372821,
+    "depth 10": 1.4437306254403666
+   },
+   "held_out": {
+    "fixed width": {
+     "recall": 0.9484666666666668,
+     "distances": 1128.8828888888888,
+     "ef": 24,
+     "stop": "none"
+    },
+    "tuned depth": {
+     "recall": 0.9450222222222223,
+     "distances": 1049.7388888888888,
+     "ef": 36,
+     "stop": {
+      "patience": 14,
+      "depth": 10
+     }
+    },
+    "depth 10": {
+     "recall": 0.9450222222222223,
+     "distances": 1049.7388888888888,
+     "ef": 36,
+     "stop": {
+      "patience": 14,
+      "depth": 10
+     }
+    }
+   },
+   "timing": {
+    "1": {
+     "fixed width": {
+      "qps_median": 23034.470535121374,
+      "qps_low": 21046.04609078355,
+      "qps_high": 24167.48048580663
+     },
+     "tuned depth": {
+      "qps_median": 21436.098591698323,
+      "qps_low": 20110.553145795573,
+      "qps_high": 22427.949772393742
+     },
+     "depth 10": {
+      "qps_median": 20675.09984175606,
+      "qps_low": 19412.711056364387,
+      "qps_high": 22466.651133144736
+     }
+    },
+    "1000": {
+     "fixed width": {
+      "qps_median": 259036.61985456324,
+      "qps_low": 248895.52398991544,
+      "qps_high": 265521.94181538455
+     },
+     "tuned depth": {
+      "qps_median": 238480.89875611968,
+      "qps_low": 232461.31240591875,
+      "qps_high": 257826.1206202017
+     },
+     "depth 10": {
+      "qps_median": 240072.00627579275,
+      "qps_low": 233247.52326037228,
+      "qps_high": 257204.36227908515
+     }
+    }
+   }
+  },
+  "gist": {
+   "dataset": "gist",
+   "metric": "l2",
+   "n": 998000,
+   "build_seconds": 315.03665050002746,
+   "cap": 149,
+   "width": 99,
+   "tuned": {
+    "patience": 36,
+    "depth": 16
+   },
+   "depth_10": {
+    "patience": 46,
+    "depth": 10
+   },
+   "calibration_seconds": {
+    "every depth": 35.551332687493414,
+    "depth 10": 26.781840417010244
+   },
+   "held_out": {
+    "fixed width": {
+     "recall": 0.9534000000000001,
+     "distances": 4762.126,
+     "ef": 99,
+     "stop": "none"
+    },
+    "tuned depth": {
+     "recall": 0.954,
+     "distances": 4451.768,
+     "ef": 149,
+     "stop": {
+      "patience": 36,
+      "depth": 16
+     }
+    },
+    "depth 10": {
+     "recall": 0.9539000000000001,
+     "distances": 4437.455,
+     "ef": 149,
+     "stop": {
+      "patience": 46,
+      "depth": 10
+     }
+    }
+   },
+   "timing": {
+    "1": {
+     "fixed width": {
+      "qps_median": 1329.7184668955035,
+      "qps_low": 1300.7963242965434,
+      "qps_high": 1336.5373104333971
+     },
+     "tuned depth": {
+      "qps_median": 1400.9777240839628,
+      "qps_low": 1310.155471914103,
+      "qps_high": 1434.5132711401427
+     },
+     "depth 10": {
+      "qps_median": 1407.0752849831963,
+      "qps_low": 1376.6180282125479,
+      "qps_high": 1433.6038354269278
+     }
+    },
+    "1000": {
+     "fixed width": {
+      "qps_median": 4887.053069449301,
+      "qps_low": 4785.3520521790915,
+      "qps_high": 4926.45116132909
+     },
+     "tuned depth": {
+      "qps_median": 5252.699714367633,
+      "qps_low": 5048.068133660893,
+      "qps_high": 5278.129950930505
+     },
+     "depth 10": {
+      "qps_median": 5301.979800626487,
+      "qps_low": 5262.57856970932,
+      "qps_high": 5316.602566952755
+     }
+    }
+   }
+  }
+ },
+ "siann": {
+  "siann": "4.3.1",
+  "siann_commit": "f0cad61a767d"
+ },
+ "machine": "macOS-15.6.1-arm64-arm-64bit-Mach-O",
+ "target": 0.95
+}

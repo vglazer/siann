@@ -342,7 +342,9 @@ cannot apply (the rank-based never did better where the distance-based paid, and
 each alone on the calibration sample to the smallest setting that reaches the target, gamma by bisection, the
 patience over expansions up to 4,096 at each depth of 10, 16, 32 and 64, shallowest first, each depth's bisection
 within the patience the last needed (a deeper depth counts at least as much as progress, so it never needs a longer
-one: the same settings for fewer searches), the depth of fewest distances kept (together the two rules never saved
+one: the same settings for fewer searches), the depth of fewest distances kept (at the default out-degree of 64 it chose depth 10 itself on SIFT-1M, NYTimes-256
+and Music-100 and matched depth 10's speed where it chose deeper, for a few seconds more calibration; on sparser graphs
+a deeper depth computes fewer distances and runs faster, `rank_depth.py`, `rank_depth.json`) (together the two rules never saved
 more than the distance-based alone, so "auto" does not try them together), then keeps the one that computes fewest
 distances where it saves at least 10% of them, or 25% where the search reads bytes: the rules' bookkeeping costs about
 the same per step whatever a distance costs, so cheap distances need the larger saving (13% fewer distances ran
