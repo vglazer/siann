@@ -172,10 +172,13 @@ def graph_index():
 def test_graph_searches_on_the_gpu(graph_index):
     index, xb, xq = graph_index
     g = index._ivf.graph
-    assert g.gpu_search == "siann" and g.gpu_label == "siann's Triton search" and g.itopk is not None
+    from siann import _graph
+    label = ("siann's CUDA search" if _graph.nvidia_graph(g.itopk, xb.shape[1], torch_backend.device()) == "cuda"
+             else "siann's Triton search")                  # CUDA on a GPU with CuPy, Triton's interpreter here
+    assert g.gpu_search == "siann" and g.gpu_label == label and g.itopk is not None
     assert index._ivf_path(64, "gpu") == "gpu-graph" and index._ivf_path(1, "gpu") == "gpu-graph"
     plan = str(index.plan)
-    assert "on the GPU, siann's Triton search width" in plan
+    assert f"on the GPU, {label} width" in plan
     truth = siann.Index(xb, "l2").search(xq, 10).indices
     found = index.search(xq, 10, device="gpu").indices
     assert np.mean([len(set(f) & set(t)) / 10 for f, t in zip(found, truth, strict=True)]) >= 0.85

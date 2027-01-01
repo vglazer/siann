@@ -55,12 +55,22 @@ def test_rows_narrower_than_the_queries_are_refused():
 
 
 def test_the_plan_names_the_cuda_search_where_cupy_is(monkeypatch):
+    """The label names the kernel that searches: CUDA only on a CUDA device with CuPy, at a width that fits."""
+    from siann import _backends
+
+    import numpy as np
+
     class G:
-        gpu = "torch"
+        gpu, itopk, x = "torch", 64, np.zeros((1, 100), np.float32)
+    monkeypatch.delenv("SIANN_NVIDIA_GRAPH", raising=False)
     monkeypatch.setattr(_graph, "triton_search", lambda gpu: True)
+    monkeypatch.setattr(_backends.get("torch"), "device", lambda: "cuda")
     monkeypatch.setattr(_graph, "_cupy", lambda: True)
     assert _graph.Graph.gpu_label.fget(G()) == "siann's CUDA search"
     monkeypatch.setattr(_graph, "_cupy", lambda: False)
+    assert _graph.Graph.gpu_label.fget(G()) == "siann's Triton search"
+    monkeypatch.setattr(_graph, "_cupy", lambda: True)
+    monkeypatch.setattr(_backends.get("torch"), "device", lambda: "cpu")   # Triton's interpreter, CuPy or not
     assert _graph.Graph.gpu_label.fget(G()) == "siann's Triton search"
 
 

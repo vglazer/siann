@@ -416,7 +416,10 @@ class Graph:
         """siann's GPU search, in the plan's words."""
         if not triton_search(self.gpu):
             return "siann's Metal search"
-        return "siann's CUDA search" if _cupy() else "siann's Triton search"      # nvidia_graph's usual choice
+        from . import _backends
+        width = self.itopk if self.itopk is not None else 64               # before calibration: a typical width
+        kernel = nvidia_graph(width, int(self.x.shape[1]), _backends.get("torch").device())
+        return "siann's CUDA search" if kernel == "cuda" else "siann's Triton search"   # the kernel that searches
 
 
     def links(self) -> np.ndarray:
