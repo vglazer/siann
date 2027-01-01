@@ -293,12 +293,15 @@ saves less or cannot apply (the inner product); `stop=` names one (`"distance"`,
 reaches the target; the distances a query computes (`index.graph_stats`) show what each saves on this data:
 """),
     code("""
-def rule_words(ix):                     # what the plan says about early termination
-    line = next(line for line in str(ix.plan).splitlines() if "graph index" in line)
-    for start in ("early termination tried", "distance-based termination", "rank-based termination"):
-        if start in line:
-            return line[line.index(start):].split(" (")[0]
-    return "the width alone"
+def rule_words(ix):                     # the rule the CPU search applies, as calibration kept it (index.stop)
+    names = {"distance": "distance-based termination", "rank": "rank-based termination", "both": "both rules"}
+    s = ix.stop
+    if s is None or s["choice"] == "none":
+        return "the width alone"
+    if s["rule"] != "none":
+        return names[s["rule"]]
+    asked = names.get(s["choice"], "early termination")
+    return f"{asked} not kept: the width alone"
 
 
 for stop in ("none", "distance", "rank", "both", "auto"):
