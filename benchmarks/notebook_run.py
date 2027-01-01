@@ -150,17 +150,22 @@ def gpus() -> list:
 
 
 def run_jobs(jobs: list[tuple[str, str]], devices: list | None = None, heartbeat: float = HEARTBEAT,
-             log: str | None = None) -> dict[str, int]:
+             log: str | None = None, skip: tuple | None = None) -> dict[str, int]:
     """Shell commands run side by side, one per device (``devices``, default ``gpus()``): each ``(label, command)`` run
     as ``run`` runs one (bash with pipefail, a process group of its own, DIAGNOSTICS, Quiet), pinned to its GPU through
     CUDA_VISIBLE_DEVICES; the next started as soon as a device frees, in order. With several jobs every line is labeled
     with its job and GPU, and each job's start and end are printed; a heartbeat line after each ``heartbeat`` seconds
-    in which no job printed. Returns each label's exit code, in the order given. Interrupted (the cell stopped), every
+    in which no job printed. Returns each label's exit code, in the order given. With ``skip`` (a failed gate's
+    step and title, notebook_cells.Steps), nothing runs: a line says so and every job's code is 0 (the step records
+    itself as skipped). Interrupted (the cell stopped), every
     running job's processes are killed before the interruption goes on. With ``log`` (a step's name), every line
     shown is also written to LOGS/<log>.log (as shown, jobs interleaved), and with several jobs each job's lines
     to LOGS/<log>.<label>.log as well."""
     if not jobs or len({label for label, _ in jobs}) != len(jobs):
         raise ValueError("run_jobs needs jobs with distinct labels")
+    if skip:
+        print(f"skipped: step {skip[0]} ({skip[1]}) failed, and a failure there decides the run", flush=True)
+        return {label: 0 for label, _ in jobs}
     devices = gpus() if devices is None else list(devices)
     several = len(jobs) > 1
     pending, running, codes = list(jobs), {}, {}       # running: device -> (label, process, Quiet, started, cpu)
@@ -245,9 +250,9 @@ def run_jobs(jobs: list[tuple[str, str]], devices: list | None = None, heartbeat
                 f.close()
 
 
-def run(command: str, heartbeat: float = HEARTBEAT, log: str | None = None) -> int:
+def run(command: str, heartbeat: float = HEARTBEAT, log: str | None = None, skip: tuple | None = None) -> int:
     """``command`` run by bash with pipefail in a process group of its own, DIAGNOSTICS in its environment, its output
     (stderr with stdout, in order) passed through Quiet as it comes, a heartbeat line after each ``heartbeat`` seconds
     of silence; its exit code. Interrupted (the cell stopped), its processes are killed before the interruption goes
     on. (run_jobs with one job, on the machine as it is.)"""
-    return run_jobs([("", command)], [None], heartbeat, log)[""]
+    return run_jobs([("", command)], [None], heartbeat, log, skip)[""]

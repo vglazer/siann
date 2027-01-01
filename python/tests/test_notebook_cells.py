@@ -448,6 +448,38 @@ def test_a_parallel_step_records_each_job_and_names_the_failed(monkeypatch, caps
     assert re.search(r"^\d\d:\d\d:\d\d \[glove, GPU 0\] glove done$", capsys.readouterr().out, re.MULTILINE)
 
 
+@posix_runner
+def test_a_failed_gate_skips_every_later_command(monkeypatch, capsys, tmp_path):
+    """The generated cells, run as the notebook runs them: a gate that fails skips the shell and parallel steps after
+    it (recorded as skipped, so the summary fails the run); a gate that passes skips nothing."""
+    monkeypatch.setenv("NB_GPUS", "")
+    monkeypatch.chdir(tmp_path)                       # the cells write notebook_run.py where they run, as on Kaggle
+    marker = tmp_path / "ran"
+    s = notebook_cells.Steps()
+    s.shell("Before", 0, "echo before")
+    s.shell("Tests", 0, "echo tests failed; exit 1", gate=True)
+    s.shell("After", 0, f"touch {marker}")
+    s.parallel("Side by side", 0, [("a", f"touch {marker}")])
+    cells = ["".join(c["source"]) for c in s.cells() if c["cell_type"] == "code"]
+    g = {}
+    for c in cells:
+        if c.startswith(("# Resume", "# Summary")):
+            continue
+        exec(compile(c, "cell", "exec"), g)  # noqa: S102 - the generated steps, in order, as Run all runs them
+    results = {t: r for t, r in g["STEP_RESULTS"].values()}
+    assert results["Before"] == "ok" and results["Tests"] == "FAILED (exit code 1)"
+    assert results["After"].startswith("skipped") and results["Side by side"].startswith("skipped")
+    assert not marker.exists() and "a gate failed" in capsys.readouterr().out
+    s2 = notebook_cells.Steps()
+    s2.shell("Tests", 0, "echo tests passed", gate=True)
+    s2.shell("After", 0, f"touch {marker}")
+    g = {}
+    for c in ["".join(c["source"]) for c in s2.cells() if c["cell_type"] == "code"]:
+        if not c.startswith(("# Resume", "# Summary")):
+            exec(compile(c, "cell", "exec"), g)  # noqa: S102
+    assert marker.exists() and all(r == "ok" for _, r in g["STEP_RESULTS"].values())
+
+
 def test_a_parallel_step_needs_distinct_labels():
     s = notebook_cells.Steps()
     with pytest.raises(ValueError, match="distinct"):
@@ -523,6 +555,9 @@ def test_the_correctness_notebook_checks_its_datasets_side_by_side():
     assert any("kernel_coverage.py merge --shares 2" in c for c in cells)
     tests = next(c for c in cells if "python -m pytest" in c)        # the record passes only after the tests did
     assert f"&& mkdir -p gpu_check && touch gpu_check/{g.TESTS_PASSED}" in tests
+    later = cells[cells.index(tests) + 1:]                             # the tests gate every later command
+    assert all("skip=_skip" in c for c in later if "_exit_code = run(" in c or "_exit_codes = run_jobs(" in c)
+    assert not any("--backend cpu" in c for c in cells)                 # no CPU check on a borrowed GPU machine
     assert "Write kernel_coverage.py" in "".join(cells) and "Write shares.py" in "".join(cells)
 
 
@@ -577,16 +612,8 @@ def test_the_coverage_passes_only_with_every_unit_and_kernel(tmp_path, monkeypat
     shares.save("coverage-nvidia", "1/2", tc.mine(every, "1/2"))
     shares.save("coverage-nvidia", "2/2", tc.mine(every, "2/2"))
     assert tc.summary(2)[0] is True
-    assert g.coverage() == (False, "not run")                         # the CPU's check (the anchor) not run
-    cpu = tc.BACKENDS["cpu"]
-    cpu_results = [{**u, "pass": True if cpu.supports(u) else None, "why": "", "seconds": 1.0,
-                    "kernels": sorted(cpu.kernels) if cpu.supports(u) else []} for u in tc.units("cpu")]
-    shares.save("coverage-cpu", "1/1", cpu_results)
-    passed, how = g.coverage()
-    assert passed and "coverage (cpu)" in how and "coverage (nvidia)" in how
-    shares.save("coverage-cpu", "1/1", [{**r, "pass": False} if r["id"] == 0 else r for r in cpu_results])
-    assert g.coverage()[0] is False                                    # a CPU failure fails the record too
-    shares.save("coverage-cpu", "1/1", cpu_results)
+    passed, how = g.coverage()                                         # the GPU's coverage alone: no CPU check here
+    assert passed and "coverage (nvidia)" in how and "cpu" not in how
     no_beam = [{**r, "kernels": [k for k in r["kernels"] if k != "_beam"]} for r in every]
     shares.save("coverage-nvidia", "2/2", tc.mine(no_beam, "2/2"))
     shares.save("coverage-nvidia", "1/2", tc.mine(no_beam, "1/2"))
