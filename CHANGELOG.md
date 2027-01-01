@@ -10,7 +10,8 @@ serving API) changes only with a new major version. Earlier releases are describ
   candidates and computed vectors in shared memory, the rules checked before each expansion), compiled at run time
   through CuPy's NVRTC. siann uses it wherever CuPy is installed and the search fits in shared memory, the Triton
   search otherwise (`SIANN_NVIDIA_GRAPH=cuda` or `triton` forces one). The neighbors are the same; only the speed
-  differs.
+  differs. CuPy comes with the extras `siann[cuda12]` and `siann[cuda13]` (for the machine's CUDA version); without
+  it, the plan names the Triton search and the install.
 
 ## Unreleased (5.0.0)
 

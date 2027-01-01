@@ -872,6 +872,10 @@ class Index:
         if self._gpu is not None:
             reasons.append(f"backend: {_backends.get(self._gpu).label}"
                            + (f" (backend={self._gpu_arg!r} given)" if self._gpu_arg != "auto" else ""))
+        if (self._gpu == "torch" and not self._too_big and self._device != "cpu" and self._ivf is not None
+                and self._ivf.graph is not None and _backends.get("torch").device() == "cuda"):
+            from ._graph import nvidia_plan_line
+            reasons.append(nvidia_plan_line())
         if self._gpu is not None and not self._too_big and self._device != "cpu":
             from ._memory import budget, gb, working_set
             ws = working_set(self._gpu)

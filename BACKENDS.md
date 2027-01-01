@@ -93,7 +93,9 @@ kernels run on it with the Metal code unchanged (`siann.torch_kernels`, `siann.i
 
 PyTorch on an NVIDIA GPU, with [Triton](https://triton-lang.org) (OpenAI's language for GPU kernels, written in
 Python, which PyTorch's CUDA builds include) for siann's kernels (`siann.triton_kernels`). `backend="torch"` takes it
-where PyTorch finds no Apple GPU and finds an NVIDIA one; nothing beyond PyTorch is installed. Exact search and
+where PyTorch finds no Apple GPU and finds an NVIDIA one; nothing beyond PyTorch is needed, and CuPy adds the faster
+graph search (`pip install "siann[cuda12]"` or `"siann[cuda13]"`, for the machine's CUDA version; the plan names the
+search in use and, without CuPy, the install). Exact search and
 graph search run on the GPU (the graph's by siann's beam search, its width calibrated to the recall target as on the
 Mac: in CUDA, `siann.cuda_graph`, where [CuPy](https://cupy.dev) is installed, which compiles it at run time; otherwise,
 and for searches too wide for shared memory, in Triton, `siann.triton_graph`; the same neighbors either way), and so does the IVF (`siann.ivf_triton`: one Triton scan for every batch

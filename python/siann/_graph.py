@@ -212,6 +212,14 @@ def nvidia_graph(width: int, d: int, device=None) -> str:
     return "cuda" if _cupy() and cuda_graph.fits(width, d) else "triton"
 
 
+def nvidia_plan_line() -> str:
+    """The plan's line for a graph index on an NVIDIA GPU: which search runs, and without CuPy how to get the faster."""
+    if _cupy():
+        return "graph search on the GPU: siann's CUDA search (Triton's where a search is too wide for shared memory)"
+    return ("graph search on the GPU: siann's Triton search; with CuPy installed (pip install siann[cuda12] or "
+            "siann[cuda13], for the machine's CUDA version) siann's CUDA search, the same neighbors, faster")
+
+
 @functools.cache
 def _cupy() -> bool:
     """Whether CuPy (and with it NVRTC) can be imported here."""

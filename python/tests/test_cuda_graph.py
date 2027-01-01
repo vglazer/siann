@@ -62,3 +62,20 @@ def test_the_plan_names_the_cuda_search_where_cupy_is(monkeypatch):
     assert _graph.Graph.gpu_label.fget(G()) == "siann's CUDA search"
     monkeypatch.setattr(_graph, "_cupy", lambda: False)
     assert _graph.Graph.gpu_label.fget(G()) == "siann's Triton search"
+
+
+def test_the_plan_says_how_to_get_the_cuda_search_without_cupy(monkeypatch):
+    monkeypatch.setattr(_graph, "_cupy", lambda: False)
+    line = _graph.nvidia_plan_line()
+    assert "Triton search" in line and "siann[cuda12]" in line and "siann[cuda13]" in line
+    monkeypatch.setattr(_graph, "_cupy", lambda: True)
+    assert "siann's CUDA search" in _graph.nvidia_plan_line() and "pip install" not in _graph.nvidia_plan_line()
+
+
+def test_the_extras_name_cupy_for_each_cuda_version():
+    import tomllib
+    from pathlib import Path
+    project = tomllib.loads((Path(__file__).resolve().parents[2] / "pyproject.toml").read_text(encoding="utf-8"))
+    extras = project["project"]["optional-dependencies"]
+    assert [d.split(">=")[0] for d in extras["cuda12"]] == ["cupy-cuda12x"]
+    assert [d.split(">=")[0] for d in extras["cuda13"]] == ["cupy-cuda13x"]

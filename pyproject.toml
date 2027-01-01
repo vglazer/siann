@@ -39,6 +39,11 @@ torch = ["torch>=2.14.1"]
 # the TPU backend (siann.tpu): PyTorch on a TPU through TorchTPU, siann's kernel in JAX's Pallas. TorchTPU
 # runs on Cloud TPU VMs (Linux); install PyTorch's CPU build alongside it (see BACKENDS)
 tpu = ["torch_tpu>=0.2; sys_platform == 'linux'", "jax>=0.11; sys_platform == 'linux'"]
+# the graph search in CUDA on NVIDIA GPUs (siann.cuda_graph, compiled at run time by CuPy's NVRTC; without CuPy, the
+# Triton search: the same neighbors, slower): CuPy for the machine's CUDA major version, 12 or 13. Linux alone, as
+# siann's NVIDIA path (PLATFORMS)
+cuda12 = ["cupy-cuda12x>=14.0.1; sys_platform == 'linux'"]
+cuda13 = ["cupy-cuda13x>=14.0.1; sys_platform == 'linux'"]
 
 [dependency-groups]
 # the tests in python/tests
@@ -67,6 +72,8 @@ include = [{ path = "rust-toolchain.toml", format = "sdist" }]
 # rebuild the Rust extension when its sources change
 cache-keys = [{ file = "pyproject.toml" }, { file = "crates/siann-py/Cargo.toml" }, { file = "crates/siann-py/src/**/*.rs" },
               { file = "crates/siann/Cargo.toml" }, { file = "crates/siann/src/**/*.rs" }]
+# CuPy's CUDA 12 and CUDA 13 packages are one library built twice: never installed together
+conflicts = [[{ extra = "cuda12" }, { extra = "cuda13" }]]
 
 [tool.ruff.lint]
 # Ruff's defaults, plus sorted imports
