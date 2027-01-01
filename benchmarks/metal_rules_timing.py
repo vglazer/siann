@@ -51,7 +51,17 @@ def rate(call, q: np.ndarray, b: int, seconds: float) -> float:
     return done / (time.perf_counter() - start)
 
 
-METRIC = {"glove": "cosine", "nytimes": "cosine", "music100": "ip", "sift": "l2", "gist": "l2", "dbpedia": "cosine"}
+METRIC = {"glove": "cosine", "nytimes": "cosine", "music100": "ip", "sift": "l2", "gist": "l2", "dbpedia": "cosine",
+          "music100-ip-as-l2": "l2"}
+
+
+def ip_as_l2(xb: np.ndarray, xq: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Inner product as L2 (Bachrach et al.): each base vector gains sqrt(M^2 - |x|^2), M the largest length, each query
+    a 0, so that L2 order is inner-product order (cagra-structure's export_graph.ip_as_l2)."""
+    sq = np.einsum("ij,ij->i", xb, xb, dtype=np.float64)
+    extra = np.sqrt(np.maximum(sq.max() - sq, 0.0)).astype(np.float32)
+    return (np.ascontiguousarray(np.hstack([xb, extra[:, None]]), dtype=np.float32),
+            np.ascontiguousarray(np.hstack([xq, np.zeros((len(xq), 1), dtype=np.float32)])))
 
 
 def build(xb, cal, cap: float, metric: str, cuvs: str | None = None):
@@ -78,15 +88,18 @@ def main() -> None:
     p.add_argument("--rounds", type=int, default=5)
     p.add_argument("--seconds", type=float, default=0.5, help="timed seconds per measurement")
     p.add_argument("--batches", type=int, nargs="+", default=[1, 100, 1000, 9000])
+    p.add_argument("--metric", choices=("l2", "l1", "linf", "cosine", "ip"), help="in place of the dataset's own")
     p.add_argument("--cuvs", nargs="+", help="graphs NVIDIA's cuVS built of the dataset (cuvs_graphs.py's files), one "
                    "build each, in place of siann's builds")
     a = p.parse_args()
     if a.cuvs:
         a.builds = len(a.cuvs)
     print(f"# siann {siann_label()}, {platform.platform()}; started {now()}", flush=True)
-    metric = METRIC[a.dataset]
+    metric = a.metric or METRIC[a.dataset]
     print(f"{a.dataset}: {metric}", flush=True)
-    xb, xq = load(a.dataset, 10_000)
+    xb, xq = load("music100" if a.dataset == "music100-ip-as-l2" else a.dataset, 10_000)
+    if a.dataset == "music100-ip-as-l2":
+        xb, xq = ip_as_l2(xb, xq)
     xb = np.ascontiguousarray(xb[:a.n] if a.n else xb, dtype=np.float32)
     cal, test = xq[:1000], np.ascontiguousarray(xq[1000:10_000])
     truth = siann.Index(xb, metric).search(test, K).indices
