@@ -58,7 +58,7 @@ one width and is named. Risk not covered by earlier sessions: CuPy's NVRTC on Ka
 it). Copy the whole output back.
 """)
     s.shell("Which GPU", 0, "nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv")
-    s.code("Install siann, FAISS and cuVS", 3, install + 'pip("h5py")\n' + CUVS + SELF_CHECK.format(
+    s.code("Install siann, FAISS and cuVS", 3, install + CUVS + SELF_CHECK.format(
         version=a.siann_test, sha=a.sha))
     s.code("Add siann.cuda_graph to the installed siann", 0, ADD_KERNEL.format(source=json.dumps(kernel)))
     for name in SCRIPTS:

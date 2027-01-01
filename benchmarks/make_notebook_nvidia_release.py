@@ -30,7 +30,7 @@ from notebook_cells import Steps, notebook
 HERE = Path(__file__).parent
 SCRIPTS = ("timing.py", "provenance.py", "nvidia_graph.py", "nvidia_degree_rules.py", "nvidia_three_way.py",
            "nvidia_files.py", "nvidia_format6.py")
-TESTS = ("test_torch_nvidia.py", "test_cuvs.py", "test_cuvs_entries.py")
+TESTS = ("test_torch_nvidia.py", "test_cuda_graph.py", "test_cuvs.py", "test_cuvs_entries.py")
 
 SELF_CHECK = '''
 # this notebook is for siann {version}, built from {sha:.12}: an older copy (or one edited by hand) stops here

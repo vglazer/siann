@@ -80,7 +80,7 @@ _DIST = r"""
         float cd = INF;
         if (c >= 0) {
             float a = 0.0f;
-            const xt *row = x + (size_t)c * D;
+            const xt *row = x + (size_t)c * XS;
             for (unsigned d = 0; d < D; ++d) a = combine(a, qs[d], xf(row[d]));
             cd = a + 0.0f;
         }
@@ -218,22 +218,31 @@ _TAIL = r"""
 """
 
 
-def source(metric: str, x_type: str, d: int, k: int, wmax: int, hs: int, deg: int) -> str:
-    """The kernel's CUDA source for these compile-time sizes (as the Metal kernel's template arguments)."""
-    defines = f"#define D {d}u\n#define K {k}\n#define WMAX {wmax}\n#define HS {hs}u\n#define DEG {deg}u\n"
+def source(metric: str, x_type: str, d: int, k: int, wmax: int, hs: int, deg: int, xs: int | None = None) -> str:
+    """The kernel's CUDA source for these compile-time sizes (as the Metal kernel's template arguments); ``xs`` the
+    stored rows' stride (their coordinates, ``d`` and any padding: the NVIDIA rows are padded for the Triton kernel,
+    siann.triton_graph.device_rows), ``d`` by default."""
+    defines = (f"#define D {d}u\n#define XS {d if xs is None else xs}u\n#define K {k}\n#define WMAX {wmax}\n"
+               f"#define HS {hs}u\n#define DEG {deg}u\n")
     body = _HEAD + _SEEN + _DIST + _MERGE + _STEP + _SEEN + _DIST + _MERGE + _TAIL
     return defines + X_TYPES[x_type] + COMBINE[metric] + _HEADER + body
 
 
 @functools.cache
-def _kernel(metric: str, x_type: str, d: int, k: int, wmax: int, hs: int, deg: int):
+def _kernel(metric: str, x_type: str, d: int, k: int, wmax: int, hs: int, deg: int, xs: int):
     import cupy as cp
-    return cp.RawModule(code=source(metric, x_type, d, k, wmax, hs, deg), options=("--std=c++14",)).get_function(
+    return cp.RawModule(code=source(metric, x_type, d, k, wmax, hs, deg, xs), options=("--std=c++14",)).get_function(
         "graph_beam")
 
 
 def _x_type(x) -> str:
     return {"torch.float32": "float32", "torch.float16": "float16", "torch.uint8": "uint8"}[str(x.dtype)]
+
+
+def fits(width: int, d: int) -> bool:
+    """Whether this kernel searches ``width`` wide at ``d`` dimensions: its kept set and table in shared memory
+    (the Metal kernel's threadgroup form; graph_metal.wide)."""
+    return not gm.wide(width, d)
 
 
 def search(x, links, ent, q: np.ndarray, k: int, width: int, metric: str, count: int | None = None,
@@ -242,19 +251,21 @@ def search(x, links, ent, q: np.ndarray, k: int, width: int, metric: str, count:
     ``links`` (n x degree int32, torch on CUDA) from ``ent`` (int32: graph_metal.entries, or cuVS's starts, more
     than the width, the nearest ``width`` kept); ``rules`` as siann's CPU core takes them; ``work``: also each
     query's expansions and distances computed, (nq, 2) int64. As siann.triton_graph.search."""
-    import cupy as cp
-    import torch
     nq, d = q.shape
     deg = int(links.shape[1])
     gm._check(width, k, deg, d)
     if gm.wide(width, d):
         raise ValueError(f"width {width} at {d} dimensions does not fit in shared memory (this kernel's form only)")
+    if int(x.shape[1]) < d:
+        raise ValueError(f"the rows have {int(x.shape[1])} coordinates, the queries {d}")
+    import cupy as cp
+    import torch
     if nq == 0:
         empty = np.empty((0, k), dtype=np.int64)
         return (empty, np.empty((0, 2), dtype=np.int64)) if work else empty
     w = gm.wmax(width)
     h = gm.hs(w, d)
-    kern = _kernel(metric, _x_type(x), d, k, w, h, deg)
+    kern = _kernel(metric, _x_type(x), d, k, w, h, deg, int(x.shape[1]))
     qt = torch.from_numpy(np.ascontiguousarray(q, dtype=np.float32)).to(x.device)
     out = torch.empty(nq * k, dtype=torch.int32, device=x.device)
     done = torch.empty(nq * 2, dtype=torch.int32, device=x.device)

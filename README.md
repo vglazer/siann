@@ -17,7 +17,7 @@ machine, up to tens of millions of them; for compressed indexes, filtering by me
 memory, FAISS or a vector database fits better.
 
 **Its own kernels, Apple's GPUs and NVIDIA's alike:** Rust on the CPU, [Metal](https://developer.apple.com/metal/) on
-Apple's GPUs and [Triton](https://triton-lang.org) on NVIDIA's, the two given equal attention, and
+Apple's GPUs and [Triton](https://triton-lang.org) and CUDA on NVIDIA's, the two given equal attention, and
 [Pallas](https://docs.jax.dev/en/latest/pallas/) on Google's TPUs (experimental: exact search alone; AMD's GPUs
 through ROCm unverified; [PLATFORMS](PLATFORMS.md), [BACKENDS](BACKENDS.md)). L1 distance, for which most libraries
 have no fast path, gains most: on an M3 Max's GPU, siann's exact L1 search runs 13-17 times as fast as FAISS's

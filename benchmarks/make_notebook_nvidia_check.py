@@ -22,18 +22,19 @@ from nvidia_gpu_check import COVERAGE_SHARES, DATASETS  # what the record requir
 
 HERE = Path(__file__).parent
 SCRIPTS = ("platforms.json", "timing.py", "provenance.py", "nvidia_graph.py", "nvidia_degree_rules.py",
-           "nvidia_gpu_check.py", "shares.py", "kernel_coverage.py", "nvidia_files.py", "nvidia_shared_memory.py")
+           "nvidia_gpu_check.py", "nvidia_cuda_graph.py", "shares.py", "kernel_coverage.py", "nvidia_files.py",
+           "nvidia_shared_memory.py")
 
 
 def steps(version: str, sha: str) -> Steps:
     """The notebook's steps for the development build ``version`` of commit ``sha`` (main checks the build first)."""
     install = INSTALL.replace('SIANN_TEST = ""', f"SIANN_TEST = {version!r}", 1)
     assert install != INSTALL
-    s = Steps(34 * 60)
+    s = Steps(40 * 60)
     s.md(f"""
 # siann {version} on an NVIDIA GPU: the correctness check of its GPU kernels
 
-Run on Kaggle (Settings, Accelerator, GPU T4 x2; internet on), then Run all: about 30 minutes (28 in both runs of 2026-12-31), most important first,
+Run on Kaggle (Settings, Accelerator, GPU T4 x2; internet on), then Run all: about 33 minutes (28 in both runs of 2026-12-31, before the CUDA kernel's check), most important first,
 every step a few minutes with a heartbeat while it is silent. After siann's NVIDIA tests (its L1 graph searches
 among them), two short checks: exact search on a T4 almost full (2M vectors, a filler leaving 1 GiB: each call sized
 from the memory free, where a quarter of the GPU's memory per call ran out on 2026-12-24), under a minute; cuVS
@@ -44,9 +45,11 @@ then held to a CPU checked on this machine. GloVe and SIFT are built and checked
 per T4, every line labeled with its dataset and GPU (with one GPU they run one after the other, about 7 minutes
 more). Each width of the search runs in a process of its own with a time limit (180 s; the slowest width took 48 s
 on 2026-12-26, alone): a hang costs one width and is named. Risk: side by side the two checks share Kaggle's four
-CPU cores for the CPU's reference search; a width near the limit would show it. Then every Triton kernel (exact,
+CPU cores for the CPU's reference search; a width near the limit would show it. The CUDA graph search (siann's
+default on NVIDIA where CuPy is installed) gets the same check at the same widths. Then every Triton kernel (exact,
 selection, IVF scan, graph search) at dimensions 1 to 960 against the CPU, 143 units shared over both T4s, each in a
-process the share restarts after a crash or a unit past 300 s (its stack printed first): about 5 minutes. The last step prints the record to add to
+process the share restarts after a crash or a unit past 300 s (its stack printed first), and the CUDA graph kernel
+held to siann's NumPy reference (the same vectors and expansions, query for query): about 5 minutes. The last step prints the record to add to
 `benchmarks/results/gpu_verified.json` (outcome pass only if the tests' steps, both datasets and both coverages, the
 CPU's and the GPU's, passed).
 Copy the whole output back.
@@ -70,6 +73,8 @@ Copy the whole output back.
                [(name, f"python -u nvidia_gpu_check.py build {name}") for name in DATASETS])
     s.parallel("GloVe and SIFT: the Triton graph search against the CPU's, a dozen widths, every query", 3,
                [(name, f"python -u nvidia_gpu_check.py check {name}") for name in DATASETS])
+    s.parallel("GloVe and SIFT: the CUDA graph search against the CPU's, the same widths, every query", 3,
+               [(name, f"python -u nvidia_cuda_graph.py check {name}") for name in DATASETS])
     s.shares("Every Triton kernel at odd dimensions against the CPU, units shared over both GPUs", 5,
              "python -u kernel_coverage.py run", n=COVERAGE_SHARES)
     s.shell("The coverage, merged: every unit and every kernel", 0,

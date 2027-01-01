@@ -11,13 +11,15 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 RECORD = ROOT / "benchmarks" / "results" / "gpu_verified.json"
 KERNELS = ("python/siann/triton_graph.py", "python/siann/triton_kernels.py", "python/siann/ivf_triton.py")
+# NVIDIA's CUDA kernels (CUDA C compiled by NVRTC through CuPy), verified by the same NVIDIA coverage
+CUDA = ("python/siann/cuda_graph.py",)
 # Apple's: the Metal kernels' source and the files that compile it, verified by the Apple coverage on a Mac
 # (benchmarks/kernel_coverage.py run, merge, then record --backend apple)
 APPLE = tuple(f"python/siann/{n}" for n in ("_metal.py", "graph_metal.py", "ivf_mlx.py", "ivf_torch.py",
                                              "mlx_kernels.py", "torch_kernels.py"))
 
 
-@pytest.mark.parametrize("path", KERNELS + APPLE)
+@pytest.mark.parametrize("path", KERNELS + CUDA + APPLE)
 def test_each_gpu_kernel_was_verified_on_a_gpu(path):
     record = json.loads(RECORD.read_text(encoding="utf-8"))["files"]
     digest = hashlib.sha256((ROOT / path).read_bytes()).hexdigest()   # LF everywhere: .gitattributes
@@ -34,6 +36,13 @@ def test_every_kernel_file_is_listed():
     jit = sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "python" / "siann").glob("*.py")
                  if "@triton.jit" in p.read_text(encoding="utf-8"))
     assert jit == sorted(KERNELS)
+
+
+def test_every_cuda_kernel_file_is_listed():
+    """A new CUDA kernel module is covered too: every python/siann/*.py that compiles CUDA C through CuPy is in CUDA."""
+    raw = sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "python" / "siann").glob("*.py")
+                 if "RawModule" in p.read_text(encoding="utf-8"))
+    assert raw == sorted(CUDA)
 
 
 def test_every_apple_kernel_file_is_listed():

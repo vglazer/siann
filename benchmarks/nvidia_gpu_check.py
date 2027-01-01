@@ -38,7 +38,7 @@ COMPARABLE = 32          # the width from which the GPU's and the CPU's recalls 
 # the versions every run of siann's uses (platforms.json, written beside this script by the notebook)
 _PLATFORM = json.loads((Path(__file__).parent / "platforms.json").read_text(encoding="utf-8"))
 EXPECTED = {k: _PLATFORM[k] for k in ("torch", "triton", "cuvs")}
-KERNELS = ("triton_graph.py", "triton_kernels.py", "ivf_triton.py")
+KERNELS = ("triton_graph.py", "triton_kernels.py", "ivf_triton.py", "cuda_graph.py")
 
 
 def stamp() -> str:
@@ -164,7 +164,10 @@ def load_results() -> tuple[dict, bool]:
     (a dataset missing, its check never finished, fails the record rather than leaving it out)."""
     results = {name: json.loads((WORK / f"results_{name}.json").read_text(encoding="utf-8"))
                for name in DATASETS if (WORK / f"results_{name}.json").exists()}
-    passed = set(results) == set(DATASETS) and all(r.get("pass", False) for rs in results.values() for r in rs)
+    cuda = {name: json.loads((WORK / f"cuda_check_{name}.json").read_text(encoding="utf-8"))
+            for name in DATASETS if (WORK / f"cuda_check_{name}.json").exists()}   # nvidia_cuda_graph.py check
+    passed = (set(results) == set(DATASETS) == set(cuda)
+              and all(r.get("pass", False) for rs in (*results.values(), *cuda.values()) for r in rs))
     return results, passed
 
 
@@ -199,7 +202,7 @@ def record(commit: str, build_name: str) -> None:
              "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "none (a dry run)",
              "triton": triton.__version__,
              "outcome": "pass" if passed else "fail",
-             "evidence": f"make_notebook_nvidia_check.py: {', '.join(results)}; widths {list(WIDTHS)}; "
+             "evidence": f"make_notebook_nvidia_check.py: {', '.join(results)}; widths {list(WIDTHS)}, Triton and CUDA; "
                          f"kernel_coverage.py: {how}"}
     files = {f"python/siann/{k}": [{"sha256": hashlib.sha256((where / k).read_bytes()).hexdigest(), **entry}]
              for k in KERNELS}

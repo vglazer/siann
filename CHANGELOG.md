@@ -4,6 +4,14 @@ siann's releases, newest first. From 1.0.0 the API (the names `siann` exports, a
 serving API) changes only with a new major version. Earlier releases are described on
 [GitHub](https://github.com/vglazer/siann/releases).
 
+## Unreleased (5.1.0)
+
+- **The graph search on NVIDIA GPUs in CUDA:** `siann.cuda_graph`, the design of the Metal kernel (one warp per query,
+  candidates and computed vectors in shared memory, the rules checked before each expansion), compiled at run time
+  through CuPy's NVRTC. siann uses it wherever CuPy is installed and the search fits in shared memory, the Triton
+  search otherwise (`SIANN_NVIDIA_GRAPH=cuda` or `triton` forces one). The neighbors are the same; only the speed
+  differs.
+
 ## Unreleased (5.0.0)
 
 - **Breaking: the early-termination rules are named by what they read.** `stop="distance"` (distance-based

@@ -94,8 +94,9 @@ kernels run on it with the Metal code unchanged (`siann.torch_kernels`, `siann.i
 PyTorch on an NVIDIA GPU, with [Triton](https://triton-lang.org) (OpenAI's language for GPU kernels, written in
 Python, which PyTorch's CUDA builds include) for siann's kernels (`siann.triton_kernels`). `backend="torch"` takes it
 where PyTorch finds no Apple GPU and finds an NVIDIA one; nothing beyond PyTorch is installed. Exact search and
-graph search run on the GPU (the graph's by siann's Triton beam search, `siann.triton_graph`, its width calibrated
-to the recall target as on the Mac), and so does the IVF (`siann.ivf_triton`: one Triton scan for every batch
+graph search run on the GPU (the graph's by siann's beam search, its width calibrated to the recall target as on the
+Mac: in CUDA, `siann.cuda_graph`, where [CuPy](https://cupy.dev) is installed, which compiles it at run time; otherwise,
+and for searches too wide for shared memory, in Triton, `siann.triton_graph`; the same neighbors either way), and so does the IVF (`siann.ivf_triton`: one Triton scan for every batch
 size, with no list-major scan as on Apple's GPU). On a T4 it leads FAISS's GPU brute
 force for L1 and L-infinity at every batch size, and is within 2-9% of it for L2, cosine and inner product at
 1,000 queries per call ([Exact search on NVIDIA

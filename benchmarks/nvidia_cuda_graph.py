@@ -71,6 +71,9 @@ def search_one(name: str, width: int) -> None:
     d = np.load(g.WORK / f"{name}.npz")
     xb, links, metric = d["xb"], d["links"], str(d["metric"])
     xq, truth = d["xq"][:CHECK_Q], d["truth"][:CHECK_Q]
+    if not cg.fits(width, xb.shape[1]):                               # siann runs the Triton kernel there
+        print(json.dumps({"width": width, "wide": True}), flush=True)
+        return
     x, lk = torch.from_numpy(xb).cuda(), torch.from_numpy(links).cuda()
     ent = torch.from_numpy(gm.entries(len(xb), width)).cuda()
     cg.search(x, lk, ent, xq[:1], 10, width, metric)                  # compiled first: not in the time
@@ -99,6 +102,8 @@ def check(name: str) -> None:
             if line is None:
                 res = {"width": width, "pass": False,
                        "why": f"exit {r.returncode}: {(r.stderr.strip().splitlines() or ['no output'])[-1]}"}
+            elif json.loads(line).get("wide"):
+                res = {"width": width, "pass": True, "why": "too wide for shared memory: siann runs the Triton kernel"}
             else:
                 res = json.loads(line)
                 gap = res["recall_cpu"] - res["recall_gpu"]

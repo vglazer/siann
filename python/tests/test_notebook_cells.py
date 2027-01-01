@@ -2,6 +2,7 @@
 (benchmarks/notebook_run.py): shell steps run through the runner, which leaves out the platforms' known noise and
 nothing else; generating a notebook fails where a script would write a cuVS file without naming its format."""
 import io
+import json
 import re
 import sys
 from pathlib import Path
@@ -483,32 +484,42 @@ def test_the_leftover_check_sees_a_live_process():
 
 def test_the_gpu_check_records_a_pass_only_with_every_dataset_checked(tmp_path, monkeypatch):
     """GloVe and SIFT are checked side by side, so each saves its widths to a file of its own (one shared file,
-    read and rewritten by both, could lose one's), and a dataset whose results are missing fails the record."""
+    read and rewritten by both, could lose one's), and a dataset whose results are missing fails the record; so does
+    one whose CUDA kernel's check (nvidia_cuda_graph.py check, its own file) is missing or failed."""
     import nvidia_gpu_check as g
     monkeypatch.setattr(g, "WORK", tmp_path)
+    for name in g.DATASETS:
+        (tmp_path / f"cuda_check_{name}.json").write_text(json.dumps([{"width": 10, "pass": True}]), encoding="utf-8")
     g.save_results("glove", [{"width": 10, "pass": True}])
     assert g.load_results() == ({"glove": [{"width": 10, "pass": True}]}, False)      # sift not checked: no pass
     g.save_results("sift", [{"width": 10, "pass": True}, {"width": 16, "pass": False}])
     assert g.load_results()[1] is False                                              # a failed width
     g.save_results("sift", [{"width": 10, "pass": True}])
     assert g.load_results()[1] is True
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["results_glove.json", "results_sift.json"]
+    (tmp_path / "cuda_check_sift.json").write_text(json.dumps([{"width": 10, "pass": False}]), encoding="utf-8")
+    assert g.load_results()[1] is False                                              # a CUDA width failed
+    (tmp_path / "cuda_check_sift.json").unlink()
+    assert g.load_results()[1] is False                                              # CUDA not checked on SIFT
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["cuda_check_glove.json", "results_glove.json",
+                                                          "results_sift.json"]
 
 
 @pytest.mark.skipif(__import__("shutil").which("git") is None,
                     reason="the NVIDIA generators list siann's files with git (the Linux container has none)")
 def test_the_correctness_notebook_checks_its_datasets_side_by_side():
     """The generator's steps, without its build check (which needs GitHub and TestPyPI): GloVe and SIFT built, then
-    checked, each as one parallel step over the datasets the record requires."""
+    checked by the Triton kernel, then by the CUDA kernel, each as one parallel step over the datasets the record
+    requires."""
     import make_notebook_nvidia_check as m
     import nvidia_gpu_check as g
     s = m.steps("4.0.0.dev99", "0" * 40)
     cells = ["".join(c["source"]) for c in s.cells() if c["cell_type"] == "code"]
     parallel = [c for c in cells if notebook_cells.PARALLEL in c]
-    assert len(parallel) == 3 and m.DATASETS == g.DATASETS
+    assert len(parallel) == 4 and m.DATASETS == g.DATASETS
     assert all(f"('{name}', 'python -u nvidia_gpu_check.py " in c for c in parallel[:2] for name in g.DATASETS)
+    assert all(f"('{name}', 'python -u nvidia_cuda_graph.py check {name}')" in parallel[2] for name in g.DATASETS)
     shares = [f"('share {i} of 2', 'python -u kernel_coverage.py run --share {i}/2')" for i in (1, 2)]
-    assert all(s in parallel[2] for s in shares) and g.COVERAGE_SHARES == 2
+    assert all(s in parallel[3] for s in shares) and g.COVERAGE_SHARES == 2
     assert any("kernel_coverage.py merge --shares 2" in c for c in cells)
     assert "Write kernel_coverage.py" in "".join(cells) and "Write shares.py" in "".join(cells)
 
