@@ -2,7 +2,9 @@
 the graphs siann built for cagra-structure's study, so that both builders' graphs can be searched by one engine
 (siann's `Index.from_cagra`, as FAISS's HNSW graphs are through `from_hnsw`). One dataset a run:
 
-- sift: SIFT1M by L2 (ann-benchmarks' sift-128-euclidean);
+- sift: SIFT1M by L2 (ann-benchmarks' sift-128-euclidean), built on the rows divided by 255 (cuVS's default build
+  fails on SIFT's integer coordinates as they are, its IVF-PQ step reporting a self-included ratio of 0%:
+  results/cuvs_cagra_t4.txt; a common scale keeps every L2 ranking, so the graph is the same problem's);
 - gist: GIST-960 by L2, its 2,000 base vectors drawn with seed 1 held out as queries (998,000 indexed);
 - glove: GloVe-100, normalized, by L2 (which ranks as cosine on unit vectors);
 - nytimes: NYTimes-256 without its zero vectors, normalized, by L2;
@@ -57,6 +59,7 @@ DBPEDIA_FILES = [
 GIST_HELD_OUT = 2000
 K = 10
 CHECK_QUERIES = 1000
+MIN_RECALL = 0.5          # cuVS's own search at itopk 64 below this: the build failed (the study's graphs: 0.81-0.97)
 # the raw float32 rows of each dataset as the study's graphs index them (shape, SHA-256), from the study's files
 EXPECTED = {
     "sift": ((1000000, 128), "ac8e11ed111b09e8"),
@@ -68,7 +71,7 @@ EXPECTED = {
 }
 # the graphs built from each dataset: (name, cuVS's metric, transform)
 GRAPHS = {
-    "sift": [("sift-l2", "sqeuclidean", None)],
+    "sift": [("sift-l2", "sqeuclidean", "divide by 255")],
     "gist": [("gist-l2", "sqeuclidean", None)],
     "glove": [("glove-cosine", "sqeuclidean", "normalize")],
     "nytimes": [("nytimes-cosine", "sqeuclidean", "normalize")],
@@ -185,6 +188,8 @@ def main() -> None:
             x, q = normalize(xb), normalize(xq)
         elif transform == "ip-as-l2":
             x, q = ip_as_l2(xb, xq)
+        elif transform == "divide by 255":
+            x, q = (np.ascontiguousarray(v / np.float32(255), dtype=np.float32) for v in (xb, xq))
         params = cagra.IndexParams(metric=metric)
         shown = {k: str(getattr(params, k)) for k in ("metric", "graph_degree", "intermediate_graph_degree",
                                                        "build_algo") if hasattr(params, k)}
@@ -200,6 +205,8 @@ def main() -> None:
         truth = cp.asnumpy(brute_force.search(brute_force.build(data, metric=metric), qd, K)[1])
         found = cp.asnumpy(cagra.search(cagra.SearchParams(itopk_size=64), index, qd, K)[1])
         rec = float(np.mean([len(set(f) & set(t)) / K for f, t in zip(found, truth, strict=True)]))
+        if rec < MIN_RECALL:                       # a broken build (SIFT unscaled: 0.0001), not a graph to keep
+            raise SystemExit(f"{name}: recall@10 {rec:.4f} below {MIN_RECALL}: cuVS's build failed; nothing saved")
         path = a.out / f"{name}.cagra"
         cagra.save(str(path), index, include_dataset=False)
         for line in records(str(path)):
