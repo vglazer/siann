@@ -77,13 +77,16 @@ pub struct Counts {
 /// vectors), the hop during which it was seen (0 for a starting vector, or on an HNSW graph where the descent ended;
 /// h for one linked from the h-th vector expanded) and that vector (u32::MAX for a starting one). After hop t the
 /// search's best `ef` are the `ef` nearest seen by then: a vector turned away was worse than the `ef`-th, which only
-/// falls, so the trace holds the search's whole state at every step.
+/// falls, so the trace holds the search's whole state at every step. `kept`: whether it entered the best `ef` when
+/// seen (then it waits to be expanded, pushed out later or not; one turned away never is): the queue's contents at any
+/// step, and so the candidate that stopped the search.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Seen {
     pub id: u32,
     pub distance: f32,
     pub hop: u32,
     pub parent: u32,
+    pub kept: bool,
 }
 
 /// The graph's search with its work counted ([`Graph::search_stats`]): each query's k nearest (flattened, as
@@ -912,9 +915,16 @@ impl Graph {
                         distance: de,
                         hop: 0,
                         parent: u32::MAX,
+                        kept: false,
                     });
                 }
                 if best.len() < ef || start < *best.peek().unwrap() {
+                    if STATS
+                        && counts.trace
+                        && let Some(s) = counts.seen.last_mut()
+                    {
+                        s.kept = true;
+                    }
                     todo.push(std::cmp::Reverse(start));
                     if STATS {
                         counts.reached.push((e, 0));
@@ -997,6 +1007,7 @@ impl Graph {
                 for k in j..m {
                     dists[k] = dist(ids[k]);
                 }
+                let traced_from = counts.seen.len();
                 if STATS {
                     counts.distances += m as u32;
                     if counts.trace {
@@ -1006,14 +1017,18 @@ impl Graph {
                                 distance,
                                 hop: counts.hops,
                                 parent: c.1,
+                                kept: false,
                             },
                         ));
                     }
                 }
                 let mut utility = 0.0f64;
-                for (&nb, &dv) in ids[..m].iter().zip(&dists[..m]) {
+                for (j, (&nb, &dv)) in ids[..m].iter().zip(&dists[..m]).enumerate() {
                     let cand = Near(dv, nb);
                     if best.len() < ef || cand < *best.peek().unwrap() {
+                        if STATS && counts.trace {
+                            counts.seen[traced_from + j].kept = true;
+                        }
                         // a candidate beyond the stopping rule's bound would stop the search when reached
                         // (the bound only falls), so it need not wait in the queue (Al-Jazzazi et al.)
                         let beyond = self.prune

@@ -27,10 +27,11 @@ def same_trace(st, want, x_ids=None) -> None:
     t = st.trace
     for i, rows in enumerate(want):
         seen, dist, hop, parent = t.seen_by(i)
-        ids, d, h, p = (np.array(c) for c in zip(*rows))
+        ids, d, h, p, kept = (np.array(c) for c in zip(*rows))
         np.testing.assert_array_equal(seen, ids, err_msg=f"query {i}: the vectors seen")
         np.testing.assert_array_equal(hop, h, err_msg=f"query {i}: the hops")
         np.testing.assert_array_equal(parent, p, err_msg=f"query {i}: the parents")
+        np.testing.assert_array_equal(t.kept_by(i), kept, err_msg=f"query {i}: which entered the ef best")
         np.testing.assert_allclose(dist, d, rtol=1e-5, atol=1e-5, err_msg=f"query {i}: the distances")
 
 
@@ -116,6 +117,25 @@ def test_a_rule_replayed_from_one_trace_stops_where_siann_s_search_with_it_stops
         ruled = index.graph_stats(q, 10, ef=64, stop={"patience": patience, "depth": depth})
         replayed = [replay_terminus(plain.trace, i, depth, patience) for i in range(len(q))]
         np.testing.assert_array_equal(replayed, ruled.distances, err_msg=f"Terminus, depth {depth}")
+
+
+@pytest.mark.parametrize("metric", ["l2", "ip", "linf"])
+def test_kept_is_what_entered_the_ef_best_and_the_stopper_lies_beyond_it(metric):
+    """A vector seen entered the ef best exactly when fewer than ef seen before it were nearer (ties by id): kept,
+    derived here from the order alone. The search stopped by the width (no rule), so the candidate that ended it,
+    the nearest kept vector never expanded, lies beyond the ef-th nearest seen, or none was left."""
+    index, _, q = graph_index(metric)
+    ef = 24
+    st = index.graph_stats(q, 10, ef=ef, stop="none", trace=True, expanded=True)
+    t = st.trace
+    for i in range(len(q)):
+        seen, dist, _, _ = t.seen_by(i)
+        nearer = [np.count_nonzero((dist[:j] < dist[j]) | ((dist[:j] == dist[j]) & (seen[:j] < seen[j])))
+                  for j in range(len(seen))]
+        np.testing.assert_array_equal(t.kept_by(i), np.array(nearer) < ef, err_msg=f"query {i}")
+        stopper = t.stopped_by(i, st.expanded_by(i))
+        worst = np.sort(dist)[ef - 1] if len(dist) >= ef else np.inf
+        assert stopper is None or stopper[1] >= worst, f"query {i}: {stopper} within the ef best ({worst})"
 
 
 def test_without_trace_there_is_none():

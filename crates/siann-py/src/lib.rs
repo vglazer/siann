@@ -271,12 +271,14 @@ type Counted<'py> = (
     Option<Traced<'py>>,
 );
 
-/// A traced search's every vector seen ([`siann::GraphStats`]): ids, distances, hops, parents, and the count per query.
+/// A traced search's every vector seen ([`siann::GraphStats`]): ids, distances, hops, parents, whether each entered
+/// the best ef, and the count per query.
 type Traced<'py> = (
     Bound<'py, PyArray1<i64>>,
     Bound<'py, PyArray1<f32>>,
     Bound<'py, PyArray1<u32>>,
     Bound<'py, PyArray1<i64>>,
+    Bound<'py, PyArray1<bool>>,
     Bound<'py, PyArray1<u32>>,
 );
 
@@ -800,6 +802,7 @@ impl Core {
                     PyArray1::from_vec(py, st.seen_distance),
                     PyArray1::from_vec(py, st.seen_at),
                     PyArray1::from_vec(py, st.parent),
+                    PyArray1::from_vec(py, st.seen_kept),
                     PyArray1::from_vec(py, st.seen_count),
                 )
             }),

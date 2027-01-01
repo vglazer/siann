@@ -4,8 +4,12 @@ siann's releases, newest first. From 1.0.0 the API (the names `siann` exports, a
 serving API) changes only with a new major version. Earlier releases are described on
 [GitHub](https://github.com/vglazer/siann/releases).
 
-## Unreleased
+## 4.3.1
 
+- **The trace records which vectors entered the search's best:** `GraphTrace.kept` (per vector seen, whether it
+  entered the `ef` best when seen; then it waited in the queue, pushed out later or not), with `kept_by(i)` and
+  `stopped_by(i, expanded)`, the candidate that ended a search. So the queue's contents at any step, and the
+  candidate a stopping rule that never fired is judged against, come from the trace directly. Nothing else changes.
 - `siann._reference` computes inner products with `matmul` and L2 as summed squared differences, as NumPy's users
   do (siann's CPU search stands in for that), in place of `einsum`; `siann._reference.distances_einsum` computes them
   without any BLAS, the cross-check for a disagreement on summed products, since BLAS libraries have had faults

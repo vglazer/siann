@@ -89,8 +89,9 @@ class GraphTrace:
     smaller nearer (squared L2, L1, L-infinity, the negated inner product; cosine as squared L2 on unit vectors), the
     units its early-termination rules compare; ``hop``, the hop during which it was seen (0 for a starting vector, or
     on an HNSW graph where the descent of the upper layers ended; h for one linked from the h-th vector expanded);
-    ``parent``, the id of that vector (-1 for a starting one). ``hops[i]`` is query i's hops and ``work[i]`` its
-    distances computed (the descent's included).
+    ``parent``, the id of that vector (-1 for a starting one); ``kept``, whether it entered the search's ``ef`` best
+    when seen (it then waited to be expanded, whether or not nearer ones pushed it out later; one turned away never
+    did). ``hops[i]`` is query i's hops and ``work[i]`` its distances computed (the descent's included).
 
     After hop t the search's ``ef`` best are the ``ef`` nearest seen by then (a vector it turned away was worse than
     the ``ef``-th, which only falls), so the trace holds its whole state at every step, and a stopping rule that would
@@ -100,6 +101,7 @@ class GraphTrace:
     distance: np.ndarray
     hop: np.ndarray
     parent: np.ndarray
+    kept: np.ndarray
     count: np.ndarray
     hops: np.ndarray
     work: np.ndarray
@@ -109,6 +111,23 @@ class GraphTrace:
         ends = np.cumsum(self.count, dtype=np.int64)
         a, b = int(ends[i] - self.count[i]), int(ends[i])
         return self.seen[a:b], self.distance[a:b], self.hop[a:b], self.parent[a:b]
+
+    def kept_by(self, i: int) -> np.ndarray:
+        """Query i's ``kept``, in the order of ``seen_by(i)``."""
+        ends = np.cumsum(self.count, dtype=np.int64)
+        return self.kept[int(ends[i] - self.count[i]):int(ends[i])]
+
+    def stopped_by(self, i: int, expanded: np.ndarray) -> tuple[int, float] | None:
+        """The candidate that ended query i's search: the nearest vector that entered its ``ef`` best and was never
+        expanded (ties by id), with its distance; None where none was left (the queue ran out). ``expanded`` is the
+        query's expanded vectors (``graph_stats(..., expanded=True)``'s ``expanded_by(i)``). A stopping rule that had
+        not stopped the search by its end is judged against this one."""
+        seen, dist, _, _ = self.seen_by(i)
+        left = self.kept_by(i) & ~np.isin(seen, np.asarray(expanded))
+        if not left.any():
+            return None
+        j = np.lexsort((seen[left], dist[left]))[0]
+        return int(seen[left][j]), float(dist[left][j])
 
     def computed(self, i: int) -> np.ndarray:
         """Query i's distances computed by the end of each hop (``hops[i] + 1`` values; an HNSW descent's counted
@@ -2288,8 +2307,8 @@ class Index:
             q, int(k), width, bool(expanded), rules, bool(trace))
         tr = None
         if traced is not None:
-            seen, dist, hop, parent, count = traced
-            tr = GraphTrace(seen, dist, hop, parent, count, hops, distances)
+            seen, dist, hop, parent, kept, count = traced
+            tr = GraphTrace(seen, dist, hop, parent, kept, count, hops, distances)
         return GraphStats(ids, scores, hops, distances, found_at, ef=max(width, min(int(k), self.n)),
                           expanded=steps, trace=tr)
 

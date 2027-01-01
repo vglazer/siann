@@ -173,11 +173,13 @@ pub struct GraphStats {
     pub expanded: Vec<i64>,
     /// Where traced: every vector each query computed the distance of, in order, one query's after another's
     /// (`seen_count[i]` for query i): its id, its distance (the search's score), the hop it was seen during and the
-    /// id of the vector whose expansion reached it (-1 for a starting vector). Empty where not traced.
+    /// id of the vector whose expansion reached it (-1 for a starting vector), and whether it entered the best `ef`
+    /// when seen (`seen_kept`). Empty where not traced.
     pub seen: Vec<i64>,
     pub seen_distance: Vec<f32>,
     pub seen_at: Vec<u32>,
     pub parent: Vec<i64>,
+    pub seen_kept: Vec<bool>,
     pub seen_count: Vec<u32>,
 }
 
@@ -779,6 +781,7 @@ impl Index {
         let seen_distance = st.seen.iter().map(|s| s.distance).collect();
         let seen_at = st.seen.iter().map(|s| s.hop).collect();
         let parent = st.seen.iter().map(|s| label(s.parent)).collect();
+        let seen_kept = st.seen.iter().map(|s| s.kept).collect();
         Ok(GraphStats {
             neighbors: self.label(ranked, scores, nq, kk, k),
             hops: st.hops,
@@ -789,6 +792,7 @@ impl Index {
             seen_distance,
             seen_at,
             parent,
+            seen_kept,
             seen_count: st.seen_count,
         })
     }

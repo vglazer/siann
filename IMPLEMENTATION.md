@@ -409,10 +409,11 @@ tell graphs apart. With `expanded=True` it also records the vectors each query e
 the vectors whose distances it computed, and so how near it came to a neighbor it missed (one it saw is kept,
 with exact distances and a width of at least k, since fewer than k vectors are nearer). With `trace=True` it
 records every vector each query computed the distance of, in order, with its distance (the search's own score),
-the hop during which it was seen and the vector whose expansion reached it (`GraphStats.trace`, a `GraphTrace`).
-After hop t the search's best are the nearest of the vectors seen by then (one it turned away was worse than its
-worst, which only falls), so the trace holds the search's whole state at every step: the distances so far, the k
-nearest, whether a hop changed them (`GraphTrace`'s methods). A stopping rule that would have stopped the search
+the hop during which it was seen, the vector whose expansion reached it, and whether it entered the search's best
+when seen (`GraphStats.trace`, a `GraphTrace`). After hop t the search's best are the nearest of the vectors seen by
+then (one it turned away was worse than its worst, which only falls), so the trace holds the search's whole state at
+every step: the distances so far, the k nearest, whether a hop changed them, the vectors waiting in its queue and the
+candidate that ended the search (`GraphTrace`'s methods). A stopping rule that would have stopped the search
 sooner can be replayed from one trace of it without a rule, at any setting, at the engine's speed: the tests replay
 Adaptive Beam Search and Terminus that way and find exactly the distances siann's search with the rule computes. The
 trace is the CPU's (the GPU searches are not traced) and is checked step for step against `siann._reference`. Its

@@ -183,7 +183,8 @@ def graph(x: np.ndarray, links: np.ndarray, xq: np.ndarray, k: int, ef: int, met
     ``Graph.cpu_rows``), which decide the rows found; those are then ranked by their exact float32 scores, ties by row,
     as siann's core finishes every search. Returns {"ids" (nq, k), "distances" and "hops" per query}, as
     ``graph_stats`` counts them; with ``trace``, also "trace": per query, every vector seen as (id, distance, hop,
-    parent), in order, as ``graph_stats(..., trace=True)`` records it (parent -1 for a starting vector)."""
+    parent, kept), in order, as ``graph_stats(..., trace=True)`` records it (parent -1 for a starting vector; kept,
+    whether it entered the ef best when seen)."""
     m = kernel_metric(metric)
     exact_rows = prepared(x, metric)
     xs = exact_rows.astype(np.float16).astype(np.float32) if rows == "float16" else exact_rows
@@ -267,9 +268,10 @@ def _graph_one(xs, links, q, k, ef, metric, starts, hnsw, factor, terminus, prun
     for e, de in zip(start_ids, start_d):
         c = (float(de), e)
         seen.add(e)
+        admitted = len(best) < ef or c < worst()
         if seen_log is not None:
-            seen_log.append((e, float(de), 0, -1))
-        if len(best) < ef or c < worst():
+            seen_log.append((e, float(de), 0, -1, admitted))
+        if admitted:
             heapq.heappush(todo, c)
             heapq.heappush(best, (-c[0], -c[1]))
             keep(c)
@@ -291,11 +293,12 @@ def _graph_one(xs, links, q, k, ef, metric, starts, hnsw, factor, terminus, prun
         computed += len(new)
         utility = 0.0
         dn = distances(q, xs[np.asarray(new, dtype=np.int64)], metric)[0].tolist() if new else []
-        if seen_log is not None:
-            seen_log.extend((v, float(dv), hops, c[1]) for v, dv in zip(new, dn))
         for v, dv in zip(new, dn):
             cand = (float(dv), v)
-            if len(best) < ef or cand < worst():
+            admitted = len(best) < ef or cand < worst()
+            if seen_log is not None:
+                seen_log.append((v, float(dv), hops, c[1], admitted))
+            if admitted:
                 b = bound()
                 if not (prune and b is not None and cand[0] > b):
                     heapq.heappush(todo, cand)
