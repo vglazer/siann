@@ -26,23 +26,24 @@ SCRIPTS = ("cuvs_export.py", "prepare_dbpedia.py", "cuvs_graphs.py", "datasets.p
 DATA = "/tmp/cuvs-data"                  # downloads, outside the output; datasets.py reads them through SIANN_DATA
 OUT1, OUT2 = "/kaggle/working/cuvs_graphs", "/tmp/cuvs_graphs2"
 # the datasets timed, in the order the story needs them (largest saving first, DBpedia, the largest, last), each with
-# its graph's name and minutes estimated (metal_rules_timing.py's Mac runs, 1-4 minutes a graph, its CPU calibration
-# scaled by 4.5 for Kaggle's CPU, padded where a dataset is large)
-TIMED = {"nytimes": ("nytimes-cosine", 4), "glove": ("glove-cosine", 7), "gist": ("gist-l2", 12),
-         "sift": ("sift-l2", 5), "dbpedia": ("dbpedia-cosine", 18)}
+# its graph's name and minutes estimated (metal_rules_timing.py's Mac runs, 1-4 minutes a graph; --gpu-only: no CPU
+# calibration, so Kaggle's slower CPU matters little; the T4 unmeasured for this, so padded)
+TIMED = {"nytimes": ("nytimes-cosine", 3), "glove": ("glove-cosine", 4), "gist": ("gist-l2", 5),
+         "sift": ("sift-l2", 3), "dbpedia": ("dbpedia-cosine", 6)}
 BATCHES = {"gist": " --batches 1 100 1000"}   # GIST has 2,000 queries, 1,000 of them held out
 
 
 def steps(version: str, sha: str) -> Steps:
     install = INSTALL.replace('SIANN_TEST = ""', f"SIANN_TEST = {version!r}", 1)
     assert install != INSTALL
-    s = Steps(75 * 60)
+    s = Steps(45 * 60)
     s.md(f"""
 # The early-termination rules in siann's CUDA graph search, on cuVS's CAGRA graphs
 
-siann {version}. Run on Kaggle (GPU T4 x2, internet on), then Run all: about an hour (the downloads and cuVS's builds
-measured in the session of 2027-01-01, 6 minutes, padded; each timing estimated from its Mac run, its calibration
-scaled by Kaggle's slower CPU, and padded: unmeasured on Kaggle). cuVS builds each dataset's graph with its defaults over the study's rows (checked by hash),
+siann {version}. Run on Kaggle (GPU T4 x2, internet on), then Run all: about 40 minutes (the downloads and cuVS's
+builds measured in the session of 2027-01-01, 6 minutes, padded; each timing from its Mac run, padded: unmeasured on
+a T4). No CPU work beyond reading the data: calibration tunes the GPU's search alone, and the true neighbors come from
+siann's exact search on the GPU (metal_rules_timing.py --gpu-only). cuVS builds each dataset's graph with its defaults over the study's rows (checked by hash),
 saves it, and saves its own single-CTA search of 1,000 queries; the datasets timed get a second build on the other
 T4. siann then reads both builds (`Index.from_cagra`), calibrates each (recall target 0.95), and times the width alone
 against the rule it keeps, on the first T4, interleaved by batch size. If Run all stops partway, run the resume cell.
@@ -62,7 +63,7 @@ against the rule it keeps, on the first T4, interleaved by batch size. If Run al
     for d, (graph, minutes) in TIMED.items():
         s.shell(f"{d}: the width alone against the rule calibration keeps, CUDA, both builds", minutes,
                 f"mkdir -p /kaggle/working/cuda_timing && CUDA_VISIBLE_DEVICES=0 SIANN_DATA={DATA} "
-                f"python -u metal_rules_timing.py --dataset {d} --cuvs {OUT1}/{graph}.cagra {OUT2}/{graph}.cagra"
+                f"python -u metal_rules_timing.py --gpu-only --dataset {d} --cuvs {OUT1}/{graph}.cagra {OUT2}/{graph}.cagra"
                 f"{BATCHES.get(d, '')} | tee /kaggle/working/cuda_timing/{graph}.txt")
     s.shell("What was saved", 0, f"ls -l {OUT1} /kaggle/working/cuda_timing")
     s.summary()

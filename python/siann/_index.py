@@ -1078,9 +1078,15 @@ class Index:
                                                graph="gpu")
             reached_gpu = {g.gpu_search: r}
         g.distance_rule = g.rank_rule = None                   # the width alone: a rule kept before (a recalibration, a merge)
-        g.ef, reached_cpu, _, _ = self._calibrate(self._ivf, self._cal_q, self._cal_ids, k1, self.recall, dev,
-                                                  graph="cpu")
-        if reached_cpu >= self.recall:
+        from . import _graph
+        gpu_only = not _graph.CALIBRATE_CPU and reached_gpu is not None   # a benchmark timing the GPU alone
+        if gpu_only:
+            g.ef, reached_cpu = g.itopk, reached_gpu[g.gpu_search]
+            self._stop_tried = None
+        else:
+            g.ef, reached_cpu, _, _ = self._calibrate(self._ivf, self._cal_q, self._cal_ids, k1, self.recall, dev,
+                                                      graph="cpu")
+        if not gpu_only and reached_cpu >= self.recall:
             if g.layers is None and g.entries != "cuvs":     # HNSW's descent picks each search's one entry
                 reached_cpu = self._fewer_entries(g, k1, dev, reached_cpu)
             reached_cpu = self._stopping_rules(g, k1, reached_cpu)
