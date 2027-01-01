@@ -8,8 +8,11 @@ minutes (2026-12-31). It never commits or pushes: when CI has passed it says the
     python scripts/gpu_session.py nvidia_check                  # run on Kaggle through its API (kaggle_run.py)
     python scripts/gpu_session.py nvidia_check --by-hand        # generate it, say how to run it on Kaggle by hand
     python scripts/gpu_session.py nvidia_check --build 4.1.0.dev51   # a build of this commit that exists: no new one
+    python scripts/gpu_session.py nvidia_cuvs_graphs --no-build      # a notebook that installs no siann: run it alone
 
-The notebook is one of benchmarks/make_notebook_<name>.py that takes a build (--siann-test, --sha). The commit is
+The notebook is one of benchmarks/make_notebook_<name>.py that takes a build (--siann-test, --sha); with --no-build,
+one that takes none (it installs no siann, such as cuVS's own graphs): generated from the checkout and run, with no
+build and no CI to wait for. The commit is
 main's head, pushed (release.yml builds main). Kaggle's run: --queue minutes before a run still queued is deleted,
 --limit minutes followed (kaggle_run.py's options)."""
 from __future__ import annotations
@@ -200,14 +203,47 @@ def session(name: str, by_hand: bool, queue: float, limit: float, sh: Shell | No
     return 0 if passed and code == 0 else 1
 
 
+def unbuilt() -> list[str]:
+    """The notebooks that install no siann: the generators that take no --siann-test."""
+    return sorted(p.stem.removeprefix("make_notebook_") for p in BENCHMARKS.glob("make_notebook_*.py")
+                  if "--siann-test" not in p.read_text(encoding="utf-8"))
+
+
+def session_unbuilt(name: str, by_hand: bool, queue: float, limit: float, sh: Shell | None = None) -> int:
+    """A notebook that installs no siann: generated from the checkout, then run through kaggle_run.py (or by hand).
+    No development build and no CI: nothing of siann's runs there."""
+    sh = sh or Shell()
+    if name not in unbuilt():
+        raise SystemExit(f"{name}: not a notebook without a build (a notebook bound to a build runs without "
+                         f"--no-build); one of {', '.join(unbuilt())}")
+    commit = sh.out("git", "rev-parse", "HEAD")
+    sh.out(sys.executable, f"make_notebook_{name}.py", cwd=BENCHMARKS)
+    notebook = BENCHMARKS / "notebooks" / f"{name}.ipynb"
+    say(f"generated {notebook.relative_to(ROOT)} from the checkout (HEAD {commit[:12]}; no siann installed there)")
+    if by_hand:
+        say(f"run it now: import {notebook.relative_to(ROOT)} from this checkout in Kaggle (GPU T4 x2, internet on), "
+            "then Run all")
+        return 0
+    kaggle = sh.start(sys.executable, "-u", str(ROOT / "scripts" / "kaggle_run.py"), str(notebook),
+                      "--queue", str(queue), "--limit", str(limit))
+    say("the Kaggle run started (kaggle_run.py)")
+    code = kaggle.wait()
+    say(f"the Kaggle run ended (exit code {code}); its outputs are in "
+        f"{(BENCHMARKS / 'kaggle-output' / name).relative_to(ROOT)}/")
+    return code
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("notebook", help="a notebook bound to a build: " + ", ".join(generators()))
+    p.add_argument("--no-build", action="store_true", help="a notebook that installs no siann: " + ", ".join(unbuilt()))
     p.add_argument("--by-hand", action="store_true", help="generate it and say how to run it, instead of the API")
     p.add_argument("--queue", type=float, default=30, help="minutes a Kaggle run may wait queued before it is deleted")
     p.add_argument("--limit", type=float, default=90, help="minutes the Kaggle run is followed")
     p.add_argument("--build", help="a development build of this commit that exists (VERSION.devN): no new build")
     a = p.parse_args()
+    if a.no_build:
+        sys.exit(session_unbuilt(a.notebook, a.by_hand, a.queue, a.limit))
     sys.exit(session(a.notebook, a.by_hand, a.queue, a.limit, build=a.build))
 
 

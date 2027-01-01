@@ -155,3 +155,19 @@ def test_a_passing_run_s_record_is_added_once_and_a_failing_one_never(tmp_path):
     failed = "GPU-VERIFIED " + json.dumps({"python/siann/k.py": [{**entry, "commit": "c2", "outcome": "fail"}]})
     assert gs.add_record(failed, verified) == []
     assert gs.add_record("no record here", verified) == []
+
+
+def test_a_notebook_without_a_build_runs_alone_with_no_build_and_no_ci():
+    sh = Stand()
+    assert "nvidia_cuvs_graphs" in gs.unbuilt() and "nvidia_check" not in gs.unbuilt()
+    assert gs.session_unbuilt("nvidia_cuvs_graphs", by_hand=False, queue=30, limit=60, sh=sh) == 0
+    commands = [" ".join(map(str, e[1])) for e in sh.events]
+    assert not any(c.startswith(("gh workflow", "gh run watch", "git push", "git add")) for c in commands)
+    generate = next(e for e in sh.events if any("make_notebook_nvidia_cuvs_graphs.py" in str(c) for c in e[1]))
+    assert "--siann-test" not in generate[1]
+    assert names(sh)[-2:] == ["start", "kaggle ended"]
+
+
+def test_no_build_refuses_a_notebook_bound_to_a_build():
+    with pytest.raises(SystemExit, match="not a notebook without a build"):
+        gs.session_unbuilt("nvidia_check", by_hand=True, queue=30, limit=60, sh=Stand())
