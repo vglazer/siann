@@ -156,7 +156,8 @@ def cuda_resources(kern, threads: int = 32) -> dict:
     for key in ("num_regs", "shared_size_bytes", "local_size_bytes", "max_threads_per_block"):
         out[key] = getattr(kern, key, None)
     try:
-        blocks = cp.cuda.driver.occupancyMaxActiveBlocksPerMultiprocessor(kern.ptr, threads, 0)
+        func = getattr(kern, "kernel", kern)            # CuPy's RawKernel holds the driver's function one level down
+        blocks = cp.cuda.driver.occupancyMaxActiveBlocksPerMultiprocessor(func.ptr, threads, 0)
         out["queries_per_multiprocessor"] = blocks
         out["warps_per_multiprocessor"] = blocks * threads // 32
     except Exception as e:                                  # noqa: BLE001 - recorded: CuPy's API varies by version

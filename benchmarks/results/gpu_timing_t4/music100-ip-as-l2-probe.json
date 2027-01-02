@@ -1,0 +1,257 @@
+{
+ "dataset": "music100-ip-as-l2",
+ "provenance": {
+  "siann": "4.3.1.dev69",
+  "python": "3.13.16",
+  "platform": "Linux-6.18.67+-x86_64-with-glibc2.39",
+  "numpy": "2.5.5",
+  "torch": "2.14.1+cu130",
+  "triton": "3.8.0",
+  "cupy": "14.0.1",
+  "cuvs": "26.06.00",
+  "gpu": "Tesla T4",
+  "gpu_bytes": 15636037632
+ },
+ "file": "/tmp/cuvs_graphs1/music100-ip-as-l2.cagra",
+ "sha256": "947eb2d314cf51de3fc428175076a8bc75b350a668766abf294433f39ccd0523",
+ "width": 51,
+ "d": 101,
+ "metric": "l2",
+ "queries": 9000,
+ "device": {
+  "name": "Tesla T4",
+  "multiProcessorCount": 40,
+  "maxThreadsPerMultiProcessor": 1024,
+  "maxBlocksPerMultiProcessor": 16,
+  "sharedMemPerMultiprocessor": 65536,
+  "sharedMemPerBlock": 49152,
+  "regsPerMultiprocessor": 65536,
+  "l2CacheSize": 4194304,
+  "clockRate": 1590000,
+  "memoryClockRate": 5001000,
+  "memoryBusWidth": 256,
+  "major": 7,
+  "minor": 5
+ },
+ "resources": {
+  "cuda": {
+   "threads_per_query": 32,
+   "num_regs": 72,
+   "shared_size_bytes": 2836,
+   "local_size_bytes": 0,
+   "max_threads_per_block": 896,
+   "occupancy_error": "AttributeError: 'cupy._core.raw.RawKernel' object has no attribute 'ptr'"
+  },
+  "cuda cooperative": {
+   "threads_per_query": 32,
+   "num_regs": 80,
+   "shared_size_bytes": 2836,
+   "local_size_bytes": 0,
+   "max_threads_per_block": 768,
+   "occupancy_error": "AttributeError: 'cupy._core.raw.RawKernel' object has no attribute 'ptr'"
+  },
+  "triton": [
+   {
+    "n_regs": 168,
+    "n_spills": 0,
+    "shared_size_bytes": 256,
+    "num_warps": 4,
+    "queries_per_multiprocessor": 3,
+    "warps_per_multiprocessor": 12
+   },
+   {
+    "n_regs": 168,
+    "n_spills": 0,
+    "shared_size_bytes": 256,
+    "num_warps": 4,
+    "queries_per_multiprocessor": 3,
+    "warps_per_multiprocessor": 12
+   },
+   {
+    "n_regs": 224,
+    "n_spills": 0,
+    "shared_size_bytes": 256,
+    "num_warps": 4,
+    "queries_per_multiprocessor": 2,
+    "warps_per_multiprocessor": 8
+   },
+   {
+    "n_regs": 168,
+    "n_spills": 0,
+    "shared_size_bytes": 256,
+    "num_warps": 4,
+    "queries_per_multiprocessor": 3,
+    "warps_per_multiprocessor": 12
+   },
+   {
+    "n_regs": 255,
+    "n_spills": 0,
+    "shared_size_bytes": 256,
+    "num_warps": 4,
+    "queries_per_multiprocessor": 2,
+    "warps_per_multiprocessor": 8
+   }
+  ]
+ },
+ "work": {
+  "cuda": {
+   "expansions": 57.166777777777774,
+   "distances": 2643.9907777777776,
+   "same_ids_as_cuda": 1.0,
+   "recall": 0.9558666666666668
+  },
+  "triton": {
+   "expansions": 57.42644444444444,
+   "distances": 2938.8617777777777,
+   "same_ids_as_cuda": 0.9994444444444445,
+   "recall": 0.9558888888888889
+  },
+  "cuda cooperative": {
+   "expansions": 57.166555555555554,
+   "distances": 2643.9918888888888,
+   "same_ids_as_cuda": 0.9995555555555555,
+   "recall": 0.9558666666666668
+  }
+ },
+ "rebuilt_matches_shipped": true,
+ "phase_clocks": {
+  "batch 1": {
+   "select": 36377.41,
+   "table": 406049.215,
+   "distance": 467592.895,
+   "merge": 137303.88,
+   "total": 1079093.34,
+   "shares": {
+    "select": 0.03371108749498908,
+    "table": 0.3762873886331279,
+    "distance": 0.43332015653066674,
+    "merge": 0.12724004023600033,
+    "other": 0.029441327105215964
+   },
+   "expansions": 57.86,
+   "distances": 2615.385,
+   "distance_cycles_per_distance": 178.78549238448642,
+   "merge_cycles_per_expansion": 2373.036294503975
+  },
+  "batch 9000": {
+   "select": 126523.39566666666,
+   "table": 814142.5112222222,
+   "distance": 7474983.08,
+   "merge": 451526.3163333333,
+   "total": 9166716.930666666,
+   "shares": {
+    "select": 0.013802476570798288,
+    "table": 0.08881505967513412,
+    "distance": 0.8154482282520279,
+    "merge": 0.04925714623332383,
+    "other": 0.03267708926871593
+   },
+   "expansions": 57.166777777777774,
+   "distances": 2643.9907777777776,
+   "distance_cycles_per_distance": 2827.159286191829,
+   "merge_cycles_per_expansion": 7898.404176085178
+  }
+ },
+ "timing": {
+  "1": {
+   "cuda": {
+    "median": 909.5232915575816,
+    "low": 900.4099513346372,
+    "high": 918.5425271390257,
+    "rounds": [
+     918.5425271390257,
+     900.4099513346372,
+     909.5232915575816
+    ]
+   },
+   "cuda cooperative": {
+    "median": 269.71989588806593,
+    "low": 267.2559125027491,
+    "high": 280.4891981084822,
+    "rounds": [
+     280.4891981084822,
+     267.2559125027491,
+     269.71989588806593
+    ]
+   },
+   "triton": {
+    "median": 1064.3150660759202,
+    "low": 1063.6369323193571,
+    "high": 1064.5026109224275,
+    "rounds": [
+     1063.6369323193571,
+     1064.3150660759202,
+     1064.5026109224275
+    ]
+   }
+  },
+  "100": {
+   "cuda": {
+    "median": 48847.1913313731,
+    "low": 46563.34044128192,
+    "high": 48865.240254863005,
+    "rounds": [
+     46563.34044128192,
+     48847.1913313731,
+     48865.240254863005
+    ]
+   },
+   "cuda cooperative": {
+    "median": 13802.856605679746,
+    "low": 13527.237060474592,
+    "high": 13818.708312165401,
+    "rounds": [
+     13818.708312165401,
+     13527.237060474592,
+     13802.856605679746
+    ]
+   },
+   "triton": {
+    "median": 44891.69608969711,
+    "low": 44397.33452851649,
+    "high": 45179.95596702064,
+    "rounds": [
+     44891.69608969711,
+     45179.95596702064,
+     44397.33452851649
+    ]
+   }
+  },
+  "1000": {
+   "cuda": {
+    "median": 76063.24829745365,
+    "low": 75970.3505425811,
+    "high": 76374.77348403171,
+    "rounds": [
+     75970.3505425811,
+     76374.77348403171,
+     76063.24829745365
+    ]
+   },
+   "cuda cooperative": {
+    "median": 75029.0912252599,
+    "low": 74884.89711073952,
+    "high": 75360.04753528237,
+    "rounds": [
+     75360.04753528237,
+     75029.0912252599,
+     74884.89711073952
+    ]
+   },
+   "triton": {
+    "median": 66198.87365000321,
+    "low": 66056.98753488324,
+    "high": 66310.81776779755,
+    "rounds": [
+     66310.81776779755,
+     66056.98753488324,
+     66198.87365000321
+    ]
+   }
+  }
+ },
+ "scripts": {
+  "cuda_probe.py": "af5b9adfa6ff6163",
+  "gpu_timing.py": "9d1977c728b49447"
+ }
+}

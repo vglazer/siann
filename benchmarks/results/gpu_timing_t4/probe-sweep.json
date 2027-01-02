@@ -1,0 +1,1221 @@
+{
+ "provenance": {
+  "siann": "4.3.1.dev69",
+  "python": "3.13.16",
+  "platform": "Linux-6.18.67+-x86_64-with-glibc2.39",
+  "numpy": "2.5.5",
+  "torch": "2.14.1+cu130",
+  "triton": "3.8.0",
+  "cupy": "14.0.1",
+  "cuvs": "26.06.00",
+  "gpu": "Tesla T4",
+  "gpu_bytes": 15636037632
+ },
+ "scripts": {
+  "cuda_probe.py": "af5b9adfa6ff6163",
+  "gpu_timing.py": "9d1977c728b49447"
+ },
+ "n": 100000,
+ "degree": 64,
+ "width": 64,
+ "queries": 2000,
+ "dims": {
+  "32": {
+   "width": 64,
+   "d": 32,
+   "metric": "l2",
+   "queries": 2000,
+   "device": {
+    "name": "Tesla T4",
+    "multiProcessorCount": 40,
+    "maxThreadsPerMultiProcessor": 1024,
+    "maxBlocksPerMultiProcessor": 16,
+    "sharedMemPerMultiprocessor": 65536,
+    "sharedMemPerBlock": 49152,
+    "regsPerMultiprocessor": 65536,
+    "l2CacheSize": 4194304,
+    "clockRate": 1590000,
+    "memoryClockRate": 5001000,
+    "memoryBusWidth": 256,
+    "major": 7,
+    "minor": 5
+   },
+   "resources": {
+    "cuda": {
+     "threads_per_query": 32,
+     "num_regs": 66,
+     "shared_size_bytes": 2560,
+     "local_size_bytes": 0,
+     "max_threads_per_block": 896,
+     "occupancy_error": "AttributeError: 'cupy._core.raw.RawKernel' object has no attribute 'ptr'"
+    },
+    "cuda cooperative": {
+     "threads_per_query": 32,
+     "num_regs": 47,
+     "shared_size_bytes": 2560,
+     "local_size_bytes": 0,
+     "max_threads_per_block": 1024,
+     "occupancy_error": "AttributeError: 'cupy._core.raw.RawKernel' object has no attribute 'ptr'"
+    },
+    "triton": [
+     {
+      "n_regs": 168,
+      "n_spills": 0,
+      "shared_size_bytes": 256,
+      "num_warps": 4,
+      "queries_per_multiprocessor": 3,
+      "warps_per_multiprocessor": 12
+     }
+    ]
+   },
+   "work": {
+    "cuda": {
+     "expansions": 76.3835,
+     "distances": 4946.194,
+     "same_ids_as_cuda": 1.0
+    },
+    "triton": {
+     "expansions": 76.3835,
+     "distances": 4947.803,
+     "same_ids_as_cuda": 1.0
+    },
+    "cuda cooperative": {
+     "expansions": 76.3835,
+     "distances": 4946.194,
+     "same_ids_as_cuda": 1.0
+    }
+   },
+   "rebuilt_matches_shipped": true,
+   "phase_clocks": {
+    "batch 1": {
+     "select": 47937.815,
+     "table": 738055.915,
+     "distance": 256634.635,
+     "merge": 303311.05,
+     "total": 1385058.565,
+     "shares": {
+      "select": 0.034610677274863104,
+      "table": 0.532869824894372,
+      "distance": 0.18528793040603306,
+      "merge": 0.21898788806811212,
+      "other": 0.028243679356619755
+     },
+     "expansions": 75.935,
+     "distances": 4917.615,
+     "distance_cycles_per_distance": 52.18680905276237,
+     "merge_cycles_per_expansion": 3994.3510897478104
+    },
+    "batch 2000": {
+     "select": 152895.649,
+     "table": 1402031.352,
+     "distance": 2606124.2205,
+     "merge": 983934.758,
+     "total": 5410217.8695,
+     "shares": {
+      "select": 0.02826053454555801,
+      "table": 0.2591450817357883,
+      "distance": 0.4817041167957349,
+      "merge": 0.18186601385258688,
+      "other": 0.04902425307033187
+     },
+     "expansions": 76.3835,
+     "distances": 4946.194,
+     "distance_cycles_per_distance": 526.8948651225568,
+     "merge_cycles_per_expansion": 12881.509200285403
+    }
+   },
+   "timing": {
+    "1": {
+     "cuda": {
+      "median": 754.1838607159867,
+      "low": 752.3759149183481,
+      "high": 762.0671714293698,
+      "rounds": [
+       762.0671714293698,
+       752.3759149183481,
+       754.1838607159867
+      ]
+     },
+     "cuda cooperative": {
+      "median": 279.27328436854543,
+      "low": 277.10770495582983,
+      "high": 280.65807622694507,
+      "rounds": [
+       280.65807622694507,
+       279.27328436854543,
+       277.10770495582983
+      ]
+     },
+     "triton": {
+      "median": 1207.941984949038,
+      "low": 1186.6163620434475,
+      "high": 1218.447425859401,
+      "rounds": [
+       1218.447425859401,
+       1207.941984949038,
+       1186.6163620434475
+      ]
+     }
+    },
+    "2000": {
+     "cuda": {
+      "median": 126478.03479596115,
+      "low": 125695.2501988131,
+      "high": 126801.83947757755,
+      "rounds": [
+       126478.03479596115,
+       126801.83947757755,
+       125695.2501988131
+      ]
+     },
+     "cuda cooperative": {
+      "median": 118581.25043994207,
+      "low": 118540.1624887557,
+      "high": 119953.74023994552,
+      "rounds": [
+       118540.1624887557,
+       119953.74023994552,
+       118581.25043994207
+      ]
+     },
+     "triton": {
+      "median": 76334.10693075736,
+      "low": 76070.42860185407,
+      "high": 76571.08406717223,
+      "rounds": [
+       76571.08406717223,
+       76334.10693075736,
+       76070.42860185407
+      ]
+     }
+    }
+   }
+  },
+  "64": {
+   "width": 64,
+   "d": 64,
+   "metric": "l2",
+   "queries": 2000,
+   "device": {
+    "name": "Tesla T4",
+    "multiProcessorCount": 40,
+    "maxThreadsPerMultiProcessor": 1024,
+    "maxBlocksPerMultiProcessor": 16,
+    "sharedMemPerMultiprocessor": 65536,
+    "sharedMemPerBlock": 49152,
+    "regsPerMultiprocessor": 65536,
+    "l2CacheSize": 4194304,
+    "clockRate": 1590000,
+    "memoryClockRate": 5001000,
+    "memoryBusWidth": 256,
+    "major": 7,
+    "minor": 5
+   },
+   "resources": {
+    "cuda": {
+     "threads_per_query": 32,
+     "num_regs": 70,
+     "shared_size_bytes": 2688,
+     "local_size_bytes": 0,
+     "max_threads_per_block": 896,
+     "occupancy_error": "AttributeError: 'cupy._core.raw.RawKernel' object has no attribute 'ptr'"
+    },
+    "cuda cooperative": {
+     "threads_per_query": 32,
+     "num_regs": 80,
+     "shared_size_bytes": 2688,
+     "local_size_bytes": 0,
+     "max_threads_per_block": 768,
+     "occupancy_error": "AttributeError: 'cupy._core.raw.RawKernel' object has no attribute 'ptr'"
+    },
+    "triton": [
+     {
+      "n_regs": 168,
+      "n_spills": 0,
+      "shared_size_bytes": 256,
+      "num_warps": 4,
+      "queries_per_multiprocessor": 3,
+      "warps_per_multiprocessor": 12
+     }
+    ]
+   },
+   "work": {
+    "cuda": {
+     "expansions": 76.789,
+     "distances": 4972.2075,
+     "same_ids_as_cuda": 1.0
+    },
+    "triton": {
+     "expansions": 76.789,
+     "distances": 4973.754,
+     "same_ids_as_cuda": 1.0
+    },
+    "cuda cooperative": {
+     "expansions": 76.7895,
+     "distances": 4972.239,
+     "same_ids_as_cuda": 1.0
+    }
+   },
+   "rebuilt_matches_shipped": true,
+   "phase_clocks": {
+    "batch 1": {
+     "select": 48465.9,
+     "table": 742128.82,
+     "distance": 477882.21,
+     "merge": 301391.005,
+     "total": 1606080.93,
+     "shares": {
+      "select": 0.0301764992627115,
+      "table": 0.46207436134616203,
+      "distance": 0.2975455352676406,
+      "merge": 0.18765617558263395,
+      "other": 0.0225474285408519
+     },
+     "expansions": 77.085,
+     "distances": 4991.06,
+     "distance_cycles_per_distance": 95.7476387781353,
+     "merge_cycles_per_expansion": 3909.8528248037883
+    },
+    "batch 2000": {
+     "select": 218341.4895,
+     "table": 1744046.2985,
+     "distance": 6956293.216,
+     "merge": 1328348.1985,
+     "total": 10621812.0985,
+     "shares": {
+      "select": 0.02055595481027516,
+      "table": 0.16419479862068848,
+      "distance": 0.6549064464228622,
+      "merge": 0.12505852920214883,
+      "other": 0.03528427094402531
+     },
+     "expansions": 76.789,
+     "distances": 4972.2075,
+     "distance_cycles_per_distance": 1399.0351802494163,
+     "merge_cycles_per_expansion": 17298.678176561745
+    }
+   },
+   "timing": {
+    "1": {
+     "cuda": {
+      "median": 680.6906675343729,
+      "low": 680.0698887593124,
+      "high": 683.0037521495854,
+      "rounds": [
+       680.0698887593124,
+       680.6906675343729,
+       683.0037521495854
+      ]
+     },
+     "cuda cooperative": {
+      "median": 188.27602857885313,
+      "low": 183.01643732178476,
+      "high": 190.89849996209028,
+      "rounds": [
+       188.27602857885313,
+       190.89849996209028,
+       183.01643732178476
+      ]
+     },
+     "triton": {
+      "median": 1139.5616372285524,
+      "low": 1138.721989536102,
+      "high": 1147.2281362113235,
+      "rounds": [
+       1138.721989536102,
+       1147.2281362113235,
+       1139.5616372285524
+      ]
+     }
+    },
+    "2000": {
+     "cuda": {
+      "median": 62373.284190100785,
+      "low": 62175.80930706076,
+      "high": 62611.93193770354,
+      "rounds": [
+       62373.284190100785,
+       62611.93193770354,
+       62175.80930706076
+      ]
+     },
+     "cuda cooperative": {
+      "median": 76402.45759838073,
+      "low": 76124.22660522952,
+      "high": 76477.90687107907,
+      "rounds": [
+       76477.90687107907,
+       76402.45759838073,
+       76124.22660522952
+      ]
+     },
+     "triton": {
+      "median": 63507.00537990697,
+      "low": 63395.892526833355,
+      "high": 63618.58935442663,
+      "rounds": [
+       63507.00537990697,
+       63618.58935442663,
+       63395.892526833355
+      ]
+     }
+    }
+   }
+  },
+  "128": {
+   "width": 64,
+   "d": 128,
+   "metric": "l2",
+   "queries": 2000,
+   "device": {
+    "name": "Tesla T4",
+    "multiProcessorCount": 40,
+    "maxThreadsPerMultiProcessor": 1024,
+    "maxBlocksPerMultiProcessor": 16,
+    "sharedMemPerMultiprocessor": 65536,
+    "sharedMemPerBlock": 49152,
+    "regsPerMultiprocessor": 65536,
+    "l2CacheSize": 4194304,
+    "clockRate": 1590000,
+    "memoryClockRate": 5001000,
+    "memoryBusWidth": 256,
+    "major": 7,
+    "minor": 5
+   },
+   "resources": {
+    "cuda": {
+     "threads_per_query": 32,
+     "num_regs": 70,
+     "shared_size_bytes": 2944,
+     "local_size_bytes": 0,
+     "max_threads_per_block": 896,
+     "occupancy_error": "AttributeError: 'cupy._core.raw.RawKernel' object has no attribute 'ptr'"
+    },
+    "cuda cooperative": {
+     "threads_per_query": 32,
+     "num_regs": 52,
+     "shared_size_bytes": 2944,
+     "local_size_bytes": 0,
+     "max_threads_per_block": 1024,
+     "occupancy_error": "AttributeError: 'cupy._core.raw.RawKernel' object has no attribute 'ptr'"
+    },
+    "triton": [
+     {
+      "n_regs": 168,
+      "n_spills": 0,
+      "shared_size_bytes": 256,
+      "num_warps": 4,
+      "queries_per_multiprocessor": 3,
+      "warps_per_multiprocessor": 12
+     }
+    ]
+   },
+   "work": {
+    "cuda": {
+     "expansions": 77.028,
+     "distances": 4987.3605,
+     "same_ids_as_cuda": 1.0
+    },
+    "triton": {
+     "expansions": 77.037,
+     "distances": 4989.524,
+     "same_ids_as_cuda": 0.9995
+    },
+    "cuda cooperative": {
+     "expansions": 77.037,
+     "distances": 4987.937,
+     "same_ids_as_cuda": 0.9995
+    }
+   },
+   "rebuilt_matches_shipped": true,
+   "phase_clocks": {
+    "batch 1": {
+     "select": 48087.825,
+     "table": 752026.145,
+     "distance": 1139892.135,
+     "merge": 303730.525,
+     "total": 2281110.835,
+     "shares": {
+      "select": 0.021080880535118758,
+      "table": 0.3296754079027467,
+      "distance": 0.4997092282892076,
+      "merge": 0.13315027062242682,
+      "other": 0.016384212650500163
+     },
+     "expansions": 76.275,
+     "distances": 4939.215,
+     "distance_cycles_per_distance": 230.78406892593256,
+     "merge_cycles_per_expansion": 3982.0455588331693
+    },
+    "batch 2000": {
+     "select": 278525.394,
+     "table": 2086760.6665,
+     "distance": 17216383.016,
+     "merge": 1692929.1925,
+     "total": 21714568.776,
+     "shares": {
+      "select": 0.012826660150296874,
+      "table": 0.09609956743909139,
+      "distance": 0.7928494087816463,
+      "merge": 0.07796282808853694,
+      "other": 0.020261535540428532
+     },
+     "expansions": 77.028,
+     "distances": 4987.3605,
+     "distance_cycles_per_distance": 3452.002921384969,
+     "merge_cycles_per_expansion": 21978.101372228277
+    }
+   },
+   "timing": {
+    "1": {
+     "cuda": {
+      "median": 556.3997744564145,
+      "low": 555.0451595877722,
+      "high": 567.3999671951766,
+      "rounds": [
+       567.3999671951766,
+       556.3997744564145,
+       555.0451595877722
+      ]
+     },
+     "cuda cooperative": {
+      "median": 242.12566619908992,
+      "low": 240.49313347604777,
+      "high": 245.99777575452498,
+      "rounds": [
+       242.12566619908992,
+       240.49313347604777,
+       245.99777575452498
+      ]
+     },
+     "triton": {
+      "median": 1030.5068659716294,
+      "low": 1017.8475205278974,
+      "high": 1031.8198977418438,
+      "rounds": [
+       1031.8198977418438,
+       1017.8475205278974,
+       1030.5068659716294
+      ]
+     }
+    },
+    "2000": {
+     "cuda": {
+      "median": 29485.105262917506,
+      "low": 29433.21918533194,
+      "high": 29522.986217705795,
+      "rounds": [
+       29522.986217705795,
+       29485.105262917506,
+       29433.21918533194
+      ]
+     },
+     "cuda cooperative": {
+      "median": 72994.16884759374,
+      "low": 72259.86273140181,
+      "high": 73491.70201059058,
+      "rounds": [
+       72994.16884759374,
+       72259.86273140181,
+       73491.70201059058
+      ]
+     },
+     "triton": {
+      "median": 49342.59290673817,
+      "low": 49091.588987057316,
+      "high": 49688.73408669386,
+      "rounds": [
+       49688.73408669386,
+       49342.59290673817,
+       49091.588987057316
+      ]
+     }
+    }
+   }
+  },
+  "256": {
+   "width": 64,
+   "d": 256,
+   "metric": "l2",
+   "queries": 2000,
+   "device": {
+    "name": "Tesla T4",
+    "multiProcessorCount": 40,
+    "maxThreadsPerMultiProcessor": 1024,
+    "maxBlocksPerMultiProcessor": 16,
+    "sharedMemPerMultiprocessor": 65536,
+    "sharedMemPerBlock": 49152,
+    "regsPerMultiprocessor": 65536,
+    "l2CacheSize": 4194304,
+    "clockRate": 1590000,
+    "memoryClockRate": 5001000,
+    "memoryBusWidth": 256,
+    "major": 7,
+    "minor": 5
+   },
+   "resources": {
+    "cuda": {
+     "threads_per_query": 32,
+     "num_regs": 70,
+     "shared_size_bytes": 3456,
+     "local_size_bytes": 0,
+     "max_threads_per_block": 896,
+     "occupancy_error": "AttributeError: 'cupy._core.raw.RawKernel' object has no attribute 'ptr'"
+    },
+    "cuda cooperative": {
+     "threads_per_query": 32,
+     "num_regs": 80,
+     "shared_size_bytes": 3456,
+     "local_size_bytes": 0,
+     "max_threads_per_block": 768,
+     "occupancy_error": "AttributeError: 'cupy._core.raw.RawKernel' object has no attribute 'ptr'"
+    },
+    "triton": [
+     {
+      "n_regs": 168,
+      "n_spills": 0,
+      "shared_size_bytes": 256,
+      "num_warps": 4,
+      "queries_per_multiprocessor": 3,
+      "warps_per_multiprocessor": 12
+     }
+    ]
+   },
+   "work": {
+    "cuda": {
+     "expansions": 76.7885,
+     "distances": 4972.115,
+     "same_ids_as_cuda": 1.0
+    },
+    "triton": {
+     "expansions": 76.787,
+     "distances": 4973.545,
+     "same_ids_as_cuda": 1.0
+    },
+    "cuda cooperative": {
+     "expansions": 76.787,
+     "distances": 4972.022,
+     "same_ids_as_cuda": 1.0
+    }
+   },
+   "rebuilt_matches_shipped": true,
+   "phase_clocks": {
+    "batch 1": {
+     "select": 48475.625,
+     "table": 756111.61,
+     "distance": 2209757.74,
+     "merge": 308159.185,
+     "total": 3367094.905,
+     "shares": {
+      "select": 0.014396869220411833,
+      "table": 0.2245590431315746,
+      "distance": 0.6562802066311226,
+      "merge": 0.09152078978896498,
+      "other": 0.013243091227925996
+     },
+     "expansions": 76.895,
+     "distances": 4978.825,
+     "distance_cycles_per_distance": 443.8311730177301,
+     "merge_cycles_per_expansion": 4007.5321542362963
+    },
+    "batch 2000": {
+     "select": 276129.476,
+     "table": 2065380.9975,
+     "distance": 38833735.109,
+     "merge": 1678669.281,
+     "total": 43258727.7555,
+     "shares": {
+      "select": 0.006383208437397754,
+      "table": 0.04774483912642122,
+      "distance": 0.8977086734609895,
+      "merge": 0.038805331735318326,
+      "other": 0.009357947239873154
+     },
+     "expansions": 76.7885,
+     "distances": 4972.115,
+     "distance_cycles_per_distance": 7810.305093305364,
+     "merge_cycles_per_expansion": 21860.946378689518
+    }
+   },
+   "timing": {
+    "1": {
+     "cuda": {
+      "median": 423.83124833045554,
+      "low": 423.1005705595801,
+      "high": 432.9287654779385,
+      "rounds": [
+       423.1005705595801,
+       423.83124833045554,
+       432.9287654779385
+      ]
+     },
+     "cuda cooperative": {
+      "median": 206.28277579616858,
+      "low": 204.30042105413827,
+      "high": 218.55600846584406,
+      "rounds": [
+       204.30042105413827,
+       206.28277579616858,
+       218.55600846584406
+      ]
+     },
+     "triton": {
+      "median": 868.7020346459362,
+      "low": 859.0738611060206,
+      "high": 872.1240345194589,
+      "rounds": [
+       868.7020346459362,
+       859.0738611060206,
+       872.1240345194589
+      ]
+     }
+    },
+    "2000": {
+     "cuda": {
+      "median": 14126.539266569216,
+      "low": 14099.824316892162,
+      "high": 14138.23972100693,
+      "rounds": [
+       14099.824316892162,
+       14138.23972100693,
+       14126.539266569216
+      ]
+     },
+     "cuda cooperative": {
+      "median": 46592.45653157432,
+      "low": 45823.81098176857,
+      "high": 46993.31981735243,
+      "rounds": [
+       46592.45653157432,
+       45823.81098176857,
+       46993.31981735243
+      ]
+     },
+     "triton": {
+      "median": 31830.582058008735,
+      "low": 31676.705817219954,
+      "high": 32528.67306571404,
+      "rounds": [
+       31830.582058008735,
+       32528.67306571404,
+       31676.705817219954
+      ]
+     }
+    }
+   }
+  },
+  "512": {
+   "width": 64,
+   "d": 512,
+   "metric": "l2",
+   "queries": 2000,
+   "device": {
+    "name": "Tesla T4",
+    "multiProcessorCount": 40,
+    "maxThreadsPerMultiProcessor": 1024,
+    "maxBlocksPerMultiProcessor": 16,
+    "sharedMemPerMultiprocessor": 65536,
+    "sharedMemPerBlock": 49152,
+    "regsPerMultiprocessor": 65536,
+    "l2CacheSize": 4194304,
+    "clockRate": 1590000,
+    "memoryClockRate": 5001000,
+    "memoryBusWidth": 256,
+    "major": 7,
+    "minor": 5
+   },
+   "resources": {
+    "cuda": {
+     "threads_per_query": 32,
+     "num_regs": 70,
+     "shared_size_bytes": 4480,
+     "local_size_bytes": 0,
+     "max_threads_per_block": 896,
+     "occupancy_error": "AttributeError: 'cupy._core.raw.RawKernel' object has no attribute 'ptr'"
+    },
+    "cuda cooperative": {
+     "threads_per_query": 32,
+     "num_regs": 80,
+     "shared_size_bytes": 4480,
+     "local_size_bytes": 0,
+     "max_threads_per_block": 768,
+     "occupancy_error": "AttributeError: 'cupy._core.raw.RawKernel' object has no attribute 'ptr'"
+    },
+    "triton": [
+     {
+      "n_regs": 168,
+      "n_spills": 0,
+      "shared_size_bytes": 256,
+      "num_warps": 4,
+      "queries_per_multiprocessor": 3,
+      "warps_per_multiprocessor": 12
+     }
+    ]
+   },
+   "work": {
+    "cuda": {
+     "expansions": 76.8755,
+     "distances": 4977.703,
+     "same_ids_as_cuda": 1.0
+    },
+    "triton": {
+     "expansions": 76.873,
+     "distances": 4979.096,
+     "same_ids_as_cuda": 0.998
+    },
+    "cuda cooperative": {
+     "expansions": 76.8735,
+     "distances": 4977.576,
+     "same_ids_as_cuda": 0.998
+    }
+   },
+   "rebuilt_matches_shipped": true,
+   "phase_clocks": {
+    "batch 1": {
+     "select": 49342.78,
+     "table": 783267.09,
+     "distance": 4346346.925,
+     "merge": 315570.77,
+     "total": 5547889.255,
+     "shares": {
+      "select": 0.00889397349731344,
+      "table": 0.1411828992970769,
+      "distance": 0.7834235193290642,
+      "merge": 0.05688123095023821,
+      "other": 0.009618376926307293
+     },
+     "expansions": 77.67,
+     "distances": 5028.505,
+     "distance_cycles_per_distance": 864.3417725546658,
+     "merge_cycles_per_expansion": 4062.968585039269
+    },
+    "batch 2000": {
+     "select": 307972.343,
+     "table": 2221858.9125,
+     "distance": 78279760.9695,
+     "merge": 1879577.8585,
+     "total": 83121338.522,
+     "shares": {
+      "select": 0.003705093643535203,
+      "table": 0.02673030718714826,
+      "distance": 0.9417528923548487,
+      "merge": 0.022612458989727722,
+      "other": 0.0051992478247400165
+     },
+     "expansions": 76.8755,
+     "distances": 4977.703,
+     "distance_cycles_per_distance": 15726.081079867561,
+     "merge_cycles_per_expansion": 24449.63425928937
+    }
+   },
+   "timing": {
+    "1": {
+     "cuda": {
+      "median": 264.2124675125947,
+      "low": 262.6962887037172,
+      "high": 267.8254953424756,
+      "rounds": [
+       262.6962887037172,
+       267.8254953424756,
+       264.2124675125947
+      ]
+     },
+     "cuda cooperative": {
+      "median": 120.37872422000446,
+      "low": 119.61350683037618,
+      "high": 120.51732000978714,
+      "rounds": [
+       120.51732000978714,
+       119.61350683037618,
+       120.37872422000446
+      ]
+     },
+     "triton": {
+      "median": 655.6792814221097,
+      "low": 649.0094622879751,
+      "high": 656.566857561705,
+      "rounds": [
+       649.0094622879751,
+       655.6792814221097,
+       656.566857561705
+      ]
+     }
+    },
+    "2000": {
+     "cuda": {
+      "median": 7348.507959399591,
+      "low": 7324.349179206113,
+      "high": 7357.034216475287,
+      "rounds": [
+       7348.507959399591,
+       7357.034216475287,
+       7324.349179206113
+      ]
+     },
+     "cuda cooperative": {
+      "median": 22309.502822530783,
+      "low": 22201.536125956954,
+      "high": 22373.28671630591,
+      "rounds": [
+       22309.502822530783,
+       22201.536125956954,
+       22373.28671630591
+      ]
+     },
+     "triton": {
+      "median": 18675.451798411672,
+      "low": 18545.27087310681,
+      "high": 18720.255152584123,
+      "rounds": [
+       18720.255152584123,
+       18545.27087310681,
+       18675.451798411672
+      ]
+     }
+    }
+   }
+  },
+  "960": {
+   "width": 64,
+   "d": 960,
+   "metric": "l2",
+   "queries": 2000,
+   "device": {
+    "name": "Tesla T4",
+    "multiProcessorCount": 40,
+    "maxThreadsPerMultiProcessor": 1024,
+    "maxBlocksPerMultiProcessor": 16,
+    "sharedMemPerMultiprocessor": 65536,
+    "sharedMemPerBlock": 49152,
+    "regsPerMultiprocessor": 65536,
+    "l2CacheSize": 4194304,
+    "clockRate": 1590000,
+    "memoryClockRate": 5001000,
+    "memoryBusWidth": 256,
+    "major": 7,
+    "minor": 5
+   },
+   "resources": {
+    "cuda": {
+     "threads_per_query": 32,
+     "num_regs": 78,
+     "shared_size_bytes": 6272,
+     "local_size_bytes": 0,
+     "max_threads_per_block": 768,
+     "occupancy_error": "AttributeError: 'cupy._core.raw.RawKernel' object has no attribute 'ptr'"
+    },
+    "cuda cooperative": {
+     "threads_per_query": 32,
+     "num_regs": 80,
+     "shared_size_bytes": 6272,
+     "local_size_bytes": 0,
+     "max_threads_per_block": 768,
+     "occupancy_error": "AttributeError: 'cupy._core.raw.RawKernel' object has no attribute 'ptr'"
+    },
+    "triton": [
+     {
+      "n_regs": 168,
+      "n_spills": 0,
+      "shared_size_bytes": 256,
+      "num_warps": 4,
+      "queries_per_multiprocessor": 3,
+      "warps_per_multiprocessor": 12
+     }
+    ]
+   },
+   "work": {
+    "cuda": {
+     "expansions": 76.755,
+     "distances": 4970.269,
+     "same_ids_as_cuda": 1.0
+    },
+    "triton": {
+     "expansions": 76.769,
+     "distances": 4972.69,
+     "same_ids_as_cuda": 0.999
+    },
+    "cuda cooperative": {
+     "expansions": 76.767,
+     "distances": 4971.037,
+     "same_ids_as_cuda": 0.999
+    }
+   },
+   "rebuilt_matches_shipped": true,
+   "phase_clocks": {
+    "batch 1": {
+     "select": 48196.58,
+     "table": 740899.795,
+     "distance": 11676741.775,
+     "merge": 299706.965,
+     "total": 12805137.33,
+     "shares": {
+      "select": 0.003763847177732689,
+      "table": 0.05785957431820843,
+      "distance": 0.9118794647866537,
+      "merge": 0.023405212867014212,
+      "other": 0.003091900850390905
+     },
+     "expansions": 75.975,
+     "distances": 4920.21,
+     "distance_cycles_per_distance": 2373.2202029994655,
+     "merge_cycles_per_expansion": 3944.8103323461673
+    },
+    "batch 2000": {
+     "select": 201253.088,
+     "table": 1726115.131,
+     "distance": 93898555.996,
+     "merge": 1220245.416,
+     "total": 97307324.387,
+     "shares": {
+      "select": 0.0020682213725207194,
+      "table": 0.01773879964199904,
+      "distance": 0.9649690461383666,
+      "merge": 0.012540118883003853,
+      "other": 0.0026838139641098824
+     },
+     "expansions": 76.755,
+     "distances": 4970.269,
+     "distance_cycles_per_distance": 18892.047089604206,
+     "merge_cycles_per_expansion": 15897.927379323823
+    }
+   },
+   "timing": {
+    "1": {
+     "cuda": {
+      "median": 119.97619072497233,
+      "low": 119.86208788028432,
+      "high": 120.89958360946235,
+      "rounds": [
+       120.89958360946235,
+       119.86208788028432,
+       119.97619072497233
+      ]
+     },
+     "cuda cooperative": {
+      "median": 73.49838665771838,
+      "low": 73.43356476403144,
+      "high": 75.04290308800839,
+      "rounds": [
+       73.43356476403144,
+       73.49838665771838,
+       75.04290308800839
+      ]
+     },
+     "triton": {
+      "median": 469.72786003247046,
+      "low": 460.95177528116596,
+      "high": 470.9894183832116,
+      "rounds": [
+       469.72786003247046,
+       460.95177528116596,
+       470.9894183832116
+      ]
+     }
+    },
+    "2000": {
+     "cuda": {
+      "median": 4363.967320571749,
+      "low": 4352.211223606047,
+      "high": 4372.8453883881975,
+      "rounds": [
+       4352.211223606047,
+       4363.967320571749,
+       4372.8453883881975
+      ]
+     },
+     "cuda cooperative": {
+      "median": 11894.485281888123,
+      "low": 11689.707469737301,
+      "high": 12039.538083865304,
+      "rounds": [
+       11894.485281888123,
+       11689.707469737301,
+       12039.538083865304
+      ]
+     },
+     "triton": {
+      "median": 10492.449228269106,
+      "low": 10468.954103304393,
+      "high": 10502.93567423311,
+      "rounds": [
+       10502.93567423311,
+       10468.954103304393,
+       10492.449228269106
+      ]
+     }
+    }
+   }
+  },
+  "1536": {
+   "width": 64,
+   "d": 1536,
+   "metric": "l2",
+   "queries": 2000,
+   "device": {
+    "name": "Tesla T4",
+    "multiProcessorCount": 40,
+    "maxThreadsPerMultiProcessor": 1024,
+    "maxBlocksPerMultiProcessor": 16,
+    "sharedMemPerMultiprocessor": 65536,
+    "sharedMemPerBlock": 49152,
+    "regsPerMultiprocessor": 65536,
+    "l2CacheSize": 4194304,
+    "clockRate": 1590000,
+    "memoryClockRate": 5001000,
+    "memoryBusWidth": 256,
+    "major": 7,
+    "minor": 5
+   },
+   "resources": {
+    "cuda": {
+     "threads_per_query": 32,
+     "num_regs": 78,
+     "shared_size_bytes": 8576,
+     "local_size_bytes": 0,
+     "max_threads_per_block": 768,
+     "occupancy_error": "AttributeError: 'cupy._core.raw.RawKernel' object has no attribute 'ptr'"
+    },
+    "cuda cooperative": {
+     "threads_per_query": 32,
+     "num_regs": 80,
+     "shared_size_bytes": 8576,
+     "local_size_bytes": 0,
+     "max_threads_per_block": 768,
+     "occupancy_error": "AttributeError: 'cupy._core.raw.RawKernel' object has no attribute 'ptr'"
+    },
+    "triton": [
+     {
+      "n_regs": 168,
+      "n_spills": 0,
+      "shared_size_bytes": 256,
+      "num_warps": 4,
+      "queries_per_multiprocessor": 3,
+      "warps_per_multiprocessor": 12
+     }
+    ]
+   },
+   "work": {
+    "cuda": {
+     "expansions": 76.539,
+     "distances": 4956.3035,
+     "same_ids_as_cuda": 1.0
+    },
+    "triton": {
+     "expansions": 76.5445,
+     "distances": 4958.2315,
+     "same_ids_as_cuda": 0.999
+    },
+    "cuda cooperative": {
+     "expansions": 76.545,
+     "distances": 4956.6855,
+     "same_ids_as_cuda": 0.9985
+    }
+   },
+   "rebuilt_matches_shipped": true,
+   "phase_clocks": {
+    "batch 1": {
+     "select": 48275.26,
+     "table": 741551.155,
+     "distance": 18779605.26,
+     "merge": 299755.32,
+     "total": 19909321.115,
+     "shares": {
+      "select": 0.0024247567117508923,
+      "table": 0.03724643099162751,
+      "distance": 0.9432569373674499,
+      "merge": 0.015056029197005598,
+      "other": 0.002015845732166066
+     },
+     "expansions": 76.365,
+     "distances": 4945.525,
+     "distance_cycles_per_distance": 3797.29255437997,
+     "merge_cycles_per_expansion": 3925.2971911215873
+    },
+    "batch 2000": {
+     "select": 145465.028,
+     "table": 1441237.165,
+     "distance": 106338734.7105,
+     "merge": 897333.455,
+     "total": 108936773.4985,
+     "shares": {
+      "select": 0.0013353161042721994,
+      "table": 0.013230033520497512,
+      "distance": 0.9761509478887239,
+      "merge": 0.008237195082818895,
+      "other": 0.0010465074036873911
+     },
+     "expansions": 76.539,
+     "distances": 4956.3035,
+     "distance_cycles_per_distance": 21455.250815552357,
+     "merge_cycles_per_expansion": 11723.872208939232
+    }
+   },
+   "timing": {
+    "1": {
+     "cuda": {
+      "median": 78.53127947813678,
+      "low": 78.46110623139286,
+      "high": 82.4437593984002,
+      "rounds": [
+       82.4437593984002,
+       78.53127947813678,
+       78.46110623139286
+      ]
+     },
+     "cuda cooperative": {
+      "median": 68.5612450158594,
+      "low": 66.63092478092214,
+      "high": 71.91036315710879,
+      "rounds": [
+       71.91036315710879,
+       66.63092478092214,
+       68.5612450158594
+      ]
+     },
+     "triton": {
+      "median": 338.40097081271296,
+      "low": 335.54843027127515,
+      "high": 343.886972103019,
+      "rounds": [
+       343.886972103019,
+       338.40097081271296,
+       335.54843027127515
+      ]
+     }
+    },
+    "2000": {
+     "cuda": {
+      "median": 2787.02215996546,
+      "low": 2764.6563959799187,
+      "high": 2806.024813632304,
+      "rounds": [
+       2806.024813632304,
+       2787.02215996546,
+       2764.6563959799187
+      ]
+     },
+     "cuda cooperative": {
+      "median": 7699.1543281552385,
+      "low": 7680.155574142002,
+      "high": 7800.935417967271,
+      "rounds": [
+       7800.935417967271,
+       7699.1543281552385,
+       7680.155574142002
+      ]
+     },
+     "triton": {
+      "median": 6576.325037178543,
+      "low": 6565.0723256161355,
+      "high": 6592.092282326239,
+      "rounds": [
+       6592.092282326239,
+       6576.325037178543,
+       6565.0723256161355
+      ]
+     }
+    }
+   }
+  }
+ }
+}
