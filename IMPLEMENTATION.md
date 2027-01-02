@@ -427,8 +427,8 @@ Distance-based termination and rank-based termination that way and find exactly 
 trace is the CPU's (the GPU searches are not traced) and is checked step for step against `siann._reference`. Its
 neighbors are the search's; the counting is compiled out of ordinary searches.
 
-**Searching on the GPU** is siann's own beam search: on Apple's GPUs in Metal; on NVIDIA's the same design in CUDA
-(`siann.cuda_graph`, compiled at run time through CuPy's NVRTC) where CuPy is installed, else in Triton. Each
+**Searching on the GPU** is siann's own beam search: on Apple's GPUs in Metal; on NVIDIA's in Triton, or in CUDA (the
+Metal design, `siann.cuda_graph`, compiled at run time through CuPy's NVRTC) where `index.tune()` found it faster. Each
 query keeps its best candidates, expands the nearest not yet expanded, and merges in the distances of its links.
 In Metal a query is one group of 32 threads, which take an expanded node's links 32 at a time (two rounds at 64
 links, four at 128, all merged before the next step), its candidates in threadgroup memory with a table of vectors
@@ -457,9 +457,11 @@ alone's 0.9504 (`metal_rules_timing_nytimes_mac.txt`,
 against the CPU's 23, 19% against 14% (`metal_rules.py`, `metal_rules_mac.txt`). `index.stop["gpu"]` gives them.
 Triton's search is slow at wide beams (about 140 queries per second at width 329 on the T4): it compares each new
 link with every kept candidate and inserts candidates one at a time, where Metal's checks a table of computed vectors
-and merges. So on NVIDIA siann runs the CUDA kernel, Metal's design (one warp of 32 threads per query, its candidates
-and table in shared memory, the same merge and the same rules), wherever CuPy is installed and the search fits in
-shared memory; the Triton search serves machines without CuPy and wider searches. Both find the CPU's neighbors in the
+and merges. The CUDA kernel is Metal's design (one warp of 32 threads per query, its candidates and table in shared
+memory, the same merge and the same rules). It is not faster everywhere: on a T4 it ran 1.5-2.1 times the Triton
+search's speed on GloVe-100 and 0.3-0.5 times on DBpedia's 1,536 dimensions (`gpu_timing.py`,
+`results/gpu_timing_t4/`), so the Triton search is the default and `index.tune()` keeps the CUDA search only where it
+times faster on the machine. Both find the CPU's neighbors in the
 CPU's number of expansions from the same starts (`test_torch_nvidia.py` runs each test through both kernels, and the
 NVIDIA coverage holds the CUDA kernel to `siann._reference` query for query). Two choices make it fast, measured on SIFT1M on an M3 Max (`metal_graph.py --dataset sift --spread`, `--slots 2`,
 `--slots 16`; `metal_graph_sift_*.txt`):
@@ -539,8 +541,8 @@ flowchart LR
   list-major with one group per list serving 16 queries at a time. Both read float16 and byte lists directly.
 - **On NVIDIA:** L2, cosine and inner product as cuBLAS's multiply followed by a Triton selection kernel that keeps
   each query's best k in registers; L1 and L-infinity as one Triton kernel that computes and selects in a pass; the
-  IVF as one Triton scan; the graph as a CUDA beam search where CuPy is installed (the Metal design), else a Triton
-  beam search, its candidates in registers. The Triton IVF scan
+  IVF as one Triton scan; the graph as a Triton beam search, its candidates in registers, or a CUDA beam search (the
+  Metal design) where `index.tune()` found it faster. The Triton IVF scan
   is 33-70 times faster in batches than PyTorch's built-in operations on the same lists, which gather each
   query's probed lists, padded to the longest, into one tensor before computing a distance (`nvidia_all_t4_3.2.0.txt`).
   Where L2's time goes, and why the selection is siann's rather than `torch.topk`, is in

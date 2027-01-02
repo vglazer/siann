@@ -20,13 +20,18 @@ def test_triton_off_a_cuda_device_or_without_cupy(monkeypatch):
     assert _graph.nvidia_graph(64, 100, "cuda") == "triton"
 
 
-def test_cuda_where_the_width_fits_triton_where_it_does_not(monkeypatch):
+def test_triton_by_default_cuda_only_where_tuning_kept_it_and_the_width_fits(monkeypatch):
+    """Triton is the default even with CuPy on a CUDA device (the CUDA kernel is slower on some graphs: T4, 2027-01-01);
+    the CUDA search only where index.tune() kept it, and only at a width that fits its shared memory."""
     monkeypatch.delenv("SIANN_NVIDIA_GRAPH", raising=False)
     monkeypatch.setattr(_graph, "_cupy", lambda: True)
-    assert _graph.nvidia_graph(64, 100, "cuda") == "cuda"
+    assert _graph.nvidia_graph(64, 100, "cuda") == "triton"
+    assert _graph.nvidia_graph(64, 100, "cuda", tuned="cuda") == "cuda"
     wide = next(w for w in (2048, 4096, 8192, 16384) if graph_metal.wide(w, 960))
     assert not cuda_graph.fits(wide, 960)
-    assert _graph.nvidia_graph(wide, 960, "cuda") == "triton"
+    assert _graph.nvidia_graph(wide, 960, "cuda", tuned="cuda") == "triton"
+    monkeypatch.setattr(_graph, "_cupy", lambda: False)
+    assert _graph.nvidia_graph(64, 100, "cuda", tuned="cuda") == "triton"
 
 
 def test_the_source_reads_rows_by_their_stride():
@@ -61,12 +66,15 @@ def test_the_plan_names_the_cuda_search_where_cupy_is(monkeypatch):
     import numpy as np
 
     class G:
-        gpu, itopk, x = "torch", 64, np.zeros((1, 100), np.float32)
+        gpu, itopk, x, nvidia_kernel = "torch", 64, np.zeros((1, 100), np.float32), "cuda"
     monkeypatch.delenv("SIANN_NVIDIA_GRAPH", raising=False)
     monkeypatch.setattr(_graph, "triton_search", lambda gpu: True)
     monkeypatch.setattr(_backends.get("torch"), "device", lambda: "cuda")
     monkeypatch.setattr(_graph, "_cupy", lambda: True)
     assert _graph.Graph.gpu_label.fget(G()) == "siann's CUDA search"
+    untuned = G()
+    untuned.nvidia_kernel = None
+    assert _graph.Graph.gpu_label.fget(untuned) == "siann's Triton search"
     monkeypatch.setattr(_graph, "_cupy", lambda: False)
     assert _graph.Graph.gpu_label.fget(G()) == "siann's Triton search"
     monkeypatch.setattr(_graph, "_cupy", lambda: True)
@@ -74,12 +82,14 @@ def test_the_plan_names_the_cuda_search_where_cupy_is(monkeypatch):
     assert _graph.Graph.gpu_label.fget(G()) == "siann's Triton search"
 
 
-def test_the_plan_says_how_to_get_the_cuda_search_without_cupy(monkeypatch):
+def test_the_plan_says_which_search_runs_and_how_the_cuda_search_is_chosen(monkeypatch):
     monkeypatch.setattr(_graph, "_cupy", lambda: False)
     line = _graph.nvidia_plan_line()
-    assert "Triton search" in line and "siann[cuda12]" in line and "siann[cuda13]" in line
+    assert "Triton search" in line and "siann[cuda12]" in line and "index.tune()" in line
     monkeypatch.setattr(_graph, "_cupy", lambda: True)
-    assert "siann's CUDA search" in _graph.nvidia_plan_line() and "pip install" not in _graph.nvidia_plan_line()
+    line = _graph.nvidia_plan_line()
+    assert "Triton search" in line and "index.tune()" in line and "pip install" not in line
+    assert "siann's CUDA search" in _graph.nvidia_plan_line("cuda")
 
 
 def test_the_extras_name_cupy_for_each_cuda_version():
@@ -89,3 +99,19 @@ def test_the_extras_name_cupy_for_each_cuda_version():
     extras = project["project"]["optional-dependencies"]
     assert [d.split(">=")[0] for d in extras["cuda12"]] == ["cupy-cuda12x"]
     assert [d.split(">=")[0] for d in extras["cuda13"]] == ["cupy-cuda13x"]
+
+
+def test_a_saved_index_keeps_the_kernel_tuning_kept(tmp_path):
+    """index.tune()'s choice of NVIDIA's graph kernel is saved with the index, as its other tuned choices are; an index
+    saved before the choice existed loads untuned (Triton)."""
+    import siann
+
+    import numpy as np
+    rng = np.random.default_rng(5)
+    xb = rng.standard_normal((2000, 16), dtype=np.float32)
+    index = siann.Index(xb, "l2", recall=0.9, kind="graph", device="cpu", graph_knn_scan="cpu",
+                        calibration_queries=rng.standard_normal((50, 16), dtype=np.float32))
+    assert index._ivf.graph.nvidia_kernel is None
+    index._ivf.graph.nvidia_kernel = "cuda"
+    index.save(tmp_path / "tuned.siann")
+    assert siann.Index.load(tmp_path / "tuned.siann")._ivf.graph.nvidia_kernel == "cuda"

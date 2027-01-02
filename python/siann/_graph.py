@@ -200,28 +200,35 @@ def check_choices(builder: str, search: str, metric: str, gpu_backend: str | Non
                 raise RuntimeError(f"{name}={value!r}, but {reason}")
 
 
-def nvidia_graph(width: int, d: int, device=None) -> str:
-    """Which kernel searches the graph on an NVIDIA GPU at ``width`` wide and ``d`` dimensions: "cuda" (siann's CUDA
-    kernel, siann.cuda_graph, compiled through CuPy's NVRTC) where CuPy is installed, the device is CUDA and the
-    width's kept set fits in shared memory; "triton" (siann.triton_graph) otherwise, the wide searches included. Both
-    return the CPU search's results (the same design), so the choice changes speed only; SIANN_NVIDIA_GRAPH="cuda" or
-    "triton" forces one (tests, the coverage, timings)."""
+def nvidia_graph(width: int, d: int, device=None, tuned: str | None = None) -> str:
+    """Which kernel searches the graph on an NVIDIA GPU at ``width`` wide and ``d`` dimensions: "triton"
+    (siann.triton_graph) by default; "cuda" (siann's CUDA kernel, siann.cuda_graph, compiled through CuPy's NVRTC) only
+    where ``index.tune()`` timed it faster on this index and machine (``tuned``), CuPy is installed, the device is CUDA
+    and the width's kept set fits in shared memory. The CUDA kernel is faster on some graphs and slower on others (a
+    T4, 2027-01-01: 1.5-2.1 times Triton's speed on GloVe-100, 0.3-0.5 on DBpedia's 1,536 dimensions;
+    benchmarks/results/gpu_timing_t4/), so only a timing chooses it. Both return the CPU search's results (the same
+    design), so the choice changes speed only; SIANN_NVIDIA_GRAPH="cuda" or "triton" forces one (tests, the coverage,
+    timings)."""
     import os
     forced = os.environ.get("SIANN_NVIDIA_GRAPH")
     if forced in ("cuda", "triton"):
         return forced
-    if device is not None and getattr(device, "type", device) != "cuda":
-        return "triton"                                     # PyTorch's CPU device under Triton's interpreter
+    if tuned != "cuda" or (device is not None and getattr(device, "type", device) != "cuda"):
+        return "triton"
     from . import cuda_graph
     return "cuda" if _cupy() and cuda_graph.fits(width, d) else "triton"
 
 
-def nvidia_plan_line() -> str:
-    """The plan's line for a graph index on an NVIDIA GPU: which search runs, and without CuPy how to get the faster."""
+def nvidia_plan_line(tuned: str | None = None) -> str:
+    """The plan's line for a graph index on an NVIDIA GPU: which search runs, and how the CUDA search is chosen."""
+    if tuned == "cuda":
+        return "graph search on the GPU: siann's CUDA search (index.tune() timed it faster here than the Triton search)"
     if _cupy():
-        return "graph search on the GPU: siann's CUDA search (Triton's where a search is too wide for shared memory)"
+        return ("graph search on the GPU: siann's Triton search; index.tune() times its CUDA search too and keeps it "
+                "where it is faster (the same neighbors)")
     return ("graph search on the GPU: siann's Triton search; with CuPy installed (pip install siann[cuda12] or "
-            "siann[cuda13], for the machine's CUDA version) siann's CUDA search, the same neighbors, faster")
+            "siann[cuda13], for the machine's CUDA version) index.tune() also times siann's CUDA search, the same "
+            "neighbors, and keeps it where it is faster")
 
 
 @functools.cache
@@ -234,9 +241,9 @@ def _cupy() -> bool:
     return True
 
 
-def _nvidia_module(width: int, d: int, device):
+def _nvidia_module(width: int, d: int, device, tuned: str | None = None):
     """The module of the kernel nvidia_graph picks (both take the same arguments)."""
-    if nvidia_graph(width, d, device) == "cuda":
+    if nvidia_graph(width, d, device, tuned) == "cuda":
         from . import cuda_graph
         return cuda_graph
     from . import triton_graph
@@ -277,6 +284,7 @@ class Graph:
         self.rank_rule = None                           # the CPU search's rank-based termination (terminus_of's dict; None: off)
         self.gpu_distance_rule = None                           # siann's GPU search's own, tuned on the GPU (Apple's): its factor
         self.gpu_rank_rule = None                       # and its rank-based termination (None: off)
+        self.nvidia_kernel = None                       # NVIDIA's graph kernel tune() kept: "cuda", or None (Triton)
         # HNSW's upper layers, for a graph imported from FAISS (Index.from_hnsw; None for a CAGRA graph): "entry",
         # "levels" (each node's top layer, uint32), "widths" (links per node on layers 1 up), "links" (int64, every
         # node's upper lists in turn); the CPU search starts where HNSW's greedy descent of them ends
@@ -360,7 +368,7 @@ class Graph:
         dev = self._on_device()
         if triton_search(self.gpu):
             ent, count = self._triton_entries(dev, width)
-            kernel = _nvidia_module(width, self.x.shape[1], dev["x"].device)
+            kernel = _nvidia_module(width, self.x.shape[1], dev["x"].device, self.nvidia_kernel)
             return kernel.search(dev["x"], dev["links"], ent, q, k, width, self.metric, count, rules=rules, work=True)
         ent, count = self._metal_entries(dev, width)
         if self.gpu == "mlx":
@@ -422,7 +430,7 @@ class Graph:
             return "siann's Metal search"
         from . import _backends
         width = self.itopk if self.itopk is not None else 64               # before calibration: a typical width
-        kernel = nvidia_graph(width, int(self.x.shape[1]), _backends.get("torch").device())
+        kernel = nvidia_graph(width, int(self.x.shape[1]), _backends.get("torch").device(), self.nvidia_kernel)
         return "siann's CUDA search" if kernel == "cuda" else "siann's Triton search"   # the kernel that searches
 
 
@@ -467,7 +475,7 @@ class Graph:
         per_query = width * self.degree * d                           # roughly: each expansion's distances
         if triton_search(self.gpu):
             ent, count = self._triton_entries(dev, width)
-            kernel = _nvidia_module(width, d, dev["x"].device)
+            kernel = _nvidia_module(width, d, dev["x"].device, self.nvidia_kernel)
 
             def call(a, b):
                 return kernel.search(dev["x"], dev["links"], ent, q[a:b], k, width, self.metric, count, rules=rules)
@@ -541,6 +549,7 @@ class Graph:
         g.extends, g.extend_seconds = self.extends + 1, time.perf_counter() - t
         g.itopk, g.ef, g.entries, g.distance_rule, g.rank_rule = self.itopk, self.ef, self.entries, self.distance_rule, self.rank_rule
         g.gpu_distance_rule, g.gpu_rank_rule = self.gpu_distance_rule, self.gpu_rank_rule
+        g.nvidia_kernel = self.nvidia_kernel
         if self.layers is not None:                       # the new rows on layer 0 alone
             levels = np.zeros(len(x), dtype=np.uint32)
             levels[:len(self.layers["levels"])] = self.layers["levels"]

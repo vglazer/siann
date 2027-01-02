@@ -173,7 +173,8 @@ def test_graph_searches_on_the_gpu(graph_index):
     index, xb, xq = graph_index
     g = index._ivf.graph
     from siann import _graph
-    label = ("siann's CUDA search" if _graph.nvidia_graph(g.itopk, xb.shape[1], torch_backend.device()) == "cuda"
+    label = ("siann's CUDA search" if _graph.nvidia_graph(g.itopk, xb.shape[1], torch_backend.device(),
+                                                      g.nvidia_kernel) == "cuda"
              else "siann's Triton search")                  # CUDA on a GPU with CuPy, Triton's interpreter here
     assert g.gpu_search == "siann" and g.gpu_label == label and g.itopk is not None
     assert index._ivf_path(64, "gpu") == "gpu-graph" and index._ivf_path(1, "gpu") == "gpu-graph"

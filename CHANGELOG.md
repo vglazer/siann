@@ -23,10 +23,12 @@ serving API) changes only with a new major version. Earlier releases are describ
   "pip") is read as "distance" and "rank", on the CPU and the GPU.
 - **The graph search on NVIDIA GPUs in CUDA:** `siann.cuda_graph`, the design of the Metal kernel (one warp per query,
   candidates and computed vectors in shared memory, the rules checked before each expansion), compiled at run time
-  through CuPy's NVRTC. siann uses it wherever CuPy is installed and the search fits in shared memory, the Triton
-  search otherwise (`SIANN_NVIDIA_GRAPH=cuda` or `triton` forces one). The neighbors are the same; only the speed
-  differs. CuPy comes with the extras `siann[cuda12]` and `siann[cuda13]` (for the machine's CUDA version); without
-  it, the plan names the Triton search and the install.
+  through CuPy's NVRTC. The Triton search stays the default: the CUDA search is faster on some graphs and slower on
+  others (on a T4, 1.5-2.1 times the Triton search's speed on GloVe-100, 0.3-0.5 times on DBpedia's 1,536
+  dimensions), so `index.tune()` times both on the machine and keeps the CUDA search only where it is faster; a saved
+  index keeps the choice (`SIANN_NVIDIA_GRAPH=cuda` or `triton` forces one). The neighbors are the same; only the speed
+  differs. CuPy comes with the extras `siann[cuda12]` and `siann[cuda13]` (for the machine's CUDA version); the plan
+  names the search in use.
 
 ## 4.3.1
 

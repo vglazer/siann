@@ -875,7 +875,7 @@ class Index:
         if (self._gpu == "torch" and not self._too_big and self._device != "cpu" and self._ivf is not None
                 and self._ivf.graph is not None and _backends.get("torch").device() == "cuda"):
             from ._graph import nvidia_plan_line
-            reasons.append(nvidia_plan_line())
+            reasons.append(nvidia_plan_line(self._ivf.graph.nvidia_kernel))
         if self._gpu is not None and not self._too_big and self._device != "cpu":
             from ._memory import budget, gb, working_set
             ws = working_set(self._gpu)
@@ -1695,7 +1695,8 @@ class Index:
         the machines they were measured on, an M3 Max and 4 Linux ARM CPUs), then routing, every path timed at
         batch sizes from 1 to 4,096, each batch size routed to the fastest. With a graph and ``stop="auto"``, the
         early-termination rules calibration tuned are timed against the width alone, and one kept only where it is
-        measurably faster (see ``stop``). An exact index measures the BLAS's
+        measurably faster (see ``stop``). On an NVIDIA GPU with CuPy, siann's CUDA graph search is timed against its
+        Triton search (the default) and kept only where it is measurably faster: the same neighbors. An exact index measures the BLAS's
         batch size and, with a GPU, the batch size from which its searches run there. The index stays
         tuned: growth and ``calibrate`` measure again, and a saved index keeps what was measured, on any machine
         it is loaded on (tune there to measure that machine). Calibration (the search widths for the recall
@@ -1711,9 +1712,43 @@ class Index:
         q = None if queries is None else self._calibration_sample(self._checked_queries(queries))[0]
         self._tune = True
         self._retime_stop(q)
+        self._tune_nvidia_kernel(q)
         routing = self._route(q)
         self._build_reasons = tuple(routing if r.startswith("routing") else r for r in self._build_reasons)
         self._refresh_plan()
+
+    def _tune_nvidia_kernel(self, q: np.ndarray | None) -> None:
+        """With tune, a graph index on an NVIDIA GPU with CuPy installed: siann's CUDA and Triton graph searches timed on
+        this machine at the GPU's calibrated width, with the rules calibration kept, on the queries ``q`` (interleaved,
+        STOP_ROUNDS rounds, the whole batch each); the CUDA search kept (graph.nvidia_kernel) only where it is measurably
+        faster (siann._timing.fastest), the Triton search otherwise. Both return the same neighbors. Nothing is timed
+        where the CUDA search cannot run (no CuPy, not CUDA, a width too wide for its shared memory)."""
+        g = None if self._ivf is None else self._ivf.graph
+        if g is None or g.itopk is None or not self._approx_gpu() or self._gpu != "torch":
+            return
+        from . import _backends, cuda_graph
+        from ._graph import STOP_ROUNDS, STOP_SECONDS, _cupy
+        if _backends.get("torch").device() != "cuda" or not _cupy() or not cuda_graph.fits(g.itopk, self.d):
+            g.nvidia_kernel = None
+            return
+        from ._ivf import CALIBRATION_K
+        from ._timing import block, fastest, interleaved
+        q = self._cal_q if q is None else q
+        q = np.ascontiguousarray(q, dtype=np.float32)
+        kernels = {"triton": None, "cuda": "cuda"}
+
+        def run(name: str, r: int):
+            g.nvidia_kernel = kernels[name]
+            return block(lambda i: g.search(q, CALIBRATION_K), len(q), 1, STOP_SECONDS, 100)
+
+        def warm(name: str):
+            g.nvidia_kernel = kernels[name]
+            g.search(q, CALIBRATION_K)                     # compiles the kernel: not timed
+        try:
+            timed = interleaved([list(kernels)], run, STOP_ROUNDS, warm=warm)
+        finally:
+            g.nvidia_kernel = None
+        g.nvidia_kernel = kernels[fastest(timed, "triton")]
 
     def _release_unrouted(self) -> list[str]:
         """Frees the GPU copies of the vectors that no batch size routes a search to: routing made and timed every
@@ -1856,6 +1891,7 @@ class Index:
                              "reached_recalls": self._graph_reached_all,
                              "knn_scan": graph.knn_scan, "entries": graph.entries, "stop": graph.distance_rule,
                              "gpu_stop": graph.gpu_distance_rule, "gpu_terminus": graph.gpu_rank_rule,
+                             "nvidia_kernel": graph.nvidia_kernel,
                              "stop_tried_gpu": getattr(self, "_stop_tried_gpu", None),
                              "patience": None if graph.rank_rule is None else graph.rank_rule["patience"],
                              "depth": None if graph.rank_rule is None else graph.rank_rule["depth"],
@@ -2132,6 +2168,7 @@ class Index:
                 g.distance_rule = meta["graph"].get("stop")                     # files from before the rule: off
                 g.gpu_distance_rule = meta["graph"].get("gpu_stop")             # before 4.0.0: the GPU without rules
                 g.gpu_rank_rule = meta["graph"].get("gpu_terminus")
+                g.nvidia_kernel = meta["graph"].get("nvidia_kernel")           # before 5.0.0: not tuned (Triton)
                 self._stop_tried_gpu = _saved_tried(meta["graph"].get("stop_tried_gpu"))
                 g.rank_rule = _saved_rank_rule(meta["graph"])
                 self._stop_tried = _saved_tried(meta["graph"].get("stop_tried"))   # what calibration tried
