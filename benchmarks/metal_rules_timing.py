@@ -133,7 +133,7 @@ def main() -> None:
             setting = (f" gamma {gpu['gamma']:.3f}" if gpu.get("gamma") is not None else "") + (
                 f" depth {gpu['depth']} patience {gpu['patience']}" if gpu.get("patience") else "")
             print(f"  build {b + 1}, {label}: GPU rule {gpu.get('rule', 'none')}{setting}, width {g.itopk} "
-                  f"(alone {tried.get('width', g.itopk)})", flush=True)
+                  f"(alone {tried.get('width', g.itopk)}); searched by {g.gpu_label}", flush=True)
         alone_w = int((own._stop_tried_gpu or {}).get("width", own._ivf.graph.itopk))
 
         def width_alone(qq, index=own, w=alone_w):
