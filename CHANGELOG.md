@@ -4,15 +4,6 @@ siann's releases, newest first. From 1.0.0 the API (the names `siann` exports, a
 serving API) changes only with a new major version. Earlier releases are described on
 [GitHub](https://github.com/vglazer/siann/releases).
 
-## Unreleased (5.1.0)
-
-- **The graph search on NVIDIA GPUs in CUDA:** `siann.cuda_graph`, the design of the Metal kernel (one warp per query,
-  candidates and computed vectors in shared memory, the rules checked before each expansion), compiled at run time
-  through CuPy's NVRTC. siann uses it wherever CuPy is installed and the search fits in shared memory, the Triton
-  search otherwise (`SIANN_NVIDIA_GRAPH=cuda` or `triton` forces one). The neighbors are the same; only the speed
-  differs. CuPy comes with the extras `siann[cuda12]` and `siann[cuda13]` (for the machine's CUDA version); without
-  it, the plan names the Triton search and the install.
-
 ## Unreleased (5.0.0)
 
 - **Breaking: the early-termination rules are named by what they read.** `stop="distance"` (distance-based
@@ -30,6 +21,12 @@ serving API) changes only with a new major version. Earlier releases are describ
   `set_rank_rule` / `rank_rule` and `Index::set_graph_rank_rule` replace the methods named after `stop` and `terminus`.
 - Indexes saved by siann 4.x (and 3.3) load as saved: what calibration tried under "abs" and "terminus" (or 3.3's
   "pip") is read as "distance" and "rank", on the CPU and the GPU.
+- **The graph search on NVIDIA GPUs in CUDA:** `siann.cuda_graph`, the design of the Metal kernel (one warp per query,
+  candidates and computed vectors in shared memory, the rules checked before each expansion), compiled at run time
+  through CuPy's NVRTC. siann uses it wherever CuPy is installed and the search fits in shared memory, the Triton
+  search otherwise (`SIANN_NVIDIA_GRAPH=cuda` or `triton` forces one). The neighbors are the same; only the speed
+  differs. CuPy comes with the extras `siann[cuda12]` and `siann[cuda13]` (for the machine's CUDA version); without
+  it, the plan names the Triton search and the install.
 
 ## 4.3.1
 
