@@ -108,6 +108,14 @@ def main() -> None:
     if a.gpu_only:
         siann._graph.CALIBRATE_CPU = False
     truth = siann.Index(xb, metric).search(test, K, device="gpu" if a.gpu_only else "auto").indices
+    import gc
+    gc.collect()                          # the exact index's GPU copy freed before the graphs need the memory
+    try:
+        import torch
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()      # PyTorch keeps freed memory reserved (DBpedia on a T4: 5.4 GiB of 15)
+    except ImportError:
+        pass
     rows = {}
     for b in range(a.builds):
         t = time.perf_counter()
