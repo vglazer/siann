@@ -7,6 +7,7 @@ An IVF index keeps one alongside its lists. The search widths (on the GPU, ``ito
 calibrated to the recall target as nprobe is. A saved index keeps the graph."""
 from __future__ import annotations
 
+import functools
 import threading
 import time
 
@@ -53,6 +54,10 @@ STOP_CAP = 1.5
 # of 1.5 ran 0.70-0.82x on a T4, 0.70-1.49x on an M3 Max by batch size); at its own width a rule only ends searches
 # earlier at the same cost per step (1.00-1.17x on the M3 Max, at the width alone's recall; metal_rules_timing.py)
 GPU_STOP_CAP = 1.0
+# Calibration of a graph's CPU search (its width, entries and rules) beside the GPU's. False: the GPU's alone, the CPU
+# search left at the GPU's width and its recall taken for the CPU's: for benchmarks that time the GPU only on a machine
+# whose CPU is borrowed time (metal_rules_timing.py --gpu-only on Kaggle); never for an index to be served
+CALIBRATE_CPU = True
 # With tune, the rules calibration tuned are timed against the width alone instead (Index._time_stop): STOP_ROUNDS
 # rounds, interleaved, the calibration batch searched for at least STOP_SECONDS in each
 STOP_ROUNDS = 5
@@ -195,6 +200,49 @@ def check_choices(builder: str, search: str, metric: str, gpu_backend: str | Non
                 raise RuntimeError(f"{name}={value!r}, but {reason}")
 
 
+def nvidia_graph(width: int, d: int, device=None) -> str:
+    """Which kernel searches the graph on an NVIDIA GPU at ``width`` wide and ``d`` dimensions: "cuda" (siann's CUDA
+    kernel, siann.cuda_graph, compiled through CuPy's NVRTC) where CuPy is installed, the device is CUDA and the
+    width's kept set fits in shared memory; "triton" (siann.triton_graph) otherwise, the wide searches included. Both
+    return the CPU search's results (the same design), so the choice changes speed only; SIANN_NVIDIA_GRAPH="cuda" or
+    "triton" forces one (tests, the coverage, timings)."""
+    import os
+    forced = os.environ.get("SIANN_NVIDIA_GRAPH")
+    if forced in ("cuda", "triton"):
+        return forced
+    if device is not None and getattr(device, "type", device) != "cuda":
+        return "triton"                                     # PyTorch's CPU device under Triton's interpreter
+    from . import cuda_graph
+    return "cuda" if _cupy() and cuda_graph.fits(width, d) else "triton"
+
+
+def nvidia_plan_line() -> str:
+    """The plan's line for a graph index on an NVIDIA GPU: which search runs, and without CuPy how to get the faster."""
+    if _cupy():
+        return "graph search on the GPU: siann's CUDA search (Triton's where a search is too wide for shared memory)"
+    return ("graph search on the GPU: siann's Triton search; with CuPy installed (pip install siann[cuda12] or "
+            "siann[cuda13], for the machine's CUDA version) siann's CUDA search, the same neighbors, faster")
+
+
+@functools.cache
+def _cupy() -> bool:
+    """Whether CuPy (and with it NVRTC) can be imported here."""
+    try:
+        import cupy  # noqa: F401
+    except (ImportError, OSError):                            # not installed, or no CUDA runtime for it
+        return False
+    return True
+
+
+def _nvidia_module(width: int, d: int, device):
+    """The module of the kernel nvidia_graph picks (both take the same arguments)."""
+    if nvidia_graph(width, d, device) == "cuda":
+        from . import cuda_graph
+        return cuda_graph
+    from . import triton_graph
+    return triton_graph
+
+
 def triton_search(gpu_backend: str | None) -> bool:
     """Whether siann's GPU graph search is its Triton kernel here: PyTorch's backend on an NVIDIA GPU (or on
     PyTorch's CPU device under Triton's interpreter, as tests run it)."""
@@ -295,7 +343,7 @@ class Graph:
     @property
     def rules_on_gpu(self) -> bool:
         """Whether siann's GPU search here applies the early-termination rules: its Metal search (Apple's GPU) and
-        its Triton search (NVIDIA's), not a plug-in's."""
+        its CUDA or Triton search (NVIDIA's: nvidia_graph), not a plug-in's."""
         return self.siann_gpu and self.gpu_search == "siann"
 
     def kept_rules(self) -> tuple | None:
@@ -311,10 +359,9 @@ class Graph:
         from . import graph_metal
         dev = self._on_device()
         if triton_search(self.gpu):
-            from . import triton_graph
             ent, count = self._triton_entries(dev, width)
-            return triton_graph.search(dev["x"], dev["links"], ent, q, k, width, self.metric, count, rules=rules,
-                                       work=True)
+            kernel = _nvidia_module(width, self.x.shape[1], dev["x"].device)
+            return kernel.search(dev["x"], dev["links"], ent, q, k, width, self.metric, count, rules=rules, work=True)
         ent, count = self._metal_entries(dev, width)
         if self.gpu == "mlx":
             return graph_metal.mlx_search(dev["x"], dev["links"], ent, q, k, width, self.metric, count=count,
@@ -371,7 +418,12 @@ class Graph:
     @property
     def gpu_label(self) -> str:
         """siann's GPU search, in the plan's words."""
-        return "siann's Triton search" if triton_search(self.gpu) else "siann's Metal search"
+        if not triton_search(self.gpu):
+            return "siann's Metal search"
+        from . import _backends
+        width = self.itopk if self.itopk is not None else 64               # before calibration: a typical width
+        kernel = nvidia_graph(width, int(self.x.shape[1]), _backends.get("torch").device())
+        return "siann's CUDA search" if kernel == "cuda" else "siann's Triton search"   # the kernel that searches
 
 
     def links(self) -> np.ndarray:
@@ -407,19 +459,18 @@ class Graph:
         return self._dev
 
     def _search_siann(self, q: np.ndarray, k: int, width: int, rules: tuple | None = None) -> np.ndarray:
-        """Through siann's GPU search (Metal on Apple's GPU, Triton on NVIDIA GPUs), in calls sized by time
+        """Through siann's GPU search (Metal on Apple's GPU, CUDA or Triton on NVIDIA GPUs: nvidia_graph), in calls sized by time
         (siann._pace)."""
         from ._pace import paced
         dev = self._on_device()
         d = self.x.shape[1]
         per_query = width * self.degree * d                           # roughly: each expansion's distances
         if triton_search(self.gpu):
-            from . import triton_graph
             ent, count = self._triton_entries(dev, width)
+            kernel = _nvidia_module(width, d, dev["x"].device)
 
             def call(a, b):
-                return triton_graph.search(dev["x"], dev["links"], ent, q[a:b], k, width, self.metric, count,
-                                           rules=rules)
+                return kernel.search(dev["x"], dev["links"], ent, q[a:b], k, width, self.metric, count, rules=rules)
         else:
             from . import graph_metal
             ent, count = self._metal_entries(dev, width)

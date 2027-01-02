@@ -872,6 +872,10 @@ class Index:
         if self._gpu is not None:
             reasons.append(f"backend: {_backends.get(self._gpu).label}"
                            + (f" (backend={self._gpu_arg!r} given)" if self._gpu_arg != "auto" else ""))
+        if (self._gpu == "torch" and not self._too_big and self._device != "cpu" and self._ivf is not None
+                and self._ivf.graph is not None and _backends.get("torch").device() == "cuda"):
+            from ._graph import nvidia_plan_line
+            reasons.append(nvidia_plan_line())
         if self._gpu is not None and not self._too_big and self._device != "cpu":
             from ._memory import budget, gb, working_set
             ws = working_set(self._gpu)
@@ -1074,9 +1078,15 @@ class Index:
                                                graph="gpu")
             reached_gpu = {g.gpu_search: r}
         g.distance_rule = g.rank_rule = None                   # the width alone: a rule kept before (a recalibration, a merge)
-        g.ef, reached_cpu, _, _ = self._calibrate(self._ivf, self._cal_q, self._cal_ids, k1, self.recall, dev,
-                                                  graph="cpu")
-        if reached_cpu >= self.recall:
+        from . import _graph
+        gpu_only = not _graph.CALIBRATE_CPU and reached_gpu is not None   # a benchmark timing the GPU alone
+        if gpu_only:
+            g.ef, reached_cpu = g.itopk, reached_gpu[g.gpu_search]
+            self._stop_tried = None
+        else:
+            g.ef, reached_cpu, _, _ = self._calibrate(self._ivf, self._cal_q, self._cal_ids, k1, self.recall, dev,
+                                                      graph="cpu")
+        if not gpu_only and reached_cpu >= self.recall:
             if g.layers is None and g.entries != "cuvs":     # HNSW's descent picks each search's one entry
                 reached_cpu = self._fewer_entries(g, k1, dev, reached_cpu)
             reached_cpu = self._stopping_rules(g, k1, reached_cpu)

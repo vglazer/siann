@@ -32,6 +32,7 @@ import importlib.util
 import json
 import subprocess
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
@@ -78,8 +79,12 @@ print(f"Python {{sys.version.split()[0]}}, PyTorch {{metadata.version('torch')}}
       + ", ".join(f"{{n}} {{v}}" for n, v in LOCKED.items()) + ": the versions every run of siann's uses", flush=True)
 
 if SIANN_TEST:                     # the release candidate, whole: its wheel from TestPyPI, the rest from PyPI
-    pip("--index-url", "https://test.pypi.org/simple/", "--extra-index-url", "https://pypi.org/simple/",
-        f"siann=={{SIANN_TEST}}")
+    for _try in range(10):         # TestPyPI's index can list an upload minutes after its API does (2027-01-01)
+        if pip("--no-cache-dir", "--index-url", "https://test.pypi.org/simple/", "--extra-index-url",
+               "https://pypi.org/simple/", f"siann=={{SIANN_TEST}}"):
+            break
+        print(f"siann {{SIANN_TEST}} not installable yet: trying again in 30 s ({{_try + 1}} of 10)", flush=True)
+        time.sleep(30)
 else:
     pip("--upgrade", "siann")
     sha = json.load(urllib.request.urlopen("https://api.github.com/repos/vglazer/siann/commits/main"))["sha"]

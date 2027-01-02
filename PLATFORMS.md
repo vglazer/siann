@@ -7,7 +7,7 @@ Where siann runs, which versions of the software around it it supports, and how 
 | Platform | Support |
 | --- | --- |
 | macOS, Apple silicon | supported: a wheel; the CPU and Apple's GPU |
-| Linux, x86-64 | supported: a wheel (needs AVX2: Intel from 2013, AMD from 2015); the CPU and NVIDIA GPUs |
+| Linux, x86-64 | supported: a wheel (needs AVX2: Intel from 2013, AMD from 2015); the CPU and NVIDIA GPUs (`pip install "siann[cuda12]"` or `"siann[cuda13]"` adds CuPy, for the CUDA graph search) |
 | Linux, ARM | supported: a wheel; the CPU |
 | Google Cloud TPU VMs | experimental: `pip install "siann[tpu]"` adds the TPU backend ([BACKENDS](BACKENDS.md#pytorch-tpu)) |
 | Linux, AMD GPUs (ROCm) | in principle (PyTorch's ROCm builds run Triton, which siann's NVIDIA path uses), untested: expect sharp edges |

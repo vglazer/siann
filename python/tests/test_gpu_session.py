@@ -26,7 +26,7 @@ class Stand:
     def out(self, *cmd, cwd=None, both=False):
         self.events.append(("out", cmd))
         if cmd[:3] == ("gh", "workflow", "run"):
-            return "https://github.com/o/r/actions/runs/1" if self.url else ""
+            return f"https://github.com/o/r/actions/runs/{2 if 'ci.yml' in cmd else 1}" if self.url else ""
         if cmd[:3] == ("gh", "run", "view"):
             return json.dumps({"databaseId": int(cmd[3]), "number": 77, "headSha": self.run_sha})
         if cmd[:2] == ("git", "rev-parse"):
@@ -81,6 +81,18 @@ def test_the_run_starts_before_ci_ends_and_nothing_is_pushed():
     assert "--queue" in kaggle[1] and kaggle[1][kaggle[1].index("--queue") + 1] == "30"
     commands = [" ".join(map(str, e[1])) for e in sh.events]
     assert not any(c.startswith(("git push", "git commit", "git add")) for c in commands)
+
+
+def test_a_branch_is_built_from_its_head_and_its_ci_started_by_hand():
+    """A kernel is verified on a branch before it reaches main: the build and CI are both started on the branch."""
+    sh = Stand()
+    assert gs.session("nvidia_check", by_hand=False, queue=30, limit=90, sh=sh, branch="cuda-graph") == 0
+    commands = [e[1] for e in sh.events]
+    assert ("git", "rev-parse", "origin/cuda-graph") in commands
+    release = next(c for c in commands if c[:4] == ("gh", "workflow", "run", "release.yml"))
+    ci = next(c for c in commands if c[:4] == ("gh", "workflow", "run", "ci.yml"))
+    assert release[release.index("--ref") + 1] == ci[ci.index("--ref") + 1] == "cuda-graph"
+    assert names(sh).index("start") < names(sh).index("ci ended")
 
 
 def test_by_hand_starts_nothing_and_still_waits_for_ci_before_saying_commit(capsys):

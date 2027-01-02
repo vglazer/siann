@@ -157,6 +157,7 @@ class Steps:
     def __init__(self, total=TOTAL):
         self._items = []                   # ("md", text) or ("step", title, minutes, body, optional)
         self.total = total                 # seconds the notebook takes in all, run with Run All
+        self._gates = set()                # titles of the steps whose failure skips every later command
 
     def md(self, text):
         self._items.append(("md", text))
@@ -165,9 +166,13 @@ class Steps:
         """A Python step."""
         self._items.append(("step", title, minutes, body.strip(), optional))
 
-    def shell(self, title, minutes, command, optional=False):
+    def shell(self, title, minutes, command, optional=False, gate=False):
         """A step running one shell command (unbuffered Python, so its lines appear as they come), through
-        notebook_run.run: the platforms' known noise left out, the exit code recorded."""
+        notebook_run.run: the platforms' known noise left out, the exit code recorded. ``gate``: where it fails, every
+        later shell and parallel step is skipped (recorded as skipped, so the summary fails the run): a result the
+        rest cannot change is known at once, not after the whole notebook."""
+        if gate:
+            self._gates.add(title)
         command = pytest_flags(command, f"step {title!r}")
         # IPython's "!" expanded {expressions} in a command (BUDGET's); an f-string expands them alike
         text = f'f"""{command}"""' if "{" in command else repr(command)
@@ -338,6 +343,11 @@ class Steps:
             _, title, minutes, body, optional = item
             k += 1
             body = body.replace(STEP_LOG, repr(f"step-{k:02d}"))     # notebook_run writes the step's lines there too
+            shell, parallel = body.startswith(SHELL), body.startswith(PARALLEL)
+            command = shell or parallel
+            gated = command and any(i[1] in self._gates for i in steps[:k - 1])   # a gate before it
+            if gated:                                      # notebook_run skips it where that gate failed
+                body = body.replace(f"log={f'step-{k:02d}'!r})", f"log={f'step-{k:02d}'!r}, skip=_skip)")
             nxt = steps[k] if k < n else None              # optional steps named too: Run all runs them
             after = (f"next: step {k + 1} of {n}{' (optional)' if nxt[4] else ''}, {nxt[1]}" if nxt
                      else "that was the last step")
@@ -348,20 +358,27 @@ class Steps:
                     f"NB_START = globals().get(\"NB_START\", _t0)   # the notebook's clock: {self.total} s in all\n"
                     f"print(f\"step {k} of {n}{tag}: {title}, {took}: started "
                     f"{{__import__('time').strftime('%H:%M:%S UTC', __import__('time').gmtime(_t0))}} "
-                    f"({{(_t0 - NB_START) / 60:.1f}} min into the notebook's {self.total // 60})\", flush=True)\n")
-            if body.startswith(SHELL):
+                    f"({{(_t0 - NB_START) / 60:.1f}} min into the notebook's {self.total // 60})\", flush=True)\n"
+                    f"_skip = globals().get(\"_STOPPED\")   # a gate's failure: (its step, its title)\n")
+            if shell:
                 outcome = ("(\"ok\" if globals().get(\"_exit_code\", 0) == 0 else "
                            "f\"FAILED (exit code {globals().get('_exit_code')})\")")
-            elif body.startswith(PARALLEL):
+            elif parallel:
                 outcome = ("(\"ok\" if all(c == 0 for c in _exit_codes.values()) else \"FAILED (\" + \", \".join("
                            "f\"{j}: exit code {c}\" for j, c in _exit_codes.items() if c) + \")\")")
             else:
                 outcome = "\"ok\""
+            if gated:
+                outcome = f"(f\"skipped (step {{_skip[0]}} failed)\" if _skip else {outcome})"
             tail = (f"\nSTEP_RESULTS = globals().get(\"STEP_RESULTS\", {{}})\n"
                     f"STEP_RESULTS[{k}] = ({title!r}, {outcome})\n"
                     f"print(f\"step {k} of {n}: {title}: {{STEP_RESULTS[{k}][1]}}, done "
                     f"{{__import__('time').strftime('%H:%M:%S UTC', __import__('time').gmtime())}} in "
                     f"{{(__import__('time').time() - _t0) / 60:.1f}} min; {after}\", flush=True)")
+            if title in self._gates:
+                tail += (f"\nif STEP_RESULTS[{k}][1] != \"ok\" and not _skip:\n"
+                         f"    _STOPPED = ({k}, {title!r})\n"
+                         f"    print(\"a gate failed: every later command is skipped\", flush=True)")
             out.append(_code(head + body + tail))
             sources.append([k, title, head + body + tail])
         if sources and resume_at is not None:

@@ -14,6 +14,20 @@ pytestmark = pytest.mark.skipif(not torch_backend.available() or torch_backend.d
                                 reason="PyTorch's NVIDIA path is not active (no CUDA, no SIANN_TORCH_DEVICE)")
 
 
+@pytest.fixture(params=["triton", "cuda"])
+def kernel(request):
+    """Each of siann's NVIDIA graph kernels (siann._graph.nvidia_graph chooses between them): Triton's, and CUDA's
+    where CuPy is installed (Kaggle's sessions), so that both are held to the CPU search the same way."""
+    if request.param == "cuda":
+        pytest.importorskip("cupy", reason="CuPy (NVRTC) is not installed: siann's CUDA graph kernel needs it")
+        if torch_backend.device() != "cuda":
+            pytest.skip("the CUDA graph kernel runs on an NVIDIA GPU only (not under Triton's interpreter)")
+        from siann import cuda_graph
+        return cuda_graph
+    from siann import triton_graph
+    return triton_graph
+
+
 @pytest.mark.parametrize("metric", siann.METRICS)
 def test_exact_on_the_gpu_matches_the_cpu(metric):
     rng = np.random.default_rng(5)
@@ -78,7 +92,7 @@ def test_selection_kernel_orders_by_distance_then_column(k):
     assert np.array_equal(got, want)
 
 
-def test_the_graph_kernel_reads_rows_padded_to_its_chunk():
+def test_the_graph_kernel_reads_rows_padded_to_its_chunk(kernel):
     """The Triton graph kernel never sees a dimension that is not a multiple of its chunk (DCH): on Triton 3.8 it
     faulted on a T4 at GloVe's 100 dimensions and ran at 128 (2026-12-26). device_rows pads with zeros (no distance
     changes), a padded index keeps its copy padded, and a search at an odd dimension still finds the CPU's."""
@@ -97,7 +111,7 @@ def test_the_graph_kernel_reads_rows_padded_to_its_chunk():
     xb = rng.standard_normal((1500, 100), dtype=np.float32)
     xq = rng.standard_normal((16, 100), dtype=np.float32)
     links, _ = build_links(xb, "l2", 32, device="cpu", gpu=None)
-    found = triton_graph.search(torch.from_numpy(np.array(xb)).to(dev), torch.from_numpy(np.array(links)).to(dev),
+    found = kernel.search(torch.from_numpy(np.array(xb)).to(dev), torch.from_numpy(np.array(links)).to(dev),
                                 triton_graph.entries(len(xb), 40, dev), xq, 10, 40, "l2")
     cpu = np.asarray(graph_candidates(xb, np.ascontiguousarray(links, dtype=np.int64), "l2", xq, 10, 40))[:, :10]
     assert np.mean([len(set(a) & set(b)) / 10 for a, b in zip(found, cpu, strict=True)]) >= 0.95
@@ -107,7 +121,7 @@ def test_the_graph_kernel_reads_rows_padded_to_its_chunk():
 
 
 @pytest.mark.parametrize("metric", ["l2", "ip", "l1", "linf"])
-def test_graph_kernel_finds_what_the_cpu_graph_search_finds(metric):
+def test_graph_kernel_finds_what_the_cpu_graph_search_finds(metric, kernel):
     from siann import triton_graph
     from siann._cpu import graph_candidates
     from siann._graph_build import build_links
@@ -119,7 +133,7 @@ def test_graph_kernel_finds_what_the_cpu_graph_search_finds(metric):
     links, _ = build_links(xb, metric, 32, device="cpu", gpu=None)
     truth = siann.Index(xb, metric).search(xq, 10).indices
     dev = torch_backend.device()
-    found = triton_graph.search(torch.from_numpy(np.array(xb)).to(dev), torch.from_numpy(np.array(links)).to(dev),
+    found = kernel.search(torch.from_numpy(np.array(xb)).to(dev), torch.from_numpy(np.array(links)).to(dev),
                                 triton_graph.entries(len(xb), 40, dev), xq, 10, 40, metric)
     cpu = graph_candidates(xb, np.ascontiguousarray(links, dtype=np.int64), metric, xq, 10, 40)
 
@@ -129,15 +143,15 @@ def test_graph_kernel_finds_what_the_cpu_graph_search_finds(metric):
     assert recall(found) >= recall(cpu) - 0.03 and recall(found) >= 0.9
 
 
-def test_graph_kernel_with_fewer_vectors_than_k():
+def test_graph_kernel_with_fewer_vectors_than_k(kernel):
     from siann import triton_graph
 
     import torch
     dev = torch_backend.device()
     x = torch.from_numpy(np.arange(12, dtype=np.float32).reshape(3, 4)).to(dev)
-    links = torch.tensor([[1, 2], [0, 2], [0, 1]], dtype=torch.int32, device=dev)
-    found = triton_graph.search(x, links, triton_graph.entries(3, 10, dev), np.zeros((1, 4), np.float32), 5, 10,
-                                "l2")
+    links = torch.full((3, 16), -1, dtype=torch.int32, device=dev)   # 16 links, as siann's smallest degree, most empty
+    links[:, :2] = torch.tensor([[1, 2], [0, 2], [0, 1]], dtype=torch.int32, device=dev)
+    found = kernel.search(x, links, triton_graph.entries(3, 10, dev), np.zeros((1, 4), np.float32), 5, 10, "l2")
     assert found[0].tolist() == [0, 1, 2, -1, -1]
 
 
@@ -158,10 +172,13 @@ def graph_index():
 def test_graph_searches_on_the_gpu(graph_index):
     index, xb, xq = graph_index
     g = index._ivf.graph
-    assert g.gpu_search == "siann" and g.gpu_label == "siann's Triton search" and g.itopk is not None
+    from siann import _graph
+    label = ("siann's CUDA search" if _graph.nvidia_graph(g.itopk, xb.shape[1], torch_backend.device()) == "cuda"
+             else "siann's Triton search")                  # CUDA on a GPU with CuPy, Triton's interpreter here
+    assert g.gpu_search == "siann" and g.gpu_label == label and g.itopk is not None
     assert index._ivf_path(64, "gpu") == "gpu-graph" and index._ivf_path(1, "gpu") == "gpu-graph"
     plan = str(index.plan)
-    assert "on the GPU, siann's Triton search width" in plan
+    assert f"on the GPU, {label} width" in plan
     truth = siann.Index(xb, "l2").search(xq, 10).indices
     found = index.search(xq, 10, device="gpu").indices
     assert np.mean([len(set(f) & set(t)) / 10 for f, t in zip(found, truth, strict=True)]) >= 0.85
@@ -210,7 +227,7 @@ def test_read_only_vectors_and_queries_raise_no_warning(kind):
 
 
 @pytest.mark.parametrize("metric", ["l2", "ip"])
-def test_graph_kernel_starts_from_cuvs_s_nodes(metric):
+def test_graph_kernel_starts_from_cuvs_s_nodes(metric, kernel):
     """From cuVS's starting nodes (more than the width, the nearest kept), the kernel finds what the CPU's search
     from them finds; entries past the width are read."""
     from siann import triton_graph
@@ -225,12 +242,12 @@ def test_graph_kernel_starts_from_cuvs_s_nodes(metric):
     x, links = torch.from_numpy(np.array(xb)).to(dev), torch.from_numpy(np.array(g.links())).to(dev)
     e = triton_graph.cuvs_entries(len(xb), 40, g.degree, dev)
     assert len(e) > 40
-    found = triton_graph.search(x, links, e, xq, 10, 40, metric, len(e))
+    found = kernel.search(x, links, e, xq, 10, 40, metric, len(e))
     cpu = index.search(xq, 10, path="cpu-graph", ef=40).indices
     assert np.mean([set(a) == set(b) for a, b in zip(found, cpu, strict=True)]) >= 0.9
     late = torch.cat([torch.full((40,), -1, dtype=torch.int32, device=dev), e])
-    assert (triton_graph.search(x, links, late, xq, 10, 40, metric) == -1).all()
-    read = triton_graph.search(x, links, late, xq, 10, 40, metric, len(late))
+    assert (kernel.search(x, links, late, xq, 10, 40, metric) == -1).all()
+    read = kernel.search(x, links, late, xq, 10, 40, metric, len(late))
     assert np.mean([len(set(a) & set(b)) / 10 for a, b in zip(read, found, strict=True)]) >= 0.9
 
 
@@ -242,7 +259,7 @@ RULE_CASES = [("distance", ((1.1) ** 2, None), {"gamma": 0.1}),
 
 @pytest.mark.parametrize("metric", ["l2", "ip"])
 @pytest.mark.parametrize(("name", "rules", "stop"), RULE_CASES)
-def test_graph_kernel_applies_the_rules_as_the_cpu_does(metric, name, rules, stop):
+def test_graph_kernel_applies_the_rules_as_the_cpu_does(metric, name, rules, stop, kernel):
     """From the same starts (cuVS's) and width, the Triton kernel under each early-termination rule finds what the
     CPU's search finds in the same number of expansions, query for query."""
     from siann import triton_graph
@@ -258,14 +275,14 @@ def test_graph_kernel_applies_the_rules_as_the_cpu_does(metric, name, rules, sto
     dev = torch_backend.device()
     e = triton_graph.cuvs_entries(len(xb), 40, g.degree, dev)
     x, links = torch.from_numpy(np.array(xb)).to(dev), torch.from_numpy(np.array(g.links())).to(dev)
-    found, work = triton_graph.search(x, links, e, xq, 10, 40, metric, len(e), rules=rules, work=True)
+    found, work = kernel.search(x, links, e, xq, 10, 40, metric, len(e), rules=rules, work=True)
     cpu = index.graph_stats(xq, 10, ef=40, stop=stop)
     assert all(set(a) == set(b) for a, b in zip(found, cpu.indices, strict=True))
     assert np.array_equal(work[:, 0], cpu.hops)
 
 
 @pytest.mark.parametrize("degree", [64, 128])
-def test_graph_kernel_at_a_wide_search_finds_what_the_cpu_does(degree):
+def test_graph_kernel_at_a_wide_search_finds_what_the_cpu_does(degree, kernel):
     """At a width whose kept set is 1,024 wide, the kernel finds what the CPU's search finds from the same starts, in
     the same expansions."""
     from siann import triton_graph
@@ -278,9 +295,11 @@ def test_graph_kernel_at_a_wide_search_finds_what_the_cpu_does(degree):
                         graph_degree=degree)
     g = index._ivf.graph
     dev = torch_backend.device()
+    if kernel.__name__.endswith("cuda_graph") and not kernel.fits(600, xb.shape[1]):
+        pytest.skip("600 wide does not fit the CUDA kernel's shared memory at this dimension: Triton searches it")
     e = triton_graph.cuvs_entries(len(xb), 600, g.degree, dev)
     x, links = torch.from_numpy(np.array(xb)).to(dev), torch.from_numpy(np.array(g.links())).to(dev)
-    found, work = triton_graph.search(x, links, e, xq, 10, 600, "l2", len(e), work=True)
+    found, work = kernel.search(x, links, e, xq, 10, 600, "l2", len(e), work=True)
     cpu = index.graph_stats(xq, 10, ef=600, stop="none")
     assert triton_graph.blocks(600) == 1024
     assert all(set(a) == set(b) for a, b in zip(found, cpu.indices, strict=True))

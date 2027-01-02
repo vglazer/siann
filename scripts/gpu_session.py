@@ -9,11 +9,14 @@ minutes (2026-12-31). It never commits or pushes: when CI has passed it says the
     python scripts/gpu_session.py nvidia_check --by-hand        # generate it, say how to run it on Kaggle by hand
     python scripts/gpu_session.py nvidia_check --build 4.1.0.dev51   # a build of this commit that exists: no new one
     python scripts/gpu_session.py nvidia_cuvs_graphs --no-build      # a notebook that installs no siann: run it alone
+    python scripts/gpu_session.py nvidia_check --branch cuda-graph   # a pushed branch's head (kernels verified first)
 
 The notebook is one of benchmarks/make_notebook_<name>.py that takes a build (--siann-test, --sha); with --no-build,
 one that takes none (it installs no siann, such as cuVS's own graphs): generated from the checkout and run, with no
 build and no CI to wait for. The commit is
-main's head, pushed (release.yml builds main). Kaggle's run: --queue minutes before a run still queued is deleted,
+main's head, pushed (release.yml builds main), or with --branch a branch's head, pushed: a kernel file is verified on a
+branch before it reaches main (python/tests/test_gpu_verified.py fails on main without its record), and CI, which runs
+on pushes to main alone, is started on the branch by hand. Kaggle's run: --queue minutes before a run still queued is deleted,
 --limit minutes followed (kaggle_run.py's options)."""
 from __future__ import annotations
 
@@ -141,14 +144,15 @@ def dispatched(sh: Shell, said: str, commit: str) -> dict | None:
 
 
 def session(name: str, by_hand: bool, queue: float, limit: float, sh: Shell | None = None,
-            build: str | None = None) -> int:
+            build: str | None = None, branch: str = "main") -> int:
     sh = sh or Shell()
     if name not in generators():
         raise SystemExit(f"{name}: not a notebook bound to a build; one of {', '.join(generators())}")
     sh.out("git", "fetch", "-q", "origin")
     commit = sh.out("git", "rev-parse", "HEAD")
-    if sh.out("git", "rev-parse", "origin/main") != commit:
-        raise SystemExit(f"HEAD ({commit[:12]}) is not main's head on GitHub: push it first (release.yml builds main)")
+    if sh.out("git", "rev-parse", f"origin/{branch}") != commit:
+        raise SystemExit(f"HEAD ({commit[:12]}) is not {branch}'s head on GitHub: push it first (release.yml builds "
+                         f"the branch's head)")
     if sh.out("git", "status", "--porcelain", "--untracked-files=no"):
         raise SystemExit("the checkout has uncommitted changes: the notebook is generated from the commit's code")
 
@@ -158,7 +162,7 @@ def session(name: str, by_hand: bool, queue: float, limit: float, sh: Shell | No
         say(f"reusing siann {version} (the generator checks it is on TestPyPI and built from {commit[:12]})")
     else:
         t0 = sh.now()
-        said = sh.out("gh", "workflow", "run", "release.yml", "--ref", "main", "-f", "publish=testpypi", "-f",
+        said = sh.out("gh", "workflow", "run", "release.yml", "--ref", branch, "-f", "publish=testpypi", "-f",
                       "wheels=linux-x86_64", both=True)
         run = dispatched(sh, said, commit) or find_run(sh, "release.yml", commit, t0, event="workflow_dispatch")
         say(f"the development build of {commit[:12]}: release run {run['databaseId']} (a few minutes)")
@@ -182,8 +186,15 @@ def session(name: str, by_hand: bool, queue: float, limit: float, sh: Shell | No
                           "--queue", str(queue), "--limit", str(limit))
         say("the Kaggle run started (kaggle_run.py), while the commit's CI runs")
 
-    # 4. the commit's CI, meanwhile: only pushing the notebook waits for it
-    ci = find_run(sh, "ci.yml", commit, 0)
+    # 4. the commit's CI, meanwhile: only pushing the notebook waits for it (on a branch, started here: CI runs on
+    # pushes to main alone)
+    if branch == "main":
+        ci = find_run(sh, "ci.yml", commit, 0)
+    else:
+        t0 = sh.now()
+        said = sh.out("gh", "workflow", "run", "ci.yml", "--ref", branch, both=True)
+        ci = dispatched(sh, said, commit) or find_run(sh, "ci.yml", commit, t0, event="workflow_dispatch")
+        say(f"CI started on {branch} at {commit[:12]}: run {ci['databaseId']}")
     passed = sh.run("gh", "run", "watch", str(ci["databaseId"]), "--exit-status", "--interval", "30") == 0
     if passed:
         say(f"CI passed on {commit[:12]}: the notebook may be committed and pushed now "
@@ -241,10 +252,11 @@ def main() -> None:
     p.add_argument("--queue", type=float, default=30, help="minutes a Kaggle run may wait queued before it is deleted")
     p.add_argument("--limit", type=float, default=90, help="minutes the Kaggle run is followed")
     p.add_argument("--build", help="a development build of this commit that exists (VERSION.devN): no new build")
+    p.add_argument("--branch", default="main", help="the pushed branch whose head is built and run (default main)")
     a = p.parse_args()
     if a.no_build:
         sys.exit(session_unbuilt(a.notebook, a.by_hand, a.queue, a.limit))
-    sys.exit(session(a.notebook, a.by_hand, a.queue, a.limit, build=a.build))
+    sys.exit(session(a.notebook, a.by_hand, a.queue, a.limit, build=a.build, branch=a.branch))
 
 
 if __name__ == "__main__":

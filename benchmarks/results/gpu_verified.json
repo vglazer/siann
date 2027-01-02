@@ -61,6 +61,16 @@
     "triton": "3.8.0",
     "outcome": "pass",
     "evidence": "make_notebook_nvidia_check.py: glove, sift; widths [10, 16, 37, 64, 100, 128, 160, 200, 257, 332, 500, 700, 1000]; kernel_coverage.py: coverage (cpu): every kernel ran and every supported unit passed; coverage (nvidia): every kernel ran and every supported unit passed"
+   },
+   {
+    "sha256": "f9f693dccde4fb7cd87fe61aff83ddf14adaa84f753ef9babd8cad0758cbd406",
+    "commit": "d06f04f",
+    "build": "4.3.1.dev62",
+    "date": "2027-01-01",
+    "gpu": "Tesla T4",
+    "triton": "3.8.0",
+    "outcome": "pass",
+    "evidence": "make_notebook_nvidia_check.py: glove, sift; widths [10, 16, 37, 64, 100, 128, 160, 200, 257, 332, 500, 700, 1000], Triton and CUDA; kernel_coverage.py: coverage (nvidia): every kernel ran and every supported unit passed"
    }
   ],
   "python/siann/triton_kernels.py": [
@@ -123,6 +133,16 @@
     "triton": "3.8.0",
     "outcome": "pass",
     "evidence": "make_notebook_nvidia_check.py: glove, sift; widths [10, 16, 37, 64, 100, 128, 160, 200, 257, 332, 500, 700, 1000]; kernel_coverage.py: coverage (cpu): every kernel ran and every supported unit passed; coverage (nvidia): every kernel ran and every supported unit passed"
+   },
+   {
+    "sha256": "be1ed12b029c78fa9c54f52fdc6b098c5811d0e800ffdfc1c60ae0ae8d036ec4",
+    "commit": "d06f04f",
+    "build": "4.3.1.dev62",
+    "date": "2027-01-01",
+    "gpu": "Tesla T4",
+    "triton": "3.8.0",
+    "outcome": "pass",
+    "evidence": "make_notebook_nvidia_check.py: glove, sift; widths [10, 16, 37, 64, 100, 128, 160, 200, 257, 332, 500, 700, 1000], Triton and CUDA; kernel_coverage.py: coverage (nvidia): every kernel ran and every supported unit passed"
    }
   ],
   "python/siann/ivf_triton.py": [
@@ -185,6 +205,16 @@
     "triton": "3.8.0",
     "outcome": "pass",
     "evidence": "make_notebook_nvidia_check.py: glove, sift; widths [10, 16, 37, 64, 100, 128, 160, 200, 257, 332, 500, 700, 1000]; kernel_coverage.py: coverage (cpu): every kernel ran and every supported unit passed; coverage (nvidia): every kernel ran and every supported unit passed"
+   },
+   {
+    "sha256": "5e9b9c813df2541b433addd9ce211112afa2dca2acd3b4a1b0d7c905e9cf03b3",
+    "commit": "d06f04f",
+    "build": "4.3.1.dev62",
+    "date": "2027-01-01",
+    "gpu": "Tesla T4",
+    "triton": "3.8.0",
+    "outcome": "pass",
+    "evidence": "make_notebook_nvidia_check.py: glove, sift; widths [10, 16, 37, 64, 100, 128, 160, 200, 257, 332, 500, 700, 1000], Triton and CUDA; kernel_coverage.py: coverage (nvidia): every kernel ran and every supported unit passed"
    }
   ],
   "python/siann/_metal.py": [
@@ -329,6 +359,18 @@
     "torch": "2.14.1",
     "outcome": "pass",
     "evidence": "kernel_coverage.py --backend apple: coverage (apple): every kernel ran and every supported unit passed"
+   }
+  ],
+  "python/siann/cuda_graph.py": [
+   {
+    "sha256": "91e27ccc9f946148d490e4a2bcca08d99cc7837c3b350e02dc7da4ae47ebe09e",
+    "commit": "d06f04f",
+    "build": "4.3.1.dev62",
+    "date": "2027-01-01",
+    "gpu": "Tesla T4",
+    "triton": "3.8.0",
+    "outcome": "pass",
+    "evidence": "make_notebook_nvidia_check.py: glove, sift; widths [10, 16, 37, 64, 100, 128, 160, 200, 257, 332, 500, 700, 1000], Triton and CUDA; kernel_coverage.py: coverage (nvidia): every kernel ran and every supported unit passed"
    }
   ]
  }

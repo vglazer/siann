@@ -25,6 +25,7 @@ from pathlib import Path
 import numpy as np
 
 WORK = Path("gpu_check")
+TESTS_PASSED = "tests_passed"   # written by the notebook's test step when siann's NVIDIA tests all passed
 COVERAGE_SHARES = 2           # kernel_coverage.py's shares, one per T4 (Kaggle's GPU T4 x2)
 DATASETS = ("glove", "sift")   # the record passes only with every one checked (the notebook checks them side by side)
 DEVICE = __import__("os").environ.get("SIANN_CHECK_DEVICE", "cuda")      # "cpu" for a dry run through the interpreter
@@ -38,7 +39,7 @@ COMPARABLE = 32          # the width from which the GPU's and the CPU's recalls 
 # the versions every run of siann's uses (platforms.json, written beside this script by the notebook)
 _PLATFORM = json.loads((Path(__file__).parent / "platforms.json").read_text(encoding="utf-8"))
 EXPECTED = {k: _PLATFORM[k] for k in ("torch", "triton", "cuvs")}
-KERNELS = ("triton_graph.py", "triton_kernels.py", "ivf_triton.py")
+KERNELS = ("triton_graph.py", "triton_kernels.py", "ivf_triton.py", "cuda_graph.py")
 
 
 def stamp() -> str:
@@ -164,24 +165,26 @@ def load_results() -> tuple[dict, bool]:
     (a dataset missing, its check never finished, fails the record rather than leaving it out)."""
     results = {name: json.loads((WORK / f"results_{name}.json").read_text(encoding="utf-8"))
                for name in DATASETS if (WORK / f"results_{name}.json").exists()}
-    passed = set(results) == set(DATASETS) and all(r.get("pass", False) for rs in results.values() for r in rs)
+    cuda = {name: json.loads((WORK / f"cuda_check_{name}.json").read_text(encoding="utf-8"))
+            for name in DATASETS if (WORK / f"cuda_check_{name}.json").exists()}   # nvidia_cuda_graph.py check
+    passed = (set(results) == set(DATASETS) == set(cuda)
+              and all(r.get("pass", False) for rs in (*results.values(), *cuda.values()) for r in rs))
     return results, passed
 
 
 def coverage() -> tuple[bool, str]:
-    """Whether kernel_coverage.py's runs on this machine (written beside this script by the notebook) all ran and
-    passed: the CPU against siann's NumPy reference (the anchor), then the NVIDIA shares against the CPU. The record
-    passes only with both: every CPU path, and every Triton kernel at odd dimensions."""
+    """Whether kernel_coverage.py's NVIDIA shares (written beside this script by the notebook) all ran and passed:
+    every GPU kernel at odd dimensions. The CPU is checked against siann's NumPy reference elsewhere (CI, the Mac):
+    not here, on a borrowed GPU machine (user, 2027-01-01)."""
     try:
         import kernel_coverage
-        cpu_passed, cpu_lines = kernel_coverage.summary(1, "cpu")
         gpu_passed, gpu_lines = kernel_coverage.summary(COVERAGE_SHARES, "nvidia")
     except (ImportError, SystemExit) as e:                    # not written, or a share's results missing
         print(f"{stamp()} coverage not run: {e}", flush=True)
         return False, "not run"
-    how = f"{cpu_lines[-1]}; {gpu_lines[-1]}"
+    how = gpu_lines[-1]
     print(f"{stamp()} {how}", flush=True)
-    return cpu_passed and gpu_passed, how
+    return gpu_passed, how
 
 
 def record(commit: str, build_name: str) -> None:
@@ -193,13 +196,16 @@ def record(commit: str, build_name: str) -> None:
     if set(results) != set(DATASETS):
         print(f"{stamp()} not checked: {', '.join(sorted(set(DATASETS) - set(results)))}", flush=True)
     covered, how = coverage()
-    passed = passed and covered
+    tested = (WORK / TESTS_PASSED).exists()
+    if not tested:
+        print(f"{stamp()} siann's NVIDIA tests did not pass (or did not run): the record fails", flush=True)
+    passed = passed and covered and tested
     where = Path(siann.__file__).parent
     entry = {"commit": commit, "build": build_name, "date": time.strftime("%Y-%m-%d", time.gmtime()),
              "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "none (a dry run)",
              "triton": triton.__version__,
              "outcome": "pass" if passed else "fail",
-             "evidence": f"make_notebook_nvidia_check.py: {', '.join(results)}; widths {list(WIDTHS)}; "
+             "evidence": f"make_notebook_nvidia_check.py: {', '.join(results)}; widths {list(WIDTHS)}, Triton and CUDA; "
                          f"kernel_coverage.py: {how}"}
     files = {f"python/siann/{k}": [{"sha256": hashlib.sha256((where / k).read_bytes()).hexdigest(), **entry}]
              for k in KERNELS}

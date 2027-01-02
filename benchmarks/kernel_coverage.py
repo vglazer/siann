@@ -202,6 +202,11 @@ def _check_nvidia(u: dict, device: str) -> tuple[bool, str]:
             if width >= COMPARABLE and rc - rg > TOLERANCE:
                 return False, f"width {width}: recall {rg:.4f} on the GPU, {rc:.4f} on the CPU"
             notes.append(f"width {width}: {rg:.3f} (CPU {rc:.3f})")
+        if cuda and _cupy():
+            ok, why = _cuda_graph_exact(u, xb, xq, links, device)
+            if not ok:
+                return False, f"CUDA kernel: {why}"
+            notes.append(f"CUDA kernel: {why}")
         return True, "; ".join(notes)
     if u["kind"] == "graph-index":
         xb, xq = _data(u)
@@ -216,6 +221,50 @@ def _check_nvidia(u: dict, device: str) -> tuple[bool, str]:
         ok = bool(((gpu >= 0) & (gpu < u["n"])).all()) and rg >= GRAPH_TARGET - GRAPH_MARGIN
         return ok, f"recall {rg:.3f} on the GPU, {rc:.3f} on the CPU (target {GRAPH_TARGET}, margin {GRAPH_MARGIN})"
     raise ValueError(u["kind"])
+
+
+def _cupy() -> bool:
+    """Whether siann's CUDA graph kernel can run here (CuPy, and with it NVRTC)."""
+    from siann import _graph
+    return _graph._cupy()
+
+
+def _cuda_graph_exact(u: dict, xb, xq, links, device: str) -> tuple[bool, str]:
+    """siann's CUDA graph kernel against siann._reference, as the Apple backend holds the Metal kernel (the same design):
+    from the same starting nodes over float16 rows, the rows padded as siann's NVIDIA copy is
+    (triton_graph.device_rows, so the kernel's row stride is exercised), the same vectors found (up to float16 ties) and
+    the same expansions, query for query."""
+    from siann import _reference as reference
+    from siann import cuda_graph, triton_graph
+
+    import torch
+    rows = xb.astype(np.float16)
+    x_dev = triton_graph.device_rows(torch.from_numpy(rows).to(device))
+    lk = torch.from_numpy(np.ascontiguousarray(links, dtype=np.int32)).to(device)
+    links64 = np.ascontiguousarray(links, dtype=np.int64)
+    dist16 = _np_all(xq, rows.astype(np.float32), u["metric"])
+    notes = []
+    for width in (16, 64, 200):
+        if not cuda_graph.fits(width, xb.shape[1]):
+            notes.append(f"width {width}: wide (the Triton kernel's)")
+            continue
+        e = triton_graph.entries(len(xb), width, device)
+        found, work = cuda_graph.search(x_dev, lk, e, xq, 10, width, u["metric"], work=True)
+        if not (((found >= 0) & (found < u["n"])).all() and all(len(set(r)) == 10 for r in found)):
+            return False, f"width {width}: ids out of range or repeated"
+        starts = e.cpu().numpy()
+        starts = starts[starts >= 0].astype(np.int64)
+        ref = reference.graph(xb, links64, xq, 10, width, u["metric"], starts=starts, rows="float16")
+        same = np.array([set(a) == set(b) for a, b in zip(found, ref["ids"], strict=True)])
+        tied = np.all(np.isclose(_of(dist16, found), _of(dist16, ref["ids"]), rtol=GPU_TIE, atol=1e-6), axis=1)
+        if not (same | tied).all():
+            return False, f"width {width}: not the reference's vectors (query {int(np.flatnonzero(~(same | tied))[0])})"
+        if not (work[:, 0] == ref["hops"]).all():
+            bad = int(np.flatnonzero(work[:, 0] != ref["hops"])[0])
+            return False, f"width {width}: {int(work[bad, 0])} expansions, the reference {int(ref['hops'][bad])} (query {bad})"
+        notes.append(f"width {width}: the reference's vectors and expansions"
+                     + (f" ({int((~same).sum())} up to float16 ties)" if (~same).any() else ""))
+    return True, "; ".join(notes)
 
 
 class Backend:
@@ -262,10 +311,19 @@ class Nvidia(Backend):
         return _backends.get("torch").device()
 
     def count(self, hits: set) -> None:
-        from siann import ivf_triton, triton_graph, triton_kernels
+        from siann import cuda_graph, ivf_triton, triton_graph, triton_kernels
         for module, name in ((triton_kernels, "_merge_topk"), (triton_kernels, "_select_topk"),
                              (ivf_triton, "_scan"), (triton_graph, "_beam")):
             setattr(module, name, _Counted(name, getattr(module, name), hits))
+        _counted_function(cuda_graph, "search", "cuda graph", hits)
+
+    def required(self) -> tuple[dict[str, str], list[str]]:
+        """The Triton kernels everywhere; siann's CUDA graph kernel too where it can run (an NVIDIA GPU with CuPy)."""
+        kernels = dict(self.kernels)
+        if self.device() == "cuda" and _cupy():
+            kernels["cuda graph"] = "cuda_graph.py"
+            return kernels, []
+        return kernels, ["siann's CUDA graph kernel not run: it needs an NVIDIA GPU and CuPy (a gap here, not on Kaggle)"]
 
     def check(self, u: dict, device: str) -> tuple[bool, str]:
         return _check_nvidia(u, device)

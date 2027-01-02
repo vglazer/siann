@@ -1,0 +1,19 @@
+# siann 4.3.1.dev63, Linux-6.18.67+-x86_64-with-glibc2.39; started 00:07:26 UTC
+glove: cosine
+  build 1: cuVS's graph /kaggle/working/cuvs_graphs/glove-cosine.cagra
+  build 1, own width: GPU rule distance gamma 0.115, width 334 (alone 334)
+  build 1: built in 23 s (the same graph: True); recall@10 width alone #1 0.9440, rules, own width #1 0.9435; 00:07:58 UTC
+  build 2: cuVS's graph /tmp/cuvs_graphs2/glove-cosine.cagra
+  build 2, own width: GPU rule distance gamma 0.107, width 343 (alone 343)
+  build 2: built in 18 s (the same graph: True); recall@10 width alone #2 0.9462, rules, own width #2 0.9454; 00:08:16 UTC
+  batch 1: width alone #1 182; rules, own width #1 220; width alone #2 178; rules, own width #2 224 q/s (00:08:28 UTC)
+  batch 100: width alone #1 9,170; rules, own width #1 10,030; width alone #2 8,860; rules, own width #2 9,988 q/s (00:08:41 UTC)
+  batch 1,000: width alone #1 10,719; rules, own width #1 13,636; width alone #2 10,424; rules, own width #2 14,046 q/s (00:08:56 UTC)
+  batch 9,000: width alone #1 11,006; rules, own width #1 14,068; width alone #2 10,681; rules, own width #2 14,477 q/s (00:09:31 UTC)
+queries per second, the GPU (median of the interleaved rounds [lowest, highest]):
+                                                 1                     100                   1,000                   9,000
+width alone #1                       182 [182-184]     9,170 [9,111-9,258]    10,719 [10,647-10,761]    11,006 [10,966-11,047]
+rules, own width #1                  220 [219-229]    10,030 [9,963-10,071]    13,636 [13,534-13,648]    14,068 [14,009-14,117]
+width alone #2                       178 [175-180]     8,860 [8,818-8,906]    10,424 [10,371-10,464]    10,681 [10,633-10,727]
+rules, own width #2                  224 [218-232]     9,988 [9,874-10,009]    14,046 [13,879-14,084]    14,477 [14,358-14,510]
+# done 00:09:31 UTC

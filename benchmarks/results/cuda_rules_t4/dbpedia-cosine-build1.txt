@@ -1,0 +1,14 @@
+# siann 4.3.1.dev64, Linux-6.18.67+-x86_64-with-glibc2.39; started 00:58:42 UTC
+dbpedia: cosine
+  build 1: cuVS's graph /tmp/cuvs_graphs1/dbpedia-cosine.cagra
+  build 1, own width: GPU rule distance gamma 0.051, width 36 (alone 36)
+  build 1: built in 109 s (the same graph: True); recall@10 width alone #1 0.9536, rules, own width #1 0.9518; 01:01:18 UTC
+  batch 1: width alone #1 151; rules, own width #1 171 q/s (01:01:24 UTC)
+  batch 100: width alone #1 5,131; rules, own width #1 5,689 q/s (01:01:31 UTC)
+  batch 1,000: width alone #1 6,404; rules, own width #1 7,188 q/s (01:01:40 UTC)
+  batch 9,000: width alone #1 6,378; rules, own width #1 7,256 q/s (01:02:12 UTC)
+queries per second, the GPU (median of the interleaved rounds [lowest, highest]):
+                                                 1                     100                   1,000                   9,000
+width alone #1                       151 [149-153]     5,131 [5,081-5,203]     6,404 [6,307-6,428]     6,378 [6,316-6,424]
+rules, own width #1                  171 [165-173]     5,689 [5,508-5,736]     7,188 [7,149-7,296]     7,256 [7,193-7,296]
+# done 01:02:12 UTC

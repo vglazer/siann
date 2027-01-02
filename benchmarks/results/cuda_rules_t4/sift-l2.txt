@@ -1,0 +1,19 @@
+# siann 4.3.1.dev63, Linux-6.18.67+-x86_64-with-glibc2.39; started 00:13:04 UTC
+sift: l2
+  build 1: cuVS's graph /kaggle/working/cuvs_graphs/sift-l2.cagra
+  build 1, own width: GPU rule none, width 27 (alone 27)
+  build 1: built in 11 s (the same graph: True); recall@10 width alone #1 0.9555, rules, own width #1 0.9555; 00:13:22 UTC
+  build 2: cuVS's graph /tmp/cuvs_graphs2/sift-l2.cagra
+  build 2, own width: GPU rule none, width 28 (alone 28)
+  build 2: built in 8 s (the same graph: True); recall@10 width alone #2 0.9591, rules, own width #2 0.9591; 00:13:30 UTC
+  batch 1: width alone #1 1,065; rules, own width #1 1,067; width alone #2 1,045; rules, own width #2 1,047 q/s (00:13:42 UTC)
+  batch 100: width alone #1 64,624; rules, own width #1 64,663; width alone #2 63,268; rules, own width #2 62,900 q/s (00:13:54 UTC)
+  batch 1,000: width alone #1 83,791; rules, own width #1 83,928; width alone #2 81,282; rules, own width #2 81,290 q/s (00:14:07 UTC)
+  batch 9,000: width alone #1 88,316; rules, own width #1 88,005; width alone #2 85,242; rules, own width #2 85,440 q/s (00:14:22 UTC)
+queries per second, the GPU (median of the interleaved rounds [lowest, highest]):
+                                                 1                     100                   1,000                   9,000
+width alone #1                 1,065 [1,010-1,078]    64,624 [64,361-64,973]    83,791 [83,087-84,139]    88,316 [87,051-88,782]
+rules, own width #1            1,067 [1,039-1,074]    64,663 [63,747-65,500]    83,928 [83,734-84,757]    88,005 [86,767-89,357]
+width alone #2                 1,045 [1,040-1,055]    63,268 [62,665-63,791]    81,282 [80,768-81,985]    85,242 [83,788-85,799]
+rules, own width #2            1,047 [1,025-1,048]    62,900 [61,898-63,502]    81,290 [80,983-82,296]    85,440 [84,424-86,022]
+# done 00:14:22 UTC

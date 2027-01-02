@@ -2,6 +2,7 @@
 (benchmarks/notebook_run.py): shell steps run through the runner, which leaves out the platforms' known noise and
 nothing else; generating a notebook fails where a script would write a cuVS file without naming its format."""
 import io
+import json
 import re
 import sys
 from pathlib import Path
@@ -447,6 +448,38 @@ def test_a_parallel_step_records_each_job_and_names_the_failed(monkeypatch, caps
     assert re.search(r"^\d\d:\d\d:\d\d \[glove, GPU 0\] glove done$", capsys.readouterr().out, re.MULTILINE)
 
 
+@posix_runner
+def test_a_failed_gate_skips_every_later_command(monkeypatch, capsys, tmp_path):
+    """The generated cells, run as the notebook runs them: a gate that fails skips the shell and parallel steps after
+    it (recorded as skipped, so the summary fails the run); a gate that passes skips nothing."""
+    monkeypatch.setenv("NB_GPUS", "")
+    monkeypatch.chdir(tmp_path)                       # the cells write notebook_run.py where they run, as on Kaggle
+    marker = tmp_path / "ran"
+    s = notebook_cells.Steps()
+    s.shell("Before", 0, "echo before")
+    s.shell("Tests", 0, "echo tests failed; exit 1", gate=True)
+    s.shell("After", 0, f"touch {marker}")
+    s.parallel("Side by side", 0, [("a", f"touch {marker}")])
+    cells = ["".join(c["source"]) for c in s.cells() if c["cell_type"] == "code"]
+    g = {}
+    for c in cells:
+        if c.startswith(("# Resume", "# Summary")):
+            continue
+        exec(compile(c, "cell", "exec"), g)  # noqa: S102 - the generated steps, in order, as Run all runs them
+    results = {t: r for t, r in g["STEP_RESULTS"].values()}
+    assert results["Before"] == "ok" and results["Tests"] == "FAILED (exit code 1)"
+    assert results["After"].startswith("skipped") and results["Side by side"].startswith("skipped")
+    assert not marker.exists() and "a gate failed" in capsys.readouterr().out
+    s2 = notebook_cells.Steps()
+    s2.shell("Tests", 0, "echo tests passed", gate=True)
+    s2.shell("After", 0, f"touch {marker}")
+    g = {}
+    for c in ["".join(c["source"]) for c in s2.cells() if c["cell_type"] == "code"]:
+        if not c.startswith(("# Resume", "# Summary")):
+            exec(compile(c, "cell", "exec"), g)  # noqa: S102
+    assert marker.exists() and all(r == "ok" for _, r in g["STEP_RESULTS"].values())
+
+
 def test_a_parallel_step_needs_distinct_labels():
     s = notebook_cells.Steps()
     with pytest.raises(ValueError, match="distinct"):
@@ -483,33 +516,48 @@ def test_the_leftover_check_sees_a_live_process():
 
 def test_the_gpu_check_records_a_pass_only_with_every_dataset_checked(tmp_path, monkeypatch):
     """GloVe and SIFT are checked side by side, so each saves its widths to a file of its own (one shared file,
-    read and rewritten by both, could lose one's), and a dataset whose results are missing fails the record."""
+    read and rewritten by both, could lose one's), and a dataset whose results are missing fails the record; so does
+    one whose CUDA kernel's check (nvidia_cuda_graph.py check, its own file) is missing or failed."""
     import nvidia_gpu_check as g
     monkeypatch.setattr(g, "WORK", tmp_path)
+    for name in g.DATASETS:
+        (tmp_path / f"cuda_check_{name}.json").write_text(json.dumps([{"width": 10, "pass": True}]), encoding="utf-8")
     g.save_results("glove", [{"width": 10, "pass": True}])
     assert g.load_results() == ({"glove": [{"width": 10, "pass": True}]}, False)      # sift not checked: no pass
     g.save_results("sift", [{"width": 10, "pass": True}, {"width": 16, "pass": False}])
     assert g.load_results()[1] is False                                              # a failed width
     g.save_results("sift", [{"width": 10, "pass": True}])
     assert g.load_results()[1] is True
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["results_glove.json", "results_sift.json"]
+    (tmp_path / "cuda_check_sift.json").write_text(json.dumps([{"width": 10, "pass": False}]), encoding="utf-8")
+    assert g.load_results()[1] is False                                              # a CUDA width failed
+    (tmp_path / "cuda_check_sift.json").unlink()
+    assert g.load_results()[1] is False                                              # CUDA not checked on SIFT
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["cuda_check_glove.json", "results_glove.json",
+                                                          "results_sift.json"]
 
 
 @pytest.mark.skipif(__import__("shutil").which("git") is None,
                     reason="the NVIDIA generators list siann's files with git (the Linux container has none)")
 def test_the_correctness_notebook_checks_its_datasets_side_by_side():
     """The generator's steps, without its build check (which needs GitHub and TestPyPI): GloVe and SIFT built, then
-    checked, each as one parallel step over the datasets the record requires."""
+    checked by the Triton kernel, then by the CUDA kernel, each as one parallel step over the datasets the record
+    requires."""
     import make_notebook_nvidia_check as m
     import nvidia_gpu_check as g
     s = m.steps("4.0.0.dev99", "0" * 40)
     cells = ["".join(c["source"]) for c in s.cells() if c["cell_type"] == "code"]
     parallel = [c for c in cells if notebook_cells.PARALLEL in c]
-    assert len(parallel) == 3 and m.DATASETS == g.DATASETS
+    assert len(parallel) == 4 and m.DATASETS == g.DATASETS
     assert all(f"('{name}', 'python -u nvidia_gpu_check.py " in c for c in parallel[:2] for name in g.DATASETS)
+    assert all(f"('{name}', 'python -u nvidia_cuda_graph.py check {name}')" in parallel[2] for name in g.DATASETS)
     shares = [f"('share {i} of 2', 'python -u kernel_coverage.py run --share {i}/2')" for i in (1, 2)]
-    assert all(s in parallel[2] for s in shares) and g.COVERAGE_SHARES == 2
+    assert all(s in parallel[3] for s in shares) and g.COVERAGE_SHARES == 2
     assert any("kernel_coverage.py merge --shares 2" in c for c in cells)
+    tests = next(c for c in cells if "python -m pytest" in c)        # the record passes only after the tests did
+    assert f"&& mkdir -p gpu_check && touch gpu_check/{g.TESTS_PASSED}" in tests
+    later = cells[cells.index(tests) + 1:]                             # the tests gate every later command
+    assert all("skip=_skip" in c for c in later if "_exit_code = run(" in c or "_exit_codes = run_jobs(" in c)
+    assert not any("--backend cpu" in c for c in cells)                 # no CPU check on a borrowed GPU machine
     assert "Write kernel_coverage.py" in "".join(cells) and "Write shares.py" in "".join(cells)
 
 
@@ -564,16 +612,8 @@ def test_the_coverage_passes_only_with_every_unit_and_kernel(tmp_path, monkeypat
     shares.save("coverage-nvidia", "1/2", tc.mine(every, "1/2"))
     shares.save("coverage-nvidia", "2/2", tc.mine(every, "2/2"))
     assert tc.summary(2)[0] is True
-    assert g.coverage() == (False, "not run")                         # the CPU's check (the anchor) not run
-    cpu = tc.BACKENDS["cpu"]
-    cpu_results = [{**u, "pass": True if cpu.supports(u) else None, "why": "", "seconds": 1.0,
-                    "kernels": sorted(cpu.kernels) if cpu.supports(u) else []} for u in tc.units("cpu")]
-    shares.save("coverage-cpu", "1/1", cpu_results)
-    passed, how = g.coverage()
-    assert passed and "coverage (cpu)" in how and "coverage (nvidia)" in how
-    shares.save("coverage-cpu", "1/1", [{**r, "pass": False} if r["id"] == 0 else r for r in cpu_results])
-    assert g.coverage()[0] is False                                    # a CPU failure fails the record too
-    shares.save("coverage-cpu", "1/1", cpu_results)
+    passed, how = g.coverage()                                         # the GPU's coverage alone: no CPU check here
+    assert passed and "coverage (nvidia)" in how and "cpu" not in how
     no_beam = [{**r, "kernels": [k for k in r["kernels"] if k != "_beam"]} for r in every]
     shares.save("coverage-nvidia", "2/2", tc.mine(no_beam, "2/2"))
     shares.save("coverage-nvidia", "1/2", tc.mine(no_beam, "1/2"))

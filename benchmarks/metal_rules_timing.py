@@ -11,7 +11,9 @@ one index a build. With --cuvs, each build is a graph NVIDIA's cuVS built (cuvs_
 `Index.from_cagra` with the dataset's vectors) instead of siann's; --dataset also takes sift, gist and dbpedia. Writes
 `results/metal_rules_timing_<dataset>_mac.txt` through `tee` (GloVe's first run, with both variants:
 `metal_rules_timing_mac.txt`).
-Run on mains power, nothing else heavy running.
+With --gpu-only, calibration tunes the GPU's search alone (`siann._graph.CALIBRATE_CPU`) and the
+true neighbors come from siann's exact search on the GPU: no CPU work beyond reading the data (Kaggle, whose CPU is
+slow and beside the point). Run on mains power, nothing else heavy running.
 
     uv run --group bench python metal_rules_timing.py --dataset nytimes | tee results/metal_rules_timing_nytimes_mac.txt
 """
@@ -89,6 +91,7 @@ def main() -> None:
     p.add_argument("--seconds", type=float, default=0.5, help="timed seconds per measurement")
     p.add_argument("--batches", type=int, nargs="+", default=[1, 100, 1000, 9000])
     p.add_argument("--metric", choices=("l2", "l1", "linf", "cosine", "ip"), help="in place of the dataset's own")
+    p.add_argument("--gpu-only", action="store_true", help="calibrate the GPU's search alone; truth by the GPU")
     p.add_argument("--cuvs", nargs="+", help="graphs NVIDIA's cuVS built of the dataset (cuvs_graphs.py's files), one "
                    "build each, in place of siann's builds")
     a = p.parse_args()
@@ -102,7 +105,17 @@ def main() -> None:
         xb, xq = ip_as_l2(xb, xq)
     xb = np.ascontiguousarray(xb[:a.n] if a.n else xb, dtype=np.float32)
     cal, test = xq[:1000], np.ascontiguousarray(xq[1000:10_000])
-    truth = siann.Index(xb, metric).search(test, K).indices
+    if a.gpu_only:
+        siann._graph.CALIBRATE_CPU = False
+    truth = siann.Index(xb, metric).search(test, K, device="gpu" if a.gpu_only else "auto").indices
+    import gc
+    gc.collect()                          # the exact index's GPU copy freed before the graphs need the memory
+    try:
+        import torch
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()      # PyTorch keeps freed memory reserved (DBpedia on a T4: 5.4 GiB of 15)
+    except ImportError:
+        pass
     rows = {}
     for b in range(a.builds):
         t = time.perf_counter()
@@ -120,7 +133,7 @@ def main() -> None:
             setting = (f" gamma {gpu['gamma']:.3f}" if gpu.get("gamma") is not None else "") + (
                 f" depth {gpu['depth']} patience {gpu['patience']}" if gpu.get("patience") else "")
             print(f"  build {b + 1}, {label}: GPU rule {gpu.get('rule', 'none')}{setting}, width {g.itopk} "
-                  f"(alone {tried.get('width', g.itopk)})", flush=True)
+                  f"(alone {tried.get('width', g.itopk)}); searched by {g.gpu_label}", flush=True)
         alone_w = int((own._stop_tried_gpu or {}).get("width", own._ivf.graph.itopk))
 
         def width_alone(qq, index=own, w=alone_w):
@@ -149,7 +162,7 @@ def main() -> None:
             table[k].append(stats[k])
         print(f"  batch {bs:,}: " + "; ".join(f"{k} {s.median:,.0f}" for k, s in stats.items())
               + f" q/s ({now()})", flush=True)
-    print("queries per second, Metal (median of the interleaved rounds [lowest, highest]):", flush=True)
+    print("queries per second, the GPU (median of the interleaved rounds [lowest, highest]):", flush=True)
     print(" " * 26 + "".join(f"{bs:>24,}" for bs in a.batches), flush=True)
     for k, cells in table.items():
         print(f"{k:<26}" + "".join(f"{s.median:>10,.0f} [{s.low:,.0f}-{s.high:,.0f}]".rjust(24) for s in cells),

@@ -1,6 +1,7 @@
 """The CPU graph search's early-termination rules, timed against the width alone at matched recall: Adaptive Beam
 Search, Patience in Proximity and both together, as siann calibrates them, on siann's own graphs and on HNSW graphs
-FAISS built (searched by siann, `Index.from_hnsw`), by L2, cosine or L1.
+FAISS built (searched by siann, `Index.from_hnsw`), by L2, cosine or L1, and on CAGRA graphs NVIDIA's cuVS built
+(cuvs_graphs.py's files in --cuvs-dir, read by `Index.from_cagra` with the dataset's vectors).
 
 Per case (--cases): the index built once with the siann installed (`kind="graph"`, recall target 0.95, calibrated
 on the dataset's queries 0-999; siann's graphs with `graph_knn_scan="cpu"`, which builds the same graph every time,
@@ -60,7 +61,13 @@ CASES = {"sift": ("sift", "l2", "siann"), "glove": ("glove", "cosine", "siann"),
          # raw (its cosine copy is normalized), NYTimes and DBpedia as served for cosine (normalized), SIFT, GIST as is
          "hnswbest-l1-glove": ("glove-raw", "l1", "hnswbest"), "hnswbest-l1-nytimes": ("nytimes", "l1", "hnswbest"),
          "hnswbest-l1-sift": ("sift", "l1", "hnswbest"), "hnswbest-l1-gist": ("gist", "l1", "hnswbest"),
-         "hnswbest-l1-dbpedia": ("dbpedia", "l1", "hnswbest")}
+         "hnswbest-l1-dbpedia": ("dbpedia", "l1", "hnswbest"),
+         # CAGRA graphs cuVS built at its defaults (out-degree 64; cuvs_graphs.py), in --cuvs-dir
+         "cuvs-sift": ("sift", "l2", "cuvs"), "cuvs-glove": ("glove", "cosine", "cuvs"),
+         "cuvs-nytimes": ("nytimes", "cosine", "cuvs"), "cuvs-gist": ("gist", "l2", "cuvs"),
+         "cuvs-dbpedia": ("dbpedia", "cosine", "cuvs")}
+CUVS_FILES = {"sift": "sift-l2", "glove": "glove-cosine", "nytimes": "nytimes-cosine", "gist": "gist-l2",
+              "dbpedia": "dbpedia-cosine"}   # cuvs_graphs.py's file of each dataset's graph
 OPTIONS = ("distance", "rank", "both")
 NAMES = {"distance": "distance-based termination", "rank": "rank-based termination", "both": "both"}
 RESULTS = Path(__file__).resolve().parent / "results"
@@ -86,7 +93,7 @@ def recall(found: np.ndarray, truth: np.ndarray) -> np.ndarray:
 
 
 def build(name: str, xb: np.ndarray, xq: np.ndarray, folder: Path,
-          storage: str = "auto") -> tuple[siann.Index, float | None]:
+          storage: str = "auto", cuvs_dir: Path | None = None) -> tuple[siann.Index, float | None]:
     """The case's index, loaded from `folder` or built (and saved) with siann's calibration of every option;
     `storage` as for siann.Index (an index of another storage is saved under its own name)."""
     _, metric, graph = CASES[name]
@@ -94,7 +101,12 @@ def build(name: str, xb: np.ndarray, xq: np.ndarray, folder: Path,
     if path.exists():
         return siann.Index.load(path), None
     t = time.perf_counter()
-    if graph == "siann":
+    if graph == "cuvs":
+        if cuvs_dir is None:
+            raise SystemExit(f"{name}: a graph cuVS built: --cuvs-dir names the folder of cuvs_graphs.py's files")
+        index = siann.Index.from_cagra(cuvs_dir / f"{CUVS_FILES[CASES[name][0]]}.cagra", metric, TARGET, xb=xb,
+                                       calibration_queries=xq[:1000], stop="auto", storage=storage)
+    elif graph == "siann":
         index = siann.Index(xb, metric, recall=TARGET, kind="graph", graph_knn_scan="cpu",
                             calibration_queries=xq[:1000], stop="auto", storage=storage)
     else:
@@ -149,6 +161,7 @@ def main() -> None:
     p.add_argument("--base", type=int, help="only the first BASE base vectors: a smoke test, not a result")
     p.add_argument("--recalibrate", action="store_true", help="calibrate a loaded index again, timing calibration")
     p.add_argument("--cal-rounds", type=int, default=3)
+    p.add_argument("--cuvs-dir", type=Path, help="cuvs_graphs.py's files, for the cuvs-* cases")
     a = p.parse_args()
     out = RESULTS / f"graph_rules{a.suffix}.json"
     result = {**siann_record(), "machine": platform.platform(), "target": TARGET, "cases": {}}
@@ -167,7 +180,7 @@ def main() -> None:
         xb, xq = load(dataset, 10_000)
         if a.base:
             xb = xb[:a.base]
-        index, built = build(name, xb, xq, a.dir)
+        index, built = build(name, xb, xq, a.dir, cuvs_dir=a.cuvs_dir)
         del xb
         calibration = None
         if a.recalibrate and built is None:
