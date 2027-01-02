@@ -46,10 +46,12 @@ def shape(dataset: str) -> tuple[int, int]:
     return (n, d + 1) if dataset == "music100-ip-as-l2" else (n, d)   # inner product as L2 adds a coordinate
 
 
-def steps(version: str, sha: str) -> Steps:
+def steps(version: str, sha: str, datasets: list[str] | None = None) -> Steps:
+    """The notebook's steps; ``datasets`` (names of TIMED) restricts them, for a rerun of some (their graphs alone built)."""
+    timed = {d: v for d, v in TIMED.items() if datasets is None or d in datasets}
     install = INSTALL.replace('SIANN_TEST = ""', f"SIANN_TEST = {version!r}", 1)
     assert install != INSTALL
-    minutes = 14 + sum(m for _, _, m in TIMED.values())
+    minutes = 14 + sum(m for _, _, m in timed.values())
     s = Steps((minutes + 10) * 60)
     s.md(f"""
 # siann's GPU graph search on cuVS's CAGRA graphs: the rules, its CUDA and Triton searches, and cuVS's search
@@ -64,14 +66,17 @@ as it finishes, so a failure costs that dataset alone. If Run all stops partway,
     s.code("Install siann, FAISS and cuVS", 3, install + CUVS + SELF_CHECK.format(version=version, sha=sha))
     for name in SCRIPTS:
         s.write(name, (HERE / name).read_text(encoding="utf-8"))
-    data = sorted({d for _, d, _ in TIMED.values()} - {"dbpedia"})
-    s.parallel("cuVS's graphs of the smaller datasets, build 1, side by side", 4,
-               [(d, f"python -u cuvs_graphs.py {d} --data {DATA} --out {BUILDS[0]}") for d in data])
-    s.shell("DBpedia's graph, build 1 (the largest download)", 5,
-            f"python -u cuvs_graphs.py dbpedia --data {DATA} --out {BUILDS[0]}")
+    wanted = {d for _, d, _ in timed.values()}
+    data = sorted(wanted - {"dbpedia"})
+    if data:
+        s.parallel("cuVS's graphs of the smaller datasets, build 1, side by side", 4,
+                   [(d, f"python -u cuvs_graphs.py {d} --data {DATA} --out {BUILDS[0]}") for d in data])
+    if "dbpedia" in wanted:
+        s.shell("DBpedia's graph, build 1 (the largest download)", 5,
+                f"python -u cuvs_graphs.py dbpedia --data {DATA} --out {BUILDS[0]}")
     s.parallel("Every dataset's build 2, side by side", 2,
-               [(d, f"python -u cuvs_graphs.py {d} --data {DATA} --out {BUILDS[1]}") for d in data + ["dbpedia"]])
-    for dataset, (graph, _, m) in TIMED.items():
+               [(d, f"python -u cuvs_graphs.py {d} --data {DATA} --out {BUILDS[1]}") for d in sorted(wanted)])
+    for dataset, (graph, _, m) in timed.items():
         n, d = shape(dataset)
         files = [f"{b}/{graph}.cagra" for b in BUILDS]
         groups = [files] if builds_per_process(n, d, T4_BYTES) == 2 else [[f] for f in files]
@@ -92,9 +97,10 @@ def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--siann-test", required=True, help="the development build on TestPyPI, such as 4.3.1.dev65")
     p.add_argument("--sha", required=True, help="the commit it was built from")
+    p.add_argument("--datasets", nargs="+", choices=tuple(TIMED), help="only these (a rerun of some)")
     a = p.parse_args()
     check_build(a.siann_test, a.sha)
-    s = steps(a.siann_test, a.sha)
+    s = steps(a.siann_test, a.sha, a.datasets)
     out = HERE / "notebooks" / "nvidia_cuda.ipynb"
     out.write_text(json.dumps(notebook(s.cells(), "GPU"), indent=1) + "\n", encoding="utf-8")
     print(out)

@@ -144,7 +144,7 @@ def dispatched(sh: Shell, said: str, commit: str) -> dict | None:
 
 
 def session(name: str, by_hand: bool, queue: float, limit: float, sh: Shell | None = None,
-            build: str | None = None, branch: str = "main") -> int:
+            build: str | None = None, branch: str = "main", notebook_args: tuple[str, ...] = ()) -> int:
     sh = sh or Shell()
     if name not in generators():
         raise SystemExit(f"{name}: not a notebook bound to a build; one of {', '.join(generators())}")
@@ -172,7 +172,8 @@ def session(name: str, by_hand: bool, queue: float, limit: float, sh: Shell | No
         say(f"built siann {version}")
 
     # 2. the notebook for that build (its generator checks the build on TestPyPI and the commit on GitHub)
-    sh.out(sys.executable, f"make_notebook_{name}.py", "--siann-test", version, "--sha", commit, cwd=BENCHMARKS)
+    sh.out(sys.executable, f"make_notebook_{name}.py", "--siann-test", version, "--sha", commit, *notebook_args,
+           cwd=BENCHMARKS)
     notebook = BENCHMARKS / "notebooks" / f"{name}.ipynb"
     say(f"generated {notebook.relative_to(ROOT)} for siann {version}")
 
@@ -261,10 +262,13 @@ def main() -> None:
     p.add_argument("--limit", type=float, default=90, help="minutes the Kaggle run is followed")
     p.add_argument("--build", help="a development build of this commit that exists (VERSION.devN): no new build")
     p.add_argument("--branch", default="main", help="the pushed branch whose head is built and run (default main)")
+    p.add_argument("--notebook-args", default="", help="more options for the notebook's generator, such as "
+                   "\"--datasets nytimes music100\"")
     a = p.parse_args()
     if a.no_build:
         sys.exit(session_unbuilt(a.notebook, a.by_hand, a.queue, a.limit))
-    sys.exit(session(a.notebook, a.by_hand, a.queue, a.limit, build=a.build, branch=a.branch))
+    sys.exit(session(a.notebook, a.by_hand, a.queue, a.limit, build=a.build, branch=a.branch,
+                     notebook_args=tuple(a.notebook_args.split())))
 
 
 if __name__ == "__main__":

@@ -44,6 +44,13 @@ from timing import interleaved
 K = 10
 TARGET = 0.95
 ITOPKS = tuple(range(32, 1025, 32))             # cuVS rounds its list to a multiple of 32
+SINGLE_CTA_MAX = 512                             # cuVS's single-CTA search refuses a longer list (cuVS 26.06, T4:
+                                                 # "itopk_size cannot be larger than 512", NYTimes, 2027-01-01)
+
+
+def cuvs_algos(itopk: int) -> tuple[str, ...]:
+    """cuVS's searches that take a list of ``itopk``: both up to SINGLE_CTA_MAX, the multi-CTA search beyond it."""
+    return ("single_cta", "multi_cta") if itopk <= SINGLE_CTA_MAX else ("multi_cta",)
 GIB = 2 ** 30
 
 
@@ -184,18 +191,25 @@ def one_build(label: str, index, xb: np.ndarray, metric: str, cal, cal_truth, te
         from siann._cuvs import Cagra
         t = time.time()
         cv = Cagra.from_links(xb, np.asarray(g.links()), "ip" if metric == "ip" else "l2")
-        reach = next((w for w in ITOPKS if recall(cv.search(cal, K, w), cal_truth).mean() / K >= TARGET), ITOPKS[-1])
+        reach = next((w for w in ITOPKS if recall(cv.search(cal, K, w, cuvs_algos(w)[0]), cal_truth).mean() / K
+                      >= TARGET), ITOPKS[-1])
         j = ITOPKS.index(reach)
         ladder = [w for w in ITOPKS[max(0, j - 1):j + 2]]
         out["calibration"]["cuvs_itopk"] = reach
         print(f"  {label}: cuVS's index over the same links in {time.time() - t:.1f} s; itopk {reach} reaches "
               f"{TARGET} on the calibration queries; timed at {ladder}", flush=True)
-        for algo in ("single_cta", "multi_cta"):
-            for w in ladder:
+        for w in ladder:
+            for algo in cuvs_algos(w):
                 calls[f"cuvs {algo} {w}"] = ((lambda qq, w=w, algo=algo: cv.search(qq, K, w, algo)), "cuvs " + algo,
                                              w, "cuVS's search")
-    for name, (call, kernel, w, name_of) in calls.items():
-        r = recall(call(test), truth)
+    for name, (call, kernel, w, name_of) in list(calls.items()):
+        try:
+            r = recall(call(test), truth)
+        except Exception as e:                           # noqa: BLE001 - one candidate's failure, recorded, not the run's
+            out["candidates"][name] = {"kernel": kernel, "width": w, "failed": f"{type(e).__name__}: {e}"}
+            print(f"  {label}: {name}: failed ({type(e).__name__}: {e}); left out", flush=True)
+            del calls[name]
+            continue
         out["candidates"][name] = {"kernel": kernel, "width": w, "searched_by": name_of,
                                    "recall": float(r.mean() / K), "recall_per_query": r.tolist()}
         print(f"  {label}: {name}: recall@10 {r.mean() / K:.4f} ({name_of})", flush=True)

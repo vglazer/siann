@@ -27,6 +27,23 @@ def test_the_memory_plan_splits_the_builds_that_do_not_fit():
     assert gt.memory_per_build(1000, 10, cuvs=False) * 2 == gt.memory_per_build(1000, 10, cuvs=True)
 
 
+def test_cuvs_s_single_cta_search_is_left_out_past_its_limit():
+    """cuVS 26.06's single-CTA search refuses a list longer than 512 (NYTimes on a T4, 2027-01-01)."""
+    assert gt.cuvs_algos(512) == ("single_cta", "multi_cta")
+    assert gt.cuvs_algos(544) == ("multi_cta",)
+
+
+def test_a_rerun_of_some_datasets_builds_and_times_only_those():
+    import make_notebook_nvidia_cuda as m
+    cells = ["".join(c["source"]) for c in m.steps("4.3.1.dev99", "0" * 40, ["nytimes", "music100"]).cells()
+             if c["cell_type"] == "code"]
+    steps = [c for c in cells if c.startswith("# Step")]
+    timed = [c for c in steps if ": the rules, CUDA against Triton, against cuVS" in c.splitlines()[0]]
+    assert len(timed) == 2 and "--dataset nytimes" in timed[0] and "--dataset music100 " in timed[1]
+    built = [c for c in steps if "cuVS's graph" in c.splitlines()[0] or "build 2" in c.splitlines()[0]]
+    assert built and not any("cuvs_graphs.py dbpedia" in c or "cuvs_graphs.py gist" in c for c in built)
+
+
 def test_the_kernel_is_forced_inside_and_restored_after(monkeypatch):
     monkeypatch.setenv("SIANN_NVIDIA_GRAPH", "triton")
     with gt.Forced("cuda"):

@@ -22,9 +22,10 @@ DATA = Path(os.environ.get("SIANN_DATA", Path(__file__).resolve().parent.parent 
 
 
 def load(name: str, queries: int) -> tuple[np.ndarray, np.ndarray]:
-    if name == "music100":
-        xb = np.fromfile(DATA / "music-100" / "database_music100.bin", dtype=np.float32).reshape(-1, 100)
-        xq = np.fromfile(DATA / "music-100" / "query_music100.bin", dtype=np.float32).reshape(-1, 100)
+    if name == "music100":                 # in data/music-100/, or where cuvs_graphs.py downloads them (its --data)
+        where = DATA / "music-100" if (DATA / "music-100" / "database_music100.bin").exists() else DATA
+        xb = np.fromfile(where / "database_music100.bin", dtype=np.float32).reshape(-1, 100)
+        xq = np.fromfile(where / "query_music100.bin", dtype=np.float32).reshape(-1, 100)
         return xb, np.ascontiguousarray(xq[:queries])
     f = h5py.File(DATA / FILES[name], "r")
     if name == "gist":                 # queries held out from the base, seeded
