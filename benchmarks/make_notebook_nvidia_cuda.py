@@ -26,7 +26,7 @@ from notebook_cells import Steps, notebook
 
 HERE = Path(__file__).parent
 SCRIPTS = ("cuvs_export.py", "prepare_dbpedia.py", "cuvs_graphs.py", "datasets.py", "provenance.py", "timing.py",
-           "metal_rules_timing.py", "gpu_timing.py")
+           "metal_rules_timing.py", "gpu_timing.py", "cuda_probe.py")
 DATA = "/tmp/cuvs-data"                  # downloads, outside the output; datasets.py reads them through SIANN_DATA
 BUILDS = ("/tmp/cuvs_graphs1", "/tmp/cuvs_graphs2")
 OUT = "/kaggle/working/gpu_timing"
@@ -46,12 +46,18 @@ def shape(dataset: str) -> tuple[int, int]:
     return (n, d + 1) if dataset == "music100-ip-as-l2" else (n, d)   # inner product as L2 adds a coordinate
 
 
-def steps(version: str, sha: str, datasets: list[str] | None = None) -> Steps:
-    """The notebook's steps; ``datasets`` (names of TIMED) restricts them, for a rerun of some (their graphs alone built)."""
+PROBE_MINUTES = 2                        # cuda_probe.py on one build: an estimate, not yet measured
+SWEEP_MINUTES = 4                        # its sweep over seven dimensions: an estimate, not yet measured
+
+
+def steps(version: str, sha: str, datasets: list[str] | None = None, probe: bool = False) -> Steps:
+    """The notebook's steps; ``datasets`` (names of TIMED) restricts them, for a rerun of some (their graphs alone built);
+    ``probe`` adds the CUDA kernel's probes (cuda_probe.py) to each dataset's first build and its sweep over dimensions
+    at the end."""
     timed = {d: v for d, v in TIMED.items() if datasets is None or d in datasets}
     install = INSTALL.replace('SIANN_TEST = ""', f"SIANN_TEST = {version!r}", 1)
     assert install != INSTALL
-    minutes = 14 + sum(m for _, _, m in timed.values())
+    minutes = 14 + sum(m for _, _, m in timed.values()) + (len(timed) * PROBE_MINUTES + SWEEP_MINUTES if probe else 0)
     s = Steps((minutes + 10) * 60)
     s.md(f"""
 # siann's GPU graph search on cuVS's CAGRA graphs: the rules, its CUDA and Triton searches, and cuVS's search
@@ -84,10 +90,16 @@ as it finishes, so a failure costs that dataset alone. If Run all stops partway,
             part = "" if len(groups) == 1 else f"-build{i}"
             title = (f"{dataset}: the rules, CUDA against Triton, against cuVS"
                      + ("" if len(groups) == 1 else f" (build {i} alone: both do not fit the GPU's memory)"))
-            s.shell(title, m if len(groups) == 1 else (m + 1) // 2,
+            probing = probe and i == 1
+            s.shell(title + (" (and the CUDA kernel's probes)" if probing else ""),
+                    (m if len(groups) == 1 else (m + 1) // 2) + (PROBE_MINUTES if probing else 0),
                     f"mkdir -p {OUT} && CUDA_VISIBLE_DEVICES=0 SIANN_DATA={DATA} "
                     f"PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python -u gpu_timing.py --dataset {dataset} "
-                    f"--cuvs {' '.join(group)} --out {OUT}/{graph}{part}.json")
+                    f"--cuvs {' '.join(group)} --out {OUT}/{graph}{part}.json"
+                    + (f" --probe {OUT}/{graph}-probe.json" if probing else ""))
+    if probe:
+        s.shell("The CUDA kernel's probes over dimensions 32 to 1,536 (random vectors, a random graph)", SWEEP_MINUTES,
+                f"mkdir -p {OUT} && CUDA_VISIBLE_DEVICES=0 python -u cuda_probe.py --sweep --out {OUT}/probe-sweep.json")
     s.shell("What was saved", 0, f"ls -l {OUT}")
     s.summary()
     return s
@@ -98,9 +110,10 @@ def main() -> None:
     p.add_argument("--siann-test", required=True, help="the development build on TestPyPI, such as 4.3.1.dev65")
     p.add_argument("--sha", required=True, help="the commit it was built from")
     p.add_argument("--datasets", nargs="+", choices=tuple(TIMED), help="only these (a rerun of some)")
+    p.add_argument("--probe", action="store_true", help="also the CUDA kernel's probes (cuda_probe.py)")
     a = p.parse_args()
     check_build(a.siann_test, a.sha)
-    s = steps(a.siann_test, a.sha, a.datasets)
+    s = steps(a.siann_test, a.sha, a.datasets, a.probe)
     out = HERE / "notebooks" / "nvidia_cuda.ipynb"
     out.write_text(json.dumps(notebook(s.cells(), "GPU"), indent=1) + "\n", encoding="utf-8")
     print(out)

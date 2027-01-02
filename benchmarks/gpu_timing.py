@@ -285,6 +285,8 @@ def main() -> None:
     p.add_argument("--batches", type=int, nargs="+", default=[1, 100, 1000, 9000])
     p.add_argument("--no-cuvs", action="store_true", help="leave cuVS's search out (it needs an NVIDIA GPU and cuVS)")
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--probe", type=Path, help="also the CUDA kernel's probes (cuda_probe.py) on the first build, at the "
+                   "calibrated width alone, written here")
     a = p.parse_args()
     where, kernels = device()
     use_cuvs = where == "nvidia" and cuda() and not a.no_cuvs
@@ -333,6 +335,14 @@ def main() -> None:
         build["matched"] = matched(build)
         res["builds"].append(build)
         a.out.write_text(json.dumps(res, indent=1, default=lambda o: o.item()) + "\n", encoding="utf-8")   # each build
+        if a.probe and b == 0 and "cuda" in kernels:
+            from cuda_probe import probe
+            t = time.perf_counter()
+            pr = {"dataset": res["dataset"], "provenance": res["provenance"], **file,
+                  **probe(index, test, truth, build["calibration"]["width_alone"], K)}
+            a.probe.parent.mkdir(parents=True, exist_ok=True)
+            a.probe.write_text(json.dumps(pr, indent=1, default=lambda o: o.item()) + "\n", encoding="utf-8")
+            print(f"  build 1: probes in {time.perf_counter() - t:.0f} s ({now()}): {a.probe}", flush=True)
         del index
         release(where)
     res["done"] = now()
