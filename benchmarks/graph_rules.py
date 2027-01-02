@@ -208,8 +208,10 @@ def main() -> None:
         cands = {f"width {width}": (width, "none")}
         for opt in OPTIONS:
             t = tried["tried"].get(opt)
-            if t is None:
-                print(f"  {NAMES[opt]}: did not reach the target within ef {cap}", flush=True)
+            if t is None:               # absent: not tried (stop="auto" tries the rank-based rule only where the
+                                        # distance-based rule does not pay); None: tried, short of the target
+                print(f"  {NAMES[opt]}: " + ("not tried by calibration" if opt not in tried["tried"] else
+                                             f"did not reach the target within ef {cap}"), flush=True)
                 continue
             settings = {} if t["gamma"] is None else {"gamma": t["gamma"]}
             if t["rank"] is not None:
