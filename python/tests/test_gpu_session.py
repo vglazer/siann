@@ -95,6 +95,21 @@ def test_a_branch_is_built_from_its_head_and_its_ci_started_by_hand():
     assert names(sh).index("start") < names(sh).index("ci ended")
 
 
+def test_a_ci_run_of_another_commit_still_follows_the_kaggle_run(capsys):
+    """The branch pushed to during a session (2027-01-01): CI's run is of another commit. The session's verdict fails,
+    but the Kaggle run is followed to its end, so its outputs are still downloaded."""
+    class Pushed(Stand):
+        def out(self, *cmd, cwd=None, both=False):
+            if cmd[:3] == ("gh", "run", "view") and cmd[3] == "2":
+                self.events.append(("out", cmd))
+                return json.dumps({"databaseId": 2, "number": 77, "headSha": "e" * 40})
+            return super().out(*cmd, cwd=cwd, both=both)
+    sh = Pushed()
+    assert gs.session("nvidia_check", by_hand=False, queue=30, limit=90, sh=sh, branch="cuda-graph") == 1
+    assert "kaggle ended" in names(sh)
+    assert "do not push to cuda-graph during a session" in capsys.readouterr().out
+
+
 def test_by_hand_starts_nothing_and_still_waits_for_ci_before_saying_commit(capsys):
     sh = Stand()
     assert gs.session("nvidia_check", by_hand=True, queue=30, limit=90, sh=sh) == 0
