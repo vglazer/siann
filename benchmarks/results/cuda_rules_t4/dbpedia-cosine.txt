@@ -1,0 +1,6 @@
+# siann 4.3.1.dev63, Linux-6.18.67+-x86_64-with-glibc2.39; started 00:14:23 UTC
+dbpedia: cosine
+  build 1: cuVS's graph /kaggle/working/cuvs_graphs/dbpedia-cosine.cagra
+  build 1, own width: GPU rule rank depth 32 patience 18, width 40 (alone 40)
+  build 1: built in 110 s (the same graph: True); recall@10 width alone #1 0.9562, rules, own width #1 0.9547; 00:16:53 UTC
+  build 2: cuVS's graph /tmp/cuvs_graphs2/dbpedia-cosine.cagra
