@@ -188,18 +188,26 @@ def session(name: str, by_hand: bool, queue: float, limit: float, sh: Shell | No
 
     # 4. the commit's CI, meanwhile: only pushing the notebook waits for it (on a branch, started here: CI runs on
     # pushes to main alone)
-    if branch == "main":
-        ci = find_run(sh, "ci.yml", commit, 0)
-    else:
-        t0 = sh.now()
-        said = sh.out("gh", "workflow", "run", "ci.yml", "--ref", branch, both=True)
-        ci = dispatched(sh, said, commit) or find_run(sh, "ci.yml", commit, t0, event="workflow_dispatch")
-        say(f"CI started on {branch} at {commit[:12]}: run {ci['databaseId']}")
-    passed = sh.run("gh", "run", "watch", str(ci["databaseId"]), "--exit-status", "--interval", "30") == 0
+    # A CI that cannot be found or ran on another commit (the branch pushed to meanwhile: 2027-01-01) fails the
+    # session's verdict, never its following of the Kaggle run: the run's outputs are still downloaded
+    try:
+        if branch == "main":
+            ci = find_run(sh, "ci.yml", commit, 0)
+        else:
+            t0 = sh.now()
+            said = sh.out("gh", "workflow", "run", "ci.yml", "--ref", branch, both=True)
+            ci = dispatched(sh, said, commit) or find_run(sh, "ci.yml", commit, t0, event="workflow_dispatch")
+            say(f"CI started on {branch} at {commit[:12]}: run {ci['databaseId']}")
+    except SystemExit as e:
+        ci = None
+        say(f"CI of {commit[:12]} not checked ({e}); do not push to {branch} during a session: the Kaggle run is "
+            "still followed")
+    passed = ci is not None and sh.run("gh", "run", "watch", str(ci["databaseId"]), "--exit-status", "--interval",
+                                       "30") == 0
     if passed:
         say(f"CI passed on {commit[:12]}: the notebook may be committed and pushed now "
             f"(git add {notebook.relative_to(ROOT)}; pushing no longer cancels a CI run of this commit)")
-    else:
+    elif ci is not None:
         say(f"CI failed on {commit[:12]} (gh run view {ci['databaseId']} --log-failed): keep the notebook out of main "
             "until it is fixed")
 
